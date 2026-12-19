@@ -1437,7 +1437,7 @@ class Brain:
             # ends with "?", an answer only when the turn's planner marked it
             # the final say of a factual task (right before done or plain
             # text), and progress otherwise. The client never infers it.
-            say_kind = cmd.args.get("say_kind") or self._say_kind(cmd.args["text"])
+            say_kind = cmd.args.get("say_kind") or self._say_kind(cmd.args["text"], getattr(cmd, "full_text", None))
             cmd = replace(cmd, args={**cmd.args, "say_kind": say_kind})
             self.print(f'say: "{cmd.args["text"]}"')
             self.said.append(cmd.args["text"])
@@ -1965,7 +1965,9 @@ class Brain:
             queue.put_nowait((p, t, assessment, plan))
             if p.verb == "done":
                 done_queued = True
-            elif p.verb == "say" and (p.args.get("say_kind") or self._say_kind(p.args["text"])) == "question":
+            elif p.verb == "say" and (
+                p.args.get("say_kind") or self._say_kind(p.args["text"], getattr(p, "full_text", None))
+            ) == "question":
                 question_queued = True
 
         def flush_pending(kind: str = "progress") -> None:
@@ -1999,7 +2001,7 @@ class Brain:
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     continue
                 if p.verb == "say":
-                    if self._say_kind(p.args["text"]) == "question":
+                    if self._say_kind(p.args["text"], getattr(p, "full_text", None)) == "question":
                         # A question back is never an answer: it ends the
                         # reply for good and waits for the person's answer.
                         flush_pending("progress")
@@ -2140,11 +2142,13 @@ class Brain:
         no pointing or inspecting, no done."""
         return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task"}
 
-    def _say_kind(self, text: str) -> str:
+    def _say_kind(self, text: str, full_text: str | None = None) -> str:
         """A say that ends with "?" is a question back to the person. Every
         other say is progress here; the turn planner marks the final say of a
-        factual task as the answer (026-B5 fix round 3, finding 9)."""
-        return "question" if looks_like_question(text) else "progress"
+        factual task as the answer (026-B5 fix round 3, finding 9). The
+        question is decided on the untruncated reply text when the display
+        copy was cut at MAX_REPLY_CHARS (fix round 4, finding 7)."""
+        return "question" if looks_like_question(full_text if full_text is not None else text) else "progress"
 
     def _repeats(self, cmd: Command) -> bool:
         """Record an action line; True when it should not run: the last two

@@ -646,6 +646,45 @@ def test_ask_user_tool_becomes_a_question_line_with_a_question_mark(offline, ser
     assert looks_like_question(result.summary)
 
 
+# 026-B5 fix round 4, finding 7: a question longer than the display cap is
+# still a question back. The cap cuts only what is shown; the click the
+# model wrote after ask_user never runs and the task waits for the answer.
+def test_long_ask_user_tool_stops_the_click_after_it(offline, server, monkeypatch):
+    question = "Which file should I open " + "x" * (5_000 - len("Which file should I open ") - 1) + "?"
+    assert len(question) == 5_000
+
+    def event(kind: str, body: dict) -> str:
+        return f"event: {kind}\ndata: {json.dumps(body)}\n\n"
+
+    ask = json.dumps({"question": question})
+    sse = "".join(
+        [
+            event("message_start", {"type": "message_start", "message": {"id": "msg_long_ask", "type": "message", "role": "assistant", "content": [], "usage": {"input_tokens": 1200, "output_tokens": 1}}}),
+            event("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_ask", "name": "ask_user", "input": {}}}),
+            event("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": ask}}),
+            event("content_block_stop", {"type": "content_block_stop", "index": 0}),
+            event("content_block_start", {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_click", "name": "click", "input": {}}}),
+            event("content_block_delta", {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '{"x": 60, "y": 40}'}}),
+            event("content_block_stop", {"type": "content_block_stop", "index": 1}),
+            event("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 40}}),
+            event("message_stop", {"type": "message_stop"}),
+        ]
+    ).encode()
+    server.replies = [sse]
+    brain, backend = make_brain(monkeypatch, server, "anthropic")
+    events = []
+    brain.telemetry = SimpleNamespace(event=lambda t, **kw: events.append((t, kw)))
+    result = asyncio.run(brain.run("open the report and pick the file"))
+    assert result.status == "asked", result.error
+    assert backend.posted == [], "the click written after the long ask_user never runs"
+    assert result.turns == 1
+    assert len(brain.said) == 1 and brain.said[0].startswith("Which file should I open ")
+    assert brain.said[0] != question, "the displayed question is capped"
+    assert any(t == "after_ask" and "click 60 40" in str(kw) for t, kw in events), events
+    assert len(server.requests) == 1, "the question ends the turn: no second planner request"
+    assert offline == []
+
+
 # ---------------------------------------- follow-up answer continues the same task
 #
 # 026-B5 review round 2: the answer is its own follow-up recording (origin
