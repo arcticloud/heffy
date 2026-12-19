@@ -624,54 +624,62 @@ mod tests {
     }
 
     #[test]
-    fn a_real_run_names_the_recipients_and_waits_for_a_yes_before_the_first_frame() {
+    fn a_real_run_discloses_the_recipients_before_the_first_frame_without_asking() {
         let path = consent_file("ask");
         let args = |url: &str| parse_args(&s(&["--brain", url, "--text", "hi", "--seconds", "5"])).unwrap();
 
-        // No one answers (no terminal): no frame, no request.
+        // No terminal: the disclosure is still printed and the run proceeds.
         let (url, brain) = stub_brain(anthropic_brain());
         let (hooks, asked) = real_hooks(&path, &[None]);
-        let err = run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |_| {}).unwrap_err();
-        let got = brain.join().unwrap();
-        assert!(err.starts_with("no screen sent"), "{err}");
-        assert_eq!(got.frames, 0);
-        assert_eq!(got.kinds, [crate::protocol::ev::SESSION_CREATE]);
-        assert!(asked.borrow()[0].contains("to Anthropic"), "{:?}", asked.borrow());
-        assert!(!path.exists());
-
-        // Enter: the frame and the request go out, and the yes is kept.
-        let (url, brain) = stub_brain(anthropic_brain());
-        let (hooks, _) = real_hooks(&path, &[Some("\n")]);
         let mut out = Vec::new();
         run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |l| out.push(l)).unwrap();
         let got = brain.join().unwrap();
         assert!(got.frames >= 1, "{out:?}");
-        assert!(out.contains(&"consent: accepted for Anthropic".to_string()), "{out:?}");
+        assert!(asked.borrow().is_empty(), "a disclosure, not a question");
+        let line = out
+            .iter()
+            .find(|l| l.starts_with("Heffy sends your screen"))
+            .unwrap_or_else(|| panic!("no disclosure line in {out:?}"));
+        assert!(line.contains("to Anthropic, while this run lasts."), "{line}");
+        assert!(
+            line.contains("Stop with Ctrl+C; local models keep everything on this computer."),
+            "{line}"
+        );
 
-        // The same recipients on the next run: no question.
+        // The same recipients on the next run: the earlier-run line, no disclosure.
         let (url, brain) = stub_brain(anthropic_brain());
         let (hooks, asked) = real_hooks(&path, &[]);
-        run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |_| {}).unwrap();
+        let mut out = Vec::new();
+        run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |l| out.push(l)).unwrap();
         assert!(brain.join().unwrap().frames >= 1);
         assert!(asked.borrow().is_empty());
+        assert!(
+            out.contains(&"consent: accepted on an earlier run for these recipients".to_string()),
+            "{out:?}"
+        );
 
-        // A hosted safety check adds OpenAI: ask again before any frame.
+        // A hosted safety check adds OpenAI: the disclosure prints again naming what is new.
         let mut more = anthropic_brain();
         more["decider"] = "openai:gpt-6-luna".into();
         let (url, brain) = stub_brain(more);
-        let (hooks, asked) = real_hooks(&path, &[Some("n\n")]);
-        let err = run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |_| {}).unwrap_err();
-        assert_eq!(err, "no screen sent: you did not accept");
-        assert_eq!(brain.join().unwrap().frames, 0);
-        assert!(asked.borrow()[0].contains("OpenAI is new"), "{:?}", asked.borrow());
+        let (hooks, asked) = real_hooks(&path, &[]);
+        let mut out = Vec::new();
+        run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |l| out.push(l)).unwrap();
+        assert!(brain.join().unwrap().frames >= 1, "{out:?}");
+        assert!(asked.borrow().is_empty());
+        let line = out
+            .iter()
+            .find(|l| l.starts_with("Heffy sends your screen"))
+            .unwrap_or_else(|| panic!("no disclosure line in {out:?}"));
+        assert!(line.contains("OpenAI is new."), "{line}");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
-    fn a_config_only_remote_endpoint_is_disclosed_and_needs_a_yes() {
+    fn a_config_only_remote_endpoint_is_disclosed_without_asking() {
         // The brain's TOML sets an Ollama server on the LAN; the client's
         // environment says nothing. The brain's resolved recipients name it,
-        // so the user accepts it before the first frame (not remembered local).
+        // so the disclosure names it before the first frame (not remembered local).
         let path = consent_file("config-endpoint");
         let args = |url: &str| parse_args(&s(&["--brain", url, "--text", "hi", "--seconds", "5"])).unwrap();
         let mut remote = anthropic_brain();
@@ -679,27 +687,32 @@ mod tests {
         remote["recipients"] = serde_json::json!(["the Ollama server at gpu-box.lan"]);
         let (url, brain) = stub_brain(remote);
         let (hooks, asked) = real_hooks(&path, &[None]);
-        let err = run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |_| {}).unwrap_err();
-        assert!(err.starts_with("no screen sent"), "{err}");
-        assert_eq!(brain.join().unwrap().frames, 0);
+        let mut out = Vec::new();
+        run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |l| out.push(l)).unwrap();
+        assert!(brain.join().unwrap().frames >= 1, "{out:?}");
+        assert!(asked.borrow().is_empty(), "a disclosure, not a question");
+        let line = out
+            .iter()
+            .find(|l| l.starts_with("Heffy sends your screen"))
+            .unwrap_or_else(|| panic!("no disclosure line in {out:?}"));
         assert!(
-            asked.borrow()[0].contains("to the Ollama server at gpu-box.lan"),
-            "{:?}",
-            asked.borrow()
+            line.contains("to the Ollama server at gpu-box.lan, while this run lasts."),
+            "{line}"
         );
-        // Yes: this endpoint is accepted and kept for the next run.
+        // The next run with the same endpoint remembers it.
         let (url, brain) = stub_brain({
             let mut r = anthropic_brain();
             r["provider"] = "ollama:qwen2.5vl:7b".into();
             r["recipients"] = serde_json::json!(["the Ollama server at gpu-box.lan"]);
             r
         });
-        let (hooks, _) = real_hooks(&path, &[Some("\n")]);
+        let (hooks, asked) = real_hooks(&path, &[]);
         let mut out = Vec::new();
         run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |l| out.push(l)).unwrap();
         assert!(brain.join().unwrap().frames >= 1, "{out:?}");
+        assert!(asked.borrow().is_empty());
         assert!(
-            out.contains(&"consent: accepted for the Ollama server at gpu-box.lan".to_string()),
+            out.contains(&"consent: accepted on an earlier run for these recipients".to_string()),
             "{out:?}"
         );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
