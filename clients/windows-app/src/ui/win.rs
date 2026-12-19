@@ -2084,13 +2084,11 @@ impl Shell {
     }
 
     fn open_window(&mut self, kind: PageKind, nav: Option<String>) {
-        if kind != PageKind::Panel {
-            if matches!(kind, PageKind::Settings | PageKind::Onboarding) {
-                self.extras.apps = running_apps();
-                self.extras.mic_access = mic_access();
-                if self.extras.voices.is_empty() {
-                    self.extras.voices = system_voices();
-                }
+        if matches!(kind, PageKind::Settings | PageKind::Onboarding) {
+            self.extras.apps = running_apps();
+            self.extras.mic_access = mic_access();
+            if self.extras.voices.is_empty() {
+                self.extras.voices = system_voices();
             }
         }
         if let Some(i) = self.hosts.iter().position(|h| h.kind == kind) {
@@ -2795,8 +2793,10 @@ mod panel_tests {
         assert!(!super::needs_panel_for(&second, &gone), "a question ended");
 
         let old = AppView::default();
-        let mut new = AppView::default();
-        new.cant_think = Some(cant_think("No brain connected"));
+        let new = AppView {
+            cant_think: Some(cant_think("No brain connected")),
+            ..AppView::default()
+        };
         assert!(super::needs_panel_for(&old, &new), "a brain error appeared");
         let first = new.clone();
         let mut same = new.clone();

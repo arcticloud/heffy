@@ -315,7 +315,7 @@ fn trusted_line_in(
             // one either.
             Ok(f) if trusted_dir(&f, owner_ok) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if std::fs::create_dir(&*path).is_err() {
+                if std::fs::create_dir(path).is_err() {
                     return false;
                 }
                 match hold_dir(path) {

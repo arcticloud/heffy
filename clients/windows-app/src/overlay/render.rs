@@ -901,6 +901,7 @@ impl Gfx {
     /// into it. `place` maps asset units to device pixels (the figure's
     /// placement); `px_per_pt` picks the cursor-size or the full drawing.
     /// `keyline` draws the light rim layers (for unknown or dark surroundings).
+    #[allow(clippy::too_many_arguments)]
     pub fn figure(
         &mut self,
         c: &'static Companion,

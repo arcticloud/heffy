@@ -1643,7 +1643,7 @@ mod win_env {
     #[cfg(windows)]
     pub fn user_env() -> Option<Vec<(OsString, OsString)>> {
         use std::ffi::c_void;
-        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use std::os::windows::ffi::OsStrExt;
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
@@ -1670,12 +1670,15 @@ mod win_env {
             if m.is_null() {
                 return None;
             }
-            let c = GetProcAddress(m, b"CreateEnvironmentBlock\0".as_ptr());
-            let d = GetProcAddress(m, b"DestroyEnvironmentBlock\0".as_ptr());
+            let c = GetProcAddress(m, c"CreateEnvironmentBlock".as_ptr().cast::<u8>());
+            let d = GetProcAddress(m, c"DestroyEnvironmentBlock".as_ptr().cast::<u8>());
             if c.is_null() || d.is_null() {
                 return None;
             }
-            let (create, destroy): (Create, Destroy) = (std::mem::transmute(c), std::mem::transmute(d));
+            let (create, destroy): (Create, Destroy) = (
+                std::mem::transmute::<*mut c_void, Create>(c),
+                std::mem::transmute::<*mut c_void, Destroy>(d),
+            );
             let mut token: *mut c_void = std::ptr::null_mut();
             if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut token) == 0 {
                 return None;

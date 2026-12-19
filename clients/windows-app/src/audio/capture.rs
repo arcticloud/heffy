@@ -803,7 +803,7 @@ fn run(
             return Exit::Stopped;
         }
         if r == WAIT_OBJECT_0 || r == WAIT_TIMEOUT {
-            match s.drain(&mut pipe.samples, &mut pipe.times, &capture_clock) {
+            match s.drain(&mut pipe.samples, &mut pipe.times, capture_clock) {
                 Ok(frames) => {
                     if frames > 0 && watch.pcm(clock.elapsed().as_secs_f64()) {
                         ctx.emit(MicEvent::Recovered);

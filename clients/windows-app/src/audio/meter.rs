@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn silence_needs_every_active_output() {
-        assert_eq!(collect_all(2, |i| Some(i)), Some(vec![0, 1]));
+        assert_eq!(collect_all(2, Some), Some(vec![0, 1]));
         assert_eq!(collect_all(2, |i| (i == 0).then_some(i)), None);
         assert_eq!(collect_all(0, Some), None);
         assert_eq!(collect_all(MAX_DEVICES + 1, Some), None);

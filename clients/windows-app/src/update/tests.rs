@@ -1277,7 +1277,8 @@ fn a_refused_downgrade_is_persisted_for_the_app_ui_with_its_sentence_and_action(
 fn only_a_declined_elevation_launch_is_uac_declined_and_msi_codes_keep_their_meaning() {
     use crate::preflight::{Code, message};
     let (uac_sentence, uac_action) = message(Code::UacDeclined);
-    let cases: [(&str, Result<i32, u32>, i32, Option<Code>, &str); 4] = [
+    type Case = (&'static str, Result<i32, u32>, i32, Option<Code>, &'static str);
+    let cases: [Case; 4] = [
         (
             "elevation-cancelled",
             Err(crate::preflight::ERROR_CANCELLED),

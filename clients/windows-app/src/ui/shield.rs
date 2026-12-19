@@ -862,8 +862,8 @@ mod tests {
         // the affinity of each) before any caller can see the new state.
         let changed = s.set_all(&[7, 8], true, fake);
         assert!(changed.is_empty(), "outside a grab nothing was hidden");
-        assert_eq!(s.windows[&7], true);
-        assert_eq!(s.windows[&8], true);
+        assert!(s.windows[&7]);
+        assert!(s.windows[&8]);
         // A grab starting right after hides nothing: the finished policy
         // already lets the model see both windows.
         assert!(s.start_grab().is_empty());
@@ -874,8 +874,8 @@ mod tests {
         s.start_grab();
         let changed = s.set_all(&[7, 8], false, fake);
         assert_eq!(changed, vec![7, 8]);
-        assert_eq!(s.windows[&7], false);
-        assert_eq!(s.windows[&8], false);
+        assert!(!s.windows[&7]);
+        assert!(!s.windows[&8]);
         assert!(s.hidden.contains(&7) && s.hidden.contains(&8));
         assert!(s.start_grab().is_empty(), "a nested grab adds nothing: they are hidden");
         s.end_grab();

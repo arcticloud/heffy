@@ -2891,8 +2891,7 @@ mod tests {
         // A failed policy call is a send failure.
         assert!(require_option(0).is_err(), "WinHttpSetOption failure is a send failure");
         // A real WinHTTP session accepts the no-redirect and TLS policy.
-        let session = open_test_session().expect("session opens with the policy");
-        let _ = session;
+        open_test_session().expect("session opens with the policy");
     }
 
     #[cfg(windows)]

@@ -26,6 +26,7 @@ fn now() -> f64 {
         .unwrap_or(0.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn item(
     id: &str,
     title: &str,
@@ -52,12 +53,14 @@ fn item(
 }
 
 pub fn base_view() -> AppView {
-    let mut settings = Settings::default();
-    settings.mode = "background".into();
-    settings.drive_consent = true;
-    settings.onboarded = true;
-    settings.disclosure_accepted = true;
-    settings.wake_on = true;
+    let settings = Settings {
+        mode: "background".into(),
+        drive_consent: true,
+        onboarded: true,
+        disclosure_accepted: true,
+        wake_on: true,
+        ..Settings::default()
+    };
     let keys = KEY_ENVS
         .iter()
         .map(|e| KeyStatus {

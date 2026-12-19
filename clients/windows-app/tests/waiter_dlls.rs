@@ -11,7 +11,6 @@
 #![cfg(windows)]
 
 use std::ffi::c_void;
-use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};

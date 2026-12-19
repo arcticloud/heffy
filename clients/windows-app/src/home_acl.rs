@@ -144,18 +144,18 @@ mod win {
             match c {
                 0x5C => slashes += 1,
                 0x22 => {
-                    out.extend(std::iter::repeat(0x5Cu16).take(slashes * 2 + 1));
+                    out.extend(std::iter::repeat_n(0x5Cu16, slashes * 2 + 1));
                     out.push(0x22);
                     slashes = 0;
                 }
                 _ => {
-                    out.extend(std::iter::repeat(0x5Cu16).take(slashes));
+                    out.extend(std::iter::repeat_n(0x5Cu16, slashes));
                     slashes = 0;
                     out.push(c);
                 }
             }
         }
-        out.extend(std::iter::repeat(0x5Cu16).take(slashes * 2));
+        out.extend(std::iter::repeat_n(0x5Cu16, slashes * 2));
         out.push(0x22);
         out
     }
