@@ -475,7 +475,7 @@ def test_the_windows_names_a_person_sees_say_heffy():
     target: Heffy everywhere."""
     win = (ROOT / "clients/windows-app/src/ui/win.rs").read_text(encoding="utf-8")
     assert 'tray_tip: "Heffy".into()' in win
-    assert 'CreateWindowExW(ex, class, w!("Heffy")' in win
+    assert re.search(r'CreateWindowExW\(\s*ex,\s*class,\s*w!\("Heffy"\),', win)
     for item in ('w!("Open Heffy")', 'w!("Quit Heffy")', 'w!("Heffy"), MB_ICONERROR'):
         assert item in win, item
     overlay = (ROOT / "clients/windows-app/src/overlay/win.rs").read_text(encoding="utf-8")

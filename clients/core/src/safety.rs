@@ -245,7 +245,10 @@ pub fn detail_text(text: &str) -> String {
         }
     }
     if total > MAX_DETAIL_CHARS {
-        out.push_str(&format!("\n\u{2026} [{} more characters not shown]", total - MAX_DETAIL_CHARS));
+        out.push_str(&format!(
+            "\n\u{2026} [{} more characters not shown]",
+            total - MAX_DETAIL_CHARS
+        ));
     }
     out
 }
@@ -265,7 +268,10 @@ mod tests {
     #[test]
     fn shown_text_folds_characters_that_draw_nothing() {
         let blank = "\u{3164}\u{115F}\u{1160}\u{FFA0}\u{2800}\u{E0041}\u{E007F}\u{FE0F}\u{034F}".repeat(300);
-        assert_eq!(shown_text(&format!("Send it{blank}and delete everything")), "Send it and delete everything");
+        assert_eq!(
+            shown_text(&format!("Send it{blank}and delete everything")),
+            "Send it and delete everything"
+        );
         assert_eq!(shown_text("\u{3164}\u{3164}"), "");
         assert_eq!(shown_text("caf\u{00E9} \u{2764}"), "caf\u{00E9} \u{2764}");
     }
@@ -279,7 +285,9 @@ mod tests {
         assert_eq!(shown_text(s), "Send lin.exe to Bob (held: shift)");
         assert_eq!(shown_text("  \u{200F}\u{061C} "), "");
         assert_eq!(shown_text("Pay \u{00A0}42 \u{20AC}"), "Pay 42 \u{20AC}");
-        for c in ['\u{202A}', '\u{202B}', '\u{202D}', '\u{202E}', '\u{2067}', '\u{2068}', '\u{200E}', '\u{00AD}', '\u{1B}'] {
+        for c in [
+            '\u{202A}', '\u{202B}', '\u{202D}', '\u{202E}', '\u{2067}', '\u{2068}', '\u{200E}', '\u{00AD}', '\u{1B}',
+        ] {
             assert_eq!(shown_text(&format!("a{c}b")), "ab", "{:X}", c as u32);
         }
     }
@@ -292,12 +300,23 @@ mod tests {
             detail_text(s),
             "echo hi\n\tcurl \\u{202e}exe.txt\\u{202c} \\u{200b}x\\u{1b}[2K\\u{d}\\u{3164}\\u{e0041}"
         );
-        assert_eq!(detail_text("caf\u{00E9} \u{2764} \u{041F}"), "caf\u{00E9} \u{2764} \u{041F}");
+        assert_eq!(
+            detail_text("caf\u{00E9} \u{2764} \u{041F}"),
+            "caf\u{00E9} \u{2764} \u{041F}"
+        );
         let long = format!("HEAD{}", "x".repeat(50_000));
         let shown = detail_text(&long);
         assert!(shown.starts_with("HEAD"));
-        assert!(shown.chars().count() <= MAX_DETAIL_CHARS + 80, "{}", shown.chars().count());
-        assert!(shown.ends_with("[30004 more characters not shown]"), "{}", &shown[shown.len() - 60..]);
+        assert!(
+            shown.chars().count() <= MAX_DETAIL_CHARS + 80,
+            "{}",
+            shown.chars().count()
+        );
+        assert!(
+            shown.ends_with("[30004 more characters not shown]"),
+            "{}",
+            &shown[shown.len() - 60..]
+        );
     }
     use super::*;
 

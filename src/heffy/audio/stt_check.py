@@ -45,7 +45,9 @@ def _refused(vendor: str, code: int) -> str:
             return f"Your speech server refused the key (HTTP {code}). Check the key, or leave it empty if the server needs none."
         return f"{who} refused the key (HTTP {code}). Copy it again from your {who} account and paste the whole key."
     if code == 402:
-        return f"{who} says the account has no credit left (HTTP 402). Add credit in your {who} account, then check again."
+        return (
+            f"{who} says the account has no credit left (HTTP 402). Add credit in your {who} account, then check again."
+        )
     if code == 429:
         return f"{who} says the limit for now is reached (HTTP 429). The key itself was accepted; wait a minute and check again."
     if code >= 500:

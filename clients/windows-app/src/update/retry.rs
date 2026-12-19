@@ -418,7 +418,11 @@ impl UpdateRecord {
         if r.ok {
             if r.stage == "install" || r.reason == "updated" {
                 let on = short_date(r.at);
-                let date = if on.is_empty() { String::new() } else { format!(" on {on}") };
+                let date = if on.is_empty() {
+                    String::new()
+                } else {
+                    format!(" on {on}")
+                };
                 let base = if !from.is_empty() && from != to && !to.is_empty() {
                     format!("Updated from {from} to {to}{date}")
                 } else if !to.is_empty() {
@@ -449,9 +453,9 @@ impl UpdateRecord {
             r.error_class.as_str()
         };
         match code {
-            "declined" | "uac_declined" => format!(
-                "{about} was not installed because the Windows permission prompt was declined."
-            ),
+            "declined" | "uac_declined" => {
+                format!("{about} was not installed because the Windows permission prompt was declined.")
+            }
             "msi_cancelled" => format!("{about} was cancelled in the installer."),
             "hash_mismatch" => format!("{about} failed because the download did not match its signature."),
             "size_mismatch" => {
@@ -485,7 +489,9 @@ fn ensure_period(text: &str) -> String {
 
 /// `19 Dec`, the date part of the result sentence (UTC, like all app times).
 fn short_date(at: f64) -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     if !at.is_finite() || at <= 0.0 {
         return String::new();
     }
@@ -551,7 +557,12 @@ fn parse_record(v: &serde_json::Value) -> Option<UpdateRecord> {
         .map(String::from)
         .unwrap_or(fallback.reason);
     let verified = obj.get("verified").and_then(|x| x.as_object());
-    let flag = |name: &str, or: bool| verified.and_then(|o| o.get(name)).and_then(|b| b.as_bool()).unwrap_or(or);
+    let flag = |name: &str, or: bool| {
+        verified
+            .and_then(|o| o.get(name))
+            .and_then(|b| b.as_bool())
+            .unwrap_or(or)
+    };
     let previous = obj.get("previous").and_then(parse_record).map(Box::new);
     Some(UpdateRecord {
         stage,
@@ -568,7 +579,10 @@ fn parse_record(v: &serde_json::Value) -> Option<UpdateRecord> {
         verified_sha256: flag("sha256", fallback.verified_sha256),
         verified_size: flag("size", fallback.verified_size),
         reboot: obj.get("reboot").and_then(|x| x.as_bool()).unwrap_or(fallback.reboot),
-        declined: obj.get("declined").and_then(|x| x.as_bool()).unwrap_or(fallback.declined),
+        declined: obj
+            .get("declined")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(fallback.declined),
         previous,
     })
 }

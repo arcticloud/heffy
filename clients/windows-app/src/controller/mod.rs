@@ -32,13 +32,13 @@ pub mod routines;
 pub mod session;
 pub mod speech;
 pub mod state;
-pub mod wakesound;
 #[cfg(test)]
 mod tests;
+pub mod wakesound;
 
-use std::sync::mpsc::{Receiver, Sender};
 #[cfg(windows)]
 use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, Sender};
 #[cfg(windows)]
 use std::sync::{Arc, Mutex};
 
@@ -62,7 +62,9 @@ pub fn parse_options(args: &[String]) -> Result<(Options, Vec<(String, String)>)
 /// running as the person can edit: debug builds only.
 fn parse_options_in(args: &[String], debug: bool) -> Result<(Options, Vec<(String, String)>), String> {
     if !debug && let Some(a) = args.iter().find(|a| matches!(a.as_str(), "--brain" | "--no-brain")) {
-        return Err(format!("{a} is in debug builds only; set the brain in Settings\n{USAGE}"));
+        return Err(format!(
+            "{a} is in debug builds only; set the brain in Settings\n{USAGE}"
+        ));
     }
     let mut o = Options::default();
     let mut extra = Vec::new();
@@ -449,13 +451,24 @@ mod option_tests {
     /// U3-13: a release build takes no brain from its command line.
     #[test]
     fn a_release_build_takes_no_brain_from_its_command_line() {
-        for a in [&["--brain", "ws://127.0.0.1:8799/v1/session"][..], &["--no-brain"], &["--fake", "--no-brain"]] {
+        for a in [
+            &["--brain", "ws://127.0.0.1:8799/v1/session"][..],
+            &["--no-brain"],
+            &["--fake", "--no-brain"],
+        ] {
             let e = parse_options_in(&args(a), false).expect_err("refused");
             assert!(e.contains("debug builds only"), "{e}");
         }
         assert!(parse_options_in(&args(&["--fake"]), false).is_ok());
         assert!(parse_options_in(&args(&[]), false).is_ok());
-        let (o, _) = parse_options_in(&args(&["--brain", "ws://127.0.0.1:8799/v1/session", "--no-brain"]), true).unwrap();
-        assert!(o.no_brain && o.brain_url.is_some(), "a developer's build still takes them");
+        let (o, _) = parse_options_in(
+            &args(&["--brain", "ws://127.0.0.1:8799/v1/session", "--no-brain"]),
+            true,
+        )
+        .unwrap();
+        assert!(
+            o.no_brain && o.brain_url.is_some(),
+            "a developer's build still takes them"
+        );
     }
 }

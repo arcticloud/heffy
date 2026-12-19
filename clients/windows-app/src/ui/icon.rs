@@ -46,7 +46,13 @@ mod imp {
             let color: HBITMAP = CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
             std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u8, px.len());
             let mask = CreateBitmap(size as i32, size as i32, 1, 1, None);
-            let info = ICONINFO { fIcon: true.into(), xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
+            let info = ICONINFO {
+                fIcon: true.into(),
+                xHotspot: 0,
+                yHotspot: 0,
+                hbmMask: mask,
+                hbmColor: color,
+            };
             let icon = CreateIconIndirect(&info).ok();
             let _ = DeleteObject(color.into());
             let _ = DeleteObject(mask.into());

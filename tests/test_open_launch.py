@@ -49,8 +49,14 @@ def run_typed(monkeypatch, text, *, mode="dry-run", capabilities=LAUNCH, replay=
     monkeypatch.setattr(session_mod.Session, "brain", record)
 
     async def run():
-        async with client(mode, platform="windows", capabilities=capabilities,
-                          modes=["dry-run", "background", "drive", "guide"], drive_consent=True, **create) as (ws, s):
+        async with client(
+            mode,
+            platform="windows",
+            capabilities=capabilities,
+            modes=["dry-run", "background", "drive", "guide"],
+            drive_consent=True,
+            **create,
+        ) as (ws, s):
             extra = {"replay": True} if replay else {}
             await send(ws, "input.text.append", text=text, **extra)
             return await commands_until_done(ws, text)
@@ -128,8 +134,9 @@ def test_an_older_client_still_confirms_a_talk_key_launch_and_uses_the_spoken_ti
         (question,) = [e["data"] for e in ws.events if e["type"] == "confirm.request"]
         assert question["summary"] == "Heard: open Notepad" and question["wake"] is True
         assert not started
-        await s.receive(json.dumps({"type": "confirm.reply", "data": {
-            "confirm_id": question["confirm_id"], "approved": True}}))
+        await s.receive(
+            json.dumps({"type": "confirm.reply", "data": {"confirm_id": question["confirm_id"], "approved": True}})
+        )
         if s.wake_question is not None:
             await asyncio.wait_for(s.wake_question, 2)
         await settle()

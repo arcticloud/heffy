@@ -84,12 +84,12 @@ SECTIONS = (
     ),
     Section(
         "Instant voice commands with on-device speech",
-        "\"Scroll down\" said with push to talk and transcribed on this computer by an on-device speech model, with "
+        '"Scroll down" said with push to talk and transcribed on this computer by an on-device speech model, with '
         "no model call. Unlike the tables above, the speech to text here is the real model, not a stand-in. The clock "
         "runs from the last voiced audio of the recording to the moment the brain sends the scroll command to the "
         "client (dry run, so nothing is posted). The recordings are generated: `scroll.wav` with macOS `say`, "
         "`scroll-en-windows.wav` and `scroll-ru-windows.wav` with Windows speech synthesis (Zira and Irina; the "
-        "Russian one is heard as \"Прокрутим вниз\"). Every recording runs with early transcription (`stt_early`) on "
+        'Russian one is heard as "Прокрутим вниз"). Every recording runs with early transcription (`stt_early`) on '
         "and off. Early transcription starts once the speech has been quiet for a moment, before the keys go up.",
         (
             Step(
@@ -307,8 +307,13 @@ def voice_notes(results: dict) -> list[str]:
     for name, runs in results.items():
         wav, _, early = name.partition(" early=")
         gaps.setdefault(wav, {})[early] = pct(
-            [r["action_ms"] - r["release_ms"] for r in runs if r.get("ok") and r.get("action_ms") is not None
-             and r.get("release_ms") is not None], 0.5)
+            [
+                r["action_ms"] - r["release_ms"]
+                for r in runs
+                if r.get("ok") and r.get("action_ms") is not None and r.get("release_ms") is not None
+            ],
+            0.5,
+        )
     out = []
     for wav, g in gaps.items():
         if g.get("on") is None or g.get("off") is None:

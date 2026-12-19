@@ -161,12 +161,7 @@ class OpenAICompatibleProvider:
             # the request with tools (an arbitrary local model, an old
             # server) gets the request again without them, once, and the
             # rest of this task plans in the plain command grammar.
-            retryable = (
-                sent_tools
-                and self.tools_ok is None
-                and not self.produced
-                and _looks_like_refusal(str(first))
-            )
+            retryable = sent_tools and self.tools_ok is None and not self.produced and _looks_like_refusal(str(first))
             if not retryable:
                 raise
             self.tools_ok = False

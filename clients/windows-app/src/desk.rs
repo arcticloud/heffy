@@ -16,10 +16,10 @@ static DISCONNECTED: AtomicBool = AtomicBool::new(false);
 /// `WM_WTSSESSION_CHANGE` with its `wParam` code (winuser.h values).
 pub fn session_change(code: u32) {
     match code {
-        7 => LOCKED.store(true, Ordering::SeqCst),                // WTS_SESSION_LOCK
-        8 => LOCKED.store(false, Ordering::SeqCst),               // WTS_SESSION_UNLOCK
-        2 | 4 => DISCONNECTED.store(true, Ordering::SeqCst),      // WTS_CONSOLE/REMOTE_DISCONNECT
-        1 | 3 => DISCONNECTED.store(false, Ordering::SeqCst),     // WTS_CONSOLE/REMOTE_CONNECT
+        7 => LOCKED.store(true, Ordering::SeqCst),            // WTS_SESSION_LOCK
+        8 => LOCKED.store(false, Ordering::SeqCst),           // WTS_SESSION_UNLOCK
+        2 | 4 => DISCONNECTED.store(true, Ordering::SeqCst),  // WTS_CONSOLE/REMOTE_DISCONNECT
+        1 | 3 => DISCONNECTED.store(false, Ordering::SeqCst), // WTS_CONSOLE/REMOTE_CONNECT
         _ => {}
     }
 }

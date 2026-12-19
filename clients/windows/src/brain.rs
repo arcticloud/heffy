@@ -473,7 +473,14 @@ mod job_win {
     }
     #[link(name = "iphlpapi")]
     unsafe extern "system" {
-        fn GetExtendedTcpTable(table: *mut c_void, size: *mut u32, order: i32, af: u32, class: i32, reserved: u32) -> u32;
+        fn GetExtendedTcpTable(
+            table: *mut c_void,
+            size: *mut u32,
+            order: i32,
+            af: u32,
+            class: i32,
+            reserved: u32,
+        ) -> u32;
     }
 
     fn complete_table(words: &[u32], af: u32) -> std::io::Result<()> {
@@ -483,7 +490,10 @@ mod job_win {
         {
             return Ok(());
         }
-        Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "incomplete TCP table"))
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "incomplete TCP table",
+        ))
     }
 
     // ERROR_NOT_SUPPORTED is the only case in which we can omit IPv6.
@@ -521,29 +531,39 @@ mod job_win {
 
     /// Only a unique established row with the server as the local endpoint
     /// and our client as the remote endpoint can authenticate this socket.
-    pub(super) fn verified(client: std::net::SocketAddr, server: std::net::SocketAddr, ours: &dyn Fn(u32) -> bool) -> bool {
+    pub(super) fn verified(
+        client: std::net::SocketAddr,
+        server: std::net::SocketAddr,
+        ours: &dyn Fn(u32) -> bool,
+    ) -> bool {
         use std::net::SocketAddr;
         let (af, width) = if server.is_ipv4() { (AF_INET, 6) } else { (AF_INET6, 14) };
         let Ok(t) = tcp_table(af, TCP_TABLE_OWNER_PID_CONNECTIONS) else {
             return false;
         };
         let port = |word: u32| u16::from_be(word as u16);
-        let mut matches = t[1..].chunks_exact(width).take(t[0] as usize).filter(|r| {
-            match (server, client) {
+        let mut matches = t[1..]
+            .chunks_exact(width)
+            .take(t[0] as usize)
+            .filter(|r| match (server, client) {
                 (SocketAddr::V4(s), SocketAddr::V4(c)) => {
                     r[0] == MIB_TCP_STATE_ESTAB
-                        && port(r[2]) == s.port() && port(r[4]) == c.port()
-                        && r[1].to_ne_bytes() == s.ip().octets() && r[3].to_ne_bytes() == c.ip().octets()
+                        && port(r[2]) == s.port()
+                        && port(r[4]) == c.port()
+                        && r[1].to_ne_bytes() == s.ip().octets()
+                        && r[3].to_ne_bytes() == c.ip().octets()
                 }
                 (SocketAddr::V6(s), SocketAddr::V6(c)) => {
                     r[12] == MIB_TCP_STATE_ESTAB
-                        && port(r[5]) == s.port() && port(r[11]) == c.port()
-                        && r[4] == s.scope_id() && r[10] == c.scope_id()
-                        && ipv6(&r[..4]) == *s.ip() && ipv6(&r[6..10]) == *c.ip()
+                        && port(r[5]) == s.port()
+                        && port(r[11]) == c.port()
+                        && r[4] == s.scope_id()
+                        && r[10] == c.scope_id()
+                        && ipv6(&r[..4]) == *s.ip()
+                        && ipv6(&r[6..10]) == *c.ip()
                 }
                 _ => false,
-            }
-        });
+            });
         matches.next().is_some_and(|r| ours(r[width - 1])) && matches.next().is_none()
     }
 
@@ -559,9 +579,11 @@ mod job_win {
     /// port, remote address (16), scope, port, state, pid.
     fn v6_rows(t: &[u32]) -> impl Iterator<Item = (std::net::Ipv6Addr, u16, u32)> + '_ {
         let n = t.first().copied().unwrap_or(0) as usize;
-        t.get(1..).unwrap_or(&[]).chunks_exact(14).take(n).map(|row| {
-            (ipv6(&row[..4]), u16::from_be(row[5] as u16), row[13])
-        })
+        t.get(1..)
+            .unwrap_or(&[])
+            .chunks_exact(14)
+            .take(n)
+            .map(|row| (ipv6(&row[..4]), u16::from_be(row[5] as u16), row[13]))
     }
 
     pub(super) fn listeners(addr: std::net::SocketAddr) -> std::io::Result<Vec<super::Listener>> {
@@ -631,7 +653,11 @@ mod job_win {
         assert!(complete_table(&[1, 0, 0, 0, 0, 0, 0], AF_INET6).is_err());
         assert!(complete_table(&[0], AF_INET6).is_ok());
         assert!(dual_stack(Err(std::io::Error::from_raw_os_error(5))).is_err());
-        assert!(dual_stack(Err(std::io::Error::from_raw_os_error(50))).unwrap().is_empty());
+        assert!(
+            dual_stack(Err(std::io::Error::from_raw_os_error(50)))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// S7e: a listener on the any-address is told apart from one on the
@@ -699,7 +725,10 @@ mod job_win {
         // A job holds its process and nothing else.
         let job = super::Job::new().unwrap();
         assert!(!job.contains(std::process::id()));
-        let mut child = std::process::Command::new("cmd.exe").args(["/c", "ping -n 3 127.0.0.1 >NUL"]).spawn().unwrap();
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/c", "ping -n 3 127.0.0.1 >NUL"])
+            .spawn()
+            .unwrap();
         assert!(job.assign(&child));
         assert!(job.contains(child.id()));
         let _ = child.kill();
@@ -791,7 +820,9 @@ pub fn ensure(url: &str, exe: &Path, wait: Duration) -> Result<Option<StartedBra
     };
     eprintln!("No brain is running at {addr}: starting the bundled brain. It stops when this run ends.");
     #[cfg(windows)]
-    let _held = (!dev_run()).then(|| crate::trust::pin_program(&python, true)).transpose()?;
+    let _held = (!dev_run())
+        .then(|| crate::trust::pin_program(&python, true))
+        .transpose()?;
     StartedBrain::start(command(&python, addr), addr, wait).map(Some)
 }
 

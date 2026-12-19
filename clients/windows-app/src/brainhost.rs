@@ -393,7 +393,10 @@ impl BrainHost {
         let fingerprint = self.fingerprint(&launcher, &args, &keys);
 
         // Ours, still alive, same config: keep it (on the port it got).
-        let ours_listens = self.running.as_ref().is_some_and(|r| self.ours_listening(r.addr) == Listen::Ours);
+        let ours_listens = self
+            .running
+            .as_ref()
+            .is_some_and(|r| self.ours_listening(r.addr) == Listen::Ours);
         if let Some(r) = &mut self.running {
             let alive = matches!(r.child.try_wait(), Ok(None));
             if alive && r.fingerprint == fingerprint && r.preferred == addr && ours_listens {
@@ -423,7 +426,10 @@ impl BrainHost {
                 let next = match free_port_beside(at) {
                     Ok(n) => n,
                     Err(e) => {
-                        last = Some(BrainView { state: BrainState::Foreign, detail: Some(self.foreign_detail(at)) });
+                        last = Some(BrainView {
+                            state: BrainState::Foreign,
+                            detail: Some(self.foreign_detail(at)),
+                        });
                         crate::controller::applog::log(&format!("brain: no free port to move to ({e})"));
                         break;
                     }
@@ -438,7 +444,16 @@ impl BrainHost {
                 Ok(a) => a,
                 Err(e) => return failed(e),
             };
-            let view = self.start(launcher.clone(), args, keys.clone(), at, addr, moved.clone(), fingerprint, progress);
+            let view = self.start(
+                launcher.clone(),
+                args,
+                keys.clone(),
+                at,
+                addr,
+                moved.clone(),
+                fingerprint,
+                progress,
+            );
             if view.state != BrainState::Foreign {
                 return view;
             }
@@ -454,7 +469,10 @@ impl BrainHost {
             at = next;
         }
         self.held_by = self.holder(addr).or_else(|| self.holder(at));
-        last.unwrap_or_else(|| BrainView { state: BrainState::Foreign, detail: Some(self.foreign_detail(addr)) })
+        last.unwrap_or_else(|| BrainView {
+            state: BrainState::Foreign,
+            detail: Some(self.foreign_detail(addr)),
+        })
     }
 
     /// The program that held the brain's port when the last start gave up
@@ -571,10 +589,7 @@ impl BrainHost {
             Ok(c) => c,
             Err(e) => {
                 lock(&log).line(&format!("--- could not start: {e}"));
-                return failed(format!(
-                    "Could not start Heffy ({}): {e}",
-                    launcher.program.display()
-                ));
+                return failed(format!("Could not start Heffy ({}): {e}", launcher.program.display()));
             }
         };
         drop(held);
@@ -710,9 +725,11 @@ impl BrainHost {
     pub fn owner_for(&self, endpoints: Option<(SocketAddr, SocketAddr)>) -> Option<OwnerAuth> {
         let (client, server) = endpoints?;
         let r = self.running.as_ref()?;
-        if server != r.addr || !heffy_windows::brain::connection_is_ours(client, server, &|pid| {
-            pid == r.child.id() || r._job.as_ref().is_some_and(|job| job.contains(pid))
-        }) {
+        if server != r.addr
+            || !heffy_windows::brain::connection_is_ours(client, server, &|pid| {
+                pid == r.child.id() || r._job.as_ref().is_some_and(|job| job.contains(pid))
+            })
+        {
             return None;
         }
         self.owner()
@@ -768,7 +785,7 @@ impl BrainHost {
         }
         let _ = r.child.kill();
         let _ = r.child.wait();
-        drop(r._job); // ends anything the brain started
+        r._job = None; // drops the job: ends anything the brain started
         for h in r.readers.drain(..) {
             let _ = h.join();
         }
@@ -797,8 +814,14 @@ fn home_failure(code: i32, tail: &str) -> Option<BrainView> {
         74 => BrainState::Failed,
         _ => return None,
     };
-    let detail = tail.lines().rev().find_map(|line| line.strip_prefix("heffy-home-error: "))?;
-    Some(BrainView { state, detail: Some(detail.into()) })
+    let detail = tail
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("heffy-home-error: "))?;
+    Some(BrainView {
+        state,
+        detail: Some(detail.into()),
+    })
 }
 
 fn starting(secs: u64) -> BrainView {
@@ -930,7 +953,10 @@ pub fn serve_args(s: &Settings, addr: SocketAddr) -> Result<Vec<String>, String>
 
 /// A planner at a custom OpenAI-compatible endpoint.
 pub fn is_custom(spec: &str) -> bool {
-    spec.split_once(':').map_or(spec, |(v, _)| v).trim().eq_ignore_ascii_case("openai-compatible")
+    spec.split_once(':')
+        .map_or(spec, |(v, _)| v)
+        .trim()
+        .eq_ignore_ascii_case("openai-compatible")
 }
 
 /// A custom endpoint's address, tidied (no trailing `/`), or why it cannot
@@ -961,8 +987,8 @@ pub fn custom_url(url: &str) -> Result<String, String> {
     if host.is_empty() {
         return Err("the address has no host name".into());
     }
-    let loopback = host.eq_ignore_ascii_case("localhost")
-        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    let loopback =
+        host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
     match scheme.to_ascii_lowercase().as_str() {
         "https" => Ok(u.to_string()),
         "http" if loopback => Ok(u.to_string()),
@@ -986,7 +1012,10 @@ pub fn custom_key_env(base_url: &str) -> String {
 
 /// `custom-stt:<model>`: your own OpenAI-compatible speech server.
 pub fn is_custom_stt(spec: &str) -> bool {
-    spec.trim().split(':').next().is_some_and(|v| v.eq_ignore_ascii_case("custom-stt"))
+    spec.trim()
+        .split(':')
+        .next()
+        .is_some_and(|v| v.eq_ignore_ascii_case("custom-stt"))
 }
 
 /// The address of your own speech server as the brain takes it
@@ -1233,7 +1262,12 @@ pub fn missing_key_line(provider: &str, keys: &[(String, String)]) -> Option<Str
     let vendor = key_vendor(provider)?;
     let env = key_env(&vendor)?;
     let have = keys.iter().any(|(k, v)| k == env && !v.is_empty());
-    (!have).then(|| format!("Heffy has no {} key yet. Connect a model to start.", vendor_name(&vendor)))
+    (!have).then(|| {
+        format!(
+            "Heffy has no {} key yet. Connect a model to start.",
+            vendor_name(&vendor)
+        )
+    })
 }
 
 fn is_key_name(name: &str) -> bool {
@@ -1506,7 +1540,9 @@ pub(crate) fn redact(raw: &str, secrets: &[String]) -> String {
             let piece = &key[k..k + SECRET_PIECE];
             let mut from = 0;
             while from + SECRET_PIECE <= line.len() {
-                let Some(i) = line[from..].windows(SECRET_PIECE).position(|w| w == piece) else { break };
+                let Some(i) = line[from..].windows(SECRET_PIECE).position(|w| w == piece) else {
+                    break;
+                };
                 let at = from + i;
                 // Grow the match both ways while it follows the key.
                 let (mut l, mut kl) = (at, k);
@@ -1674,12 +1710,14 @@ mod tests {
     #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn on_this_pc_sends_no_key_and_no_voice_off_the_computer() {
-        let mut s = Settings::default();
-        s.provider = "local:qwen3-vl-2b".into();
-        s.decider = "openai:gpt-4.1-mini".into();
-        s.stt = "openai:gpt-4o-mini-transcribe".into();
-        s.live_provider = "gemini-live:gemini-4-live".into();
-        s.voice_local = false;
+        let mut s = Settings {
+            provider: "local:qwen3-vl-2b".into(),
+            decider: "openai:gpt-4.1-mini".into(),
+            stt: "openai:gpt-4o-mini-transcribe".into(),
+            live_provider: "gemini-live:gemini-4-live".into(),
+            voice_local: false,
+            ..Settings::default()
+        };
         let a = serve_args(&s, addr()).unwrap();
         let after = |flag: &str| a.iter().position(|x| x == flag).map(|i| a[i + 1].clone());
         assert_eq!(after("--provider").as_deref(), Some("local:qwen3-vl-2b"));
@@ -1701,10 +1739,17 @@ mod tests {
     #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn on_this_pc_a_speech_server_on_loopback_never_hears_the_voice() {
-        let mut s = Settings::default();
-        s.provider = "local:qwen3-vl-2b".into();
-        s.voice_local = true;
-        for m in ["custom-stt:whisper-1", "whisper-local:base", "openai-compatible:x", "groq:whisper-large-v3"] {
+        let mut s = Settings {
+            provider: "local:qwen3-vl-2b".into(),
+            voice_local: true,
+            ..Settings::default()
+        };
+        for m in [
+            "custom-stt:whisper-1",
+            "whisper-local:base",
+            "openai-compatible:x",
+            "groq:whisper-large-v3",
+        ] {
             s.speech_model = Some(m.into());
             s.stt_base_url = "http://127.0.0.1:9999/v1".into();
             assert_eq!(stt_spec(&s).as_deref(), Some("off"), "{m}");
@@ -1734,7 +1779,11 @@ mod tests {
         s.brain_url = format!("ws://127.0.0.1:{port}/v1/session");
         s.auto_start_brain = false;
         s.provider = "openrouter:google/gemini-3.1-flash-lite".into();
-        assert_eq!(host.ensure(&s, &[]).state, BrainState::Ready, "the user's own brain, by choice, for another model");
+        assert_eq!(
+            host.ensure(&s, &[]).state,
+            BrainState::Ready,
+            "the user's own brain, by choice, for another model"
+        );
         s.provider = "local:qwen3-vl-2b".into();
         let v = host.ensure(&s, &[]);
         assert_eq!(v.state, BrainState::Failed);
@@ -1751,11 +1800,33 @@ mod tests {
         s.stt = "custom-stt:whisper-1".into();
         s.stt_base_url = "https://stt.example.com/v1".into();
         let a = serve_args(&s, addr()).unwrap();
-        assert_eq!(&a[a.len() - 4..], ["--stt", "custom-stt:whisper-1", "--stt-base-url", "https://stt.example.com/v1"]);
-        for ok in ["http://127.0.0.1:9000/v1", "http://localhost/v1", "HTTPS://stt.example.com"] {
+        assert_eq!(
+            &a[a.len() - 4..],
+            [
+                "--stt",
+                "custom-stt:whisper-1",
+                "--stt-base-url",
+                "https://stt.example.com/v1"
+            ]
+        );
+        for ok in [
+            "http://127.0.0.1:9000/v1",
+            "http://localhost/v1",
+            "HTTPS://stt.example.com",
+        ] {
             assert!(stt_base_url_arg(ok).is_ok(), "{ok}");
         }
-        for bad in ["", "stt.example.com", "http://stt.example.com/v1", "http://127.0.0.1.evil.com/v1", "https://u:p@stt.example.com", "https:///v1", "https://a b", "ftp://x", "--config=x"] {
+        for bad in [
+            "",
+            "stt.example.com",
+            "http://stt.example.com/v1",
+            "http://127.0.0.1.evil.com/v1",
+            "https://u:p@stt.example.com",
+            "https:///v1",
+            "https://a b",
+            "ftp://x",
+            "--config=x",
+        ] {
             assert!(stt_base_url_arg(bad).is_err(), "{bad}");
         }
         s.stt_base_url = "http://evil.example.com".into();
@@ -1783,7 +1854,12 @@ mod tests {
             s.stt = stt.into();
             assert!(key_envs_for(&s).contains(&env), "{stt}");
             assert_eq!(stt_key_env(stt), Some(env));
-            for other in ["GROQ_API_KEY", "ASSEMBLYAI_API_KEY", "DEEPGRAM_API_KEY", "CUSTOM_STT_API_KEY"] {
+            for other in [
+                "GROQ_API_KEY",
+                "ASSEMBLYAI_API_KEY",
+                "DEEPGRAM_API_KEY",
+                "CUSTOM_STT_API_KEY",
+            ] {
                 if other != env {
                     assert!(!key_envs_for(&s).contains(&other), "{stt} must not get {other}");
                 }
@@ -1875,7 +1951,13 @@ mod tests {
         assert_eq!(get("OPENROUTER_API_KEY").as_deref(), Some("from-store-1234"));
         assert_eq!(get("FOO_API_KEY"), None);
         assert_eq!(get("HTTPS_PROXY"), None);
-        for name in ["HF_TOKEN", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "OPENAI_KEY", "CLIENT_SECRET"] {
+        for name in [
+            "HF_TOKEN",
+            "GITHUB_TOKEN",
+            "AWS_SECRET_ACCESS_KEY",
+            "OPENAI_KEY",
+            "CLIENT_SECRET",
+        ] {
             assert_eq!(get(name), None, "{name} (N9)");
         }
         assert_eq!(get("GEMINI_API_KEY"), None);
@@ -2147,7 +2229,11 @@ mod tests {
         assert_eq!(Launcher::installed(&exe, &all), Ok(Launcher::bundled(python)));
         // A brain others can change is refused, not replaced by PATH.
         let not_brain = |p: &Path| !p.starts_with(root.join("brain"));
-        assert!(Launcher::installed(&exe, &not_brain).unwrap_err().contains("other users can change"));
+        assert!(
+            Launcher::installed(&exe, &not_brain)
+                .unwrap_err()
+                .contains("other users can change")
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -2176,10 +2262,7 @@ mod tests {
             explain("a\nerror: boom\n\n", 1, false, log),
             "Heffy stopped: error: boom"
         );
-        assert_eq!(
-            explain("", 1, false, log),
-            "Heffy did not start. Details: brain.log"
-        );
+        assert_eq!(explain("", 1, false, log), "Heffy did not start. Details: brain.log");
     }
 
     /// L7: a key split over two lines, cut, or glued to other text is still
@@ -2200,9 +2283,16 @@ mod tests {
             assert!(!r.contains(leak) && r.contains("[redacted]"), "{line} -> {r}");
         }
         assert_eq!(redact("a short-tok b", &secrets), "a [redacted] b");
-        assert_eq!(redact("short-to", &secrets), "short-to", "a piece of a short secret is not one");
+        assert_eq!(
+            redact("short-to", &secrets),
+            "short-to",
+            "a piece of a short secret is not one"
+        );
         assert_eq!(redact("nothing here: sk-or-v1-", &secrets), "nothing here: sk-or-v1-");
-        assert_eq!(redact("ключ 0123456789abcdef и всё", &secrets), "ключ sk".replace("sk", "[redacted]") + " и всё");
+        assert_eq!(
+            redact("ключ 0123456789abcdef и всё", &secrets),
+            "ключ sk".replace("sk", "[redacted]") + " и всё"
+        );
     }
 
     /// TASK-WAKE-TEST 7: the brain's wake line (every 5 s while the gate
@@ -2274,12 +2364,21 @@ mod tests {
         assert_eq!(v.state, BrainState::Failed);
         assert!(v.detail.unwrap_or_default().starts_with("Could not start Heffy"));
         let log = std::fs::read_to_string(dir.join("brain.log")).unwrap_or_default();
-        let tried: Vec<&str> = log.lines().filter(|l| l.starts_with("--- heffy starts the brain")).collect();
+        let tried: Vec<&str> = log
+            .lines()
+            .filter(|l| l.starts_with("--- heffy starts the brain"))
+            .collect();
         assert_eq!(tried.len(), 1, "{log}");
-        assert!(!tried[0].contains(&format!("--port {port} ")), "not on the taken port: {}", tried[0]);
+        assert!(
+            !tried[0].contains(&format!("--port {port} ")),
+            "not on the taken port: {}",
+            tried[0]
+        );
         assert!(host.owner().is_none(), "no owner proof for a brain we did not start");
         // S7e: a program on every address is named in the move line.
-        assert!(moved_line(port, Some("python.exe"), 50123).starts_with(&format!("Port {port} is used by python.exe, so my brain runs on port 50123")));
+        assert!(moved_line(port, Some("python.exe"), 50123).starts_with(&format!(
+            "Port {port} is used by python.exe, so my brain runs on port 50123"
+        )));
         assert!(moved_line(port, None, 50123).contains("used by another program"));
 
         s.auto_start_brain = false;
@@ -2293,7 +2392,10 @@ mod tests {
 
         s.auto_start_brain = true;
         let v = host.ensure(&s, &[]);
-        assert_eq!(v.detail.as_deref(), Some("Heffy has no OpenRouter key yet. Connect a model to start."));
+        assert_eq!(
+            v.detail.as_deref(),
+            Some("Heffy has no OpenRouter key yet. Connect a model to start.")
+        );
         let v = host.ensure(&s, &[("OPENROUTER_API_KEY".into(), "k".repeat(20))]);
         assert_eq!(v.state, BrainState::Failed);
         assert!(v.detail.unwrap().starts_with("Could not start Heffy"));
@@ -2366,7 +2468,11 @@ sys.stdin.buffer.read()
     fn host_with(dir: &Path, script: &str, python: PathBuf, wait: u64) -> BrainHost {
         let path = dir.join(format!("brain-{}.py", script.len()));
         std::fs::write(&path, script).unwrap();
-        let launcher = Launcher { program: python, prefix: vec!["-u".into(), path.display().to_string()], bundled: false };
+        let launcher = Launcher {
+            program: python,
+            prefix: vec!["-u".into(), path.display().to_string()],
+            bundled: false,
+        };
         BrainHost::new()
             .with_launcher(launcher)
             .with_log_path(dir.join("brain.log"))
@@ -2407,7 +2513,11 @@ sys.stdin.buffer.read()
         let dir = crate::settings::temp_dir("hijack");
         let mut host = host_with(&dir, &slow_stand_in(1.5), python, 20);
         let port = free_port();
-        let s = Settings { brain_url: format!("ws://127.0.0.1:{port}/v1/session"), provider: "fake:demo".into(), ..Default::default() };
+        let s = Settings {
+            brain_url: format!("ws://127.0.0.1:{port}/v1/session"),
+            provider: "fake:demo".into(),
+            ..Default::default()
+        };
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         let squatter = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));
@@ -2421,11 +2531,18 @@ sys.stdin.buffer.read()
         let now = port_of(&url);
         assert_ne!(now, port, "not on the taken port");
         let line = view.detail.clone().unwrap_or_default();
-        assert!(line.starts_with(&format!("Port {port} is used by ")) && line.ends_with(&format!("so my brain runs on port {now} this time.")), "{line}");
+        assert!(
+            line.starts_with(&format!("Port {port} is used by "))
+                && line.ends_with(&format!("so my brain runs on port {now} this time.")),
+            "{line}"
+        );
         assert_eq!(started_ports(&dir.join("brain.log")), vec![port, now]);
         // The squatter's connection gets no proof, ours does.
         let (_a, theirs) = connect(port);
-        assert!(host.owner_for(Some(theirs)).is_none(), "never a proof for the program on {port}");
+        assert!(
+            host.owner_for(Some(theirs)).is_none(),
+            "never a proof for the program on {port}"
+        );
         let (_b, ours) = connect(now);
         assert!(host.owner_for(Some(ours)).is_some(), "a proof for our brain on {now}");
         tx.send(()).unwrap();
@@ -2448,7 +2565,11 @@ sys.stdin.buffer.read()
         let mut host = host_with(&dir, STAND_IN, python, 30);
         let other = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
         let port = other.local_addr().unwrap().port();
-        let s = Settings { brain_url: format!("ws://127.0.0.1:{port}/v1/session"), provider: "fake:demo".into(), ..Default::default() };
+        let s = Settings {
+            brain_url: format!("ws://127.0.0.1:{port}/v1/session"),
+            provider: "fake:demo".into(),
+            ..Default::default()
+        };
         let view = host.ensure(&s, &[]);
         assert_eq!(view.state, BrainState::Ready, "{view:?}");
         let now = port_of(&host.url().unwrap());
@@ -2456,7 +2577,11 @@ sys.stdin.buffer.read()
         let me = process_name(std::process::id()).unwrap_or_default();
         assert_eq!(view.detail.as_deref(), Some(moved_line(port, Some(&me), now).as_str()));
         assert_eq!(host.moved(), view.detail);
-        assert_eq!(s.brain_url, format!("ws://127.0.0.1:{port}/v1/session"), "Settings keep their URL");
+        assert_eq!(
+            s.brain_url,
+            format!("ws://127.0.0.1:{port}/v1/session"),
+            "Settings keep their URL"
+        );
         // The other program quits: ours stays where it runs.
         drop(other);
         let again = host.ensure(&s, &[]);
@@ -2496,14 +2621,21 @@ sys.stdin.buffer.read()
         let mut a = host_with(&da, STAND_IN, python.clone(), 30);
         let mut b = host_with(&db, STAND_IN, python, 30);
         let port = free_port();
-        let s = Settings { brain_url: format!("ws://127.0.0.1:{port}/v1/session"), provider: "fake:demo".into(), ..Default::default() };
+        let s = Settings {
+            brain_url: format!("ws://127.0.0.1:{port}/v1/session"),
+            provider: "fake:demo".into(),
+            ..Default::default()
+        };
         assert_eq!(a.ensure(&s, &[]).state, BrainState::Ready);
         assert_eq!(port_of(&a.url().unwrap()), port);
         let vb = b.ensure(&s, &[]);
         assert_eq!(vb.state, BrainState::Ready, "{vb:?}");
         let pb = port_of(&b.url().unwrap());
         assert_ne!(pb, port);
-        assert!(vb.detail.unwrap_or_default().contains("python"), "names the first one's brain");
+        assert!(
+            vb.detail.unwrap_or_default().contains("python"),
+            "names the first one's brain"
+        );
         let (_x, to_a) = connect(port);
         let (_y, to_b) = connect(pb);
         assert!(a.owner_for(Some(to_a)).is_some() && b.owner_for(Some(to_b)).is_some());
@@ -2528,7 +2660,11 @@ sys.stdin.buffer.read()
             let mut host = host_with(&dir, &slow_stand_in(1.5), python.clone(), 20);
             let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let port = held.local_addr().unwrap().port();
-            let s = Settings { brain_url: format!("ws://127.0.0.1:{port}/v1/session"), provider: "fake:demo".into(), ..Default::default() };
+            let s = Settings {
+                brain_url: format!("ws://127.0.0.1:{port}/v1/session"),
+                provider: "fake:demo".into(),
+                ..Default::default()
+            };
             let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let (st, lg) = (stop.clone(), log.clone());
             // Takes the port of each start it reads in brain.log (only the
@@ -2562,7 +2698,10 @@ sys.stdin.buffer.read()
                 assert_eq!(starts.len(), 2, "{starts:?}");
                 assert_eq!(port_of(&host.url().unwrap()), starts[1]);
                 let (_c, ends) = connect(starts[0]);
-                assert!(host.owner_for(Some(ends)).is_none(), "the program on the first new port gets nothing");
+                assert!(
+                    host.owner_for(Some(ends)).is_none(),
+                    "the program on the first new port gets nothing"
+                );
             }
             host.stop();
             drop(held);
@@ -2670,12 +2809,11 @@ sys.stdin.buffer.read()
         // relative one here names the folder from this test's own folder.
         let cwd = std::env::current_dir().unwrap();
         if let Ok(rel) = dir.strip_prefix(&cwd) {
-            assert_eq!(
-                find_in(&std::env::join_paths([rel]).unwrap(), "heffy.exe", &all),
-                None
-            );
+            assert_eq!(find_in(&std::env::join_paths([rel]).unwrap(), "heffy.exe", &all), None);
         }
-        assert!(std::env::split_paths(&OsString::from(";.;bin;;")).all(|d| d.as_os_str().is_empty() || !d.is_absolute()));
+        assert!(
+            std::env::split_paths(&OsString::from(";.;bin;;")).all(|d| d.as_os_str().is_empty() || !d.is_absolute())
+        );
         assert_eq!(find_in(&OsString::from(";.;bin;;"), "heffy.exe", &all), None);
         // HEFFY_BRAIN_CMD only with HEFFY_DEV=1, and only in a debug
         // build: a release build never takes the brain from the environment (S4a).

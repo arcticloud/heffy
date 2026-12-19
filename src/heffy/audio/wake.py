@@ -599,7 +599,12 @@ _ZH_FINAL = {
     "EH": ("ēi",), "EY": ("ēi",), "IY": ("ī",), "IH": ("ī",), "AA": ("ā",), "AH": ("ā",), "AE": ("āi",),
     "AY": ("āi",), "AO": ("ō",), "OW": ("ōu",), "UW": ("ū",), "UH": ("ū",), "ER": ("ēr",),
 }  # fmt: skip
-_ZH_SYLLABLE = {("F", "IY"): ("f ēi", "x ī"), ("F", "IH"): ("f ēi", "x ī"), ("S", "IY"): ("x ī",), ("SH", "IY"): ("x ī",)}
+_ZH_SYLLABLE = {
+    ("F", "IY"): ("f ēi", "x ī"),
+    ("F", "IH"): ("f ēi", "x ī"),
+    ("S", "IY"): ("x ī",),
+    ("SH", "IY"): ("x ī",),
+}
 _ZH_TOKENS = frozenset(_ZH_INITIAL.values()) | {f for v in _ZH_FINAL.values() for f in v} | {"x"}
 
 
@@ -1006,24 +1011,22 @@ def _plain(text: str) -> str:
     """Unicode punctuation folded to plain forms (curly quotes, ellipsis,
     dashes; NFKC width forms) so classifiers see what the speaker meant."""
     s = unicodedata.normalize("NFKC", text or "")
-    return (
-        s.translate(
-            {
-                0x2018: "'",
-                0x2019: "'",
-                0x201A: "'",
-                0x201B: "'",
-                0x201C: '"',
-                0x201D: '"',
-                0x201E: '"',
-                0x201F: '"',
-                0x2013: "-",
-                0x2014: "-",
-                0x2212: "-",
-                0x2026: "...",
-                0x00A0: " ",
-            }
-        )
+    return s.translate(
+        {
+            0x2018: "'",
+            0x2019: "'",
+            0x201A: "'",
+            0x201B: "'",
+            0x201C: '"',
+            0x201D: '"',
+            0x201E: '"',
+            0x201F: '"',
+            0x2013: "-",
+            0x2014: "-",
+            0x2212: "-",
+            0x2026: "...",
+            0x00A0: " ",
+        }
     )
 
 

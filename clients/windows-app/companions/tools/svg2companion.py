@@ -37,6 +37,7 @@ drawing; any other state without one is refused.
 set's `actions`, a 600 x 400 canvas: wave-hello, celebrate, ...) for the
 pages, one drawing each with its bounds. Only the poses named are written.
 """
+
 import json
 import math
 import os
@@ -58,11 +59,17 @@ class ArtError(Exception):
 
 # ---------------------------------------------------------------- matrices
 
+
 def mul(a, b):
     """a then b; (a, b, c, d, e, f) like SVG matrix()."""
-    return (a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3],
-            a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3],
-            a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5])
+    return (
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4],
+        a[4] * b[1] + a[5] * b[3] + b[5],
+    )
 
 
 IDENT = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
@@ -107,6 +114,7 @@ def similarity(m):
 
 
 # ---------------------------------------------------------------- path data
+
 
 def tokens(d):
     for t in re.findall(r"[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", d):
@@ -243,6 +251,7 @@ def path_d(segs):
 
 # ---------------------------------------------------------------- flattening (clips, bounds)
 
+
 def arc_center(x1, y1, rx, ry, phi, fa, fs, x2, y2):
     """SVG arc endpoint -> centre parameterisation (F.6.5)."""
     if rx == 0 or ry == 0:
@@ -250,11 +259,11 @@ def arc_center(x1, y1, rx, ry, phi, fa, fs, x2, y2):
     c, s = math.cos(math.radians(phi)), math.sin(math.radians(phi))
     dx, dy = (x1 - x2) / 2, (y1 - y2) / 2
     x1p, y1p = c * dx + s * dy, -s * dx + c * dy
-    lam = x1p ** 2 / rx ** 2 + y1p ** 2 / ry ** 2
+    lam = x1p**2 / rx**2 + y1p**2 / ry**2
     if lam > 1:
         rx, ry = rx * math.sqrt(lam), ry * math.sqrt(lam)
-    num = rx ** 2 * ry ** 2 - rx ** 2 * y1p ** 2 - ry ** 2 * x1p ** 2
-    den = rx ** 2 * y1p ** 2 + ry ** 2 * x1p ** 2
+    num = rx**2 * ry**2 - rx**2 * y1p**2 - ry**2 * x1p**2
+    den = rx**2 * y1p**2 + ry**2 * x1p**2
     k = math.sqrt(max(0.0, num / den)) if den else 0.0
     if fa == fs:
         k = -k
@@ -293,14 +302,20 @@ def flatten(segs, step=24):
             for i in range(1, step + 1):
                 t = i / step
                 u = 1 - t
-                cur.append((u ** 3 * px + 3 * u * u * t * sg[1] + 3 * u * t * t * sg[3] + t ** 3 * sg[5],
-                            u ** 3 * py + 3 * u * u * t * sg[2] + 3 * u * t * t * sg[4] + t ** 3 * sg[6]))
+                cur.append(
+                    (
+                        u**3 * px + 3 * u * u * t * sg[1] + 3 * u * t * t * sg[3] + t**3 * sg[5],
+                        u**3 * py + 3 * u * u * t * sg[2] + 3 * u * t * t * sg[4] + t**3 * sg[6],
+                    )
+                )
             px, py = sg[5], sg[6]
         elif sg[0] == "Q":
             for i in range(1, step + 1):
                 t = i / step
                 u = 1 - t
-                cur.append((u * u * px + 2 * u * t * sg[1] + t * t * sg[3], u * u * py + 2 * u * t * sg[2] + t * t * sg[4]))
+                cur.append(
+                    (u * u * px + 2 * u * t * sg[1] + t * t * sg[3], u * u * py + 2 * u * t * sg[2] + t * t * sg[4])
+                )
             px, py = sg[3], sg[4]
         elif sg[0] == "A":
             p = arc_center(px, py, sg[1], sg[2], sg[3], sg[4], sg[5], sg[6], sg[7])
@@ -325,7 +340,9 @@ def flatten(segs, step=24):
 
 def clip_poly(subject, clip):
     """Sutherland-Hodgman: `subject` polygon clipped by convex `clip` (either winding)."""
-    area = sum(clip[i][0] * clip[(i + 1) % len(clip)][1] - clip[(i + 1) % len(clip)][0] * clip[i][1] for i in range(len(clip)))
+    area = sum(
+        clip[i][0] * clip[(i + 1) % len(clip)][1] - clip[(i + 1) % len(clip)][0] * clip[i][1] for i in range(len(clip))
+    )
     sign = 1 if area > 0 else -1
 
     def inside(p, a, b):
@@ -360,7 +377,9 @@ def clip_poly(subject, clip):
 
 def clip_segment(p, q, clip):
     """The part of segment p-q inside convex `clip`, or None (Cyrus-Beck)."""
-    area = sum(clip[i][0] * clip[(i + 1) % len(clip)][1] - clip[(i + 1) % len(clip)][0] * clip[i][1] for i in range(len(clip)))
+    area = sum(
+        clip[i][0] * clip[(i + 1) % len(clip)][1] - clip[(i + 1) % len(clip)][0] * clip[i][1] for i in range(len(clip))
+    )
     sign = 1 if area > 0 else -1
     t0, t1 = 0.0, 1.0
     dx, dy = q[0] - p[0], q[1] - p[1]
@@ -384,7 +403,9 @@ def clip_segment(p, q, clip):
 
 
 def inside_convex(pt, clip):
-    area = sum(clip[i][0] * clip[(i + 1) % len(clip)][1] - clip[(i + 1) % len(clip)][0] * clip[i][1] for i in range(len(clip)))
+    area = sum(
+        clip[i][0] * clip[(i + 1) % len(clip)][1] - clip[(i + 1) % len(clip)][0] * clip[i][1] for i in range(len(clip))
+    )
     sign = 1 if area > 0 else -1
     for i in range(len(clip)):
         a, b = clip[i], clip[(i + 1) % len(clip)]
@@ -394,6 +415,7 @@ def inside_convex(pt, clip):
 
 
 # ---------------------------------------------------------------- SVG elements
+
 
 def num_attr(el, name, default=0.0):
     v = el.get(name)
@@ -408,7 +430,12 @@ def element_segs(el):
         cx, cy = num_attr(el, "cx"), num_attr(el, "cy")
         rx = num_attr(el, "r") if tag == "circle" else num_attr(el, "rx")
         ry = num_attr(el, "r") if tag == "circle" else num_attr(el, "ry")
-        return [("M", cx - rx, cy), ("A", rx, ry, 0.0, 0, 1, cx + rx, cy), ("A", rx, ry, 0.0, 0, 1, cx - rx, cy), ("Z",)]
+        return [
+            ("M", cx - rx, cy),
+            ("A", rx, ry, 0.0, 0, 1, cx + rx, cy),
+            ("A", rx, ry, 0.0, 0, 1, cx - rx, cy),
+            ("Z",),
+        ]
     if tag == "rect":
         x, y, w, h = num_attr(el, "x"), num_attr(el, "y"), num_attr(el, "width"), num_attr(el, "height")
         rx = el.get("rx")
@@ -418,10 +445,18 @@ def element_segs(el):
         rx, ry = min(rx, w / 2), min(ry, h / 2)
         if rx <= 0 or ry <= 0:
             return [("M", x, y), ("L", x + w, y), ("L", x + w, y + h), ("L", x, y + h), ("Z",)]
-        return [("M", x + rx, y), ("L", x + w - rx, y), ("A", rx, ry, 0.0, 0, 1, x + w, y + ry),
-                ("L", x + w, y + h - ry), ("A", rx, ry, 0.0, 0, 1, x + w - rx, y + h),
-                ("L", x + rx, y + h), ("A", rx, ry, 0.0, 0, 1, x, y + h - ry),
-                ("L", x, y + ry), ("A", rx, ry, 0.0, 0, 1, x + rx, y), ("Z",)]
+        return [
+            ("M", x + rx, y),
+            ("L", x + w - rx, y),
+            ("A", rx, ry, 0.0, 0, 1, x + w, y + ry),
+            ("L", x + w, y + h - ry),
+            ("A", rx, ry, 0.0, 0, 1, x + w - rx, y + h),
+            ("L", x + rx, y + h),
+            ("A", rx, ry, 0.0, 0, 1, x, y + h - ry),
+            ("L", x, y + ry),
+            ("A", rx, ry, 0.0, 0, 1, x + rx, y),
+            ("Z",),
+        ]
     if tag == "line":
         return [("M", num_attr(el, "x1"), num_attr(el, "y1")), ("L", num_attr(el, "x2"), num_attr(el, "y2"))]
     if tag in ("polyline", "polygon"):
@@ -432,7 +467,16 @@ def element_segs(el):
     raise ArtError(f"<{tag}> is not supported in companion art")
 
 
-STYLE_KEYS = ("fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "opacity", "fill-opacity", "stroke-opacity")
+STYLE_KEYS = (
+    "fill",
+    "stroke",
+    "stroke-width",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "opacity",
+    "fill-opacity",
+    "stroke-opacity",
+)
 
 
 def style_of(el, parent):
@@ -528,7 +572,9 @@ class Reader:
         """[(id, [shape...])] in document order. `loose`: a drawing whose top
         level is not all layers (a traced one) becomes one `body` layer."""
         out = []
-        top = [el for el in self.root if el.tag.replace(NS, "") not in ("clipPath", "defs", "title", "desc", "metadata")]
+        top = [
+            el for el in self.root if el.tag.replace(NS, "") not in ("clipPath", "defs", "title", "desc", "metadata")
+        ]
         if loose and not all(el.tag == NS + "g" and LAYER_RE.match(el.get("id") or "") for el in top):
             shapes = []
             for el in top:
@@ -540,7 +586,9 @@ class Reader:
                 continue
             lid = g.get("id")
             if tag != "g" or not lid or not LAYER_RE.match(lid):
-                raise ArtError(f"{self.path}: top level holds only <g id=...> layers (keyline, body, eyes, mouth, prop-N); found <{tag} id={lid!r}>")
+                raise ArtError(
+                    f"{self.path}: top level holds only <g id=...> layers (keyline, body, eyes, mouth, prop-N); found <{tag} id={lid!r}>"
+                )
             shapes = []
             self.walk(g, self.base, {}, None, shapes)
             if shapes:
@@ -616,6 +664,7 @@ def bounds(shapes):
 
 # ---------------------------------------------------------------- motion
 
+
 def check_motion(tracks, where):
     if not isinstance(tracks, list):
         raise ArtError(f"{where}: motion is a list of tracks")
@@ -629,7 +678,12 @@ def check_motion(tracks, where):
             raise ArtError(f"{where}: wave is [amplitude, period s, phase 0..1]")
         if "keys" in t:
             ks = t["keys"]
-            if len(ks) < 2 or any(len(k) != 2 for k in ks) or any(ks[i][0] >= ks[i + 1][0] for i in range(len(ks) - 1)) or ks[0][0] != 0:
+            if (
+                len(ks) < 2
+                or any(len(k) != 2 for k in ks)
+                or any(ks[i][0] >= ks[i + 1][0] for i in range(len(ks) - 1))
+                or ks[0][0] != 0
+            ):
                 raise ArtError(f"{where}: keys are [[0, v], [t, v], ...] with rising times")
             if t.get("ease", "smooth") not in ("smooth", "linear", "out", "in"):
                 raise ArtError(f"{where}: ease is smooth, linear, out or in")
@@ -736,8 +790,15 @@ def build_companion(folder):
 
 # The set's state names -> the app's.
 SET_STATES = {
-    "idle": "idle", "wake": "idle_wake", "listening": "listening", "thinking": "thinking", "working": "acting",
-    "waiting": "asking", "done": "done", "error": "error", "stopped": "stopped",
+    "idle": "idle",
+    "wake": "idle_wake",
+    "listening": "listening",
+    "thinking": "thinking",
+    "working": "acting",
+    "waiting": "asking",
+    "done": "done",
+    "error": "error",
+    "stopped": "stopped",
 }
 
 
@@ -774,7 +835,7 @@ def violet(c):
     blue cast) and the paper whites are not colours anyone sees as violet."""
     if not (isinstance(c, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", c)):
         return False
-    r, g, b = (int(c[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    r, g, b = (int(c[i : i + 2], 16) / 255 for i in (1, 3, 5))
     hi, lo = max(r, g, b), min(r, g, b)
     light = (hi + lo) / 2
     if hi == lo or not 0.2 < light < 0.95:
@@ -791,7 +852,9 @@ def violet(c):
 
 
 def violet_in(layers):
-    return sorted({c for lay in layers for sh in lay["shapes"] for c in (sh.get("fill"), sh.get("stroke")) if violet(c)})
+    return sorted(
+        {c for lay in layers for sh in lay["shapes"] for c in (sh.get("fill"), sh.get("stroke")) if violet(c)}
+    )
 
 
 def build_from_set(manifest_path, key, art_dir=None, light=False, no_violet=None):
@@ -828,15 +891,29 @@ def _build_from_set(manifest_path, key, art_dir, light, no_violet):
     for skey, akey in SET_STATES.items():
         entry = c.get("states", {}).get(skey)
         src = base
-        if no_violet and entry and any(
-            violet_in(make_layers(set_file(base, entry, (lit, dark) if light else (dark, lit), key), {}, akey, loose=True, eps=eps[v])[0])
-            for v, (lit, dark) in pick.items()
+        if (
+            no_violet
+            and entry
+            and any(
+                violet_in(
+                    make_layers(
+                        set_file(base, entry, (lit, dark) if light else (dark, lit), key),
+                        {},
+                        akey,
+                        loose=True,
+                        eps=eps[v],
+                    )[0]
+                )
+                for v, (lit, dark) in pick.items()
+            )
         ):
             entry, src = without_violet(c, base, no_violet, key, skey, pick, light, eps)
         if not entry:
             if akey in OPTIONAL_STATES:
                 continue
-            raise ArtError(f"{key}: no {skey} drawing (the app needs {', '.join(k for k, v in SET_STATES.items() if v not in OPTIONAL_STATES)})")
+            raise ArtError(
+                f"{key}: no {skey} drawing (the app needs {', '.join(k for k, v in SET_STATES.items() if v not in OPTIONAL_STATES)})"
+            )
         spec = desc.get("states", {}).get(akey, {})
         st = {}
         for variant, (lit, dark) in pick.items():
@@ -850,14 +927,19 @@ def _build_from_set(manifest_path, key, art_dir, light, no_violet):
             st["motion"] = check_motion(spec["motion"], akey)
         states[akey] = st
     if dropped:
-        print(f"{key}: the set's drawings have no layers for {', '.join(dropped)}; that motion is left out", file=sys.stderr)
+        print(
+            f"{key}: the set's drawings have no layers for {', '.join(dropped)}; that motion is left out",
+            file=sys.stderr,
+        )
     meta = dict(desc)
     meta.setdefault("id", key)
     meta.setdefault("name", re.sub(r"\s*\([^)]*\)\s*$", "", c.get("name") or key))
     meta.pop("hotspot", None)
     meta.pop("center", None)
     return finish(
-        meta, states, idle,
+        meta,
+        states,
+        idle,
         hotspot=[float(v) for v in c.get("tip", [34, 34])],
         center=[float(v) for v in c["centre"]] if c.get("centre") else None,
         length=float(c["body_width"]) if c.get("body_width") else None,
@@ -879,8 +961,13 @@ def without_violet(c, base, other, key, skey, pick, light, eps):
             where = f"{key}.{skey}.{variant}"
             mine = make_layers(set_file(base, own, order, where), {}, skey, loose=True, eps=eps[variant])[0]
             theirs = make_layers(set_file(other, own, order, where), {}, skey, loose=True, eps=eps[variant])[0]
-            off = max(abs(a - b) for a, b in zip(bounds([s for lay in mine for s in lay["shapes"]]),
-                                                 bounds([s for lay in theirs for s in lay["shapes"]])))
+            off = max(
+                abs(a - b)
+                for a, b in zip(
+                    bounds([s for lay in mine for s in lay["shapes"]]),
+                    bounds([s for lay in theirs for s in lay["shapes"]]),
+                )
+            )
             if off > BORROW_SLACK:
                 why = f"the {skey} drawing in {other} sits {off:.0f} units off the set's own ({variant})"
                 break
@@ -1000,7 +1087,12 @@ def _mark_from_set(manifest_path, key, margin):
         raise ArtError(f"{key}: no idle drawing")
     tiny = (c.get("svg_tiny_28px") or {}).get("idle") or {}
     files = {
-        "small": set_file(base, {"a": tiny.get("dark"), "b": idle.get("svg_small_dark"), "c": idle.get("svg_small")}, ("a", "b", "c"), f"{key}.idle.small"),
+        "small": set_file(
+            base,
+            {"a": tiny.get("dark"), "b": idle.get("svg_small_dark"), "c": idle.get("svg_small")},
+            ("a", "b", "c"),
+            f"{key}.idle.small",
+        ),
         "medium": set_file(base, idle, ("svg_small_dark", "svg_small"), f"{key}.idle.medium"),
         "large": set_file(base, idle, ("svg_dark", "svg"), f"{key}.idle.large"),
     }
@@ -1021,7 +1113,13 @@ def build_mark(folder):
         for _lid, s in Reader(os.path.join(folder, cls + ".svg")).layers():
             shapes += s
         variants[cls] = shapes
-    return {"format": FORMAT, "box": [256, 256], "small": variants["small"], "medium": variants["medium"], "large": variants["large"]}
+    return {
+        "format": FORMAT,
+        "box": [256, 256],
+        "small": variants["small"],
+        "medium": variants["medium"],
+        "large": variants["large"],
+    }
 
 
 USAGE = """usage:
@@ -1059,7 +1157,7 @@ def main(argv):
                 print(USAGE)
                 return 2
             opts[name] = rest[i + 1]
-            del rest[i:i + 2]
+            del rest[i : i + 2]
     art = opts.get("--art")
     want = 3 if flags & {"--set", "--set-mark"} else 2
     if len(rest) != want:

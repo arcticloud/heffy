@@ -649,11 +649,17 @@ def check_source(version: str) -> None:
 
     want = git("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}")
     if want.returncode != 0:
-        raise Refused(f"This checkout has no tag {tag}. Check out the release tag, build the installer from it, then sign.")
+        raise Refused(
+            f"This checkout has no tag {tag}. Check out the release tag, build the installer from it, then sign."
+        )
     if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
-        raise Refused(f"This checkout is not clean, so the installer is not built from the tag {tag}. Commit or undo the changes.")
+        raise Refused(
+            f"This checkout is not clean, so the installer is not built from the tag {tag}. Commit or undo the changes."
+        )
     if git("rev-parse", "HEAD").stdout.strip() != want.stdout.strip():
-        raise Refused(f"This checkout is not at the tag {tag}. Run: git checkout {tag}, rebuild the installer and sign that one.")
+        raise Refused(
+            f"This checkout is not at the tag {tag}. Run: git checkout {tag}, rebuild the installer and sign that one."
+        )
 
 
 def sign(args) -> list[Path]:
@@ -690,7 +696,9 @@ def sign(args) -> list[Path]:
     if m.version != args.version or set(m.assets) != set(files):
         raise Refused("The manifest did not read back as written.")
 
-    return publish(Path(args.out), {update.MANIFEST_NAME: raw, update.SIGNATURE_NAME: signature}, listed, args.version, set(files))
+    return publish(
+        Path(args.out), {update.MANIFEST_NAME: raw, update.SIGNATURE_NAME: signature}, listed, args.version, set(files)
+    )
 
 
 def publish(out: Path, files: dict[str, bytes], listed: list[bytes], version: str, platforms: set[str]) -> list[Path]:
@@ -744,7 +752,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--windows", help="Heffy-windows-x64.msi of this release")
     s.add_argument("--macos", help="Heffy-macOS.dmg of this release")
     s.add_argument("--linux", help="Heffy-linux-x86_64.AppImage of this release")
-    s.add_argument("--publisher", help="the thumbprint of the certificate that signed the MSI (Authenticode), 40 hex characters")
+    s.add_argument(
+        "--publisher", help="the thumbprint of the certificate that signed the MSI (Authenticode), 40 hex characters"
+    )
     s.add_argument(
         "--allow-unsigned", action="store_true", help="the MSI has no Authenticode signature (no certificate yet)"
     )

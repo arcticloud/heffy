@@ -2005,7 +2005,9 @@ def cmd_wake_model(args):
     return 0
 
 
-STT_BASE_URL_HELP = "your own OpenAI-compatible speech server for --stt custom-stt:<model> (https, or http on this computer)"
+STT_BASE_URL_HELP = (
+    "your own OpenAI-compatible speech server for --stt custom-stt:<model> (https, or http on this computer)"
+)
 
 
 def cmd_stt_check(args):
@@ -2078,7 +2080,7 @@ def cmd_speech_model(args):
 
 
 def cmd_offline(args):
-    """"Keep it on this PC", lines the app reads (like speech-model).
+    """ "Keep it on this PC", lines the app reads (like speech-model).
 
     plan [--language xx]: `speech <spec>` (the speech model for that
     language), `vision <spec>`, `need <bytes to download> <bytes in all>`,
@@ -2175,9 +2177,7 @@ def cmd_offline(args):
 
 
 # Parakeet v3's 25 languages (NVIDIA's model card).
-PARAKEET_LANGUAGES = frozenset(
-    "bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro sk sl es sv ru uk".split()
-)
+PARAKEET_LANGUAGES = frozenset("bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro sk sl es sv ru uk".split())
 
 
 def speech_for(language: str | None) -> str:

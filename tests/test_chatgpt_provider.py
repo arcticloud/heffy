@@ -835,6 +835,7 @@ def test_open_a_new_safari_tab_reaches_a_dry_run_action_on_fixture_app(codex):
         f"{len(safety)} safety check(s) allow, final state {final['state']}"
     )
 
+
 def test_model_list_pages_and_marks_the_default():
     class Models(MemoryTransport):
         async def send(self, msg):

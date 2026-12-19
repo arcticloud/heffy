@@ -414,7 +414,10 @@ def test_the_test_is_stopped_without_a_result_and_refused_during_live(monkeypatc
         assert s.wake_test is None and results(ws) == []
         s.live = object()
         await s.receive(start_test())
-        assert ws.kinds("wake.test.")[-1] == ("wake.test.state", {"on": False, "error": "Stop Live before testing the name."})
+        assert ws.kinds("wake.test.")[-1] == (
+            "wake.test.state",
+            {"on": False, "error": "Stop Live before testing the name."},
+        )
         s.live = None
 
     asyncio.run(run())

@@ -241,7 +241,9 @@ def _open(feed: Feed, url: str, accept: str, timeout: float):
                     retry_after=retry_after,
                 )
             if 500 <= resp.status <= 599:
-                raise UpdateError(f"GitHub answered {resp.status}. Try again later.", kind="http_server", retry_after=retry_after)
+                raise UpdateError(
+                    f"GitHub answered {resp.status}. Try again later.", kind="http_server", retry_after=retry_after
+                )
             raise UpdateError(f"GitHub answered {resp.status}. Try again later.", kind="bad_manifest")
         return conn, resp
     raise UpdateError("Too many redirects from GitHub.")
@@ -278,7 +280,9 @@ def fetch(feed: Feed, url: str, cap: int, accept: str = "application/octet-strea
                 return bytes(out)
             out += chunk
             if len(out) > cap:
-                raise UpdateError("A file from GitHub was larger than allowed, so it was refused.", kind="size_mismatch")
+                raise UpdateError(
+                    "A file from GitHub was larger than allowed, so it was refused.", kind="size_mismatch"
+                )
     finally:
         conn.close()
 
@@ -358,9 +362,7 @@ def verify_signature(manifest: bytes, signature_b64: bytes, keys: list[bytes]) -
             return
         except InvalidSignature:
             continue
-    raise UpdateError(
-        "The update is not signed by Heffy's update key, so it was refused.", kind="bad_signature"
-    )
+    raise UpdateError("The update is not signed by Heffy's update key, so it was refused.", kind="bad_signature")
 
 
 # ---------------------------------------------------------------- manifest
@@ -407,11 +409,7 @@ def parse_manifest(raw: bytes) -> Manifest:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise UpdateError(f"{bad} (not JSON).") from None
-    if (
-        not isinstance(data, dict)
-        or not TOP_KEYS <= set(data)
-        or set(data) - TOP_KEYS - OPTIONAL_TOP_KEYS
-    ):
+    if not isinstance(data, dict) or not TOP_KEYS <= set(data) or set(data) - TOP_KEYS - OPTIONAL_TOP_KEYS:
         raise UpdateError(f"{bad} (unexpected fields).")
     if data["schema"] != 1 or isinstance(data["schema"], bool):
         raise UpdateError(f"{bad} (schema {data['schema']!r}, this build reads 1).")

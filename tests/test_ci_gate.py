@@ -105,6 +105,19 @@ def test_leak_patterns(gate):
     assert not gate.EMAIL.search("cargo-deny" + "@" + "0.22.1")  # a version, not an address
 
 
+def test_the_leak_allowlist_skips_only_the_exact_reviewed_line(gate, tmp_path, monkeypatch):
+    path = tmp_path / "fixture.rs"
+    line = 'let p = r"' + "C:" + chr(92) + "Users" + chr(92) + "me" + chr(92) + 'x";'
+    path.write_text(line + "\n", encoding="utf-8")
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    monkeypatch.setattr(gate, "tracked_text_files", lambda skip=gate.SKIP_DIRS: [path])
+    assert len(gate.leaks()) == 1
+    monkeypatch.setattr(gate, "LEAK_ALLOW", {"fixture.rs:1": gate.line_digest(line)})
+    assert gate.leaks() == []
+    path.write_text(line + " // changed\n", encoding="utf-8")
+    assert len(gate.leaks()) == 1
+
+
 def test_conflict_markers_are_found(gate, tmp_path):
     ours, base, mid, theirs = "<" * 7, "|" * 7, "=" * 7, ">" * 7
     text = f"intro\n{ours} HEAD\nmine\n{base} base\nold\n{mid}\nyours\n{theirs} origin/main\nend\n"

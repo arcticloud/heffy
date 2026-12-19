@@ -77,7 +77,9 @@ def test_overlapping_speech_installs_keep_each_download_intact(files):
 def test_a_wrong_or_failed_download_never_looks_installed(files):
     with pytest.raises(local_speech.LocalSpeechError, match="not the expected"):
         local_speech.install(SPEC, http=web({**files, "a.onnx": b"x" * 5000}))
-    with pytest.raises(local_speech.LocalSpeechError, match="answered HTTP 404 for vocab.txt, so nothing was installed"):
+    with pytest.raises(
+        local_speech.LocalSpeechError, match="answered HTTP 404 for vocab.txt, so nothing was installed"
+    ):
         local_speech.install(SPEC, http=web({"a.onnx": files["a.onnx"]}))
     assert not local_speech.installed(SPEC) and not list(local_speech.model_dir(SPEC).glob("*.part"))
 
@@ -134,7 +136,11 @@ def test_an_install_of_an_earlier_pin_still_counts(files, monkeypatch):
     old = {"a.onnx": b"o" * 4000, "vocab.txt": b"b" * 10}
     legacy = {n: (n, len(d), hashlib.sha256(d).hexdigest()) for n, d in old.items()}
     m = local_speech.MODELS[SPEC]
-    monkeypatch.setitem(local_speech.MODELS, SPEC, local_speech.LocalModel(m.folder, m.repo, m.revision, m.files, m.kind, m.variant, legacy=(legacy,)))
+    monkeypatch.setitem(
+        local_speech.MODELS,
+        SPEC,
+        local_speech.LocalModel(m.folder, m.repo, m.revision, m.files, m.kind, m.variant, legacy=(legacy,)),
+    )
     folder = local_speech.model_dir(SPEC)
     folder.mkdir(parents=True)
     for n, d in old.items():
@@ -283,13 +289,19 @@ def test_the_app_catalogue_and_the_command_match_the_brain():
     `speech-model` command takes exactly those specs."""
     from heffy.cli import build_parser
 
-    src = (Path(__file__).resolve().parents[1] / "clients/windows-app/src/controller/speech.rs").read_text(encoding="utf-8")
+    src = (Path(__file__).resolve().parents[1] / "clients/windows-app/src/controller/speech.rs").read_text(
+        encoding="utf-8"
+    )
     entries = re.findall(r'spec: "([^"]+)",\s*name: "[^"]+",\s*folder: "([^"]+)",\s*size_mb: ([0-9.]+),', src)
     assert {spec: folder for spec, folder, _ in entries} == {s: m.folder for s, m in local_speech.MODELS.items()}
     for spec, _, size in entries:
         total = sum(n for _, n, _ in local_speech.MODELS[spec].files.values()) / 1e6
         assert abs(float(size) - total) / total < 0.02, (spec, size, total)
-    sub = next(a for a in build_parser()._actions if a.dest == "cmd" or getattr(a, "choices", None) and "speech-model" in a.choices)
+    sub = next(
+        a
+        for a in build_parser()._actions
+        if a.dest == "cmd" or getattr(a, "choices", None) and "speech-model" in a.choices
+    )
     speech = sub.choices["speech-model"]
     model = next(a for a in speech._actions if a.dest == "model")
     assert set(model.choices) == set(local_speech.MODELS)

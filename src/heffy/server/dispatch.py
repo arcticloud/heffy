@@ -498,7 +498,11 @@ class WireGate(SafetyGate):
         # panel. The silence rules of the voice answer are the protection.
         pointed = getattr(s, "pointer_seen", None)
         seen_now = [before, pointed[1] if pointed and pointed[0] == s.cmd_id else None]
-        voice = detail is None and not verdict.secret and not (cmd.verb in ("type", "el_type") and any(key_is_secret(k) for k in seen_now))
+        voice = (
+            detail is None
+            and not verdict.secret
+            and not (cmd.verb in ("type", "el_type") and any(key_is_secret(k) for k in seen_now))
+        )
         # Every focus report that arrives while the question is open (B2
         # review, N7), not only the last one.
         s.focus_log = []
@@ -605,7 +609,11 @@ class WireGate(SafetyGate):
                 # It runs a program or pastes into a terminal (S1 review): asks
                 # whatever the switch, like the same press on a table entry.
                 return replace(
-                    v, action="confirm", reason=runs[1], terminal=runs[0], runs=runs[1],
+                    v,
+                    action="confirm",
+                    reason=runs[1],
+                    terminal=runs[0],
+                    runs=runs[1],
                     secret=v.secret or self.touches_secret(cmd, "", [el], runs[1]),
                 )
             if v.seen is None:
@@ -616,7 +624,9 @@ class WireGate(SafetyGate):
                     return v
             floor = self.floor(cmd, "", [el])
             if floor:
-                return replace(v, action="confirm", reason=floor, secret=v.secret or self.touches_secret(cmd, "", [el], floor))
+                return replace(
+                    v, action="confirm", reason=floor, secret=v.secret or self.touches_secret(cmd, "", [el], floor)
+                )
             if names_control(report):
                 return v
         if seen == "pointed" or self.sees_screen(v):
@@ -667,10 +677,7 @@ class WireGate(SafetyGate):
 class DryRunOnly(ValueError):
     """A scripted (fake:) planner asked to act outside dry-run."""
 
-    MESSAGE = (
-        "The Demo model only shows what it would do. "
-        "Switch to Show me, or pick a real model to run tasks."
-    )
+    MESSAGE = "The Demo model only shows what it would do. Switch to Show me, or pick a real model to run tasks."
 
     def __init__(self, message: str = MESSAGE):
         super().__init__(message)
@@ -898,7 +905,11 @@ class WireSink(Executor):
         s = self.s
         if self.scripted and not s.scripted_ok(s.mode):
             return ExecResult(cmd, error="dry_run_only")
-        if s.mode == "guide" and cmd.verb not in GUIDE_VERBS and not (getattr(self, "launch", False) and cmd.verb == "open"):
+        if (
+            s.mode == "guide"
+            and cmd.verb not in GUIDE_VERBS
+            and not (getattr(self, "launch", False) and cmd.verb == "open")
+        ):
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
         if cmd.verb == "say":

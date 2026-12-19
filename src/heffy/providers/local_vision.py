@@ -61,12 +61,15 @@ GUIDE_NOTE = (
 
 # A named target; numbers the model wrote before the name too are ignored.
 _TARGET = re.compile(
-    r'^(?P<verb>click|double|move)\s+(?:-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+)?"(?P<target>[^"]{1,120})"(?P<rest>.*)$', re.I
+    r'^(?P<verb>click|double|move)\s+(?:-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?\s+)?"(?P<target>[^"]{1,120})"(?P<rest>.*)$',
+    re.I,
 )
 _NUMBERS = re.compile(r"^(?P<verb>click|double|move)\s+(?P<xy>-?\d+(?:\.\d+)?\s+-?\d+(?:\.\d+)?)(?P<rest>.*)$", re.I)
 _OPTION = re.compile(r"^(left|right|middle|x[1-3])$", re.I)
 # The first word of a line that may change what is on the screen.
-CHANGES_SCREEN = frozenset({"open", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "focus", "wait"})
+CHANGES_SCREEN = frozenset(
+    {"open", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "focus", "wait"}
+)
 
 
 def options(verb: str, rest: str) -> str:
@@ -78,6 +81,8 @@ def options(verb: str, rest: str) -> str:
         return ""
     words = [w for w in rest.split() if _OPTION.match(w)]
     return "".join(" " + w.lower() for w in words[:2])
+
+
 _GUIDE_POINT = re.compile(r'^point\s+"(?P<target>[^"]{1,120})"(?P<rest>\s+".*)$', re.I)
 _STEP = re.compile(r'^step\s+(?P<k>\d{1,2})\s+"(?P<target>[^"]{1,120})"(?P<rest>.*)$', re.I)
 
@@ -169,7 +174,9 @@ class LocalVisionProvider:
                 self.timing.mark_headers()
                 if resp.status_code >= 400:
                     body = (await resp.aread()).decode("utf-8", "replace")
-                    raise ProviderError(f"The local model answered HTTP {resp.status_code}: {redact_provider_text(body)[:200]}")
+                    raise ProviderError(
+                        f"The local model answered HTTP {resp.status_code}: {redact_provider_text(body)[:200]}"
+                    )
                 async for raw in resp.aiter_lines():
                     if not raw.startswith("data:"):
                         continue

@@ -57,9 +57,7 @@ def test_a_tag_that_is_not_the_tree_version_is_refused():
 def test_versions_that_differ_are_refused(tmp_path):
     root = tree(tmp_path, "0.3.0", "0.3.0", "0.2.0")
     bad = rv.problems("v0.3.0", root)
-    assert bad == [
-        "the versions differ: clients/Cargo.toml 0.3.0, pyproject.toml 0.3.0, src/heffy/__init__.py 0.2.0"
-    ]
+    assert bad == ["the versions differ: clients/Cargo.toml 0.3.0, pyproject.toml 0.3.0, src/heffy/__init__.py 0.2.0"]
     assert rv.problems(None, tree(tmp_path / "b", "0.3", "0.3", "0.3"))[0] == "'0.3' is not MAJOR.MINOR.PATCH"
 
 

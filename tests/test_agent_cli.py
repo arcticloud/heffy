@@ -11,7 +11,9 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import uuid
+from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -72,10 +74,10 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def test_heffy_cli_mcp_speaks_mcp_over_stdio(tmp_path):
-    async def run():
+def test_heffy_cli_mcp_speaks_mcp_over_stdio():
+    async def run(home):
         params = StdioServerParameters(
-            command=BRAIN[0], args=[*BRAIN[1:], "mcp", "--require-app"], env=private_env(tmp_path)
+            command=BRAIN[0], args=[*BRAIN[1:], "mcp", "--require-app"], env=private_env(home)
         )
         async with stdio_client(params) as (read, write), ClientSession(read, write) as c:
             init = await asyncio.wait_for(c.initialize(), 60)
@@ -96,7 +98,9 @@ def test_heffy_cli_mcp_speaks_mcp_over_stdio(tmp_path):
             "heffy_set_mode",
         }
 
-    asyncio.run(run())
+    # The Unix control socket path must fit the short AF_UNIX limit on POSIX.
+    with tempfile.TemporaryDirectory(prefix="heffy-mcp-") as short:
+        asyncio.run(run(Path(short)))
 
 
 def run_cli(args, env, tmp_path=None):

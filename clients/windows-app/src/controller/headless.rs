@@ -320,7 +320,10 @@ pub enum Mode {
 /// line. A debug build keeps the script runner for development.
 pub fn mode(args: &[String], debug: bool) -> Result<Mode, String> {
     if args.iter().any(|a| a == "--self-test") {
-        if let Some(a) = args.iter().find(|a| matches!(a.as_str(), "--headless-test" | "--script" | "--brain" | "--no-brain")) {
+        if let Some(a) = args
+            .iter()
+            .find(|a| matches!(a.as_str(), "--headless-test" | "--script" | "--brain" | "--no-brain"))
+        {
             return Err(format!("--self-test runs fixed steps; {a} is not taken"));
         }
         return Ok(Mode::SelfTest);
@@ -443,7 +446,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
             opts.fake = true;
             let store = sandbox(&std::env::temp_dir())?;
             let home = store.data_dir.parent().map(PathBuf::from).unwrap_or_default();
-            (store, self_test_steps(free_port()?), "self-test".to_string(), Some(home))
+            (
+                store,
+                self_test_steps(free_port()?),
+                "self-test".to_string(),
+                Some(home),
+            )
         }
         Mode::Script => {
             let script_path = get("--script").ok_or("--headless-test needs --script FILE")?;
@@ -459,7 +467,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     });
     let (data_dir, local_dir) = (store.data_dir.clone(), store.local_dir.clone());
     applog::init(&local_dir.join("logs").join("app.log"));
-    log(if home.is_some() { "self-test starts" } else { "headless test starts" });
+    log(if home.is_some() {
+        "self-test starts"
+    } else {
+        "headless test starts"
+    });
 
     let (atx, arx) = channel();
     let (wake_tx, wake_rx) = channel::<()>();
@@ -505,7 +517,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let started = Instant::now();
     let mut result = Ok(());
     for (i, step) in steps.iter().enumerate() {
-        r.out.line(json!({"kind": "step", "n": i + 1, "step": shown_step(step)}));
+        r.out
+            .line(json!({"kind": "step", "n": i + 1, "step": shown_step(step)}));
         if started.elapsed() > overall {
             result = Err(format!("the script ran over {} s", overall.as_secs()));
             break;
@@ -539,7 +552,10 @@ mod tests {
     fn a_release_build_runs_the_self_test_only() {
         let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(mode(&a(&["--self-test"]), false), Ok(Mode::SelfTest));
-        assert_eq!(mode(&a(&["--self-test", "--out", "x.jsonl", "--timeout", "900"]), false), Ok(Mode::SelfTest));
+        assert_eq!(
+            mode(&a(&["--self-test", "--out", "x.jsonl", "--timeout", "900"]), false),
+            Ok(Mode::SelfTest)
+        );
         for bad in [
             &["--headless-test", "--fake", "--script", "s.json"][..],
             &["--headless-test", "--script", "s.json"],
@@ -548,11 +564,18 @@ mod tests {
             let e = mode(&a(bad), false).unwrap_err();
             assert!(e.contains("--self-test"), "{e}");
         }
-        for bad in [&["--self-test", "--script", "s.json"][..], &["--self-test", "--brain", "ws://127.0.0.1:1/v1/session"], &["--self-test", "--no-brain"]] {
+        for bad in [
+            &["--self-test", "--script", "s.json"][..],
+            &["--self-test", "--brain", "ws://127.0.0.1:1/v1/session"],
+            &["--self-test", "--no-brain"],
+        ] {
             assert!(mode(&a(bad), false).is_err(), "{bad:?}");
             assert!(mode(&a(bad), true).is_err(), "{bad:?}");
         }
-        assert_eq!(mode(&a(&["--headless-test", "--script", "s.json"]), true), Ok(Mode::Script));
+        assert_eq!(
+            mode(&a(&["--headless-test", "--script", "s.json"]), true),
+            Ok(Mode::Script)
+        );
         assert!(keys_from_env_allowed(true));
         assert!(!keys_from_env_allowed(false));
     }
@@ -567,7 +590,10 @@ mod tests {
         assert_eq!(steps[0]["settings"]["provider"], "fake:demo");
         assert_eq!(steps[1]["action"]["type"], "accept_disclosure");
         assert_eq!(steps[2]["wait"]["connected"], true);
-        assert!(steps[3]["sleep"].as_f64().unwrap() >= 300.0, "stays up for the uninstall");
+        assert!(
+            steps[3]["sleep"].as_f64().unwrap() >= 300.0,
+            "stays up for the uninstall"
+        );
         let text = serde_json::to_string(&steps).unwrap();
         for word in ["save_key", "delete_key", "value", "env"] {
             assert!(!text.contains(word), "{word} in {text}");
@@ -598,12 +624,19 @@ mod tests {
         let mut keys = MemKeys::default();
         keys.set("OPENROUTER_API_KEY", " sk-mem \n").unwrap();
         assert!(keys.status().iter().any(|k| k.env == "OPENROUTER_API_KEY" && k.set));
-        assert_eq!(keys.safety_read(), crate::seal::Stored::Missing, "a copy of its own, in memory");
+        assert_eq!(
+            keys.safety_read(),
+            crate::seal::Stored::Missing,
+            "a copy of its own, in memory"
+        );
         keys.safety_write(&Settings::default()).unwrap();
         assert!(matches!(keys.safety_read(), crate::seal::Stored::Found(_)));
         assert_eq!(MemKeys::default().safety_read(), crate::seal::Stored::Missing);
         #[cfg(windows)]
-        assert_eq!(crate::keys::KeyStore::with_service("dev.heffy.app.never-used").get("OPENROUTER_API_KEY"), None);
+        assert_eq!(
+            crate::keys::KeyStore::with_service("dev.heffy.app.never-used").get("OPENROUTER_API_KEY"),
+            None
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -611,7 +644,10 @@ mod tests {
     fn a_traced_step_never_shows_a_key_value() {
         let step = json!({"action": {"type": "save_key", "env": "OPENROUTER_API_KEY", "value": "sk-or-secret"}});
         let shown = shown_step(&step).to_string();
-        assert!(!shown.contains("sk-or-secret") && shown.contains("[redacted]"), "{shown}");
+        assert!(
+            !shown.contains("sk-or-secret") && shown.contains("[redacted]"),
+            "{shown}"
+        );
         assert_eq!(shown_step(&json!({"sleep": 1})), json!({"sleep": 1}));
     }
 }

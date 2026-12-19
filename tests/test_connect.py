@@ -37,7 +37,14 @@ def test_openai_key_is_checked_and_chat_models_listed():
         {
             "https://api.openai.com/v1/models": (
                 200,
-                {"data": [{"id": "gpt-6-luna"}, {"id": "text-embedding-3-small"}, {"id": "whisper-1"}, {"id": "gpt-6"}]},
+                {
+                    "data": [
+                        {"id": "gpt-6-luna"},
+                        {"id": "text-embedding-3-small"},
+                        {"id": "whisper-1"},
+                        {"id": "gpt-6"},
+                    ]
+                },
             )
         },
         seen,
@@ -71,11 +78,26 @@ def test_no_key_at_all_is_a_key_problem_without_a_request():
     [
         ("openrouter", 402, "HTTP 402 from openrouter.ai: Insufficient credits", "credit"),
         ("deepseek", 402, "HTTP 402 from api.deepseek.com: Insufficient Balance", "credit"),
-        ("anthropic", 400, "HTTP 400 from api.anthropic.com: Your credit balance is too low to access the API", "credit"),
+        (
+            "anthropic",
+            400,
+            "HTTP 400 from api.anthropic.com: Your credit balance is too low to access the API",
+            "credit",
+        ),
         ("openai", 429, "HTTP 429 from api.openai.com: You exceeded your current quota (insufficient_quota)", "credit"),
         ("openai", 429, "HTTP 429 from api.openai.com: Rate limit reached", "rate"),
-        ("gemini", 400, "HTTP 400 from generativelanguage.googleapis.com: API key not valid. Please pass a valid API key.", "key"),
-        ("gemini", 400, "HTTP 400 from generativelanguage.googleapis.com: User location is not supported for the API use.", "region"),
+        (
+            "gemini",
+            400,
+            "HTTP 400 from generativelanguage.googleapis.com: API key not valid. Please pass a valid API key.",
+            "key",
+        ),
+        (
+            "gemini",
+            400,
+            "HTTP 400 from generativelanguage.googleapis.com: User location is not supported for the API use.",
+            "region",
+        ),
         ("openai", 404, "HTTP 404 from api.openai.com: The model `gpt-x` does not exist", "model"),
         ("anthropic", 404, "HTTP 404 from api.anthropic.com: model: claude-x (not_found_error)", "model"),
         ("groq", 403, "HTTP 403 from api.groq.com: Forbidden", "key"),
@@ -162,12 +184,19 @@ def test_anthropic_and_gemini_send_their_own_key_headers():
     seen: list[httpx.Request] = []
     t = transport(
         {
-            "https://api.anthropic.com/v1/models": (200, {"data": [{"id": "claude-haiku-5-5", "display_name": "Claude Haiku"}]}),
+            "https://api.anthropic.com/v1/models": (
+                200,
+                {"data": [{"id": "claude-haiku-5-5", "display_name": "Claude Haiku"}]},
+            ),
             "https://generativelanguage.googleapis.com/v1beta/models": (
                 200,
                 {
                     "models": [
-                        {"name": "models/gemini-3.1-flash-lite", "displayName": "Flash Lite", "supportedGenerationMethods": ["generateContent"]},
+                        {
+                            "name": "models/gemini-3.1-flash-lite",
+                            "displayName": "Flash Lite",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
                         {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
                         {"name": "models/gemini-4-live", "supportedGenerationMethods": ["bidiGenerateContent"]},
                     ]
@@ -211,7 +240,12 @@ def test_custom_endpoint_ping_uses_the_checked_address(monkeypatch):
     got = []
     t = transport({"https://api.example.com/v1/models": (200, {"data": [{"id": "m1"}]})})
     r = connect.check(
-        "openai-compatible", cfg, model="m1", key=KEY, base_url="https://api.example.com/v1", transport=t,
+        "openai-compatible",
+        cfg,
+        model="m1",
+        key=KEY,
+        base_url="https://api.example.com/v1",
+        transport=t,
         pinger=lambda v, m, c: got.append(c.base_url("openai-compatible")),
     )
     assert r["ok"] and got == ["https://api.example.com/v1"]
@@ -226,12 +260,21 @@ def test_custom_endpoint_without_a_model_list_says_check_the_url():
 def test_local_servers_and_their_vision_models():
     t = transport(
         {
-            "http://localhost:11434/api/tags": (200, {"models": [{"name": "qwen2.5vl:7b"}, {"name": "llama3:8b"}, {"name": "nomic-embed-text"}]}),
+            "http://localhost:11434/api/tags": (
+                200,
+                {"models": [{"name": "qwen2.5vl:7b"}, {"name": "llama3:8b"}, {"name": "nomic-embed-text"}]},
+            ),
             "http://localhost:11434/api/show": (200, {"capabilities": ["completion", "vision"]}),
             "http://localhost:1234/api/v1/models": (404, {"error": "unknown"}),
             "http://localhost:1234/api/v0/models": (
                 200,
-                {"data": [{"id": "qwen2.5-vl-7b-instruct", "type": "vlm"}, {"id": "text-embedding-nomic", "type": "embeddings"}, {"id": "llama-3", "type": "llm"}]},
+                {
+                    "data": [
+                        {"id": "qwen2.5-vl-7b-instruct", "type": "vlm"},
+                        {"id": "text-embedding-nomic", "type": "embeddings"},
+                        {"id": "llama-3", "type": "llm"},
+                    ]
+                },
             ),
         }
     )
@@ -310,7 +353,9 @@ def test_serve_base_url_is_for_the_custom_provider_only(monkeypatch):
     assert _serve_base_url(cfg, "https://api.example.com/v1/") is None
     assert cfg.base_url("openai-compatible") == "https://api.example.com/v1"
     assert "http" in _serve_base_url(cfg, "http://api.example.com/v1")
-    assert "only for an openai-compatible" in _serve_base_url(Config(provider="openai:gpt-6-luna"), "https://x.example/v1")
+    assert "only for an openai-compatible" in _serve_base_url(
+        Config(provider="openai:gpt-6-luna"), "https://x.example/v1"
+    )
 
 
 def test_lm_studio_v1_anthropic_and_deepseek_say_which_models_see_images():
@@ -318,19 +363,39 @@ def test_lm_studio_v1_anthropic_and_deepseek_say_which_models_see_images():
         {
             "http://localhost:1234/api/v1/models": (
                 200,
-                {"models": [
-                    {"key": "qwen3-vl-8b", "display_name": "Qwen3 VL 8B", "type": "llm", "capabilities": {"vision": True}},
-                    {"key": "nomic-embed", "type": "embedding"},
-                    {"key": "llama-3", "type": "llm", "capabilities": {"vision": False}},
-                ]},
+                {
+                    "models": [
+                        {
+                            "key": "qwen3-vl-8b",
+                            "display_name": "Qwen3 VL 8B",
+                            "type": "llm",
+                            "capabilities": {"vision": True},
+                        },
+                        {"key": "nomic-embed", "type": "embedding"},
+                        {"key": "llama-3", "type": "llm", "capabilities": {"vision": False}},
+                    ]
+                },
             ),
             "https://api.anthropic.com/v1/models": (
                 200,
-                {"data": [{"id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5", "capabilities": {"image_input": {"supported": True}}}]},
+                {
+                    "data": [
+                        {
+                            "id": "claude-haiku-5-5",
+                            "display_name": "Claude Haiku 5.5",
+                            "capabilities": {"image_input": {"supported": True}},
+                        }
+                    ]
+                },
             ),
             "https://api.deepseek.com/models": (
                 200,
-                {"data": [{"id": "deepseek-flash", "name": "DeepSeek Flash", "input_modalities": ["text", "image"]}, {"id": "deepseek-v4-pro", "input_modalities": ["text"]}]},
+                {
+                    "data": [
+                        {"id": "deepseek-flash", "name": "DeepSeek Flash", "input_modalities": ["text", "image"]},
+                        {"id": "deepseek-v4-pro", "input_modalities": ["text"]},
+                    ]
+                },
             ),
         }
     )
@@ -355,7 +420,13 @@ def test_openrouter_key_with_its_limit_spent_has_no_credit(data):
     limit is used up; the free /key page says so (limit_remaining,
     effective_budget.remaining_usd), and doctor must not call it ready (Sol review 2, 4)."""
     seen: list[httpx.Request] = []
-    t = transport({"https://openrouter.ai/api/v1/key": (200, {"data": data}), "https://openrouter.ai/api/v1/models": (200, {"data": []})}, seen)
+    t = transport(
+        {
+            "https://openrouter.ai/api/v1/key": (200, {"data": data}),
+            "https://openrouter.ai/api/v1/models": (200, {"data": []}),
+        },
+        seen,
+    )
     r = connect.check("openrouter", Config(), key=KEY, do_ping=False, transport=t, pinger=no_ping)
     assert r["ok"] is False and r["problem"] == "credit", r
     assert [x.url.path for x in seen] == ["/api/v1/key"]
@@ -363,16 +434,38 @@ def test_openrouter_key_with_its_limit_spent_has_no_credit(data):
 
 @pytest.mark.parametrize(
     "data",
-    [{"label": "x"}, {"limit": None, "limit_remaining": None}, {"limit": 5, "limit_remaining": 2.5}, {"effective_budget": {"remaining_usd": 1.0}}],
+    [
+        {"label": "x"},
+        {"limit": None, "limit_remaining": None},
+        {"limit": 5, "limit_remaining": 2.5},
+        {"effective_budget": {"remaining_usd": 1.0}},
+    ],
 )
 def test_openrouter_key_with_room_left_or_no_limit_is_fine(data):
-    t = transport({"https://openrouter.ai/api/v1/key": (200, {"data": data}), "https://openrouter.ai/api/v1/models": (200, {"data": []})})
+    t = transport(
+        {
+            "https://openrouter.ai/api/v1/key": (200, {"data": data}),
+            "https://openrouter.ai/api/v1/models": (200, {"data": []}),
+        }
+    )
     r = connect.check("openrouter", Config(), key=KEY, do_ping=False, transport=t, pinger=no_ping)
     assert r["ok"], r
 
+
 def test_ready_model_choices_cover_every_provider_and_pick_one_recommended():
     out = connect.choices(Config(), codex_models=[])
-    for vendor in ("openrouter", "openai", "anthropic", "gemini", "deepseek", "groq", "ollama", "lmstudio", "local", "chatgpt"):
+    for vendor in (
+        "openrouter",
+        "openai",
+        "anthropic",
+        "gemini",
+        "deepseek",
+        "groq",
+        "ollama",
+        "lmstudio",
+        "local",
+        "chatgpt",
+    ):
         rows = out[vendor]
         assert rows, vendor
         recommended = [row for row in rows if row["recommended"]]

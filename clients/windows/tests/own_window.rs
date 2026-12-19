@@ -13,8 +13,8 @@ use heffy_windows::win::{input::WinInput, probe};
 use heffy_windows::winlist::OWN_WINDOW;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, GetForegroundWindow, MSG, PM_REMOVE, PeekMessageW,
-    SW_SHOW, SetForegroundWindow, ShowWindow, TranslateMessage, WINDOW_STYLE, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GetForegroundWindow, MSG, PM_REMOVE, PeekMessageW, SW_SHOW,
+    SetForegroundWindow, ShowWindow, TranslateMessage, WINDOW_STYLE, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::w;
 
@@ -64,7 +64,10 @@ fn drive_refuses_points_and_keys_on_our_own_window() {
         pump();
         std::thread::sleep(Duration::from_millis(30));
     }
-    assert!(probe::is_own_window(probe::window_at(350, 300, false)), "the test window is under the point");
+    assert!(
+        probe::is_own_window(probe::window_at(350, 300, false)),
+        "the test window is under the point"
+    );
 
     let mut input = WinInput::default();
     let click = [

@@ -161,7 +161,7 @@ def test_the_log_run_slice_ignores_old_errors_and_counts_only_new_lines(tmp_path
     ps = (
         f'. "{SCRIPT.as_posix()}"; '
         f'$log = "{app.as_posix()}"; '
-        f'$dir = Split-Path -Parent $log; '
+        f"$dir = Split-Path -Parent $log; "
         "$snap = Get-LogSnapshot -LogDir $dir; "
         "$none = Read-LogRunSlice -LogDir $dir -Snapshot $snap; "
         f'[IO.File]::AppendAllText($log, "new clean line`n"); '

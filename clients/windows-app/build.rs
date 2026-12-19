@@ -90,23 +90,36 @@ fn embed_companions(out: &Path) -> String {
         .filter(|p| p.extension().is_some_and(|x| x == "json") && p.file_name().is_some_and(|n| n != "mark.json"))
         .collect();
     files.sort();
-    let mut code = String::from("/// Built-in companion assets: (file name, JSON).\npub const BUILTIN: &[(&str, &str)] = &[\n");
+    let mut code =
+        String::from("/// Built-in companion assets: (file name, JSON).\npub const BUILTIN: &[(&str, &str)] = &[\n");
     for f in &files {
         println!("cargo:rerun-if-changed={}", f.display());
         let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        code.push_str(&format!("    ({name:?}, include_str!({:?})),\n", f.display().to_string()));
+        code.push_str(&format!(
+            "    ({name:?}, include_str!({:?})),\n",
+            f.display().to_string()
+        ));
     }
     code.push_str("];\n");
     let mark = dir.join("mark.json");
     println!("cargo:rerun-if-changed={}", mark.display());
-    code.push_str(&format!("/// The Heffy mark (app and tray icon).\npub const MARK: &str = include_str!({:?});\n", mark.display().to_string()));
+    code.push_str(&format!(
+        "/// The Heffy mark (app and tray icon).\npub const MARK: &str = include_str!({:?});\n",
+        mark.display().to_string()
+    ));
     std::fs::write(out.join("companions.rs"), code).expect("write companions.rs");
     std::fs::read_to_string(&mark).expect("companions/mark.json")
 }
 
 /// The mark's shapes for `px` pixels (simpler drawings for small sizes).
 fn mark_paint(mark: &serde_json::Value, px: u32) -> Vec<raster::Paint> {
-    let key = if px <= 24 { "small" } else if px <= 48 { "medium" } else { "large" };
+    let key = if px <= 24 {
+        "small"
+    } else if px <= 48 {
+        "medium"
+    } else {
+        "large"
+    };
     let colour = |v: &serde_json::Value| v.as_str().and_then(|c| geom::parse_colour(c).ok());
     mark[key]
         .as_array()
@@ -218,7 +231,13 @@ fn ico(mark: &str) -> Vec<u8> {
 }
 
 fn dib(mark: &serde_json::Value, size: u32) -> Vec<u8> {
-    let px = raster::rasterize(&mark_paint(mark, size), 256.0, 256.0, size, if size > 64 { 3 } else { 6 });
+    let px = raster::rasterize(
+        &mark_paint(mark, size),
+        256.0,
+        256.0,
+        size,
+        if size > 64 { 3 } else { 6 },
+    );
     let mask_row = size.div_ceil(32) * 4;
     let mut out = Vec::new();
     out.extend_from_slice(&40u32.to_le_bytes());

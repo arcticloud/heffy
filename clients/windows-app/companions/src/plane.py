@@ -3,6 +3,7 @@
 Plane coordinates: x from nose (0) to tail (1), y to the plane's right, z up.
 View coordinates: X right, Y up, Z toward the viewer (orthographic). Screen y = -Y.
 """
+
 import math
 
 INK = "#171A33"
@@ -22,33 +23,46 @@ def norm(v):
 LIGHT = norm(LIGHT)
 
 
-def sub(a, b): return tuple(x - y for x, y in zip(a, b))
-def cross(a, b): return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-def dot(a, b): return sum(x * y for x, y in zip(a, b))
+def sub(a, b):
+    return tuple(x - y for x, y in zip(a, b))
+
+
+def cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
 
 
 def rot(axis, ang):
     c, s = math.cos(ang), math.sin(ang)
-    if axis == "x": return ((1, 0, 0), (0, c, -s), (0, s, c))
-    if axis == "y": return ((c, 0, s), (0, 1, 0), (-s, 0, c))
+    if axis == "x":
+        return ((1, 0, 0), (0, c, -s), (0, s, c))
+    if axis == "y":
+        return ((c, 0, s), (0, 1, 0), (-s, 0, c))
     return ((c, -s, 0), (s, c, 0), (0, 0, 1))
 
 
-def mm(a, b): return tuple(tuple(sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)) for i in range(3))
-def mv(m, v): return tuple(sum(m[i][k] * v[k] for k in range(3)) for i in range(3))
+def mm(a, b):
+    return tuple(tuple(sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)) for i in range(3))
+
+
+def mv(m, v):
+    return tuple(sum(m[i][k] * v[k] for k in range(3)) for i in range(3))
 
 
 def model(p):
     """Facets of the plane. p: pose params. Returns list of (name, pts, top_normal_hint, kind)."""
     span = p.get("span", 0.36)
-    lift = p.get("lift", 0.10)          # dihedral: wingtip height
+    lift = p.get("lift", 0.10)  # dihedral: wingtip height
     lift_l = p.get("lift_l", lift)
     lift_r = p.get("lift_r", lift)
-    tipx_l = p.get("tipx_l", 1.0)       # wingtip x (sweep); <1 = wing folded forward/curled
+    tipx_l = p.get("tipx_l", 1.0)  # wingtip x (sweep); <1 = wing folded forward/curled
     tipx_r = p.get("tipx_r", 1.0)
     keel = p.get("keel", 0.17)
-    crease = p.get("crease", 0.5)      # crease position on the trailing edge (fraction of span)
-    flap = p.get("flap", 0.035)         # how much the inner strip sits above the outer flap
+    crease = p.get("crease", 0.5)  # crease position on the trailing edge (fraction of span)
+    flap = p.get("flap", 0.035)  # how much the inner strip sits above the outer flap
     N0 = (0.0, 0.0, 0.0)
     Tt = (1.0, 0.0, 0.0)
     Tb = (0.93, 0.0, -keel)
@@ -85,11 +99,12 @@ def clip_x(pts, x0, keep_less, flags=None):
         ina = (a[0] <= x0) == keep_less
         inb = (b[0] <= x0) == keep_less
         if ina:
-            out.append(a); of.append(flags[i])
+            out.append(a)
+            of.append(flags[i])
         if ina != inb:
             t = (x0 - a[0]) / (b[0] - a[0])
             out.append(tuple(a[k] + t * (b[k] - a[k]) for k in range(3)))
-            of.append(flags[i] if not ina else 0)   # entering: continue edge i; leaving: cut line
+            of.append(flags[i] if not ina else 0)  # entering: continue edge i; leaving: cut line
     # when leaving, the point added carries the cut edge (0); when entering, it carries edge i's flag
     return out, of
 
@@ -113,8 +128,10 @@ SH_HI, SH_LO = 0.05, -0.05
 
 def shade(n, pal, n0=(0, 0, 0)):
     d = dot(sub(n, n0), LXY)
-    if d > SH_HI: return pal[0]
-    if d > SH_LO: return pal[1]
+    if d > SH_HI:
+        return pal[0]
+    if d > SH_LO:
+        return pal[1]
     return pal[2]
 
 
@@ -136,8 +153,9 @@ def build(pose, view, scale=200, ox=0, oy=0, nose_cap=0.14, body="cobalt", under
         # outward/top side: wings top = +z plane, keel outside = away from centre
         hint = (0, 0, 1) if kind == "wing" else (0, -1 if side == "l" else 1, 0)
         hint_v = mv(m, hint)
-        if dot(n, hint_v) < 0: n = tuple(-c for c in n)
-        facing = n[2] > 0          # top/outer side faces the viewer
+        if dot(n, hint_v) < 0:
+            n = tuple(-c for c in n)
+        facing = n[2] > 0  # top/outer side faces the viewer
         sn = n if facing else tuple(-c for c in n)
         if kind == "keel":
             pal_key = body if facing else under
@@ -149,8 +167,10 @@ def build(pose, view, scale=200, ox=0, oy=0, nose_cap=0.14, body="cobalt", under
         if nose_cap:
             cap, cf = clip_x(pts, nose_cap, True, folds)
             rest, rf = clip_x(pts, nose_cap, False, folds)
-            if len(cap) >= 3: parts.append((cap, "pollen", [0] * len(cap)))
-            if len(rest) >= 3: parts.append((rest, pal_key, rf))
+            if len(cap) >= 3:
+                parts.append((cap, "pollen", [0] * len(cap)))
+            if len(rest) >= 3:
+                parts.append((rest, pal_key, rf))
         else:
             parts.append((pts, pal_key, folds))
         for pp, pk, ff in parts:

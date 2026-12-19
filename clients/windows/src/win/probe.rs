@@ -294,7 +294,9 @@ pub fn is_own_pid(pid: u32) -> bool {
     if protected {
         return true;
     }
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     image_path(pid).is_some_and(|image| winlist::is_own_image(&image, &exe))
 }
 
@@ -309,7 +311,9 @@ pub fn is_own_window(h: HWND) -> bool {
     let root = unsafe { GetAncestor(h, GA_ROOT) };
     let pid = pid_of(h);
     let root_pid = if root.0.is_null() { pid } else { pid_of(root) };
-    is_own_pid(root_pid) || (pid != root_pid && is_own_pid(pid)) || shows_data_folder(if root.0.is_null() { h } else { root })
+    is_own_pid(root_pid)
+        || (pid != root_pid && is_own_pid(pid))
+        || shows_data_folder(if root.0.is_null() { h } else { root })
 }
 
 /// S14c, U3-3: a window showing Heffy's data folder or a folder that holds

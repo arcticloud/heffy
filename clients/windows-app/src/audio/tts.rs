@@ -324,7 +324,14 @@ fn worker(rx: mpsc::Receiver<Cmd>, player: Arc<Mutex<VoicePlayer>>, generation: 
 
 /// One line: rendered piece by piece and played; returns once it played
 /// out or a stop dropped it.
-fn say(synth: &SpeechSynthesizer, cfg: &mut Config, player: &Mutex<VoicePlayer>, generation: &AtomicU64, g: u64, text: &str) {
+fn say(
+    synth: &SpeechSynthesizer,
+    cfg: &mut Config,
+    player: &Mutex<VoicePlayer>,
+    generation: &AtomicU64,
+    g: u64,
+    text: &str,
+) {
     if g != generation.load(Ordering::SeqCst) {
         return;
     }

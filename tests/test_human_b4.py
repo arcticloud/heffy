@@ -12,8 +12,6 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-import pytest
-
 from brain_host import as_brain_host
 from heffy.providers.fake import FakeProvider
 from heffy.server import session as session_mod
@@ -105,9 +103,9 @@ async def finish_launch(ws, wire, *, ok=True, title=PHRASE):
     if not ok:
         await wire.until(lambda e: e["type"] == "error" and e["data"].get("code") == "instant", "instant error")
     final = await wire.until(
-        lambda e: e["type"] == "task.updated"
-        and e["data"]["title"] == title
-        and e["data"]["state"] in ("done", "stopped"),
+        lambda e: (
+            e["type"] == "task.updated" and e["data"]["title"] == title and e["data"]["state"] in ("done", "stopped")
+        ),
         "task finished",
     )
     return cmd, final["data"]

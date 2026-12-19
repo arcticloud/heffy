@@ -304,7 +304,10 @@ fn the_first_check_notice_decides_nothing_until_it_is_answered() {
     h.ctl.tick();
     assert!(rec(|r| r.reqs.is_empty()), "still no check without an answer");
     // Only a button decides.
-    h.act(UiAction::UpdateNotice { keep: false, injected: false });
+    h.act(UiAction::UpdateNotice {
+        keep: false,
+        injected: false,
+    });
     assert_eq!(h.ctl.settings().update_auto, Some(false));
     assert!(!h.ctl.view().update.notice);
     // Shown again later: a decision is never overridden.
@@ -316,7 +319,10 @@ fn the_first_check_notice_decides_nothing_until_it_is_answered() {
 fn turn_on_closes_the_notice_and_starts_automatic_checks() {
     let mut h = Harness::connected(accepted());
     h.act(UiAction::UpdateNoticeShown);
-    h.act(UiAction::UpdateNotice { keep: true, injected: false });
+    h.act(UiAction::UpdateNotice {
+        keep: true,
+        injected: false,
+    });
     assert_eq!(h.ctl.settings().update_auto, Some(true));
     assert_eq!(crate::settings::load_present(&h.dir).0.update_auto, Some(true));
     assert!(!h.ctl.view().update.notice);
@@ -578,7 +584,9 @@ fn a_check_asked_for_while_an_update_waits_finds_a_newer_one_and_replaces_it() {
     h.act(UiAction::CheckUpdates { injected: false });
     assert_eq!(
         rec(|r| r.reqs.last().cloned()),
-        Some(UpdateReq::Check { current: env!("CARGO_PKG_VERSION").into() }),
+        Some(UpdateReq::Check {
+            current: env!("CARGO_PKG_VERSION").into()
+        }),
         "a person who declined 0.9.0 can still look for 0.9.1"
     );
     newer_downloaded(&mut h, "0.9.1");
@@ -587,13 +595,19 @@ fn a_check_asked_for_while_an_update_waits_finds_a_newer_one_and_replaces_it() {
     h.act(UiAction::RestartToUpdate { injected: false });
     let launched = rec(|r| r.launches.clone());
     assert_eq!(launched.len(), 1);
-    assert_eq!(launched[0].1.version, "0.9.1", "the newer one installs, never the one it replaced");
+    assert_eq!(
+        launched[0].1.version, "0.9.1",
+        "the newer one installs, never the one it replaced"
+    );
 }
 
 #[cfg(windows)]
 #[test]
 fn the_daily_check_runs_while_an_update_waits() {
-    let mut h = Harness::connected(Settings { update_auto: Some(true), ..accepted() });
+    let mut h = Harness::connected(Settings {
+        update_auto: Some(true),
+        ..accepted()
+    });
     to_ready(&mut h);
     rec(|r| r.reqs.clear());
     // A day later (the last check is long ago) and Heffy has run for a while.
@@ -602,7 +616,9 @@ fn the_daily_check_runs_while_an_update_waits() {
     h.ctl.tick();
     assert_eq!(
         rec(|r| r.reqs.last().cloned()),
-        Some(UpdateReq::Check { current: env!("CARGO_PKG_VERSION").into() })
+        Some(UpdateReq::Check {
+            current: env!("CARGO_PKG_VERSION").into()
+        })
     );
 }
 
@@ -613,7 +629,12 @@ fn nothing_newer_or_a_failed_check_leaves_the_waiting_update_waiting() {
     let s = to_ready(&mut h);
     let downloads = |h: &Harness| {
         let _ = h;
-        rec(|r| r.reqs.iter().filter(|q| matches!(q, UpdateReq::Download { .. })).count())
+        rec(|r| {
+            r.reqs
+                .iter()
+                .filter(|q| matches!(q, UpdateReq::Download { .. }))
+                .count()
+        })
     };
     let before = downloads(&h);
     for answer in [
@@ -639,14 +660,30 @@ fn a_download_that_fails_while_one_waits_checks_the_waiting_one_again() {
     to_ready(&mut h);
     h.act(UiAction::CheckUpdates { injected: false });
     update(&mut h, UpdateMsg::Checked(Outcome::Available(offer("0.9.1"))));
-    update(&mut h, UpdateMsg::Downloaded(Outcome::Failed("The download stopped early.".into())));
-    assert_eq!(h.ctl.view().update.phase, "verifying", "the waiting one is verified again, not trusted");
+    update(
+        &mut h,
+        UpdateMsg::Downloaded(Outcome::Failed("The download stopped early.".into())),
+    );
+    assert_eq!(
+        h.ctl.view().update.phase,
+        "verifying",
+        "the waiting one is verified again, not trusted"
+    );
     assert_eq!(
         rec(|r| r.reqs.last().cloned()),
-        Some(UpdateReq::Verify { current: env!("CARGO_PKG_VERSION").into(), local: h.local.clone() })
+        Some(UpdateReq::Verify {
+            current: env!("CARGO_PKG_VERSION").into(),
+            local: h.local.clone()
+        })
     );
     let path = updates_dir(&h).join("Heffy-windows-x64.msi");
-    update(&mut h, UpdateMsg::Verified(Outcome::Verified(Offer { path: Some(path), ..offer("0.9.0") })));
+    update(
+        &mut h,
+        UpdateMsg::Verified(Outcome::Verified(Offer {
+            path: Some(path),
+            ..offer("0.9.0")
+        })),
+    );
     let v = h.ctl.view().update.clone();
     assert_eq!((v.phase.as_str(), v.version.as_str()), ("ready", "0.9.0"));
 }
@@ -656,17 +693,29 @@ fn a_download_that_fails_while_one_waits_checks_the_waiting_one_again() {
 #[test]
 fn a_synthetic_or_busy_answer_to_the_notice_changes_nothing() {
     let mut h = Harness::connected(accepted());
-    h.act(UiAction::UpdateNotice { keep: true, injected: true });
+    h.act(UiAction::UpdateNotice {
+        keep: true,
+        injected: true,
+    });
     assert_eq!(h.ctl.settings().update_auto, None);
     assert!(h.ctl.view().update.notice);
     let a: UiAction = serde_json::from_str(r#"{"type":"update_notice","keep":true}"#).unwrap();
-    assert_eq!(a, UiAction::UpdateNotice { keep: true, injected: true });
+    assert_eq!(
+        a,
+        UiAction::UpdateNotice {
+            keep: true,
+            injected: true
+        }
+    );
     h.act(a);
     assert_eq!(h.ctl.settings().update_auto, None);
     // During a task even a real click waits.
     h.event(super::task(1, "active", "read the page"));
     assert!(h.ctl.busy());
-    h.act(UiAction::UpdateNotice { keep: true, injected: false });
+    h.act(UiAction::UpdateNotice {
+        keep: true,
+        injected: false,
+    });
     assert_eq!(h.ctl.settings().update_auto, None);
 }
 
@@ -675,7 +724,10 @@ fn a_synthetic_or_busy_answer_to_the_notice_changes_nothing() {
 #[test]
 fn a_synthetic_or_busy_check_asks_nothing_and_stages_nothing() {
     let mut h = Harness::connected(accepted());
-    h.act(UiAction::UpdateNotice { keep: false, injected: false });
+    h.act(UiAction::UpdateNotice {
+        keep: false,
+        injected: false,
+    });
     assert_eq!(h.ctl.settings().update_auto, Some(false));
     h.act(UiAction::CheckUpdates { injected: true });
     assert_eq!(h.ctl.view().update.phase, "idle");

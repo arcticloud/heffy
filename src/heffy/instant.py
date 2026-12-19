@@ -68,9 +68,7 @@ _TASKY = re.compile(
 )
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
-_POLITE = re.compile(
-    r"^(?:please\s+|hey\s+heffy[,\s]+|heffy[,\s]+|can you\s+|could you\s+)+", re.I
-)
+_POLITE = re.compile(r"^(?:please\s+|hey\s+heffy[,\s]+|heffy[,\s]+|can you\s+|could you\s+)+", re.I)
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
@@ -197,7 +195,16 @@ class Intent:
     named: bool = False  # run: the phrase said "routine", so an unknown name is an error, not a task
 
 
-_QUOTE_PAIRS = {"\u201c": "\u201d", "\xab": "\xbb", "\u201e": "\u201c", "\u300c": "\u300d", "\u300e": "\u300f", "\u2018": "\u2019", "\xbb": "\xab", "\u201a": "\u2018"}
+_QUOTE_PAIRS = {
+    "\u201c": "\u201d",
+    "\xab": "\xbb",
+    "\u201e": "\u201c",
+    "\u300c": "\u300d",
+    "\u300e": "\u300f",
+    "\u2018": "\u2019",
+    "\xbb": "\xab",
+    "\u201a": "\u2018",
+}
 
 
 # The client capability for the launch step (TASK-OPEN-APP): the person
@@ -234,7 +241,8 @@ def launchable(text: str) -> bool:
         len(t) <= MAX_OPEN_CHARS
         and _OPEN_NAME.match(t) is not None
         and not any(c in t for c in "/\\~:")
-        and not t.startswith(("-", ".")) and not t.endswith(".")
+        and not t.startswith(("-", "."))
+        and not t.endswith(".")
         and re.fullmatch(r"(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])", device) is None
         and _LAUNCH_SUFFIX.search(t) is None
     )

@@ -26,7 +26,10 @@ const KEY_VENDORS: &[&str] = &["openrouter", "openai", "anthropic", "gemini", "d
 const LOCAL_VENDORS: &[&str] = &["ollama", "lmstudio"];
 
 pub(super) fn vendor_of(spec: &str) -> String {
-    spec.split_once(':').map_or(spec, |(v, _)| v).trim().to_ascii_lowercase()
+    spec.split_once(':')
+        .map_or(spec, |(v, _)| v)
+        .trim()
+        .to_ascii_lowercase()
 }
 
 fn model_of(spec: &str) -> &str {
@@ -61,9 +64,14 @@ pub(super) fn target_of(vendor: &str, base_url: &str) -> String {
 impl Controller {
     pub(super) fn on_connect_action(&mut self, a: UiAction) {
         match a {
-            UiAction::ConnectCheck { vendor, model, key, base_url, name, ping } => {
-                self.connect_check(vendor, model, key, base_url, name, ping)
-            }
+            UiAction::ConnectCheck {
+                vendor,
+                model,
+                key,
+                base_url,
+                name,
+                ping,
+            } => self.connect_check(vendor, model, key, base_url, name, ping),
             UiAction::ConnectAccounts => self.connect_probe(ConnectReq::Accounts, "accounts"),
             UiAction::ConnectLocal => self.connect_probe(ConnectReq::Local, "local"),
             UiAction::ConnectLogin => self.connect_probe(ConnectReq::Login, "login"),
@@ -107,7 +115,15 @@ impl Controller {
         );
     }
 
-    fn connect_check(&mut self, vendor: String, model: String, key: Option<Secret>, base_url: String, name: String, ping: bool) {
+    fn connect_check(
+        &mut self,
+        vendor: String,
+        model: String,
+        key: Option<Secret>,
+        base_url: String,
+        name: String,
+        ping: bool,
+    ) {
         let vendor = vendor.trim().to_ascii_lowercase();
         let model = model.trim().to_string();
         let switching = ping && !model.is_empty();
@@ -137,8 +153,16 @@ impl Controller {
             return;
         }
         // Where the key is kept, and the variable the brain reads it from.
-        let stored = if custom { Some(custom_key_env(&url)) } else { key_env(&vendor).map(str::to_string) };
-        let var = if custom { Some(crate::brainhost::CUSTOM_KEY_NAME.to_string()) } else { stored.clone() };
+        let stored = if custom {
+            Some(custom_key_env(&url))
+        } else {
+            key_env(&vendor).map(str::to_string)
+        };
+        let var = if custom {
+            Some(crate::brainhost::CUSTOM_KEY_NAME.to_string())
+        } else {
+            stored.clone()
+        };
         let typed = key.filter(|k| !k.trim().is_empty());
         let value = match (&typed, &stored) {
             (Some(k), _) => Some(k.clone()),
@@ -146,7 +170,12 @@ impl Controller {
             _ => None,
         };
         if KEY_VENDORS.contains(&vendor.as_str()) && value.is_none() {
-            self.check_result(&target, &model, "key", format!("Paste your {} key first.", name_of(&vendor)));
+            self.check_result(
+                &target,
+                &model,
+                "key",
+                format!("Paste your {} key first.", name_of(&vendor)),
+            );
             return;
         }
         match typed {
@@ -158,7 +187,8 @@ impl Controller {
             }
         }
         if custom {
-            self.connect_names.insert(target.clone(), name.trim().chars().take(60).collect());
+            self.connect_names
+                .insert(target.clone(), name.trim().chars().take(60).collect());
         }
         self.view.connect.checks.remove(&target);
         self.view.connect.busy.push(target.clone());
@@ -174,7 +204,18 @@ impl Controller {
 
     pub(super) fn on_connect(&mut self, m: ConnectMsg) {
         match m {
-            ConnectMsg::Checked { req: ConnectReq::Check { target, vendor, model, base_url, ping, .. }, result } => {
+            ConnectMsg::Checked {
+                req:
+                    ConnectReq::Check {
+                        target,
+                        vendor,
+                        model,
+                        base_url,
+                        ping,
+                        ..
+                    },
+                result,
+            } => {
                 self.view.connect.busy.retain(|b| b != &target);
                 let typed = self.connect_typed.remove(&target);
                 let name = self.connect_names.remove(&target).unwrap_or_default();
@@ -202,14 +243,30 @@ impl Controller {
                     return;
                 }
                 if let Some(k) = typed {
-                    let env = if vendor == "openai-compatible" { custom_key_env(&base_url) } else { key_env(&vendor).unwrap_or_default().to_string() };
+                    let env = if vendor == "openai-compatible" {
+                        custom_key_env(&base_url)
+                    } else {
+                        key_env(&vendor).unwrap_or_default().to_string()
+                    };
                     let r = self.ports.keys.set(&env, &k);
                     if let Err(e) = r {
-                        self.check_result(&target, &model, "other", format!("The key works, but Windows did not save it: {e}"));
+                        self.check_result(
+                            &target,
+                            &model,
+                            "other",
+                            format!("The key works, but Windows did not save it: {e}"),
+                        );
                         return;
                     }
                     self.view.keys = self.ports.keys.status();
-                    log(&format!("key {} saved after a check", if vendor == "openai-compatible" { "of a custom provider" } else { env.as_str() }));
+                    log(&format!(
+                        "key {} saved after a check",
+                        if vendor == "openai-compatible" {
+                            "of a custom provider"
+                        } else {
+                            env.as_str()
+                        }
+                    ));
                 }
                 let mut s = self.settings.clone();
                 let before = (s.provider.clone(), s.provider_base_url.clone());
@@ -230,7 +287,14 @@ impl Controller {
                 }
                 self.view.connect.verified = Some(s.provider.clone());
                 self.view.connect.needed = None;
-                log(&format!("model step: switched to {}", if vendor == "openai-compatible" { "a custom provider" } else { s.provider.as_str() }));
+                log(&format!(
+                    "model step: switched to {}",
+                    if vendor == "openai-compatible" {
+                        "a custom provider"
+                    } else {
+                        s.provider.as_str()
+                    }
+                ));
                 let same = before == (s.provider.clone(), s.provider_base_url.clone());
                 self.save_settings(s);
                 self.refresh_custom_keys();
@@ -295,7 +359,11 @@ impl Controller {
     }
 
     fn signed_in(&self) -> bool {
-        self.view.connect.accounts.get("codex").is_some_and(|s| s == "signed-in")
+        self.view
+            .connect
+            .accounts
+            .get("codex")
+            .is_some_and(|s| s == "signed-in")
     }
 
     fn use_subscription(&mut self, model: &str) {
@@ -354,9 +422,16 @@ impl Controller {
     /// Which custom endpoints have a key saved (the page cannot know: the
     /// key's name is made from its address).
     pub(super) fn refresh_custom_keys(&mut self) {
-        let urls: Vec<String> = self.settings.custom_providers.iter().map(|c| c.base_url.clone()).collect();
-        self.view.connect.custom_keys =
-            urls.into_iter().filter(|u| self.ports.keys.get(&custom_key_env(u)).is_some()).collect();
+        let urls: Vec<String> = self
+            .settings
+            .custom_providers
+            .iter()
+            .map(|c| c.base_url.clone())
+            .collect();
+        self.view.connect.custom_keys = urls
+            .into_iter()
+            .filter(|u| self.ports.keys.get(&custom_key_env(u)).is_some())
+            .collect();
     }
 
     /// Why no model can run with these settings and keys, before the brain
@@ -369,9 +444,7 @@ impl Controller {
         if let Some(line) = missing_key_line(&s.provider, keys) {
             return Some(line);
         }
-        if matches!(vendor.as_str(), "chatgpt" | "codex")
-            && !self.view.connect.accounts.is_empty()
-            && !self.signed_in()
+        if matches!(vendor.as_str(), "chatgpt" | "codex") && !self.view.connect.accounts.is_empty() && !self.signed_in()
         {
             return Some(signin_line(&self.view.connect.accounts));
         }
@@ -415,18 +488,29 @@ impl Controller {
 }
 
 fn host_of(url: &str) -> String {
-    url.split_once("://").map_or(url, |(_, r)| r).split('/').next().unwrap_or(url).to_string()
+    url.split_once("://")
+        .map_or(url, |(_, r)| r)
+        .split('/')
+        .next()
+        .unwrap_or(url)
+        .to_string()
 }
 
 fn capitalised(s: &str) -> String {
     let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
 }
 
 fn signin_line(accounts: &std::collections::BTreeMap<String, String>) -> String {
     match accounts.get("codex").map(String::as_str) {
-        Some("missing") => "The ChatGPT plan needs the Codex app from OpenAI on this PC. Install it, then sign in.".into(),
-        Some("api-key-only") => "Codex is signed in with an API key, not your ChatGPT plan. Sign in with ChatGPT.".into(),
+        Some("missing") => {
+            "The ChatGPT plan needs the Codex app from OpenAI on this PC. Install it, then sign in.".into()
+        }
+        Some("api-key-only") => {
+            "Codex is signed in with an API key, not your ChatGPT plan. Sign in with ChatGPT.".into()
+        }
         _ => "Codex is not signed in to your ChatGPT plan. Sign in to use it.".into(),
     }
 }

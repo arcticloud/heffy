@@ -19,7 +19,10 @@ pub type SharedVoice = Arc<Mutex<Option<Box<dyn VoiceSink>>>>;
 /// The Live model's voice is still playing out (GLM W4): Live has ended but
 /// the end of its reply has not, so the wake word must not hear it yet.
 pub fn voice_playing(voice: &SharedVoice) -> bool {
-    voice.lock().map(|v| v.as_ref().is_some_and(|v| v.is_playing())).unwrap_or(true)
+    voice
+        .lock()
+        .map(|v| v.as_ref().is_some_and(|v| v.is_playing()))
+        .unwrap_or(true)
 }
 
 struct RealSession {
@@ -121,7 +124,10 @@ fn real_backends(
     heffy_windows::win::init()?;
     let mut b = heffy_windows::win::backends(target, background)?;
     // No frame while one of Heffy's windows shows in capture (S11c).
-    b.capture = Box::new(crate::ui::shield::Guarded::new(b.capture, Box::new(crate::ui::shield::held_now)));
+    b.capture = Box::new(crate::ui::shield::Guarded::new(
+        b.capture,
+        Box::new(crate::ui::shield::held_now),
+    ));
     Ok(b)
 }
 

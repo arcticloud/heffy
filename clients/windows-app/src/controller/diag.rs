@@ -16,7 +16,10 @@ impl Controller {
             log("diag: one export is already running");
             return;
         }
-        self.view.diag = DiagView { phase: "exporting".into(), ..DiagView::default() };
+        self.view.diag = DiagView {
+            phase: "exporting".into(),
+            ..DiagView::default()
+        };
         let facts = diag_export::app_facts(
             &self.view.version,
             crate::update::installed_here(),
@@ -47,7 +50,12 @@ impl Controller {
                 };
             }
             // The person closed the Save-as dialog: nothing happened.
-            (None, None) => self.view.diag = DiagView { phase: "idle".into(), ..DiagView::default() },
+            (None, None) => {
+                self.view.diag = DiagView {
+                    phase: "idle".into(),
+                    ..DiagView::default()
+                }
+            }
         }
     }
 }
@@ -69,7 +77,9 @@ mod tests {
     #[test]
     fn diag_log_lines_are_fixed_outcome_codes() {
         let saved = diag_export::DiagDone {
-            path: Some(std::path::PathBuf::from(r"C:\Users\me\Downloads\heffy-diagnostics-secret-name.zip")),
+            path: Some(std::path::PathBuf::from(
+                r"C:\Users\me\Downloads\heffy-diagnostics-secret-name.zip",
+            )),
             error: None,
         };
         let failed = diag_export::DiagDone {
@@ -81,7 +91,10 @@ mod tests {
         assert_eq!(outcome_code(&diag_export::DiagDone::default()), "cancelled");
         for d in [&saved, &failed, &diag_export::DiagDone::default()] {
             let line = format!("diag: {}", outcome_code(d));
-            assert!(!line.contains("Users") && !line.contains("secret") && !line.contains("notes"), "{line}");
+            assert!(
+                !line.contains("Users") && !line.contains("secret") && !line.contains("notes"),
+                "{line}"
+            );
         }
     }
 }

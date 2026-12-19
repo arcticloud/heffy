@@ -12,7 +12,7 @@ from msi_cargo_fixture import cargo_messages
 SCRIPT = Path("clients/windows/packaging/build-msi.ps1")
 
 
-@pytest.mark.skipif(sys.platform != "win32" and not shutil.which("pwsh"), reason="needs PowerShell")
+@pytest.mark.skipif(sys.platform != "win32", reason="tests the Windows PowerShell MSI build script")
 @pytest.mark.parametrize("checkout", ["plain", "build[2026]"])
 def test_msi_uses_literal_checkout_paths(tmp_path, checkout):
     root = tmp_path / checkout

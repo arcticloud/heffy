@@ -32,7 +32,10 @@ pub enum Internal {
     },
     /// The brain this app started has exited; one line saying why.
     BrainExited(String),
-    HomeAccessRepaired { generation: u64, result: Result<(), String> },
+    HomeAccessRepaired {
+        generation: u64,
+        result: Result<(), String>,
+    },
     /// `BrainReq::Stop` is done: the brain is gone and its files are free.
     BrainStopped,
     /// From the microphone's capture thread.
@@ -98,14 +101,21 @@ pub enum BrainReq {
     },
     /// Report `Internal::BrainExited` if ours died.
     Check,
-    RepairHomeAccess { generation: u64 },
+    RepairHomeAccess {
+        generation: u64,
+    },
     Stop,
 }
 
 impl std::fmt::Debug for BrainReq {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            BrainReq::Ensure { generation, settings, keys, private } => f
+            BrainReq::Ensure {
+                generation,
+                settings,
+                keys,
+                private,
+            } => f
                 .debug_struct("Ensure")
                 .field("generation", generation)
                 .field("settings", settings)
@@ -201,7 +211,9 @@ impl DiagPort for NoDiag {
     fn export(&self, _facts: serde_json::Value) {
         let _ = self.internal.send(Internal::Diag(crate::diag_export::DiagDone {
             path: None,
-            error: Some("Export diagnostics needs the Heffy desktop window; a headless run has no Save-as window.".into()),
+            error: Some(
+                "Export diagnostics needs the Heffy desktop window; a headless run has no Save-as window.".into(),
+            ),
         }));
         (self.wake)();
     }
@@ -341,6 +353,9 @@ mod debug_tests {
             private: None,
         };
         let d = format!("{r:?}");
-        assert!(!d.contains("topsecret") && d.contains("OPENROUTER_API_KEY") && d.contains('3'), "{d}");
+        assert!(
+            !d.contains("topsecret") && d.contains("OPENROUTER_API_KEY") && d.contains('3'),
+            "{d}"
+        );
     }
 }

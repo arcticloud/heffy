@@ -63,7 +63,12 @@ fn dirs_for(appdata: Option<&str>, local: Option<&str>, profile: Option<&str>) -
 /// The folders that hold the data folders: guarded themselves, not what
 /// else is inside them.
 fn parents_for(appdata: Option<&str>, local: Option<&str>, profile: Option<&str>) -> Vec<String> {
-    let mut out: Vec<String> = [appdata, local].into_iter().flatten().map(norm).filter(|p| !p.is_empty()).collect();
+    let mut out: Vec<String> = [appdata, local]
+        .into_iter()
+        .flatten()
+        .map(norm)
+        .filter(|p| !p.is_empty())
+        .collect();
     if let Some(p) = profile.map(norm).filter(|p| !p.is_empty()) {
         out.push(format!("{p}\\appdata"));
         out.push(format!("{p}\\.config"));
@@ -142,7 +147,12 @@ pub fn guard() -> Guard {
     GUARD
         .get_or_init(|| {
             let var = |k: &str| std::env::var(k).ok();
-            Guard::from_env(var("APPDATA").as_deref(), var("LOCALAPPDATA").as_deref(), var("USERPROFILE").as_deref()).with_real()
+            Guard::from_env(
+                var("APPDATA").as_deref(),
+                var("LOCALAPPDATA").as_deref(),
+                var("USERPROFILE").as_deref(),
+            )
+            .with_real()
         })
         .clone()
 }
@@ -193,7 +203,12 @@ pub fn expand(text: &str, var: &dyn Fn(&str) -> Option<String>) -> String {
         out.push_str(&rest[..i]);
         let after = &rest[i + 1..];
         match after.find('%') {
-            Some(j) if j > 0 && after[..j].chars().all(|c| c.is_alphanumeric() || c == '_' || c == '(' || c == ')') => {
+            Some(j)
+                if j > 0
+                    && after[..j]
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c == '_' || c == '(' || c == ')') =>
+            {
                 match var(&after[..j]) {
                     Some(v) => out.push_str(&v),
                     None => {
@@ -219,7 +234,11 @@ pub fn expand(text: &str, var: &dyn Fn(&str) -> Option<String>) -> String {
 pub fn named_paths(text: &str, folder: Option<&str>, var: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     let text = expand(text.trim(), var);
     let parts: Vec<String> = if text.contains('"') {
-        text.split('"').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
+        text.split('"')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
     } else {
         vec![text]
     };
@@ -247,11 +266,18 @@ mod tests {
     use super::*;
 
     fn d() -> Vec<String> {
-        dirs_from(Some(r"C:\Users\Ann\AppData\Roaming"), Some(r"C:/Users/Ann/AppData/Local/"))
+        dirs_from(
+            Some(r"C:\Users\Ann\AppData\Roaming"),
+            Some(r"C:/Users/Ann/AppData/Local/"),
+        )
     }
 
     fn g() -> Guard {
-        Guard::from_env(Some(r"C:\Users\Ann\AppData\Roaming"), Some(r"C:\Users\Ann\AppData\Local"), Some(r"C:\Users\Ann"))
+        Guard::from_env(
+            Some(r"C:\Users\Ann\AppData\Roaming"),
+            Some(r"C:\Users\Ann\AppData\Local"),
+            Some(r"C:\Users\Ann"),
+        )
     }
 
     fn env(k: &str) -> Option<String> {
@@ -328,7 +354,10 @@ mod tests {
             .output()
             .is_ok_and(|o| o.status.success());
         if made {
-            assert!(g.covers_real(&link.join("settings.json").to_string_lossy()), "through a junction");
+            assert!(
+                g.covers_real(&link.join("settings.json").to_string_lossy()),
+                "through a junction"
+            );
         }
         // A file that does not exist yet, in the real folder.
         assert!(g.covers_real(&real.join("new").join("x.json").to_string_lossy()));
@@ -339,10 +368,19 @@ mod tests {
     #[test]
     fn a_caption_counts_only_with_a_full_path() {
         let d = d();
-        for t in [r"C:\Users\Ann\AppData\Roaming\Heffy", r"PS C:\Users\Ann\AppData\Local\Heffy\logs> "] {
+        for t in [
+            r"C:\Users\Ann\AppData\Roaming\Heffy",
+            r"PS C:\Users\Ann\AppData\Local\Heffy\logs> ",
+        ] {
             assert!(is_data_title(t, &d), "{t}");
         }
-        for t in ["Heffy", "heffy - File Explorer", "Heffy site - Google Chrome", "settings.json - Notepad", ""] {
+        for t in [
+            "Heffy",
+            "heffy - File Explorer",
+            "Heffy site - Google Chrome",
+            "settings.json - Notepad",
+            "",
+        ] {
             assert!(!is_data_title(t, &d), "{t}");
         }
     }
@@ -351,20 +389,38 @@ mod tests {
     /// with variables, `~`, a relative name or several names.
     #[test]
     fn a_file_dialog_pointing_into_a_data_folder_is_seen() {
-        assert_eq!(address_path(r"Address: C:\Users\Ann\AppData\Roaming").as_deref(), Some(r"C:\Users\Ann\AppData\Roaming"));
-        assert_eq!(address_path("\u{410}\u{434}\u{440}\u{435}\u{441}: C:\\Users\\Ann\\AppData\\Local\\Heffy").as_deref(), Some(r"C:\Users\Ann\AppData\Local\Heffy"));
-        assert_eq!(address_path(r"Address: \\server\share\x").as_deref(), Some(r"\\server\share\x"));
+        assert_eq!(
+            address_path(r"Address: C:\Users\Ann\AppData\Roaming").as_deref(),
+            Some(r"C:\Users\Ann\AppData\Roaming")
+        );
+        assert_eq!(
+            address_path("\u{410}\u{434}\u{440}\u{435}\u{441}: C:\\Users\\Ann\\AppData\\Local\\Heffy").as_deref(),
+            Some(r"C:\Users\Ann\AppData\Local\Heffy")
+        );
+        assert_eq!(
+            address_path(r"Address: \\server\share\x").as_deref(),
+            Some(r"\\server\share\x")
+        );
         assert_eq!(address_path("Address: Libraries"), None);
         let g = g();
         let named = |t: &str, f: Option<&str>| named_paths(t, f, &env).iter().any(|p| g.covers(p));
         assert!(named(r"%LOCALAPPDATA%\Heffy\memory.json", None));
-        assert!(named(r"%localappdata%\heffy\memory.json", Some(r"C:\Users\Ann\Documents")));
+        assert!(named(
+            r"%localappdata%\heffy\memory.json",
+            Some(r"C:\Users\Ann\Documents")
+        ));
         assert!(named(r"~\AppData\Roaming\Heffy\settings.json", None));
         assert!(named(r"Heffy\settings.json", Some(r"C:\Users\Ann\AppData\Roaming")));
         assert!(named(r"settings.json", Some(r"C:\Users\Ann\AppData\Roaming\Heffy")));
-        assert!(named(r#""a.txt" "C:\Users\Ann\.heffy\app-notes.json""#, Some(r"C:\Users\Ann\Documents")));
+        assert!(named(
+            r#""a.txt" "C:\Users\Ann\.heffy\app-notes.json""#,
+            Some(r"C:\Users\Ann\Documents")
+        ));
         assert!(!named("report.docx", Some(r"C:\Users\Ann\Documents")));
         assert!(!named(r"%NOPE%\x", None));
-        assert_eq!(expand("100% sure %APPDATA%", &env), r"100% sure C:\Users\Ann\AppData\Roaming");
+        assert_eq!(
+            expand("100% sure %APPDATA%", &env),
+            r"100% sure C:\Users\Ann\AppData\Roaming"
+        );
     }
 }

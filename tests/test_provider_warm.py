@@ -22,7 +22,9 @@ from heffy.providers import chatgpt
 from heffy.server import Hub
 from heffy.server import session as session_mod
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="unix-socket test server and a POSIX shebang codex stub")
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="unix-socket test server and a POSIX shebang codex stub"
+)
 
 
 @pytest.fixture

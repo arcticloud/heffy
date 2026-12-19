@@ -27,10 +27,20 @@ pub struct CapturedAudio {
 
 impl CapturedAudio {
     pub fn new(pcm: Vec<u8>, from: Instant, to: Instant) -> Self {
-        Self { pcm, from, to, reliable: true }
+        Self {
+            pcm,
+            from,
+            to,
+            reliable: true,
+        }
     }
     pub fn with_reliability(pcm: Vec<u8>, from: Instant, to: Instant, reliable: bool) -> Self {
-        Self { pcm, from, to, reliable }
+        Self {
+            pcm,
+            from,
+            to,
+            reliable,
+        }
     }
     pub fn from_pcm_now(pcm: Vec<u8>) -> Self {
         let to = Instant::now();

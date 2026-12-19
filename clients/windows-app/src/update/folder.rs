@@ -133,7 +133,11 @@ impl Folder {
             return Vec::new();
         }
         std::fs::read_dir(&self.path)
-            .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -355,7 +359,8 @@ mod win {
         paths.is_some_and(|p| {
             p.windows(2).all(|w| {
                 let parent = w[0].trim_end_matches('\\');
-                w[1].strip_prefix(parent).is_some_and(|rest| rest.starts_with('\\') && !rest[1..].contains('\\'))
+                w[1].strip_prefix(parent)
+                    .is_some_and(|rest| rest.starts_with('\\') && !rest[1..].contains('\\'))
             })
         })
     }
@@ -413,7 +418,11 @@ mod win {
         if !chain_whole(&held) {
             return Err(REFUSED.into());
         }
-        Ok(Some(Folder { path, held, _anchor: Some(anchor) }))
+        Ok(Some(Folder {
+            path,
+            held,
+            _anchor: Some(anchor),
+        }))
     }
 
     /// `updates\.hold-<pid>-<n>`: new, deleted when closed, shared for reading
@@ -715,7 +724,11 @@ mod tests {
                 std::ptr::null_mut(),
             )
         };
-        if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+        if ok == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
     }
 
     #[test]
@@ -731,7 +744,9 @@ mod tests {
             let _ = junction_in_place(f.path(), &target, access);
             let m = std::fs::symlink_metadata(f.path()).unwrap();
             assert!(
-                m.is_dir() && !m.file_type().is_symlink() && std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x400 == 0,
+                m.is_dir()
+                    && !m.file_type().is_symlink()
+                    && std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x400 == 0,
                 "access {access:#x} turned the held folder into a link"
             );
         }
@@ -760,7 +775,10 @@ mod tests {
         let (heffy, target) = (root.join("heffy2"), root.join("target"));
         std::fs::create_dir_all(&heffy).unwrap();
         std::fs::create_dir_all(path_in(&target)).unwrap();
-        let held = [win::open_dir(&root, false).unwrap(), win::open_dir(&heffy, false).unwrap()];
+        let held = [
+            win::open_dir(&root, false).unwrap(),
+            win::open_dir(&heffy, false).unwrap(),
+        ];
         assert!(win::chain_whole(&held));
         junction_in_place(&heffy, &target, 0x4000_0000).unwrap();
         assert!(!win::chain_whole(&held), "Heffy itself became a link");

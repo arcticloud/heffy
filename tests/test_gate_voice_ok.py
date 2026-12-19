@@ -45,7 +45,9 @@ def assess(line, targets, risk=0):
     return asyncio.run(run())
 
 
-@pytest.mark.parametrize("el", [{"role": "AXSecureTextField", "title": "Field"}, {"role": "securefield", "title": "Field"}])
+@pytest.mark.parametrize(
+    "el", [{"role": "AXSecureTextField", "title": "Field"}, {"role": "securefield", "title": "Field"}]
+)
 def test_typing_into_a_password_field_asks_and_is_a_click(el):
     v = assess('type "1234"', [el])
     assert v.action == "confirm" and v.secret is True
@@ -74,6 +76,9 @@ def test_open_a_list_of_apps_starts_at_once():
     assert not harmless_lead("Open Calculator and delete all files")
 
 
-@pytest.mark.parametrize("text", ["Open Calculator and submit the form", "Open Notes and transfer funds", "Open Files and empty the recycle bin"])
+@pytest.mark.parametrize(
+    "text",
+    ["Open Calculator and submit the form", "Open Notes and transfer funds", "Open Files and empty the recycle bin"],
+)
 def test_a_dangerous_second_clause_is_not_an_app_name(text):
     assert not harmless_lead(text)
