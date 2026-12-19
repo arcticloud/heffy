@@ -6771,6 +6771,7 @@ fn harness_at_own(dir: std::path::PathBuf, rec: Shared, own: OwnWindows) -> Harn
         speech_models: Box::new(FakeModels(rec.clone())),
         connect: Box::new(FakeConnect(rec.clone())),
         updates: Box::new(update_tests::FakeUpdates),
+        diag: Box::new(FakeDiag(rec.clone())),
         data_dir: dir.clone(),
         local_dir: dir.join("local"),
     };

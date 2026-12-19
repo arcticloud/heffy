@@ -1730,6 +1730,15 @@ impl Shell {
                         *injected = true;
                     }
                 }
+                if let UiAction::RepairInstallation { injected } = &mut a {
+                    // "Repair installation" can start the installer: the same
+                    // native click check as Restart, in the Settings window,
+                    // while the repair button is offered there.
+                    let shown = self.view.update.repair;
+                    if kind != PageKind::Settings || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                        *injected = true;
+                    }
+                }
                 if let UiAction::Quit { injected } = &mut a {
                     // Quit installs a downloaded update: only a real click on
                     // the panel's Quit counts for that; Quit itself always works.

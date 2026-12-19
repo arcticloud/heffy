@@ -52,6 +52,25 @@ pub fn path_in(local_dir: &Path) -> PathBuf {
     local_dir.join("updates")
 }
 
+/// At most `cap` bytes of the plain file at `p` (not a link, one name),
+/// read through one handle: the byte cap is enforced on that same handle.
+/// Used for the update result file beside the held updates folder.
+#[cfg(windows)]
+pub(crate) fn read_plain_capped(p: &Path, cap: u64) -> Option<Vec<u8>> {
+    let f = win::open_plain(p, false).ok()?;
+    if f.metadata().ok()?.len() > cap {
+        return None;
+    }
+    let mut out = Vec::new();
+    f.take(cap + 1).read_to_end(&mut out).ok()?;
+    (out.len() as u64 <= cap).then_some(out)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn read_plain_capped(_p: &Path, _cap: u64) -> Option<Vec<u8>> {
+    None
+}
+
 /// A brand-new file at `p` (it fails when the name exists in any form, a
 /// link included), for a writer that has already validated the folders on
 /// the way with [`Folder::open`]. 026-L5-update-retry: the update result

@@ -607,9 +607,20 @@ fn run_update(
             };
             // The record's time is when the attempt ended, not when it began.
             let at = retry::now_unix();
-            let (ok, class, message, version) = match &r {
-                Ok(o) => (true, ErrorClass::Other, outcome_text(o), outcome_version(o)),
-                Err(f) => (false, f.class, f.message.clone(), String::new()),
+            let (ok, class, message, version, vsig, vsha, vsize) = match &r {
+                Ok(o) => {
+                    let (sig, sha, size) = outcome_checks(o);
+                    (
+                        true,
+                        ErrorClass::Other,
+                        outcome_text(o),
+                        outcome_version(o),
+                        sig,
+                        sha,
+                        size,
+                    )
+                }
+                Err(f) => (false, f.class, f.message.clone(), String::new(), false, false, false),
             };
             report(retry::AttemptRecord {
                 attempt: attempt + 1,
@@ -618,6 +629,9 @@ fn run_update(
                 message,
                 version,
                 at,
+                verified_signature: vsig,
+                verified_sha256: vsha,
+                verified_size: vsize,
             });
             r
         },
@@ -626,6 +640,18 @@ fn run_update(
     match result {
         Ok(o) => o,
         Err(f) => Outcome::Failed(f.message),
+    }
+}
+
+/// Which checks actually completed for a successful outcome: a check that
+/// names a release verified the manifest's signature only; a download or a
+/// verification checked signature, SHA-256 and size; an "up to date" or
+/// "no key" answer checked nothing before returning.
+fn outcome_checks(o: &Outcome) -> (bool, bool, bool) {
+    match o {
+        Outcome::Available(_) | Outcome::NoBuild(_) => (true, false, false),
+        Outcome::Downloaded(_) | Outcome::Verified(_) => (true, true, true),
+        Outcome::UpToDate(_) | Outcome::NoKey(_) | Outcome::Failed(_) => (false, false, false),
     }
 }
 
@@ -1298,7 +1324,17 @@ pub fn finish_in(s: &Staged, relaunch: bool, f: &Finish) -> Result<Option<i32>, 
                 started: retry::now_unix(),
                 at: retry::now_unix(),
             };
-            let _ = retry::record_update_result(&f.local, &attempt);
+            // The check before install failed: none of its three checks is
+            // claimed as passed on this attempt.
+            let meta = retry::RecordMeta {
+                reason: class.to_string(),
+                verified_signature: false,
+                verified_sha256: false,
+                verified_size: false,
+                reboot: false,
+                declined: false,
+            };
+            let _ = retry::record_update_result_with(&f.local, &attempt, &meta);
             // The signed verifier refuses a staged update that is not newer
             // than what is installed (or runs); that rejection is classified
             // as the shared reason, with its sentence and action in the log
@@ -1340,16 +1376,26 @@ pub fn finish_in(s: &Staged, relaunch: bool, f: &Finish) -> Result<Option<i32>, 
             }
         },
     };
-    // 0 done, 3010 done (a restart of Windows is due), 1602 the person said no;
-    // anything else (policy, a failed package, no msiexec, a declined prompt)
-    // did not install it, and quitting must not start it again every time (G7).
+    // 0 done, 3010 done (a restart of Windows is due), 1602 the person said no
+    // in the installer; anything else (policy, a failed package, no msiexec,
+    // a declined permission prompt) did not install it, and quitting must not
+    // start it again every time (G7).
+    let uac_declined = blocked == Some(crate::preflight::Code::UacDeclined);
+    let msi_cancelled = code == MSI_DECLINED && !uac_declined;
+    let declined = uac_declined || msi_cancelled;
     let (ok, class, message) = if code == 0 || code == MSI_RESTART_DUE {
         (true, "", format!("msiexec finished with {code}."))
-    } else if code == MSI_DECLINED || blocked == Some(crate::preflight::Code::UacDeclined) {
+    } else if uac_declined {
         (
             false,
             ErrorClass::UacDeclined.as_str(),
             "The person declined Windows' permission prompt.".to_string(),
+        )
+    } else if msi_cancelled {
+        (
+            false,
+            ErrorClass::MsiCancelled.as_str(),
+            "The person cancelled the installer.".to_string(),
         )
     } else {
         (
@@ -1369,7 +1415,25 @@ pub fn finish_in(s: &Staged, relaunch: bool, f: &Finish) -> Result<Option<i32>, 
         started: install_started,
         at: retry::now_unix(),
     };
-    let _ = retry::record_update_result(&f.local, &attempt);
+    // The installer ran only after check_before_install passed the signature,
+    // SHA-256 and size checks; the record says so.
+    let meta = retry::RecordMeta {
+        reason: if ok {
+            "updated".into()
+        } else if msi_cancelled {
+            "msi_cancelled".into()
+        } else if uac_declined {
+            "declined".into()
+        } else {
+            ErrorClass::MsiFailed.as_str().into()
+        },
+        verified_signature: true,
+        verified_sha256: true,
+        verified_size: true,
+        reboot: code == MSI_RESTART_DUE,
+        declined,
+    };
+    let _ = retry::record_update_result_with(&f.local, &attempt, &meta);
     if code != 0 && code != MSI_RESTART_DUE {
         let _ = folder.write(
             DECLINED_FILE,
@@ -1402,10 +1466,26 @@ fn check_before_install(folder: &Folder, s: &Staged, f: &Finish) -> Result<Vec<s
         Outcome::Failed(m) => return Err(m),
         _ => return Err("The update failed its last check, so it was not installed.".into()),
     }
+    version_preflight(folder, s)?;
+    Ok(held)
+}
+
+/// The package's own `ProductVersion` must be the staged version. Shared by
+/// the waiter's final check before running `msiexec` and by Repair's check
+/// before it hands the kept installer to the waiter.
+pub fn version_preflight(folder: &Folder, s: &Staged) -> Result<(), String> {
+    let want = folder.path().join(&s.name);
     match msi::package_version(&want) {
-        Some(v) if v == s.version => Ok(held),
+        Some(v) if v == s.version => Ok(()),
         _ => Err("The installer's own version is not the signed one, so it was not installed.".into()),
     }
+}
+
+/// The same version preflight for the retained package in `local_dir`'s
+/// updates folder (Repair runs it before starting the waiter).
+pub fn retained_version_preflight(local_dir: &Path, s: &Staged) -> Result<(), String> {
+    let folder = Folder::open(local_dir, false)?.ok_or(GONE)?;
+    version_preflight(&folder, s)
 }
 
 /// Waits up to `max` for process `pid` to end (no wait if it is gone).
