@@ -149,7 +149,7 @@ function Start-HeffySelfTest([string] $Exe, [string] $Out) {
   }
   $script:SelfTestUser = "hf" + [Guid]::NewGuid().ToString("N").Substring(0, 8)
   $Alphabet = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-  $Bytes = New-Object byte[] 20
+  $Bytes = New-Object byte[] 10
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($Bytes)
   $Password = "Hf!" + (-join ($Bytes | ForEach-Object { $Alphabet[$_ % $Alphabet.Length] }))
   $Net = Join-Path $env:SystemRoot "System32\net.exe"
