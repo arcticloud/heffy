@@ -257,6 +257,22 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// 026-L8-crash-client: crash reports are off in an older file without
+    /// the field and round-trip once the person turns them on.
+    #[test]
+    fn crash_reports_loads_off_from_an_older_file_and_round_trips() {
+        let dir = temp_dir("settings-crash");
+        std::fs::write(dir.join(FILE), "{\"mode\": \"guide\"}").unwrap();
+        let s = load_from(&dir);
+        assert!(!s.crash_reports);
+        let on = Settings { crash_reports: true, ..s };
+        save_to(&dir, &on).unwrap();
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert!(text.contains("\"crash_reports\": true"), "{text}");
+        assert!(load_from(&dir).crash_reports);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_corrupt_file_is_kept_as_bad_and_defaults_load() {
         let dir = temp_dir("settings-bad");

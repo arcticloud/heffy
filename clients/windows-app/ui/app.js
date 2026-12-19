@@ -1855,12 +1855,29 @@
     return el;
   }
 
+  /* 026-L8-crash-client start */
+  // Settings > Privacy: the opt-in crash-report switch and the privacy page.
+  const PRIVACY_URL = 'https://heffy.dev/src/privacy.html';
+  function PrivacyPane() {
+    const crash = toggleRow('Send anonymous crash reports',
+      'When Heffy crashes, it sends the app version, the Windows build, the processor architecture, the error code, the stack frames with user names and file paths removed, and a random report number. Nothing is sent unless you turn this on.',
+      'crash_reports', null, 'shield');
+    const policy = row('Privacy policy',
+      'What a crash report holds, how long it is kept and how to turn it off.',
+      button('Read the privacy policy', 'small', () => openUrl(PRIVACY_URL)), { icon: 'globe' });
+    return h('div', null, h('div', { class: 'group' }, h('div', { class: 'rows' }, crash, policy)));
+  }
+  /* 026-L8-crash-client end */
+
   function SettingsPage() {
     const TABS = [
       { id: 'general', t: 'General', icon: 'sliders' },
       { id: 'models', t: 'Models & keys', icon: 'cpu' },
       { id: 'voice', t: 'Voice', icon: 'mic' },
       { id: 'companion', t: 'Companion', icon: 'plane' },
+      /* 026-L8-crash-client start */
+      { id: 'privacy', t: 'Privacy', icon: 'shield' },
+      /* 026-L8-crash-client end */
       { id: 'system', t: 'System', icon: 'info' },
     ];
     let tab = 'general';
@@ -1887,6 +1904,9 @@
     const panes = {
       general: General(), models: ModelsAndKeys(), voice: Voice(), companion: CompanionPane(), system: SystemPane(),
     };
+    /* 026-L8-crash-client start */
+    panes.privacy = PrivacyPane();
+    /* 026-L8-crash-client end */
     body.append(...Object.values(panes));
     root.append(h('div', { class: 'win' }, side, h('main', { class: 'main' }, title, body)));
     // `voice` opens a tab; `voice:models` also scrolls to that part of it.
@@ -3997,6 +4017,18 @@
             fact('monitor', 'See the screen', 'Sees your screen so it knows where to click. Windows needs no switch for this; you agreed to what is sent on this step.', true),
             fact('hand', 'Press buttons and type', 'Works in your apps and stops the moment you touch the mouse. Apps running as administrator stay out of reach unless Heffy runs as administrator too.', true));
         });
+        /* 026-L8-crash-client start */
+        // Crash reports are opt-in on the same step: unchecked by default,
+        // no extra step and no extra click to continue. It sits inside the
+        // existing "What I need" facts box without rewriting shared lines.
+        const crashCheck = h('input', { type: 'checkbox', class: 'ob-crash-check' });
+        crashCheck.addEventListener('change', () => save({ crash_reports: crashCheck.checked }));
+        on(() => { crashCheck.checked = !!S().crash_reports; });
+        const crashOpt = h('label', { class: 'ob-crash' }, crashCheck,
+          h('span', { class: 'lbl' }, h('span', { class: 't' }, 'Send anonymous crash reports'),
+            h('span', { class: 'd' }, 'If Heffy crashes, it sends the app version, the Windows build, the processor architecture, the error code, the stack frames with user names and file paths removed, and a random report number. Leave this unchecked and nothing is sent.')));
+        on(() => { if (!box.contains(crashOpt)) box.append(crashOpt); });
+        /* 026-L8-crash-client end */
         return {
           body: h('div', null,
             h('div', { class: 'ob-section' },

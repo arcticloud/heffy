@@ -674,6 +674,13 @@ impl BrainHost {
     }
 
     fn explain_exit(&mut self, code: i32) -> BrainView {
+        // The crash report's local folder follows the brain log:
+        // `<local>\logs\brain.log` belongs to `<local>`; tests give a temp file.
+        let crash_dir = match self.log_path.parent() {
+            Some(p) if p.file_name().and_then(|n| n.to_str()) == Some("logs") => p.parent().unwrap_or(p).to_path_buf(),
+            Some(p) => p.to_path_buf(),
+            None => std::env::temp_dir(),
+        };
         let Some(r) = &mut self.running else {
             return failed("Heffy stopped.".into());
         };
@@ -685,6 +692,13 @@ impl BrainHost {
         let mut l = lock(&r.log);
         l.line(&format!("--- the brain exited (code {code})"));
         let tail = l.tail_text();
+        drop(l);
+        // 026-L8-crash-client: a brain exit with an error is a crash to record.
+        // Only the exit code becomes an error code and one frame; the brain's
+        // output tail is never put into a report.
+        if code != 0 {
+            crate::crash_report::record_brain_exit(&crash_dir, code);
+        }
         home_failure(code, &tail).unwrap_or_else(|| failed(explain(&tail, r.addr.port(), r.bundled, &self.log_path)))
     }
 
