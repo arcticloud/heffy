@@ -226,6 +226,10 @@ class Command:
     # by WireSink.begin_step; copied by dataclasses.replace. None for moves,
     # releases and safety cleanup, which are never deduplicated.
     step_id: str | None = field(default=None, compare=False, repr=False)
+    # The model's reply text before the display cap (`args["text"]` above is
+    # cut at MAX_REPLY_CHARS). Used to classify the reply on its untruncated
+    # words (026-B5 fix round 4, finding 7).
+    full_text: str | None = None
 
     def summary(self) -> str:
         return self.raw
@@ -459,9 +463,10 @@ def parse_line(
                 return bad(f"open needs an app, folder or link (1-{MAX_OPEN_CHARS} printable chars)")
             if error := link_error(text):
                 return bad(error)
+        full_text = text if verb in REPLY_VERBS else None
         if verb in REPLY_VERBS and len(text) > MAX_REPLY_CHARS:
             text = text[: MAX_REPLY_CHARS - len(CUT_MARK)] + CUT_MARK
-        return Command(verb, {"text": text}, raw, index)
+        return Command(verb, {"text": text}, raw, index, full_text=full_text if full_text != text else None)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]
 

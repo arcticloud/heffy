@@ -1,0 +1,7 @@
+data: {"id":"chatcmpl_drive_01","object":"chat.completion.chunk","created":1,"model":"qwen2.5-vl:7b-instruct","choices":[{"index":0,"delta":{"role":"assistant","content":"Слушаю. "}}]}
+
+data: {"id":"chatcmpl_drive_01","object":"chat.completion.chunk","created":1,"model":"qwen2.5-vl:7b-instruct","choices":[{"index":0,"delta":{"content":"Что сделать?"}}]}
+
+data: {"id":"chatcmpl_drive_01","object":"chat.completion.chunk","created":1,"model":"qwen2.5-vl:7b-instruct","choices":[{"index":0,"delta":{}}],"usage":{"prompt_tokens":800,"completion_tokens":10}}
+
+data: [DONE]

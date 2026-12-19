@@ -115,7 +115,9 @@ pub enum SessionEvent {
     /// The driver thread ended (shutdown or a fatal start-up error).
     Closed,
     Label(LabelUpdated),
-    Say(String),
+    /// The model's words with their brain-decided kind (progress, question,
+    /// answer) and, for a question, the task and question they ask about.
+    Say(Say),
     /// Heffy's own words (`say` with `local: true`): written on this
     /// computer with no model. Only these may be shown as Heffy's answer.
     HeffySaid(String),
@@ -1069,6 +1071,74 @@ impl<T: Transport> Client<T> {
         self.send(ev::INPUT_AUDIO_END, &InputAudioEnd { pointer })
     }
 
+    /// Start a follow-up answer recording bound to one question of one task
+    /// (origin follow_up). Its audio goes out as media kind 4 only, never as
+    /// push-to-talk (kind 2), so a wake stop or an ordinary recording can
+    /// never claim the continuation.
+    pub fn start_followup(&mut self, task_id: i64, question_id: &str, recording_id: &str) -> Result<(), String> {
+        self.send(
+            ev::INPUT_FOLLOWUP_START,
+            &InputFollowUpStart {
+                origin: "follow_up".into(),
+                task_id,
+                question_id: question_id.to_string(),
+                recording_id: recording_id.to_string(),
+            },
+        )
+    }
+
+    /// One follow-up answer chunk: PCM16 24 kHz mono, media kind 4.
+    pub fn send_followup_audio_at(&mut self, audio: &CapturedAudio) -> Result<(), String> {
+        let pcm = &audio.pcm[..audio.pcm.len() & !1];
+        if pcm.is_empty() {
+            return Ok(());
+        }
+        self.audio_seq = self.audio_seq.wrapping_add(1);
+        let ts = if audio.reliable {
+            self.timestamp_at(audio.from)
+        } else {
+            UNRELIABLE_AUDIO_TS
+        };
+        let frame = media::encode(MediaKind::FollowUpAudio, ts, self.audio_seq, pcm);
+        self.send_binary(frame)
+    }
+
+    /// The person finished answering on silence: submit this one recording
+    /// only if every part of its binding matches what the brain opened.
+    pub fn end_followup(&mut self, task_id: i64, question_id: &str, recording_id: &str) -> Result<(), String> {
+        self.send(
+            ev::INPUT_FOLLOWUP_END,
+            &InputFollowUpEnd {
+                origin: "follow_up".into(),
+                task_id,
+                question_id: question_id.to_string(),
+                recording_id: recording_id.to_string(),
+            },
+        )
+    }
+
+    /// Discard the follow-up recording and close the question without
+    /// submitting anything (Stop, timeout, lock, no answer). Never an empty
+    /// push-to-talk end.
+    pub fn cancel_followup(
+        &mut self,
+        task_id: i64,
+        question_id: &str,
+        recording_id: &str,
+        reason: Option<&str>,
+    ) -> Result<(), String> {
+        self.send(
+            ev::INPUT_FOLLOWUP_CANCEL,
+            &InputFollowUpCancel {
+                origin: "follow_up".into(),
+                task_id,
+                question_id: question_id.to_string(),
+                recording_id: recording_id.to_string(),
+                reason: reason.map(str::to_string),
+            },
+        )
+    }
+
     /// Start Live (voice and screen). `speak`: play the Live model's voice.
     pub fn start_live(&mut self, provider: Option<String>, speak: bool) -> Result<(), String> {
         self.resume();
@@ -1601,7 +1671,7 @@ impl<T: Transport> Client<T> {
                 self.emit(if s.local == Some(true) {
                     SessionEvent::HeffySaid(s.text.clone())
                 } else {
-                    SessionEvent::Say(s.text.clone())
+                    SessionEvent::Say(s.clone())
                 });
             }
             BrainEvent::Error(e) => {

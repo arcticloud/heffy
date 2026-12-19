@@ -102,6 +102,36 @@ pub struct InputAudioEnd {
     pub pointer: Option<Point>,
 }
 
+/// `input.followup.start`: start the answer recording to one open question.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputFollowUpStart {
+    pub origin: String,
+    pub task_id: i64,
+    pub question_id: String,
+    pub recording_id: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputFollowUpEnd {
+    pub origin: String,
+    pub task_id: i64,
+    pub question_id: String,
+    pub recording_id: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputFollowUpCancel {
+    pub origin: String,
+    pub task_id: i64,
+    pub question_id: String,
+    pub recording_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Empty {}
@@ -431,6 +461,9 @@ pub enum ClientEvent {
     SessionCreate(SessionCreate),
     InputTextAppend(InputTextAppend),
     InputAudioEnd(InputAudioEnd),
+    InputFollowUpStart(InputFollowUpStart),
+    InputFollowUpEnd(InputFollowUpEnd),
+    InputFollowUpCancel(InputFollowUpCancel),
     CommandResults(CommandResults),
     InputNack(InputNack),
     TaskActivate(TaskAction),
@@ -476,6 +509,9 @@ impl ClientEvent {
             ev::SESSION_CREATE => ClientEvent::SessionCreate(d(kind, data)?),
             ev::INPUT_TEXT_APPEND => ClientEvent::InputTextAppend(d(kind, data)?),
             ev::INPUT_AUDIO_END => ClientEvent::InputAudioEnd(d(kind, data)?),
+            ev::INPUT_FOLLOWUP_START => ClientEvent::InputFollowUpStart(d(kind, data)?),
+            ev::INPUT_FOLLOWUP_END => ClientEvent::InputFollowUpEnd(d(kind, data)?),
+            ev::INPUT_FOLLOWUP_CANCEL => ClientEvent::InputFollowUpCancel(d(kind, data)?),
             ev::COMMAND_RESULTS => ClientEvent::CommandResults(d(kind, data)?),
             ev::INPUT_NACK => ClientEvent::InputNack(d(kind, data)?),
             ev::TASK_ACTIVATE => ClientEvent::TaskActivate(d(kind, data)?),
@@ -510,6 +546,9 @@ impl ClientEvent {
             ClientEvent::SessionCreate(_) => ev::SESSION_CREATE,
             ClientEvent::InputTextAppend(_) => ev::INPUT_TEXT_APPEND,
             ClientEvent::InputAudioEnd(_) => ev::INPUT_AUDIO_END,
+            ClientEvent::InputFollowUpStart(_) => ev::INPUT_FOLLOWUP_START,
+            ClientEvent::InputFollowUpEnd(_) => ev::INPUT_FOLLOWUP_END,
+            ClientEvent::InputFollowUpCancel(_) => ev::INPUT_FOLLOWUP_CANCEL,
             ClientEvent::CommandResults(_) => ev::COMMAND_RESULTS,
             ClientEvent::InputNack(_) => ev::INPUT_NACK,
             ClientEvent::TaskActivate(_) => ev::TASK_ACTIVATE,
