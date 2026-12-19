@@ -1,0 +1,6 @@
+data: {"type":"response.created","response":{"id":"resp_drive_03","status":"in_progress"}}
+
+data: {"type":"response.output_text.delta","output_index":0,"delta":"The capital of France is Paris."}
+
+data: {"type":"response.completed","response":{"id":"resp_drive_03","status":"completed","usage":{"input_tokens":800,"output_tokens":9}}}
+

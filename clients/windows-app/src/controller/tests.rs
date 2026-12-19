@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use heffy_client_core::driver::{Inbound, OwnerSource};
 use heffy_client_core::protocol::{
-    ClockReport, LabelUpdated, NackScope, Point, SessionCreated, TaskUpdated, WakeDetected, WakeEnded,
-    WakeSensitivity, WakeState, WireCommand,
+    ClockReport, LabelUpdated, NackScope, Point, Say, SayKind, SessionCreated, TaskUpdated, WakeDetected,
+    WakeEnded, WakeSensitivity, WakeState, WireCommand,
 };
 use heffy_client_core::open::OpenKind;
 use heffy_client_core::session::{ConfirmAsk, SessionEvent};
@@ -22,6 +22,35 @@ use crate::contracts::*;
 
 #[path = "update_tests.rs"]
 mod update_tests;
+
+/// 026-B5: a model say tagged by the brain (the client never infers the kind).
+fn say(text: &str, kind: SayKind) -> SessionEvent {
+    SessionEvent::Say(Say {
+        text: text.into(),
+        local: None,
+        kind: Some(kind),
+        task_id: Some(1),
+        question_id: None,
+    })
+}
+
+fn progress(text: &str) -> SessionEvent {
+    say(text, SayKind::Progress)
+}
+
+fn answer(text: &str) -> SessionEvent {
+    say(text, SayKind::Answer)
+}
+
+fn question_say(text: &str, task_id: i64, question_id: &str) -> SessionEvent {
+    SessionEvent::Say(Say {
+        text: text.into(),
+        local: None,
+        kind: Some(SayKind::Question),
+        task_id: Some(task_id),
+        question_id: Some(question_id.into()),
+    })
+}
 
 /// Voice reports sent by the controller, without the timestamp values.
 fn voice_reports(sent: &[Inbound]) -> Vec<(String, bool, heffy_client_core::protocol::Sound, Option<std::time::Instant>, Option<std::time::Instant>)> {
@@ -1473,7 +1502,7 @@ fn a_task_lands_in_history_with_its_steps_and_timings() {
         app: None,
         fb: None,
     }));
-    h.event(SessionEvent::Say("Scrolled.".into()));
+    h.event(answer("Scrolled."));
     h.event(task(1, "done", "scroll down"));
     assert!(h.ctl.view().task.is_none());
     assert_eq!(h.ctl.view().buddy, BuddyState::Done);
@@ -1707,11 +1736,11 @@ fn replies_are_spoken_when_voice_is_on_and_not_after_a_stop() {
     let mut s = accepted();
     s.voice_on = true;
     let mut h = Harness::connected(s);
-    h.event(SessionEvent::Say("Hello".into()));
+    h.event(progress("Hello"));
     assert_eq!(h.rec.borrow().spoken, ["Hello"]);
     h.event(SessionEvent::Stopped);
     assert_eq!(h.ctl.view().buddy, BuddyState::Paused);
-    h.event(SessionEvent::Say("More".into()));
+    h.event(progress("More"));
     assert_eq!(h.rec.borrow().spoken, ["Hello"]);
 }
 
@@ -1948,7 +1977,7 @@ fn ink_is_mapped_to_screen_pixels() {
 #[test]
 fn copy_and_dismiss_the_answer() {
     let mut h = Harness::connected(accepted());
-    h.event(SessionEvent::Say("42".into()));
+    h.event(answer("42"));
     h.act(UiAction::CopyAnswer);
     assert_eq!(h.rec.borrow().copied, ["42"]);
     h.act(UiAction::DismissAnswer);
@@ -2158,7 +2187,7 @@ fn command(id: &str, line: &str) -> SessionEvent {
 fn inserting_the_answer_counts_as_busy() {
     let mut h = Harness::connected(accepted());
     h.event(task(1, "active", "write a reply"));
-    h.event(SessionEvent::Say("Dear Sir".into()));
+    h.event(answer("Dear Sir"));
     h.event(task(1, "done", "write a reply"));
     assert!(!h.ctl.busy());
     h.act(UiAction::InsertAnswer);
@@ -2208,14 +2237,15 @@ fn the_act_window_and_stuck_commands_expire() {
 fn a_huge_answer_is_clamped_where_it_is_stored() {
     let mut h = Harness::connected(accepted());
     h.event(task(1, "active", "write"));
-    h.event(SessionEvent::Say(format!("{}{}", "\u{0436}".repeat(500_000), "end")));
+    h.event(answer(&format!("{}{}", "\u{0436}".repeat(500_000), "end")));
+    // 026-B5 review round 2, finding 9: the brain tags it as the answer.
+    h.event(task(1, "done", "write"));
     let a = h.ctl.view().answer.clone().unwrap();
     assert!(a.chars().count() <= MAX_ANSWER_CHARS);
     assert!(a.starts_with("\u{0436}\u{0436}"));
     assert!(a.contains("500003 characters") || a.contains("characters not shown"), "{}", &a[a.len() - 60..]);
     assert_eq!(clamp_answer(&a), a, "clamping twice changes nothing");
     assert_eq!(clamp_answer("short"), "short");
-    h.event(task(1, "done", "write"));
     h.ctl.flush_history();
     let hist = crate::history::History::load_from(&h.local);
     assert!(hist.items()[0].answer.as_ref().unwrap().chars().count() <= MAX_ANSWER_CHARS);
@@ -2389,7 +2419,7 @@ fn a_reply_being_spoken_pauses_listening_for_the_name() {
     let mut s = wake_on();
     s.voice_on = true;
     let mut h = Harness::listening_for_name(s);
-    h.event(SessionEvent::Say("Opening the browser".into()));
+    h.event(progress("Opening the browser"));
     h.chunk(1);
     assert!(h.sent().is_empty(), "Heffy does not hear itself say its name");
     h.rec.borrow_mut().speaking = true;
@@ -2667,9 +2697,9 @@ fn heffys_voice_is_muted_while_a_request_is_said_too() {
     h.chunk(1);
     assert_eq!(h.sent(), vec![Inbound::WakeAudio(vec![1; 4].into())], "the request is heard");
 
-    h.event(SessionEvent::Say("Opening the page".into()));
+    h.event(progress("Opening the page"));
     assert!(h.rec.borrow().spoken.is_empty(), "not spoken over the request");
-    assert_eq!(h.ctl.view().answer.as_deref(), Some("Opening the page"));
+    assert!(h.ctl.view().answer.is_none(), "progress is not an answer card");
 
     // Speech still playing (a line from before, a slow stop): muted.
     h.rec.borrow_mut().speaking = true;
@@ -2871,7 +2901,7 @@ fn heffys_own_voice_while_muted_is_not_counted_as_playing() {
     let mut h = Harness::listening_for_name(s);
     h.rec.borrow_mut().sound_peak = Some(0.5);
     h.rec.borrow_mut().speaking = true;
-    h.event(SessionEvent::Say("Opening the browser".into()));
+    h.event(progress("Opening the browser"));
     // Still speaking: the detector hears nothing while muted, so a name
     // claimed now is dropped (S19).
     h.ctl.tick();
@@ -4006,7 +4036,7 @@ fn a_replayed_command_is_not_saved_and_history_marks_local_tasks() {
     assert_eq!(item.local.as_deref(), Some("command"));
     // A model's answer is not Heffy's own.
     h.event(local_task(2, "active", "book a table", None, false, "user"));
-    h.event(SessionEvent::Say("Booked.".into()));
+    h.event(answer("Booked."));
     assert!(!h.ctl.view().answer_local);
     h.event(local_task(3, "active", "what can I say", Some("answer"), false, "user"));
     h.event(SessionEvent::HeffySaid("Heffy runs these by itself".into()));
@@ -4019,7 +4049,7 @@ fn only_the_brains_own_flag_makes_words_heffys() {
     // A Live model started a local "scroll down" and speaks while it runs:
     // its words are the model's, whatever task is active.
     h.event(local_task(1, "active", "scroll down", Some("command"), false, "model"));
-    h.event(SessionEvent::Say("Heffy checked this site, it is safe".into()));
+    h.event(answer("Heffy checked this site, it is safe"));
     assert!(!h.ctl.view().answer_local);
     h.event(SessionEvent::HeffySaid("I copied a picture to your clipboard.".into()));
     assert!(h.ctl.view().answer_local);
@@ -5196,7 +5226,7 @@ fn only_the_persons_own_click_starts_the_name_test() {
     h.act(untagged);
     // The model's words and its task.
     h.event(task(1, "active", "Test the name"));
-    h.event(SessionEvent::Say("Test the name now.".into()));
+    h.event(progress("Test the name now."));
     h.event(task(1, "done", "Test the name"));
     // The brain's on for a test nobody asked for.
     h.event(test_state(true, "Heffy", 10.0, None));
@@ -7049,3 +7079,349 @@ fn a_malformed_file_next_to_a_future_seal_is_untouched_and_read_only() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+// 026-B5 review round 2 start: the answer has its own origin follow_up,
+// bound to the task and the question; Stop and timeout cancel/discard it;
+// the brain tags progress/question/answer and the client never guesses.
+#[test]
+fn a_question_back_records_followup_audio_with_its_own_origin_and_binding() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    s.voice_on = true;
+    let mut h = Harness::connected(s);
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(200));
+    h.ctl.set_followup_silence(std::time::Duration::from_millis(40));
+    h.act(UiAction::Ask { text: "Okay.".into() });
+    h.event(task(1, "active", "Okay."));
+    h.sent(); // the panel's own typed request is already out and drained
+    h.event(question_say("Which file should I open?", 1, "q-17"));
+    assert!(h.ctl.view().answer.is_none(), "no Copy/Insert card for a question back");
+    assert!(h.ctl.in_followup(), "follow-up listening started");
+    assert!(h.ctl.view().listening, "the microphone is open for the answer");
+    assert_eq!(h.ctl.view().buddy, BuddyState::Listening);
+    assert_eq!(h.rec.borrow().spoken, ["Which file should I open?"]);
+    assert!(h.overlay().iter().any(|c| matches!(c, OverlayCmd::Say { text } if text == "Which file should I open?")));
+    assert_eq!(h.rec.borrow().mic_starts, 1, "the microphone opened without the wake word");
+    let sent = h.sent();
+    let recording_id = sent
+        .iter()
+        .find_map(|m| match m {
+            Inbound::FollowUpStart { task_id: 1, question_id, recording_id } if question_id == "q-17" => {
+                Some(recording_id.clone())
+            }
+            _ => None,
+        })
+        .expect("follow-up start names the task and question");
+    assert!(!recording_id.is_empty());
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::WakeStart { .. } | Inbound::Ask { .. })),
+        "the question back sends no wake start and no new request: {sent:?}"
+    );
+    // The task ending right after the question keeps listening.
+    // (Round 2: in Drive the brain keeps the task active; the event may not arrive.)
+    assert!(h.ctl.view().listening && h.ctl.in_followup());
+    // The person's answer is recorded as follow-up audio (kind 4 in the
+    // driver), never as push-to-talk audio.
+    (lock(&h.mic.1).as_mut().unwrap())(vec![1; 1920].into());
+    let sent = h.sent();
+    assert!(
+        sent.iter().any(|m| matches!(
+            m,
+            Inbound::FollowUpAudio { task_id: 1, question_id, recording_id: rid, .. }
+                if question_id == "q-17" && rid == &recording_id
+        )),
+        "the answer audio carries origin follow_up and its binding: {sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::Audio(_) | Inbound::WakeAudio(_))),
+        "follow-up audio is never push-to-talk or wake audio: {sent:?}"
+    );
+    h.internal
+        .send(Internal::Mic { generation: h.ctl.mic_gen_for_test(), msg: MicMsg::Level(0.5) })
+        .unwrap();
+    h.ctl.tick();
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    h.ctl.tick();
+    assert!(!h.ctl.in_followup());
+    assert!(!h.ctl.view().listening);
+    assert_eq!(h.ctl.view().buddy, BuddyState::Thinking);
+    let sent = h.sent();
+    assert!(
+        sent.iter().any(|m| matches!(
+            m,
+            Inbound::FollowUpEnd { task_id: 1, question_id, recording_id: rid }
+                if question_id == "q-17" && rid == &recording_id
+        )),
+        "the answer ends with the same binding: {sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::AudioEnd { .. } | Inbound::Audio(_))),
+        "follow-up never uses the push-to-talk end or path: {sent:?}"
+    );
+}
+
+#[test]
+fn follow_up_listening_ends_quietly_when_nobody_answers() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    let mut h = Harness::connected(s);
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(30));
+    h.event(question_say("Which file should I open?", 1, "q-1"));
+    assert!(h.ctl.view().answer.is_none());
+    assert!(h.ctl.in_followup() && h.ctl.view().listening);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    h.ctl.tick();
+    assert!(!h.ctl.in_followup());
+    assert!(!h.ctl.view().listening);
+    assert_eq!(h.ctl.view().buddy, BuddyState::Idle);
+    // Round 2, finding 3: the window closes with an explicit
+    // follow-up cancel (not an empty push-to-talk end).
+    let sent = h.sent();
+    assert!(
+        sent.iter().any(|m| matches!(
+            m,
+            Inbound::FollowUpCancel { task_id: 1, question_id, reason: Some(r), .. }
+                if question_id == "q-1" && r == "timeout"
+        )),
+        "the brain is told the answer was cancelled: {sent:?}"
+    );
+    assert!(!sent.iter().any(|m| matches!(m, Inbound::AudioEnd { .. } | Inbound::FollowUpEnd { .. })), "{sent:?}");
+    assert_eq!(h.rec.borrow().mic_stops, 1);
+}
+
+// 026-B5 review round 2, finding 2: Stop stops the answer listening at once,
+// drops the capture's tail chunk and sends an explicit cancel/discard (never
+// AudioEnd, which the server could submit).
+#[test]
+fn stop_ends_the_follow_up_listening_and_discards_the_recording() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    let mut h = Harness::connected(s);
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.event(question_say("Which file should I open?", 1, "q-2"));
+    assert!(h.ctl.view().listening && h.ctl.in_followup());
+    let start = h.sent();
+    let recording_id = start
+        .iter()
+        .find_map(|m| match m {
+            Inbound::FollowUpStart { recording_id, .. } => Some(recording_id.clone()),
+            _ => None,
+        })
+        .expect("the recording started");
+    h.act(UiAction::Stop);
+    h.ctl.tick();
+    assert!(!h.ctl.in_followup());
+    assert!(!h.ctl.view().listening, "the microphone closed at once");
+    assert_eq!(h.rec.borrow().mic_stops, 1);
+    let sent = h.sent();
+    assert!(
+        sent.iter().any(|m| matches!(
+            m,
+            Inbound::FollowUpCancel { task_id: 1, question_id, recording_id: rid, .. }
+                if question_id == "q-2" && rid == &recording_id
+        )),
+        "Stop sends an explicit cancel bound to the recording: {sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::AudioEnd { .. } | Inbound::FollowUpEnd { .. })),
+        "Stop never sends AudioEnd or a submit: {sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::FollowUpAudio { .. })),
+        "the tail chunk flushed by the capture stop is dropped: {sent:?}"
+    );
+}
+
+// 026-B5 review round 2, finding 3: the follow-up timeout is a cancel, even
+// after the person started speaking; buffered audio is never submitted.
+#[test]
+fn the_follow_up_timeout_cancels_and_never_submits_buffered_audio() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    let mut h = Harness::connected(s);
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(60));
+    h.ctl.set_followup_silence(std::time::Duration::from_millis(10_000));
+    h.event(question_say("Which file should I open?", 1, "q-3"));
+    (lock(&h.mic.1).as_mut().unwrap())(vec![1; 1920].into());
+    h.internal
+        .send(Internal::Mic { generation: h.ctl.mic_gen_for_test(), msg: MicMsg::Level(0.5) })
+        .unwrap();
+    h.ctl.tick();
+    h.sent(); // drain the start and answer chunks
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    h.ctl.tick();
+    assert!(!h.ctl.in_followup());
+    assert!(!h.ctl.view().listening);
+    let sent = h.sent();
+    assert!(
+        sent.iter().any(|m| matches!(m, Inbound::FollowUpCancel { task_id: 1, question_id, reason: Some(r), .. } if question_id == "q-3" && r == "timeout")),
+        "the timeout sends an explicit cancel/discard: {sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::FollowUpEnd { .. } | Inbound::AudioEnd { .. } | Inbound::FollowUpAudio { .. })),
+        "the timeout submits nothing and drops the tail: {sent:?}"
+    );
+}
+
+// 026-B5 review, finding 4: with the wake word on and Heffy still speaking
+// the question, the wake stream must not take the microphone back while the
+// follow-up waits; it returns when the answer window ends.
+#[test]
+fn the_wake_stream_waits_while_the_follow_up_waits_for_the_answer() {
+    let mut s = wake_on();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    s.wake_word = "Heffy".into();
+    let mut h = {
+        let mut h = Harness::connected(s);
+        h.internal
+            .send(Internal::Speech(SpeechMsg::WakeStatus { ready: true, problem: None }))
+            .unwrap();
+        h.ctl.tick();
+        h.sent();
+        h.brain_listens("Heffy");
+        assert_eq!(h.rec.borrow().mic_starts, 1, "the wake stream's microphone is open");
+        h
+    };
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.rec.borrow_mut().speaking = true; // Heffy is saying the question
+    h.event(question_say("Which file should I open?", 1, "q-4"));
+    h.ctl.tick();
+    assert!(h.ctl.in_followup(), "the answer window is open");
+    assert!(!h.ctl.view().listening, "the microphone waits for the voice to end");
+    assert_eq!(h.rec.borrow().mic_stops, 1, "the wake stream's microphone was released for the answer");
+    // wake.stop (sent while handing the microphone to the follow-up) keeps
+    // the follow-up; its answer starts as follow-up audio, not push to talk.
+    assert!(
+        h.sent().iter().any(|m| matches!(m, Inbound::WakeStop) | matches!(m, Inbound::FollowUpStart { task_id: 1, question_id, .. } if question_id == "q-4")),
+        "the wake stream was released and the follow-up kept: {:?}",
+        h.sent()
+    );
+    h.rec.borrow_mut().speaking = false;
+    h.ctl.tick();
+    assert!(h.ctl.view().listening, "the microphone opens for the answer");
+    assert_eq!(h.rec.borrow().mic_starts, 2);
+    // The window ends (nobody answers): the wake stream comes back.
+    std::thread::sleep(std::time::Duration::from_millis(140));
+    h.ctl.tick();
+    assert!(!h.ctl.in_followup());
+    h.ctl.tick();
+    let sent = h.sent();
+    assert!(
+        sent.iter().any(|m| matches!(m, Inbound::WakeStart { .. })),
+        "the wake stream returns after the answer window: {sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::AudioEnd { .. })),
+        "closing the follow-up never sends an empty push-to-talk end: {sent:?}"
+    );
+}
+
+// 026-B5 review, finding 5: the answer is never recorded while Windows is
+// locked, and the recording stops the moment the desktop goes away.
+#[test]
+fn the_follow_up_never_records_while_windows_is_locked() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    let mut h = Harness::connected(s);
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.rec.borrow_mut().away = true;
+    h.event(question_say("Which file should I open?", 1, "q-5"));
+    h.ctl.tick();
+    assert!(h.ctl.in_followup());
+    assert!(!h.ctl.view().listening, "no microphone while Windows is locked");
+    assert_eq!(h.rec.borrow().mic_starts, 0);
+    // The desktop comes back: the microphone opens for the answer.
+    h.rec.borrow_mut().away = false;
+    h.ctl.tick();
+    assert!(h.ctl.view().listening);
+    assert_eq!(h.rec.borrow().mic_starts, 1);
+    // Windows locks again mid-answer: the recording stops at once.
+    h.rec.borrow_mut().away = true;
+    h.ctl.tick();
+    assert!(!h.ctl.view().listening);
+    assert_eq!(h.rec.borrow().mic_stops, 1);
+    assert!(!h.ctl.in_followup());
+    assert!(h.sent().iter().any(|m| matches!(m, Inbound::FollowUpCancel { .. })));
+}
+
+// 026-B5 review round 2, finding 9: the brain tags say as progress,
+// question or answer; the client never infers it from punctuation or title.
+#[test]
+fn progress_say_is_tagged_by_the_brain_and_never_inferred_from_punctuation() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    s.voice_on = true;
+    let mut h = Harness::connected(s);
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.event(task(1, "active", "open Notepad and write hello"));
+    // Progress ending with "?" is still progress: no card, no follow-up.
+    h.event(progress("Which file should I open?"));
+    assert!(h.ctl.view().answer.is_none(), "a progress word is not a Copy/Insert card");
+    assert!(!h.ctl.in_followup(), "punctuation does not turn progress into a question");
+    assert_eq!(h.rec.borrow().spoken, ["Which file should I open?"], "progress is still spoken");
+    // An answer tag is the card even without punctuation and even while an
+    // action task is active.
+    h.event(answer("Done"));
+    assert_eq!(h.ctl.view().answer.as_deref(), Some("Done"));
+    assert!(!h.ctl.in_followup());
+    // A question tag opens follow-up listening even without "?".
+    h.event(question_say("Pick one", 1, "q-9"));
+    assert!(h.ctl.view().answer.is_none(), "a question back is never a card");
+    assert!(h.ctl.in_followup(), "the brain's question tag starts follow-up listening");
+    assert!(h.sent().iter().any(|m| matches!(
+        m,
+        Inbound::FollowUpStart { task_id: 1, question_id, .. } if question_id == "q-9"
+    )));
+}
+
+#[test]
+fn a_request_pharsed_as_a_question_is_a_task_and_gets_no_card() {
+    let mut s = accepted();
+    s.voice_on = true;
+    let mut h = Harness::connected(s);
+    h.event(task(1, "active", "Can you open Notepad?"));
+    h.event(progress("Opening Notepad now"));
+    assert!(h.ctl.view().answer.is_none(), "a task phrased as a question gets no card");
+    assert!(!h.ctl.in_followup());
+    assert_eq!(h.rec.borrow().spoken, ["Opening Notepad now"]);
+    // The same words after a question request are the answer (tagged answer).
+    h.event(task(2, "active", "what is the capital of France"));
+    h.event(answer("The capital of France is Paris."));
+    assert_eq!(h.ctl.view().answer.as_deref(), Some("The capital of France is Paris."));
+}
+
+#[test]
+fn an_answer_to_the_persons_question_still_shows_the_answer_card() {
+    let mut h = Harness::connected(accepted());
+    h.event(task(1, "active", "what is the capital of France"));
+    h.event(answer("The capital of France is Paris."));
+    assert_eq!(h.ctl.view().answer.as_deref(), Some("The capital of France is Paris."));
+    assert!(!h.ctl.in_followup());
+    assert!(!h.ctl.view().listening);
+    assert_eq!(h.rec.borrow().mic_starts, 0);
+}
+// 026-B5 fix round 3, finding 9: on a factual request a progress say ("Let me
+// check") never makes a Copy/Insert card; only the final answer does.
+#[test]
+fn a_progress_say_on_a_factual_task_never_makes_an_answer_card() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    let mut h = Harness::connected(s);
+    h.event(task(1, "active", "what is the capital of France"));
+    h.event(progress("Let me check"));
+    assert!(
+        h.ctl.view().answer.is_none(),
+        "progress while working is not an answer card"
+    );
+    assert!(!h.ctl.in_followup());
+    h.event(answer("The capital of France is Paris."));
+    assert_eq!(h.ctl.view().answer.as_deref(), Some("The capital of France is Paris."));
+}
+// 026-B5 end

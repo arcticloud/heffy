@@ -14,11 +14,12 @@
     "header_bytes": 13,
     "header_fields": ["kind:uint8", "ts:float64", "seq:uint32"],
     "byte_order": "header big endian, PCM16 samples little endian",
-    "ts_semantics": "For audio_in (kind 2), ts is the client-clock capture time of the first PCM sample in the chunk (not the later send time); the end of the last sample follows from the payload length at 24 kHz mono PCM16 (payload bytes / 2 / 24000). For screen_frame (kind 1), ts is the capture time of the frame. For voice_out (kind 3), ts is the brain clock time.",
+    "ts_semantics": "For audio_in (kind 2), ts is the client-clock capture time of the first PCM sample in the chunk (not the later send time); the end of the last sample follows from the payload length at 24 kHz mono PCM16 (payload bytes / 2 / 24000). followup_audio (kind 4) has the same ts and payload as audio_in but belongs to the open follow-up recording named by input.followup.start, never to push to talk. For screen_frame (kind 1), ts is the capture time of the frame. For voice_out (kind 3), ts is the brain clock time.",
     "kinds": {
       "1": {"name": "screen_frame", "direction": "client-to-brain", "payload": "JPEG"},
       "2": {"name": "audio_in", "direction": "client-to-brain", "payload": "PCM16 24 kHz mono"},
-      "3": {"name": "voice_out", "direction": "brain-to-client", "payload": "PCM16 24 kHz mono"}
+      "3": {"name": "voice_out", "direction": "brain-to-client", "payload": "PCM16 24 kHz mono"},
+      "4": {"name": "followup_audio", "direction": "client-to-brain", "payload": "PCM16 24 kHz mono, only while a follow-up recording started by input.followup.start is active; origin follow_up, never push to talk"}
     },
     "frame_meta_event": "media.frame.meta"
   },
@@ -78,7 +79,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {"enum": [
-          "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
+          "session.create", "input.text.append", "input.audio.end", "input.followup.start", "input.followup.end", "input.followup.cancel", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "confirm.voice", "client.state", "media.frame.meta",
           "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
           "local_routines.set", "wake.start", "wake.stop", "wake.sound", "wake.test.start", "wake.test.stop",
@@ -96,6 +97,9 @@
         {"if": {"properties": {"type": {"const": "session.create"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/SessionCreate"}}}},
         {"if": {"properties": {"type": {"const": "input.text.append"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputTextAppend"}}}},
         {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputAudioEnd"}}}},
+        {"if": {"properties": {"type": {"const": "input.followup.start"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputFollowUpStart"}}}},
+        {"if": {"properties": {"type": {"const": "input.followup.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputFollowUpEnd"}}}},
+        {"if": {"properties": {"type": {"const": "input.followup.cancel"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputFollowUpCancel"}}}},
         {"if": {"properties": {"type": {"const": "computer.command.results"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/CommandResults"}}}},
         {"if": {"properties": {"type": {"const": "computer.input.nack"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputNack"}}}},
         {"if": {"properties": {"type": {"enum": ["task.activate", "task.dismiss", "task.finish"]}}}, "then": {"properties": {"data": {"$ref": "#/$defs/TaskAction"}}}},
@@ -161,6 +165,44 @@
       "type": "object", "additionalProperties": false,
       "properties": {"pointer": {"$ref": "#/$defs/Pointer"}},
       "examples": [{}, {"pointer": {"x": 600, "y": 400}}]
+    },
+    "InputFollowUpStart": {
+      "x-events": ["input.followup.start"], "x-direction": "client-to-brain",
+      "description": "Start the answer recording to a question the brain asked (say kind question, task_id and question_id) in an acting mode. origin is always follow_up. The recording_id names this one recording; from now on the client sends its audio as media kind 4 (followup_audio), never as push-to-talk kind 2. The brain accepts it only while that exact question is open and unused; the recording is bound to task_id, question_id and recording_id.",
+      "type": "object", "required": ["origin", "task_id", "question_id", "recording_id"], "additionalProperties": false,
+      "properties": {
+        "origin": {"enum": ["follow_up"]},
+        "task_id": {"type": "integer", "minimum": 1},
+        "question_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "recording_id": {"type": "string", "minLength": 1, "maxLength": 128}
+      },
+      "examples": [{"origin": "follow_up", "task_id": 1, "question_id": "q1", "recording_id": "r1"}]
+    },
+    "InputFollowUpEnd": {
+      "x-events": ["input.followup.end"], "x-direction": "client-to-brain",
+      "description": "The person finished answering the open question (silence after speech). Submits the recording only when origin is follow_up and task_id, question_id and recording_id match the one active recording started by input.followup.start and the question was not used yet. The question is then consumed and cannot be claimed again.",
+      "type": "object", "required": ["origin", "task_id", "question_id", "recording_id"], "additionalProperties": false,
+      "properties": {
+        "origin": {"enum": ["follow_up"]},
+        "task_id": {"type": "integer", "minimum": 1},
+        "question_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "recording_id": {"type": "string", "minLength": 1, "maxLength": 128}
+      },
+      "examples": [{"origin": "follow_up", "task_id": 1, "question_id": "q1", "recording_id": "r1"}]
+    },
+    "InputFollowUpCancel": {
+      "x-events": ["input.followup.cancel"], "x-direction": "client-to-brain",
+      "description": "Discard the follow-up recording and close the question without submitting anything (Stop, the follow-up timeout, a lock or a closed microphone). Never input.audio.end: the brain drops all buffered PCM and cancels any early transcription of this recording, and the question and continuation token become invalid.",
+      "type": "object", "required": ["origin", "task_id", "question_id", "recording_id"], "additionalProperties": false,
+      "properties": {
+        "origin": {"enum": ["follow_up"]},
+        "task_id": {"type": "integer", "minimum": 1},
+        "question_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "recording_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "reason": {"type": "string", "maxLength": 64}
+      },
+      "examples": [{"origin": "follow_up", "task_id": 1, "question_id": "q1", "recording_id": "r1"},
+                   {"origin": "follow_up", "task_id": 1, "question_id": "q1", "recording_id": "r1", "reason": "stopped"}]
     },
     "Rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4},
     "Size": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2},
@@ -666,9 +708,15 @@
       "type": "object", "required": ["text"], "additionalProperties": false,
       "properties": {
         "text": {"type": "string"},
-        "local": {"const": true, "description": "Heffy's own words, written on this computer with no model (\"what can I say\", the routine list, the clipboard notice). Absent on everything a model says: clients show only these as Heffy's own answer."}
+        "local": {"const": true, "description": "Heffy's own words, written on this computer with no model (\"what can I say\", the routine list, the clipboard notice). Absent on everything a model says: clients show only these as Heffy's own answer."},
+        "kind": {"enum": ["progress", "question", "answer"], "description": "What the model's words are, decided by the brain: progress (a word while working; spoken, never a Copy/Insert card), question (a question back to the person; spoken, no card, opens the follow-up listening named by task_id and question_id), answer (the reply to a question the person asked; shown with Copy/Insert). The client never infers this from punctuation or from the task title."},
+        "task_id": {"type": "integer", "description": "The task the words belong to (present on a model's kind question)."},
+        "question_id": {"type": "string", "minLength": 1, "maxLength": 128, "description": "On kind question: the one open question this follow-up recording answers, sent back with input.followup.start/end/cancel."}
       },
-      "examples": [{"text": "This is a dry run."}, {"text": "Your routines:", "local": true}]
+      "examples": [{"text": "This is a dry run."}, {"text": "Your routines:", "local": true},
+                   {"text": "Opening Notepad", "kind": "progress", "task_id": 1},
+                   {"text": "Which file should I open?", "kind": "question", "task_id": 1, "question_id": "q1"},
+                   {"text": "The capital of France is Paris.", "kind": "answer", "task_id": 2}]
     },
     "TaskUpdated": {
       "x-events": ["task.updated"], "x-direction": "brain-to-client", "x-swift": "TaskUpdated",

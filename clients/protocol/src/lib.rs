@@ -20,6 +20,10 @@ pub mod ev {
     pub const SESSION_CREATE: &str = "session.create";
     pub const INPUT_TEXT_APPEND: &str = "input.text.append";
     pub const INPUT_AUDIO_END: &str = "input.audio.end";
+    /// Follow-up answer recording after a question back (origin follow_up).
+    pub const INPUT_FOLLOWUP_START: &str = "input.followup.start";
+    pub const INPUT_FOLLOWUP_END: &str = "input.followup.end";
+    pub const INPUT_FOLLOWUP_CANCEL: &str = "input.followup.cancel";
     pub const COMMAND_RESULTS: &str = "computer.command.results";
     pub const INPUT_NACK: &str = "computer.input.nack";
     pub const TASK_ACTIVATE: &str = "task.activate";
@@ -79,10 +83,13 @@ pub mod ev {
     pub const WAKE_TEST_RESULT: &str = "wake.test.result";
 }
 
-pub const CLIENT_TO_BRAIN: [&str; 26] = [
+pub const CLIENT_TO_BRAIN: [&str; 29] = [
     ev::SESSION_CREATE,
     ev::INPUT_TEXT_APPEND,
     ev::INPUT_AUDIO_END,
+    ev::INPUT_FOLLOWUP_START,
+    ev::INPUT_FOLLOWUP_END,
+    ev::INPUT_FOLLOWUP_CANCEL,
     ev::COMMAND_RESULTS,
     ev::INPUT_NACK,
     ev::TASK_ACTIVATE,
@@ -284,6 +291,41 @@ pub struct SessionCreate {
 pub struct InputAudioEnd {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer: Option<Point>,
+}
+
+/// `input.followup.start`: the answer recording to the one open question
+/// `question_id` of task `task_id`, always origin `follow_up`. The audio
+/// that follows is media kind 4 (`followup_audio`), never push to talk.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputFollowUpStart {
+    pub origin: String,
+    pub task_id: i64,
+    pub question_id: String,
+    pub recording_id: String,
+}
+
+/// `input.followup.end`: the answer recording ended on silence.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputFollowUpEnd {
+    pub origin: String,
+    pub task_id: i64,
+    pub question_id: String,
+    pub recording_id: String,
+}
+
+/// `input.followup.cancel`: discard the answer recording and close the
+/// question without submitting anything (Stop, timeout, lock, no answer).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputFollowUpCancel {
+    pub origin: String,
+    pub task_id: i64,
+    pub question_id: String,
+    pub recording_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -559,6 +601,19 @@ pub struct ConfirmDone {
     pub approved: bool,
 }
 
+/// What the model's words are, decided by the brain (`say.kind`). The
+/// client never infers it from punctuation or the task title.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SayKind {
+    /// A word while working: spoken, never a Copy/Insert card.
+    Progress,
+    /// A question back to the person: no card, starts follow-up listening.
+    Question,
+    /// The answer to a question the person asked: the Copy/Insert card.
+    Answer,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Say {
     pub text: String,
@@ -566,6 +621,39 @@ pub struct Say {
     /// routine list, the clipboard notice). Never on a model's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<bool>,
+    /// Decided by the brain: progress, question or answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<SayKind>,
+    /// The task the words belong to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<i64>,
+    /// On `kind: question`: the one open question its answer continues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_id: Option<String>,
+}
+
+impl From<&str> for Say {
+    fn from(text: &str) -> Self {
+        Say {
+            text: text.to_string(),
+            local: None,
+            kind: None,
+            task_id: None,
+            question_id: None,
+        }
+    }
+}
+
+impl From<String> for Say {
+    fn from(text: String) -> Self {
+        Say {
+            text,
+            local: None,
+            kind: None,
+            task_id: None,
+            question_id: None,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

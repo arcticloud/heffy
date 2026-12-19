@@ -1,0 +1,4 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Слушаю. "}]}}]}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Что сделать?"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":700,"candidatesTokenCount":10}}
+

@@ -1,0 +1,26 @@
+data: {"type":"response.created","response":{"id":"resp_drive_01","status":"in_progress"}}
+
+data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_click","type":"function_call","call_id":"call_click","name":"click","arguments":""}}
+
+data: {"type":"response.function_call_arguments.delta","item_id":"fc_click","output_index":0,"delta":"{\"x\": 60, \"y\": 40}"}
+
+data: {"type":"response.function_call_arguments.done","item_id":"fc_click","output_index":0,"arguments":"{\"x\": 60, \"y\": 40}"}
+
+data: {"type":"response.output_item.done","output_index":0,"item":{"id":"fc_click","type":"function_call","call_id":"call_click","name":"click","arguments":"{\"x\": 60, \"y\": 40}"}}
+
+data: {"type":"response.output_item.added","output_index":1,"item":{"id":"fc_type","type":"function_call","call_id":"call_type","name":"type","arguments":""}}
+
+data: {"type":"response.function_call_arguments.delta","item_id":"fc_type","output_index":1,"delta":"{\"text\": \"hello\"}"}
+
+data: {"type":"response.function_call_arguments.done","item_id":"fc_type","output_index":1,"arguments":"{\"text\": \"hello\"}"}
+
+data: {"type":"response.output_item.done","output_index":1,"item":{"id":"fc_type","type":"function_call","call_id":"call_type","name":"type","arguments":"{\"text\": \"hello\"}"}}
+
+data: {"type":"response.output_item.added","output_index":2,"item":{"id":"fc_done","type":"function_call","call_id":"call_done","name":"done","arguments":""}}
+
+data: {"type":"response.function_call_arguments.delta","item_id":"fc_done","output_index":2,"delta":"{\"summary\": \"Clicked and typed hello\"}"}
+
+data: {"type":"response.output_item.done","output_index":2,"item":{"id":"fc_done","type":"function_call","call_id":"call_done","name":"done","arguments":"{\"summary\": \"Clicked and typed hello\"}"}}
+
+data: {"type":"response.completed","response":{"id":"resp_drive_01","status":"completed","usage":{"input_tokens":1100,"output_tokens":46}}}
+

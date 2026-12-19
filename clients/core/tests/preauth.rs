@@ -181,6 +181,6 @@ fn without_an_owner_nothing_changes() {
         events
             .borrow()
             .iter()
-            .any(|e| matches!(e, SessionEvent::Say(t) if t == "hello"))
+            .any(|e| matches!(e, SessionEvent::Say(t) if t.text == "hello"))
     );
 }
