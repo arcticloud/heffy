@@ -1794,7 +1794,32 @@ def _shell_compact(name: str) -> bool:
     return any(c in _SHELL_COMPACT or c.startswith(_SHELL_COMPACT_START) for c in {k, short} if c)
 
 
-_OPEN_EXT = re.compile(r"(?i)\.(?:exe|com|lnk|msc|cpl|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta|appref-ms|url)$")
+_OPEN_EXTS = (
+    ".exe",
+    ".com",
+    ".lnk",
+    ".msc",
+    ".cpl",
+    ".bat",
+    ".cmd",
+    ".ps1",
+    ".vbs",
+    ".vbe",
+    ".js",
+    ".jse",
+    ".wsf",
+    ".hta",
+    ".appref-ms",
+    ".url",
+)
+
+
+def _strip_open_ext(text: str) -> str:
+    low = text.lower()
+    for ext in _OPEN_EXTS:
+        if low.endswith(ext):
+            return text[: -len(ext)]
+    return text
 
 
 def opens_shell(text: str) -> str:
@@ -1808,8 +1833,8 @@ def opens_shell(text: str) -> str:
     # its first word (`cmd /c calc`: a slash there is a switch, not a folder).
     words = t.split()
     parts = {t, re.split(r"[\\/]", t.rstrip("\\/"))[-1], words[0] if words else t}
-    for part in parts:
-        name = _OPEN_EXT.sub("", part.strip()).replace("_", " ").strip()
+    for part in sorted(parts, key=len):
+        name = _strip_open_ext(part.strip()).replace("_", " ").strip()
         if name and (_OPENS_SHELL.search(name) or _shell_compact(name)):
             return f"opens a shell, script host or system tool: {quote(visible(text.strip()[:80])[:80])}"
     return ""

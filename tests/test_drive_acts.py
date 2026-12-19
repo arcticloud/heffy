@@ -54,7 +54,8 @@ def _loopback(address) -> bool:
 
 
 def _local_socket(sock, address) -> bool:
-    return getattr(sock, "family", None) == socket.AF_UNIX and isinstance(address, (str, bytes))
+    af_unix = getattr(socket, "AF_UNIX", None)
+    return af_unix is not None and getattr(sock, "family", None) == af_unix and isinstance(address, (str, bytes))
 
 
 @pytest.fixture
@@ -82,13 +83,14 @@ def offline(monkeypatch):
 
 
 def test_offline_allows_local_sockets_and_blocks_network(offline, tmp_path):
-    path = tmp_path / "ws"
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
-        server.bind(str(path))
-        server.listen(1)
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.connect(str(path))
-            assert offline == []
+    if hasattr(socket, "AF_UNIX"):
+        path = tmp_path / "ws"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+            server.bind(str(path))
+            server.listen(1)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.connect(str(path))
+                assert offline == []
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
         with pytest.raises(OSError, match="network blocked"):

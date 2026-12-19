@@ -37,9 +37,17 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
-# Start the installed heffy.exe with the desktop shell's own (non-elevated)
-# token: the command line's --self-test refuses administrator rights by
-# design (exit 77), while the CI runner runs this checker elevated.
+$script:IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+  [Security.Principal.WindowsBuiltInRole]::Administrator)
+$script:SelfTestUser = $null
+$script:SelfTestSid = $null
+$script:SelfTestAppHome = $null
+$script:SelfTestHome = $null
+
+# Start the installed heffy.exe as a temporary standard user: the command
+# line's --self-test refuses administrator rights by design, while the CI
+# runner runs this checker elevated (with UAC off there is no medium token of
+# the runner's own to borrow from the desktop shell).
 $HeffyLauncherSource = @'
 using System;
 using System.Runtime.InteropServices;
@@ -51,36 +59,18 @@ public static class HeffySelfTestLauncher {
         public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
         public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
     }
-    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
-    [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
-    [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
-    [DllImport("advapi32.dll", SetLastError=true)] static extern bool DuplicateTokenEx(IntPtr token, uint access, IntPtr attrs, int impLevel, int tokenType, out IntPtr newToken);
-    [DllImport("advapi32.dll", SetLastError=true)] static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int length, out int retLength);
-    [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+    [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+    static extern bool CreateProcessWithLogonW(string user, string domain, string password, uint logonFlags,
+        string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir,
+        ref STARTUPINFO si, out PROCESS_INFORMATION pi);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-    public static int Start(string exe, string args) {
-        IntPtr shell = GetShellWindow(); if (shell == IntPtr.Zero) return 0;
-        uint pid; GetWindowThreadProcessId(shell, out pid); if (pid == 0) return 0;
-        IntPtr proc = OpenProcess(0x1000, false, pid); if (proc == IntPtr.Zero) return 0;
-        IntPtr tok = IntPtr.Zero;
-        if (!OpenProcessToken(proc, 0x0008 | 0x0002, out tok)) { CloseHandle(proc); return 0; }
-        CloseHandle(proc);
-        IntPtr primary = IntPtr.Zero;
-        if (!DuplicateTokenEx(tok, 0x02000000, IntPtr.Zero, 2, 1, out primary)) { CloseHandle(tok); return 0; }
-        CloseHandle(tok);
-        IntPtr buf = Marshal.AllocHGlobal(4);
-        int len; bool got = GetTokenInformation(primary, 20, buf, 4, out len);
-        int elevated = got ? Marshal.ReadInt32(buf) : 1;
-        Marshal.FreeHGlobal(buf);
-        if (elevated != 0) { CloseHandle(primary); return 0; }
+    public static int Start(string user, string password, string exe, string args) {
         var si = new STARTUPINFO();
-        si.cb = Marshal.SizeOf(typeof(STARTUPINFO)); si.dwFlags = 1; si.wShowWindow = 0;
+        si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
         var cmd = new StringBuilder("\"" + exe + "\" " + args);
         PROCESS_INFORMATION pi;
-        bool ok = CreateProcessWithTokenW(primary, 0, exe, cmd, 0x08000000, IntPtr.Zero, null, ref si, out pi);
-        CloseHandle(primary);
-        if (!ok) return 0;
+        bool ok = CreateProcessWithLogonW(user, null, password, 1, exe, cmd, 0x08000000, IntPtr.Zero, null, ref si, out pi);
+        if (!ok) { int e = Marshal.GetLastWin32Error(); return e == 0 ? -1 : -e; }
         int started = pi.dwProcessId;
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
         return started;
@@ -122,39 +112,61 @@ function Get-Installed {
     Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($InstallDir + "\", [StringComparison]::OrdinalIgnoreCase) })
 }
 
-$script:SelfTestTask = $null
-
-function Stop-SelfTestTask {
-  if ($script:SelfTestTask) {
-    & schtasks.exe /Delete /TN $script:SelfTestTask /F 2>$null | Out-Null
-    $script:SelfTestTask = $null
+function Remove-SelfTestUser {
+  if ($script:SelfTestUser) {
+    foreach ($p in @(Get-Installed)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 300
+    if ($script:SelfTestSid) {
+      $Deadline = (Get-Date).AddSeconds(10)
+      do {
+        $Profiles = @(Get-CimInstance Win32_UserProfile -Filter "SID='$($script:SelfTestSid)'" -ErrorAction SilentlyContinue)
+        if (-not $Profiles) { break }
+        foreach ($ProfileInfo in $Profiles) {
+          Remove-CimInstance -InputObject $ProfileInfo -Confirm:$false -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Milliseconds 500
+      } while ((Get-Date) -lt $Deadline -and @(Get-CimInstance Win32_UserProfile -Filter "SID='$($script:SelfTestSid)'" -ErrorAction SilentlyContinue))
+    }
+    $Net = Join-Path $env:SystemRoot "System32\net.exe"
+    & $Net user $script:SelfTestUser /delete *> $null
+    $script:SelfTestUser = $null
+    $script:SelfTestSid = $null
+  }
+  if ($script:SelfTestHome -and (Test-Path -LiteralPath $script:SelfTestHome)) {
+    Remove-Item -LiteralPath $script:SelfTestHome -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  if ($script:SelfTestAppHome -and (Test-Path -LiteralPath $script:SelfTestAppHome)) {
+    Remove-Item -LiteralPath $script:SelfTestAppHome -Recurse -Force -ErrorAction SilentlyContinue
   }
 }
 
 function Start-HeffySelfTest([string] $Exe, [string] $Out) {
   $arguments = "--self-test --out `"$Out`" --timeout 900"
-  $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
-    [Security.Principal.WindowsBuiltInRole]::Administrator)
-  if (-not $elevated) {
+  if (-not $script:IsElevated) {
     Start-Process -FilePath $Exe -WindowStyle Hidden `
       -ArgumentList @("--self-test", "--out", "`"$Out`"", "--timeout", "900") | Out-Null
     return
   }
-  $started = [HeffySelfTestLauncher]::Start($Exe, $arguments)
-  if ($started -ne 0) { return }
-  # No medium-integrity shell token is available here (UAC off or no desktop
-  # shell): a limited scheduled task runs the command as this same user.
-  $name = "HeffySelfTest-" + [Guid]::NewGuid().ToString("N")
-  $wrapper = Join-Path (Split-Path -Parent $Out) "self-test.cmd"
-  $line = '@"' + $Exe + '" ' + $arguments + ' > "' + $Out + '.log" 2>&1'
-  [IO.File]::WriteAllText($wrapper, "@echo off`r`n" + $line + "`r`n", [Text.Encoding]::ASCII)
-  & schtasks.exe /Create /TN $name /TR $wrapper /SC ONCE /ST 23:59 /RU "$env:USERDOMAIN\$env:USERNAME" /RL LIMITED /IT /F | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw "could not create the limited self-test task (exit $LASTEXITCODE)" }
-  $script:SelfTestTask = $name
-  & schtasks.exe /Run /TN $name | Out-Null
+  $script:SelfTestUser = "hf" + [Guid]::NewGuid().ToString("N").Substring(0, 8)
+  $Alphabet = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+  $Bytes = New-Object byte[] 20
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($Bytes)
+  $Password = "Hf!" + (-join ($Bytes | ForEach-Object { $Alphabet[$_ % $Alphabet.Length] }))
+  $Net = Join-Path $env:SystemRoot "System32\net.exe"
+  $Created = & $Net user $script:SelfTestUser $Password /add 2>&1
   if ($LASTEXITCODE -ne 0) {
-    Stop-SelfTestTask
-    throw "could not start the limited self-test task (exit $LASTEXITCODE)"
+    $script:SelfTestUser = $null
+    throw "could not create the self-test user (exit $LASTEXITCODE): $Created"
+  }
+  $script:SelfTestSid = (New-Object System.Security.Principal.NTAccount($script:SelfTestUser)).Translate(
+    [System.Security.Principal.SecurityIdentifier]).Value
+  $Wrapper = Join-Path (Split-Path -Parent $Out) "self-test.cmd"
+  $Line = '@"' + $Exe + '" ' + $arguments + ' > "' + $Out + '.log" 2>&1'
+  [IO.File]::WriteAllText($Wrapper, "@echo off`r`n" + $Line + "`r`n", [Text.Encoding]::ASCII)
+  $Cmd = Join-Path $env:SystemRoot "System32\cmd.exe"
+  $Started = [HeffySelfTestLauncher]::Start($script:SelfTestUser, $Password, $Cmd, "/d /c `"$Wrapper`"")
+  if ($Started -le 0) {
+    throw "could not start the self-test as the standard user (error $(-$Started))"
   }
 }
 
@@ -273,8 +285,18 @@ if ($LASTEXITCODE -ne 0) { throw "on-device speech does not load from the instal
 # settings, History and logs in a new folder of its own under %TEMP% (the
 # "start" line of the trace names it). Its last step keeps it running for
 # the uninstall below.
-$AppHome = Join-Path ([IO.Path]::GetTempPath()) ("heffy-check-" + [Guid]::NewGuid().ToString("N"))
+try {
+$AppHome = if ($script:IsElevated) {
+  Join-Path $env:ProgramData ("HeffyCheck-" + [Guid]::NewGuid().ToString("N"))
+} else {
+  Join-Path ([IO.Path]::GetTempPath()) ("heffy-check-" + [Guid]::NewGuid().ToString("N"))
+}
+$script:SelfTestAppHome = $AppHome
 New-Item -ItemType Directory -Force -Path $AppHome | Out-Null
+if ($script:IsElevated) {
+  & icacls.exe $AppHome /grant "*S-1-5-32-545:(OI)(CI)M" /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "could not grant Users access to $AppHome" }
+}
 $Trace = Join-Path $AppHome "self-test.jsonl"
 Start-HeffySelfTest -Exe (Join-Path $InstallDir "bin\heffy.exe") -Out $Trace
 $Started = Get-Date
@@ -294,18 +316,24 @@ if (Test-Path -LiteralPath $Trace) {
     if ($Event.kind -eq "step" -and $Event.n -eq 1) { $Port = ([uri] [string] $Event.step.settings.brain_url).Port }
   }
 }
+$script:SelfTestHome = $SelfTestHome
 if (-not $Connected) {
   if (Test-Path -LiteralPath $Trace) { Get-Content -LiteralPath $Trace -Tail 20 | ForEach-Object { Write-Host "  $_" } }
+  $TestLog = "$Trace.log"
+  if (Test-Path -LiteralPath $TestLog) { Get-Content -LiteralPath $TestLog -Tail 20 | ForEach-Object { Write-Host "  self-test: $_" } }
   if ($SelfTestHome) {
     $BrainLog = Join-Path $SelfTestHome "Local\logs\brain.log"
     if (Test-Path -LiteralPath $BrainLog) { Get-Content -LiteralPath $BrainLog -Tail 20 | ForEach-Object { Write-Host "  brain: $_" } }
   }
   foreach ($p in @(Get-Installed)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
-  Stop-SelfTestTask
   throw "the installed heffy.exe did not start and connect to the bundled brain"
 }
-if (-not $SelfTestHome -or -not $SelfTestHome.StartsWith([IO.Path]::GetTempPath(), [StringComparison]::OrdinalIgnoreCase)) {
-  Stop-SelfTestTask
+$SelfTestTemp = [IO.Path]::GetTempPath()
+if ($script:SelfTestSid) {
+  $ProfileInfo = Get-CimInstance Win32_UserProfile -Filter "SID='$($script:SelfTestSid)'" -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($ProfileInfo -and $ProfileInfo.LocalPath) { $SelfTestTemp = Join-Path $ProfileInfo.LocalPath "AppData\Local\Temp" }
+}
+if (-not $SelfTestHome -or -not $SelfTestHome.StartsWith($SelfTestTemp, [StringComparison]::OrdinalIgnoreCase)) {
   throw "the self-test did not keep its files in a folder of its own under TEMP ('$SelfTestHome')"
 }
 $Running = @(Get-Installed)
@@ -337,7 +365,7 @@ if (Get-ItemProperty -LiteralPath $RunKey -Name "Heffy" -ErrorAction SilentlyCon
   Remove-ItemProperty -LiteralPath $RunKey -Name "Heffy"
   throw "the Open Heffy when I sign in value is still there after uninstall"
 }
-Stop-SelfTestTask
-Remove-Item -LiteralPath $AppHome -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $SelfTestHome -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host "install check: PASS"
+} finally {
+  Remove-SelfTestUser
+}
