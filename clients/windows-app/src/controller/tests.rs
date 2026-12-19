@@ -1,5 +1,6 @@
 //! The state machine against fake ports: a session channel pair the test
 //! plays the driver on, a brain worker the test answers, a recording mic.
+#![allow(clippy::type_complexity)]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -53,17 +54,15 @@ fn question_say(text: &str, task_id: i64, question_id: &str) -> SessionEvent {
 }
 
 /// Voice reports sent by the controller, without the timestamp values.
-type VoiceReport = (
+fn voice_reports(
+    sent: &[Inbound],
+) -> Vec<(
     String,
     bool,
     heffy_client_core::protocol::Sound,
     Option<std::time::Instant>,
     Option<std::time::Instant>,
-);
-
-type SettingChange = Box<dyn Fn(&mut Settings)>;
-
-fn voice_reports(sent: &[Inbound]) -> Vec<VoiceReport> {
+)> {
     sent.iter()
         .filter_map(|m| match m {
             Inbound::ConfirmVoice {
@@ -2427,7 +2426,7 @@ fn keys_and_safety_settings_wait_until_the_task_ends() {
     });
     assert!(h.rec.borrow().keys.is_empty(), "no key changes while a task runs");
 
-    let weaker: Vec<SettingChange> = vec![
+    let weaker: Vec<Box<dyn Fn(&mut Settings)>> = vec![
         Box::new(|s| s.confirm_risky = false),
         Box::new(|s| s.mode = "drive".into()),
         Box::new(|s| s.provider = "openai-compatible:evil".into()),
@@ -2538,7 +2537,7 @@ fn speech_and_memory_settings_wait_until_the_task_ends() {
     let mut h = Harness::connected(s);
     h.event(task(1, "active", "read the page"));
     let before = h.ctl.settings().clone();
-    let weaker: Vec<SettingChange> = vec![
+    let weaker: Vec<Box<dyn Fn(&mut Settings)>> = vec![
         Box::new(|s| s.stt = "openai-compatible:evil".into()),
         Box::new(|s| s.voice_local = false),
         Box::new(|s| s.speech_model = Some("whisper:small".into())),
@@ -2578,7 +2577,7 @@ fn the_wake_word_waits_until_the_task_ends() {
     let mut h = Harness::connected(accepted());
     h.event(task(1, "active", "read the page"));
     let before = h.ctl.settings().clone();
-    let weaker: Vec<SettingChange> = vec![
+    let weaker: Vec<Box<dyn Fn(&mut Settings)>> = vec![
         Box::new(|s| s.wake_on = true),
         Box::new(|s| s.wake_word = "Jarvis".into()),
         Box::new(|s| s.wake_sensitivity = "high".into()),

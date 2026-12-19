@@ -34,28 +34,23 @@ pub mod trust;
 pub mod uia;
 pub mod winlist;
 
+#[cfg(windows)]
+pub mod win;
+
+/// The Windows-only `win` API surface the app calls unconditionally, kept
+/// available as the inert non-Windows counterpart.
 #[cfg(not(windows))]
 pub mod win {
-    //! The pure-crate stand-in for the Windows backends: enough for the
-    //! shared decision logic to compile and its tests to run elsewhere.
+    use crate::open::SystemDirs;
 
-    /// No system folders outside Windows: the shared environment rules fall
-    /// back to their empty PATH.
-    pub fn system_dirs() -> crate::open::SystemDirs {
-        crate::open::SystemDirs {
-            system32: String::new(),
-            windows: String::new(),
-        }
+    pub fn system_dirs() -> SystemDirs {
+        SystemDirs::default()
     }
 
     pub mod probe {
-        /// No Windows windows to protect outside Windows.
         pub fn protect(_pid: u32) {}
     }
 }
-
-#[cfg(windows)]
-pub mod win;
 
 use heffy_client_core::fakes;
 use heffy_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};

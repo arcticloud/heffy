@@ -188,6 +188,7 @@ fn full_screen_dry_run_plans_and_posts_nothing() {
     assert!(h.ax_reads.borrow().is_empty(), "no app is read without a target");
 }
 
+#[allow(clippy::type_complexity)]
 #[test]
 fn a_line_hook_answers_the_lines_the_client_handles_itself() {
     use heffy_client_core::session::LineContext;

@@ -1103,9 +1103,6 @@ pub fn launch_in(l: &Launch, s: &Staged, relaunch: bool, app_pid: u32) -> Result
     Ok(())
 }
 
-/// The elevated installer launch the waiter uses (tests give their own).
-pub type LaunchElevated<'a> = &'a dyn Fn(&Path, &[OsString], &[(OsString, OsString)]) -> Result<i32, u32>;
-
 /// What the waiter needs to install (tests give their own).
 pub struct Finish<'a> {
     pub local: PathBuf,
@@ -1127,7 +1124,8 @@ pub struct Finish<'a> {
     /// 1223 when the person declined the prompt). Production uses
     /// [`launch_elevated_real`]; tests give a fake launcher so no UAC prompt
     /// ever shows.
-    pub launch_elevated: LaunchElevated<'a>,
+    #[allow(clippy::type_complexity)]
+    pub launch_elevated: &'a dyn Fn(&Path, &[OsString], &[(OsString, OsString)]) -> Result<i32, u32>,
 }
 
 /// The waiter (`heffy-handoff.exe --finish-update ...`), see [`finish_in`].

@@ -126,16 +126,11 @@ pub fn parse_d(d: &str) -> Result<Vec<Seg>, String> {
     Ok(out)
 }
 
-/// An arc segment of an SVG path: rx, ry, rotation, large arc, sweep, end point.
-pub type ArcSeg = (f64, f64, f64, bool, bool, f64, f64);
-
-/// An arc's centre form: centre, radii, cos and sin of the rotation, start angle and sweep.
-pub type ArcCenter = (f64, f64, f64, f64, f64, f64, f64, f64);
-
 /// An arc's centre form (SVG implementation notes F.6.5): centre, radii
 /// (scaled up when too small), cos and sin of the rotation, start angle and
 /// sweep, radians.
-pub fn arc_center(from: (f64, f64), seg: ArcSeg) -> Option<ArcCenter> {
+#[allow(clippy::type_complexity)]
+pub fn arc_center(from: (f64, f64), seg: (f64, f64, f64, bool, bool, f64, f64)) -> Option<(f64, f64, f64, f64, f64, f64, f64, f64)> {
     let (rx, ry, rot, large, sweep, x2, y2) = seg;
     let (x1, y1) = from;
     if rx == 0.0 || ry == 0.0 || (x1 == x2 && y1 == y2) {

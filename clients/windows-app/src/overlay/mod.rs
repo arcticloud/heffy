@@ -24,8 +24,6 @@ mod sheet;
 mod win;
 
 use crate::contracts::{OverlayCmd, UiAction};
-#[cfg(windows)]
-use std::sync::mpsc;
 use std::sync::mpsc::Sender;
 
 /// Posted to the overlay thread when a command is queued.
@@ -100,6 +98,7 @@ fn spawn_with(
     actions: Sender<UiAction>,
     opts: Options,
 ) -> Result<(OverlayHandle, std::thread::JoinHandle<()>), String> {
+    use std::sync::mpsc;
     let (tx, rx) = mpsc::channel();
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     let join = std::thread::Builder::new()
@@ -129,10 +128,9 @@ pub fn sheet(args: &[String]) -> Result<(), String> {
     sheet::run(args)
 }
 
-/// `heffy --companion-sheet DIR`: every companion state to PNG, no window.
 #[cfg(not(windows))]
 pub fn sheet(_args: &[String]) -> Result<(), String> {
-    Err("--companion-sheet needs Windows".into())
+    Err("the overlay needs Windows".into())
 }
 
 /// `--overlay-demo [--visible-to-capture]`: every state, mic levels, a

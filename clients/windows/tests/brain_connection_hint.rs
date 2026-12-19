@@ -23,6 +23,11 @@ fn stderr(out: &Output) -> String {
 
 /// In an elevated shell the command line refuses by design, with its own
 /// code and one line, before anything is dispatched.
+#[allow(dead_code)]
+fn refused_elevated(out: &Output) -> bool {
+    out.status.code() == Some(77) && stderr(out).contains("administrator rights")
+}
+
 fn assert_refused(out: &Output) {
     assert_eq!(out.status.code(), Some(77), "{}", stderr(out));
     assert!(

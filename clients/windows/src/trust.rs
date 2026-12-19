@@ -170,22 +170,20 @@ pub fn local_path(path: &Path) -> bool {
         && parts.all(|p| matches!(p, Component::Normal(_)))
 }
 
-/// The same Windows drive-path rule on hosts that are not Windows, for the
-/// shared updater logic and its tests: `X:\` or `X:/` followed by plain names,
-/// never a relative path, a UNC path or a `..` segment.
+/// The Windows drive-path spelling is checked on non-Windows hosts too, so
+/// the OS-neutral update rules and their tests run everywhere.
 #[cfg(not(windows))]
 pub fn local_path(path: &Path) -> bool {
-    let Some(text) = path.to_str() else {
-        return false;
-    };
-    let bytes = text.as_bytes();
-    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' || !matches!(bytes[2], b'\\' | b'/') {
-        return false;
-    }
-    text[3..]
-        .split(['\\', '/'])
-        .filter(|part| !part.is_empty())
-        .all(|part| part != "." && part != "..")
+    let s = path.to_string_lossy();
+    let b = s.as_bytes();
+    b.len() >= 3
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && matches!(b[2], b'\\' | b'/')
+        && s[3..]
+            .split(['\\', '/'])
+            .filter(|p| !p.is_empty())
+            .all(|p| p != "." && p != "..")
 }
 
 /// Keep the checked objects open through process creation. Walk from the

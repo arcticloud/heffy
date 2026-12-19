@@ -200,7 +200,7 @@ pub fn view_message(view: &AppView, ui: &UiExtras) -> String {
 
 /// What a page posted.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(clippy::large_enum_variant)] // one action carries the whole settings page, as the page sends it
+#[allow(clippy::large_enum_variant)]
 pub enum PageMsg {
     Action(UiAction),
     /// The page's script is running; send it the view.
@@ -1507,6 +1507,7 @@ mod tests {
         );
     }
 
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn page_messages_are_actions_or_shell_requests() {
         assert_eq!(
@@ -1541,10 +1542,8 @@ mod tests {
             PageMsg::Unknown(_)
         ));
         // A whole settings object round-trips (the Settings page posts it).
-        let s = Settings {
-            talk_shortcut: Shortcut::CTRL_SHIFT_SPACE,
-            ..Default::default()
-        };
+        let mut s = Settings::default();
+        s.talk_shortcut = Shortcut::CTRL_SHIFT_SPACE;
         let json = serde_json::to_string(&UiAction::SaveSettings { settings: s.clone() }).unwrap();
         assert_eq!(
             parse_message(&json),
@@ -1552,12 +1551,11 @@ mod tests {
         );
     }
 
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn the_view_message_carries_type_and_extras() {
-        let view = AppView {
-            answer: Some("42".into()),
-            ..AppView::default()
-        };
+        let mut view = AppView::default();
+        view.answer = Some("42".into());
         let ui = UiExtras {
             talk: "Ctrl+Space".into(),
             ..Default::default()
@@ -1578,12 +1576,11 @@ mod tests {
     }
 
     /// S15: megabytes of model text never reach the page.
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn the_view_message_clamps_the_answer() {
-        let view = AppView {
-            answer: Some("x".repeat(1_000_000)),
-            ..AppView::default()
-        };
+        let mut view = AppView::default();
+        view.answer = Some("x".repeat(1_000_000));
         let v: serde_json::Value = serde_json::from_str(&view_message(&view, &UiExtras::default())).unwrap();
         let a = v["answer"].as_str().unwrap();
         assert!(a.chars().count() <= crate::contracts::MAX_ANSWER_CHARS, "{}", a.len());
@@ -1592,18 +1589,17 @@ mod tests {
 
     /// N4: the card's whole text reaches the page, and the page writes it
     /// as text into a box that scrolls and keeps its lines.
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn the_confirm_card_shows_the_whole_text_as_text() {
-        let mut view = AppView {
-            confirm: Some(crate::contracts::ConfirmView {
-                id: "d1".into(),
-                summary: "type: 851 characters".into(),
-                seconds_left: 8.0,
-                voice: false,
-                detail: Some("<b>line one</b>\nline two".into()),
-            }),
-            ..AppView::default()
-        };
+        let mut view = AppView::default();
+        view.confirm = Some(crate::contracts::ConfirmView {
+            id: "d1".into(),
+            summary: "type: 851 characters".into(),
+            seconds_left: 8.0,
+            voice: false,
+            detail: Some("<b>line one</b>\nline two".into()),
+        });
         let v: serde_json::Value = serde_json::from_str(&view_message(&view, &UiExtras::default())).unwrap();
         assert_eq!(v["confirm"]["detail"], "<b>line one</b>\nline two");
         view.confirm.as_mut().unwrap().detail = None;

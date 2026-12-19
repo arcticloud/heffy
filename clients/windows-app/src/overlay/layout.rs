@@ -383,7 +383,8 @@ pub struct ConfirmHome {
 
 impl ConfirmHome {
     /// Global px rect of a rect laid out relative to `origin` (points).
-    pub fn to_px(self, r: Rect) -> Rect {
+    #[allow(clippy::wrong_self_convention)]
+    pub fn to_px(&self, r: Rect) -> Rect {
         Rect::new(
             self.origin.x + r.x * self.s,
             self.origin.y + r.y * self.s,

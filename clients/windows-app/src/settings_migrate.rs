@@ -448,7 +448,7 @@ mod tests {
         let v1 = json!({"schema_version": 0});
         let s = Settings {
             acting_default: true,
-            ..Settings::default()
+            ..Default::default()
         };
         let first = at_start(&s, Some(&v1), Some(&v1));
         assert_eq!(first.ran, vec![CURRENT], "only the crash-reports step ran");
