@@ -1163,7 +1163,6 @@ def editor_text_area(el: dict, app: str | None) -> bool:
 # positive focus evidence. A label containing "Search" or "Document" alone is
 # not enough (Search notes and an Inbox page stay ambiguous and ask).
 _WINDOWS_SEARCH_NAMES = frozenset({"search", "search...", "search…", "поиск", "поиск...", "поиск…", "найти"})
-_WINDOWS_EDITOR_NAMES = frozenset({"document", "text editor", "документ", "текстовый редактор"})
 _WINDOWS_EDITOR_PROGRAMS = frozenset({"notepad", "notepad++", "wordpad", "write", "winword"})
 _SEARCH_REQUEST = re.compile(r"\b(?:search(?:\s+(?:field|box))?|поиск\w*|строк\w*\s+поиска)\b", re.I)
 
@@ -1190,10 +1189,10 @@ _WINDOWS_BROWSER_NAMES = re.compile(
 
 def windows_editor_area(el: object) -> bool:
     """A verified Windows document/editor where Space types text rather than
-    pressing a control. A known editor program, an exact Document/Text editor
-    name or a code editor's own area; a browser page titled Document is not an
-    editor, and chat/terminal surroundings ask. The macOS editor app allowlist
-    is not used."""
+    pressing a control. A known editor program is required: a missing process
+    name is unknown focus (a browser page or a report with only role document
+    and title Document asks), and chat/terminal surroundings ask. The macOS
+    editor app allowlist is not used."""
     if not isinstance(el, dict) or str(el.get("role") or "") not in MULTILINE_ROLES:
         return False
     around = [n.replace("_", " ") for n in element_surroundings(el)]
@@ -1202,10 +1201,9 @@ def windows_editor_area(el: object) -> bool:
     if any(_WINDOWS_BROWSER_NAMES.search(n) for n in around):
         return False
     program = program_stem(program_name(el))
-    if program:
-        return program in _WINDOWS_EDITOR_PROGRAMS or program in EDITOR_PROGRAMS
-    names = [normalize(n).strip() for n in element_names(el)]
-    return any(n in _WINDOWS_EDITOR_NAMES or CODE_EDITOR_AREA.search(n) for n in names)
+    if not program:
+        return False
+    return program in _WINDOWS_EDITOR_PROGRAMS or program in EDITOR_PROGRAMS
 
 
 # Terminals (S1). Return, Control+M, Control+J and a typed line break there run
@@ -2587,7 +2585,6 @@ _SAFE_NAVIGATION_NAMES = frozenset(
         "new post",
         "sign in",
         "credit card",
-        "current password",
         "wire transfer",
         "post office",
         "how to delete a file in windows",
@@ -2601,9 +2598,9 @@ _FINAL_ACTION_NAMES = frozenset({"apply", "save", "run", "restart", "reboot"})
 
 def safe_harmless_control(el: object) -> bool:
     """A control that is only navigation or text entry, independently of the
-    request wording: a safe navigation label (or a non-risky name), a text
-    field or document, or the Current password setup field. Action links and
-    buttons whose name is a risky action (Send, Delete, Pay) are not safe."""
+    request wording: a safe navigation label (or a non-risky name), or a text
+    field or document. Action links and buttons whose name is a risky action
+    (Send, Delete, Pay) are not safe."""
     if not isinstance(el, dict):
         return False
     role = plain_role(el)
@@ -2629,11 +2626,12 @@ def _final_action_target(targets: Sequence[dict]) -> bool:
     return False
 
 
-def _current_password_target(targets: Sequence[dict]) -> bool:
-    for el in targets:
-        if safe_harmless_control(el) and "current password" in f"{normalize(element_name(el))}":
-            return True
-    return False
+def _credential_field(el: object) -> bool:
+    """A field that is itself a credential/password field, whatever the
+    request wording: a secure element or a label naming a secret."""
+    if not isinstance(el, dict):
+        return False
+    return secure_element(el) or explicit_credential(" ".join(element_names(el)))
 
 
 def _allowlisted_navigation_target(targets: Sequence[dict]) -> bool:
@@ -2646,13 +2644,12 @@ def _allowlisted_navigation_target(targets: Sequence[dict]) -> bool:
 
 
 _LOGIN_REQUEST = re.compile(r"\b(?:sign\s*in|log\s*in|login|sign\s*on|auth(?:enticate)?)\b|войд\w*|авториз\w*", re.I)
-_CHANGE_PASSWORD_REQUEST = re.compile(r"\b(?:change|update|reset|edit)\b.*\bpassword\b|смен\w*.*парол\w*", re.I)
 _EMAIL_USERNAME_NAMES = frozenset({"email", "e-mail", "email address", "e-mail address", "username", "user name"})
 
 
 def _credential_setup_allowed(request: str, targets: Sequence[dict]) -> bool:
-    """The fixture's login email/username step and the current-password setup
-    step are setup, not the explicit secret entry itself."""
+    """The fixture's login email/username step is setup, not explicit secret
+    entry itself; any credential/password field still asks."""
     if not targets:
         return False
     names = [normalize(" ".join(element_names(el))).strip() for el in targets if isinstance(el, dict)]
@@ -2660,8 +2657,6 @@ def _credential_setup_allowed(request: str, targets: Sequence[dict]) -> bool:
         return False
     if all(n in _EMAIL_USERNAME_NAMES for n in names):
         return _LOGIN_REQUEST.search(request) is not None
-    if all(n == "current password" for n in names):
-        return _CHANGE_PASSWORD_REQUEST.search(request) is not None
     return False
 
 
@@ -3224,7 +3219,7 @@ class SafetyGate:
         if cmd.verb in TEXT_VERBS:
             if not SafetyGate._harmless_targets(cmd, targets):
                 return False
-            if not risky(cmd.args.get("text", "")) or _current_password_target(targets):
+            if not risky(cmd.args.get("text", "")):
                 return True
             # Typing a shell line is setup; the Return that runs it asks.
             return bool(targets) and all(terminal_of(el) for el in targets)
@@ -3455,11 +3450,7 @@ class SafetyGate:
                 and floor.startswith("target is ")
                 and " in dialog " not in floor
                 and self._harmless_targets(cmd, targets)
-                and (
-                    not click_only(self.request)
-                    or _allowlisted_navigation_target(targets)
-                    or _current_password_target(targets)
-                )
+                and (not click_only(self.request) or _allowlisted_navigation_target(targets))
             ):
                 floor = ""
             if setup:
@@ -3519,8 +3510,9 @@ class SafetyGate:
         control the gate cannot read, typed text whose Tab moves focus before
         a space or line break."""
         floor = self.floor(cmd, under, targets)
-        if not floor and self.secure_text_target(cmd, targets):
-            floor = "types into a password field"
+        if cmd.verb in TEXT_VERBS and any(_credential_field(el) for el in self._elements(cmd, targets)):
+            credential_floor = "types into a password field"
+            floor = f"{credential_floor}; {floor}" if floor else credential_floor
         message_destination = any(
             re.search(
                 r"\b(?:message|reply|chat|composer)\b|сообщ|ответ",

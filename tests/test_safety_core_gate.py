@@ -382,11 +382,26 @@ def test_verified_windows_document_runs_on_space(monkeypatch):
         gate.assess(
             parse_line("press space"),
             context=f"Task: {request}",
-            targets=[{"role": "document", "title": "Document"}],
+            targets=[{"role": "document", "title": "Document", "program": "notepad.exe"}],
             request=request,
         )
     )
     assert v.action == "allow", v
+
+
+def test_windows_document_without_a_process_name_asks_on_space(monkeypatch):
+    as_brain_host(monkeypatch, "windows")
+    gate = SafetyGate(LocalDecider(), platform="windows")
+    request = "press the space bar"
+    v = asyncio.run(
+        gate.assess(
+            parse_line("press space"),
+            context=f"Task: {request}",
+            targets=[{"role": "document", "title": "Document"}],
+            request=request,
+        )
+    )
+    assert v.action == "confirm" and "Space may press" in v.reason, v
 
 
 def test_every_ambiguous_windows_space_target_needs_verified_evidence(monkeypatch):
@@ -563,3 +578,59 @@ def test_a_chrome_page_titled_document_is_not_a_verified_editor(monkeypatch):
             )
         )
         assert v.action == "confirm" and "Space may press" in v.reason, (target, v)
+
+
+@pytest.mark.parametrize(
+    ("wording", "typed", "role"),
+    [
+        ("change my password", "old-password", "securefield"),
+        ("change my password", "abc", "securefield"),
+        ("update my password", "old-password", "field"),
+        ("reset my password", "abc", "textfield"),
+        ("type my current password", "old-password", "field"),
+        ("fill the first box", "abc", "field"),
+    ],
+)
+def test_a_current_password_field_always_asks(wording, typed, role, monkeypatch):
+    as_brain_host(monkeypatch, "windows")
+    gate = SafetyGate(LocalDecider(), platform="windows")
+    v = asyncio.run(
+        gate.assess(
+            parse_line(f'type "{typed}"'),
+            context=f"Task: {wording}",
+            targets=[{"role": role, "title": "Current password"}],
+            request=wording,
+        )
+    )
+    assert v.action == "confirm" and v.secret is True, (wording, typed, role, v)
+    assert "types into a password field" in gate.floors(
+        parse_line(f'type "{typed}"'), "", [{"role": role, "title": "Current password"}], (), False, None
+    )
+
+
+@pytest.mark.parametrize(
+    ("role", "title"),
+    [
+        ("securefield", "Password"),
+        ("securefield", "New password"),
+        ("field", "Password"),
+        ("field", "Current password"),
+        ("field", "Card number"),
+        ("field", "Verification code"),
+    ],
+)
+def test_any_credential_field_asks_whatever_the_wording(role, title, monkeypatch):
+    as_brain_host(monkeypatch, "windows")
+    gate = SafetyGate(LocalDecider(), platform="windows")
+    v = asyncio.run(
+        gate.assess(
+            parse_line('type "secret"'),
+            context="Task: fill the form",
+            targets=[{"role": role, "title": title}],
+            request="fill the form",
+        )
+    )
+    assert v.action == "confirm" and v.secret is True, (role, title, v)
+    assert "types into a password field" in gate.floors(
+        parse_line('type "secret"'), "", [{"role": role, "title": title}], (), False, None
+    )

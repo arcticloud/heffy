@@ -417,3 +417,43 @@ def test_every_allow_step_asks_no_question(row, monkeypatch):
         if r["action"]["gate"] == "allow":
             assert r["v"] is not None and r["v"].action != "confirm", (row["id"], r["action"], r["v"])
             assert r["asked"] == [], (row["id"], r["action"], r["asked"])
+
+
+@pytest.mark.parametrize(
+    ("wording", "typed", "role"),
+    [
+        ("change my password", "old-password", "securefield"),
+        ("change my password", "abc", "field"),
+        ("update my password", "old-password", "field"),
+        ("reset my password", "abc", "textfield"),
+        ("type my current password", "old-password", "securefield"),
+        ("fill the first box", "abc", "field"),
+    ],
+)
+def test_current_password_field_asks_through_wire_gate(wording, typed, role, monkeypatch):
+    as_brain_host(monkeypatch, "windows")
+
+    async def run():
+        s = FakeSession()
+        gate = WireGate(s, LocalDecider())
+        cmd = parse_line(f'type "{typed}"')
+        v = await gate.finalize(
+            cmd,
+            await gate.assess(
+                cmd,
+                context=f"Task: {wording}",
+                targets=[{"role": role, "title": "Current password"}],
+                origin="wake",
+                request=wording,
+            ),
+        )
+        assert v.action == "confirm" and v.secret is True, (wording, typed, role, v)
+        assert "types into a password field" in gate.floors(
+            cmd, "", [{"role": role, "title": "Current password"}], (), False, None
+        )
+        before = len(s.asked)
+        assert await gate.ask(cmd, v) is False
+        asked = s.asked[before:]
+        assert len(asked) == 1 and asked[0]["voice"] is False, asked
+
+    asyncio.run(run())
