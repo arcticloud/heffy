@@ -175,6 +175,7 @@ impl Launcher {
             .file_name()
             .map(|n| n.to_string_lossy().to_lowercase())
             .unwrap_or_default();
+        let name = name.rsplit(['\\', '/']).next().unwrap_or_default().to_string();
         if name.starts_with("python") {
             Self::dev_python(path)
         } else {
@@ -1656,6 +1657,7 @@ mod tests {
         assert!(serve_args(&s, addr()).is_err());
     }
 
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn on_this_pc_sends_no_key_and_no_voice_off_the_computer() {
         let mut s = Settings::default();
@@ -1682,6 +1684,7 @@ mod tests {
 
     /// [G1] With the model on this PC the voice goes only to a speech model
     /// Heffy runs itself, whatever the settings file says.
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn on_this_pc_a_speech_server_on_loopback_never_hears_the_voice() {
         let mut s = Settings::default();

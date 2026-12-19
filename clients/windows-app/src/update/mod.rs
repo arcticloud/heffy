@@ -1121,6 +1121,7 @@ pub struct Finish<'a> {
     /// 1223 when the person declined the prompt). Production uses
     /// [`launch_elevated_real`]; tests give a fake launcher so no UAC prompt
     /// ever shows.
+    #[allow(clippy::type_complexity)]
     pub launch_elevated: &'a dyn Fn(&Path, &[OsString], &[(OsString, OsString)]) -> Result<i32, u32>,
 }
 

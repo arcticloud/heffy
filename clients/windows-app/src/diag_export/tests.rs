@@ -14,8 +14,11 @@ const FAKE_OPENAI: &str = concat!("s", "k-", "Ab1Cd2Ef3Gh4Ij5Kl6Mn7");
 const FAKE_ANTHROPIC: &str = concat!("s", "k-", "ant-api03-", "Zx9Yw8Vu7Ts6Rq5Po4Nm3");
 const FAKE_GOOGLE: &str = concat!("AIza", "Sy0123456789abcdefghijklmnopqrstu");
 const FAKE_BEARER: &str = concat!("tok", "en1234567890abcdefABCDEF");
+#[allow(clippy::useless_concat)]
 const FAKE_PASSWORD: &str = concat!("S3cr3tPassw0rd");
+#[allow(clippy::useless_concat)]
 const FAKE_CARD: &str = concat!("4111111111111111");
+#[allow(clippy::useless_concat)]
 const FAKE_CARD_GROUPED: &str = concat!("4111 1111 1111 1111");
 const FAKE_GROQ: &str = concat!("g", "sk_", "AbCdEfGhIjKlMnOpQrStUvWxYz012345");
 const FAKE_OPENROUTER: &str = concat!("s", "k-or-v1-", "QrStUvWxYz0123456789AbCd");
@@ -165,6 +168,16 @@ fn test_python() -> String {
             return exe.to_string();
         }
     }
+    let venv = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.venv/bin/python");
+    if venv.is_file()
+        && std::process::Command::new(&venv)
+            .args(["-c", "import heffy.cli"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|o| o.status.success())
+    {
+        return venv.to_string_lossy().into_owned();
+    }
     panic!("no Python that can import heffy.cli: run cargo test with the project venv on PATH or set HEFFY_TEST_PYTHON");
 }
 
@@ -205,7 +218,7 @@ fn no_fake_secret_survives_in_the_finished_zip() {
     std::fs::write(logs.join("app.log"), &fixture).unwrap();
     std::fs::write(
         local.join("update-result.json"),
-        br#"{"status":"up_to_date","checked_at":1766000000}"#.to_vec(),
+        br#"{"status":"up_to_date","checked_at":1766000000}"#,
     )
     .unwrap();
     let appdata = tmp.join("appdata");
@@ -445,6 +458,7 @@ fn a_failed_worker_start_reports_an_error_and_clears_busy() {
 /// Finding 2: the export runs through `Launcher::pin()` before spawning;
 /// when the program cannot be vouched for, no child runs and the error
 /// says the check failed.
+#[cfg(windows)]
 #[test]
 fn the_export_pins_its_program_before_spawning() {
     let _env_lock = DEV_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());

@@ -2,6 +2,7 @@
 //! panel (WebView2), hold-to-talk voice, the companion overlay and the brain
 //! it starts and keeps. The CLI client `heffy-windows` stays for scripts.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
+#![cfg_attr(not(windows), allow(dead_code))]
 
 mod audio;
 mod autostart;
@@ -1363,9 +1364,9 @@ mod start_tests {
         let main = include_str!("main.rs").replace("\r\n", "\n");
         let dialog_call = concat!("ui::", "fatal(");
         assert_eq!(main.matches(dialog_call).count(), 1, "one guarded call");
-        // (`format!`, not a literal: the pattern's closing brace cannot sit
-        // in an `assert!`'s expression.)
-        let leak = format!("Box::leak(Box::new(|l: &str, d: Option<&str>| {{");
+        // The pattern is a string so its closing brace cannot sit in an
+        // `assert!`'s expression.
+        let leak = "Box::leak(Box::new(|l: &str, d: Option<&str>| {".to_string();
         assert!(main.contains(&leak));
         // The dialog path exists exactly once, in `finish`'s Dialog arm.
         // (The pattern is split so this source line cannot match itself.)
@@ -1387,6 +1388,7 @@ mod harden_tests {
         assert!(heffy_windows::winlist::same_program(exe, exe));
     }
 
+    #[cfg(windows)]
     #[test]
     fn file_arguments_keep_pointing_where_they_did() {
         let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();

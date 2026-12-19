@@ -53,14 +53,18 @@ def _loopback(address) -> bool:
     return host in ("127.0.0.1", "::1", "localhost")
 
 
+def _local_socket(sock, address) -> bool:
+    return getattr(sock, "family", None) == socket.AF_UNIX and isinstance(address, (str, bytes))
+
+
 @pytest.fixture
 def offline(monkeypatch):
-    """Block every connection and name lookup that is not loopback."""
+    """Block every connection and name lookup that is not loopback or a local unix socket."""
     real_connect, real_gai = socket.socket.connect, socket.getaddrinfo
     blocked: list = []
 
     def connect(self, address):
-        if not _loopback(address):
+        if not _local_socket(self, address) and not _loopback(address):
             blocked.append(address)
             raise OSError(f"network blocked in test: {address}")
         return real_connect(self, address)
@@ -75,6 +79,25 @@ def offline(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
     return blocked
+
+
+def test_offline_allows_local_sockets_and_blocks_network(offline, tmp_path):
+    path = tmp_path / "ws"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        server.bind(str(path))
+        server.listen(1)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.connect(str(path))
+            assert offline == []
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
+        with pytest.raises(OSError, match="network blocked"):
+            client.connect(("203.0.113.9", 80))
+    assert offline == [("203.0.113.9", 80)]
+
+    with pytest.raises(socket.gaierror, match="name lookup blocked"):
+        socket.getaddrinfo("example.invalid", 80)
+    assert offline == [("203.0.113.9", 80), "example.invalid"]
 
 
 class FakeProviderServer:

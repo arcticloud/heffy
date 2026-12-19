@@ -167,7 +167,7 @@ pub fn confirm_wait_detail(requested: f64, limit: f64, detail: bool) -> f64 {
         return confirm_wait(requested, limit);
     }
     let base = if limit.is_finite() && limit > 0.0 { limit } else { 10.0 };
-    let cap = base.max(DETAIL_CONFIRM_WAIT).min(MAX_CONFIRM_WAIT);
+    let cap = base.clamp(DETAIL_CONFIRM_WAIT, MAX_CONFIRM_WAIT);
     confirm_wait(requested, cap)
 }
 
