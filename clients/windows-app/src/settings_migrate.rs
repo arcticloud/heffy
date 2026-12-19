@@ -29,14 +29,22 @@ pub const CURRENT: u32 = 1 + STEPS.len() as u32;
 type Step = fn(&mut Settings);
 
 /// The chain, in order. Step 1 (everything before 0.2.6 → 0.2.6) is the
-/// acting default of 0.2.5: [`crate::seal::acting_default`]. A later schema
-/// appends its step here and bumps [`CURRENT`] with it.
-const STEPS: &[Step] = &[step_acting_default];
+/// acting default of 0.2.5: [`crate::seal::acting_default`]. Step 2
+/// (0.2.6 schema 2 → 3) adds opt-in crash reports, off for every profile
+/// that existed before them. A later schema appends its step here and bumps
+/// [`CURRENT`] with it.
+const STEPS: &[Step] = &[step_acting_default, step_crash_reports_off];
 
 fn step_acting_default(s: &mut Settings) {
     if let Some(moved) = crate::seal::acting_default(s) {
         *s = moved;
     }
+}
+
+/// 0.2.6 crash reports (issue #16, ADR 0003): a new optional field, off for
+/// every profile that migrates. It never turns anything on.
+fn step_crash_reports_off(s: &mut Settings) {
+    s.crash_reports = false;
 }
 
 /// The schema version of a raw document (the file's JSON or the protected
@@ -355,8 +363,10 @@ mod tests {
         let v1 = json!({"mode": "dry-run"});
         let s = Settings::default();
         let first = at_start(&s, Some(&v1), Some(&v1));
-        assert_eq!(first.ran, vec![CURRENT]);
-        assert_eq!(first.settings.as_ref().unwrap().schema_version, CURRENT);
+        assert_eq!(first.ran, vec![2, CURRENT]);
+        let done = first.settings.as_ref().unwrap();
+        assert_eq!(done.schema_version, CURRENT);
+        assert!(!done.crash_reports, "crash reports stay off after migration");
         // The stamped documents: the second run is a no-op.
         let stamped = json!({"schema_version": CURRENT});
         let second = at_start(&s, Some(&stamped), Some(&stamped));
@@ -372,13 +382,36 @@ mod tests {
         let mut s = Settings::default();
         s.acting_default = true;
         let first = at_start(&s, Some(&v1), Some(&v1));
-        assert!(first.ran.is_empty(), "the already-applied behavior is skipped");
+        assert_eq!(first.ran, vec![CURRENT], "only the crash-reports step ran");
         let after = first.settings.expect("stamped");
         assert_eq!(after.schema_version, CURRENT);
         assert_eq!(after.mode, s.mode, "no value changed");
+        assert!(!after.crash_reports);
         // The stamped documents: the next run is a no-op.
         let stamped = json!({"schema_version": CURRENT});
         assert_eq!(at_start(&after, Some(&stamped), Some(&stamped)).settings, None);
+    }
+
+    #[test]
+    fn migration_from_schema_two_turns_crash_reports_off_whatever_was_asked() {
+        // Even a settings document that asked for crash reports is turned
+        // off when an older protected copy migrates: opt-in only.
+        let mut s = Settings { crash_reports: true, ..Settings::default() };
+        s.acting_default = true;
+        let v2 = json!({"schema_version": 2, "crash_reports": true});
+        let m = at_start(&s, Some(&v2), Some(&v2));
+        assert_eq!(m.ran, vec![CURRENT], "step 2 ran");
+        let after = m.settings.expect("migrated and stamped");
+        assert_eq!(after.schema_version, CURRENT);
+        assert!(!after.crash_reports, "off after migration");
+        // A current profile that chose on keeps it: the chain does not run.
+        let stamped = json!({"schema_version": CURRENT, "crash_reports": true});
+        let on = Settings { crash_reports: true, schema_version: CURRENT, ..Settings::default() };
+        let again = at_start(&on, Some(&stamped), Some(&stamped));
+        assert_eq!(again.settings, None);
+        assert_eq!(again.ran, Vec::<u32>::new());
+        // A fresh install is off too.
+        assert!(!Settings::new_install().crash_reports);
     }
 
     #[test]

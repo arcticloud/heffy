@@ -23,6 +23,8 @@ never replaced by another backend.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..config import Config, _is_loopback, split_spec
@@ -65,6 +67,48 @@ def is_local(kind: str, spec: str, cfg: Config) -> bool:
 # Speech-to-text that sends no audio anywhere: the scripted fake, and "off"
 # (push to talk refused, audio/stt.py SpeechOff).
 OFFLINE_STT = frozenset({"fake", "off"})
+
+# The one authoritative host allowlist: `egress_hosts.json` next to this
+# module, shared with the Windows app, which embeds the same file with
+# include_str! (`EGRESS_HOSTS_JSON` in clients/windows-app/src/crash_report.rs).
+# Nothing else may add a host here. The wheel ships the JSON as package data
+# (pyproject.toml [tool.setuptools.package-data]); the same list is compiled in
+# below so an install without the data file still starts instead of failing.
+EGRESS_HOSTS_FILE = Path(__file__).with_name("egress_hosts.json")
+FALLBACK_CRASH_HOSTS = ("REPLACE_WITH_WORKER_HOSTNAME",)
+
+
+def load_egress_hosts(path: Path | None = None) -> dict:
+    """Read the shared allowlist from `path` (default `EGRESS_HOSTS_FILE`);
+    a missing or unreadable file falls back to the list compiled into this module."""
+    target = EGRESS_HOSTS_FILE if path is None else path
+    try:
+        loaded = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        loaded = None
+    if not isinstance(loaded, dict):
+        return {"crash_reports": list(FALLBACK_CRASH_HOSTS)}
+    return loaded
+
+
+_EGRESS_HOSTS = load_egress_hosts()
+CRASH_ALLOWED_HOSTS = frozenset(
+    host.strip()
+    for host in _EGRESS_HOSTS.get("crash_reports", [])
+    if isinstance(host, str) and host.strip()
+)
+CRASH_HOST = sorted(CRASH_ALLOWED_HOSTS)[0] if len(CRASH_ALLOWED_HOSTS) == 1 else ""
+
+
+def crash_host_allowed(host: object) -> bool:
+    """True only for a host in the single shared crash-report allowlist."""
+    return isinstance(host, str) and host.strip().lower() in {h.lower() for h in CRASH_ALLOWED_HOSTS}
+
+
+def crash_send_allowed(host: object, cfg: Config) -> bool:
+    """The shared egress rule for a crash report: the one crash host only,
+    and never while strict offline ("Keep it on this PC") is active."""
+    return crash_host_allowed(host) and not strict_offline(cfg)
 
 
 def stt_is_local(spec: str, cfg: Config) -> bool:

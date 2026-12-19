@@ -385,6 +385,30 @@ input[type="range"]:disabled { opacity: 0.4; }
 .p-upd .u-actions .btn { font-size: max(14px, calc(var(--p-btn) - 1px)); height: max(32px, calc(var(--p-bh) - 8px)); }
 .r .lbl .u-said { margin-top: 4px; }
 .r .lbl .u-said.bad { color: var(--bad); }
+/* 026-L8-crash-client start */
+.ob-crash {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 20px;
+}
+.ob-crash-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--fill);
+}
+.ob-crash .lbl { display: grid; gap: 3px; }
+.ob-crash .t { font-weight: 600; }
+.ob-crash .d { font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.facts > .ob-crash { margin-top: 4px; }
+/* 026-L8-crash-client end */
 /* 026-L4-preflight start */
 .p-upd .preflight-sentence { color: var(--ink); font-weight: 600; }
 .p-upd .preflight-act, .preflight-refusal .preflight-act { white-space: normal; text-align: left; height: auto; min-height: 32px; padding: 6px 12px; line-height: 1.35; }
