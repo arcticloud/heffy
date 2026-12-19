@@ -123,7 +123,16 @@ where = ["src"]
 # instant_phrases/*.json: the phrase tables of local commands in each language
 # (src/heffy/instant_lang.py). audio/fillers.txt: words that on their own are
 # not a request after the wake name (src/heffy/server/wake_listen.py, B4).
-heffy = ["tested_models.json", "update_keys.json", "model_picks.json", "instant_phrases/*.json", "audio/fillers.txt"]
+# safety/egress_hosts.json: the shared crash-report host allowlist
+# (src/heffy/safety/egress.py, read at import time).
+heffy = [
+    "tested_models.json",
+    "update_keys.json",
+    "model_picks.json",
+    "instant_phrases/*.json",
+    "audio/fillers.txt",
+    "safety/egress_hosts.json",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

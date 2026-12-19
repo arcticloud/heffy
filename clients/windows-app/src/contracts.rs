@@ -201,11 +201,27 @@ pub struct Settings {
     /// is moved once. Sealed with the safety settings, so it is not a file
     /// edit that can bring the migration back.
     pub acting_default: bool,
+    /// Send an anonymous crash report after a crash (ADR 0003). Off by
+    /// default; the person turns it on in setup or in Settings > Privacy.
+    /// Kept in the protected copy (`seal::Safety`), so neither the settings
+    /// file nor the brain can turn it on.
+    pub crash_reports: bool,
     /// The settings schema version (0.2.6, issue 7): the migration chain in
     /// `settings_migrate` stamps it when it runs. A document without the
     /// field is version 1 (everything before 0.2.6); the in-memory default
     /// is 0, "not stamped yet".
     pub schema_version: u32,
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::Settings;
+
+    #[test]
+    fn a_new_install_starts_with_crash_reports_off() {
+        assert!(!Settings::new_install().crash_reports);
+        assert!(!Settings::default().crash_reports);
+    }
 }
 
 pub const TEXT_SIZE_DEFAULT: &str = "default";
@@ -289,6 +305,7 @@ impl Default for Settings {
             start_mode_chosen: false,
             background_hint_dismissed: false,
             acting_default: false,
+            crash_reports: false,
             schema_version: 0,
         }
     }
@@ -501,6 +518,7 @@ impl From<String> for Secret {
 /// `{"type":"ask","text":"..."}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum UiAction {
     /// Typed request from the panel's ask field.
     Ask { text: String },

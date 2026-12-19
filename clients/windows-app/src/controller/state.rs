@@ -737,6 +737,8 @@ pub fn weakens_safety(old: &Settings, new: &Settings) -> Option<&'static str> {
         Some("drawings")
     } else if old.microphone_id != new.microphone_id || old.talk_shortcut != new.talk_shortcut || old.open_shortcut != new.open_shortcut {
         Some("the microphone and its shortcuts")
+    } else if !old.crash_reports && new.crash_reports {
+        Some("crash reports")
     } else if wake_weaker(old, new) {
         Some("the wake word")
     } else {
@@ -833,6 +835,17 @@ impl Controller {
             &mut |s: &Settings| ports.keys.safety_write(s),
         );
         let mut settings = boot.settings;
+        // 026-L8-crash-client: crash reports start on only when the protected
+        // copy says on AND a previous successful opt-in left its unsealed
+        // `crash-reports.optin` file AND no revocation marker exists. A
+        // revoked or never-opted-in profile shows off and stays off.
+        if !crate::crash_report::startup_allowed(&ports.data_dir, settings.crash_reports) {
+            settings.crash_reports = false;
+        }
+        // The sender reads only the in-process switch and the in-memory
+        // "Keep it on this PC" choice the UI shows, never a saved provider.
+        crate::crash_report::set_offline(super::offline::on_this_pc(&settings.provider));
+        crate::crash_report::start(&ports.local_dir, &ports.data_dir, settings.crash_reports);
         let settings_ask = boot.ask;
         let seal_notice = boot.notice;
         let settings_read_only = boot.read_only;
@@ -1027,11 +1040,15 @@ impl Controller {
         }
         let Some((file, _)) = self.settings_ask.take() else { return };
         log(if keep { "settings: kept the file's values" } else { "settings: kept the safer values" });
-        let chosen = if keep {
+        let mut chosen = if keep {
             crate::seal::Safety::of(&file).apply(&self.settings)
         } else {
             self.settings.clone()
         };
+        // 026-L8-crash-client: crash-report opt-in is only ever set in setup
+        // or Settings > Privacy (through the protected copy), never restored
+        // from a file on this recovery answer.
+        chosen.crash_reports = self.settings.crash_reports;
         self.save_settings(chosen);
         if self.settings.disclosure_accepted && self.conn == Conn::Off {
             self.connect();
@@ -1306,6 +1323,7 @@ impl Controller {
     fn refresh_view(&mut self) {
         self.view.settings = self.settings.clone();
         self.view.on_this_pc.active = super::offline::on_this_pc(&self.settings.provider);
+        crate::crash_report::set_offline(self.view.on_this_pc.active);
         let keys = &self.view.keys;
         self.view.speech_by_model =
             crate::brainhost::speech_by_model(&self.settings, |env| keys.iter().any(|k| k.env == env && k.set));
@@ -2314,22 +2332,28 @@ impl Controller {
     /// then the file. While Heffy asks about the file's values (U3-2) the
     /// file keeps its own safety values and nothing is stored in Credential
     /// Manager, so a failed read there destroys nothing.
-    fn persist(&mut self) {
+    fn persist(&mut self) -> bool {
         // A schema newer than this build is kept exactly as it is for the
         // whole session: never rewrite either document.
         if self.settings_read_only {
-            return;
+            return false;
         }
         let mut file = self.settings.clone();
         if let Some((asked, _)) = &self.settings_ask {
             file = crate::seal::Safety::of(asked).apply(&file);
-        } else if let Err(e) = self.ports.keys.safety_write(&self.settings) {
+            if let Err(e) = crate::settings::save_to(&self.ports.data_dir, &file) {
+                self.notice(format!("Settings were not saved: {e}"));
+            }
+            return false;
+        }
+        if let Err(e) = self.ports.keys.safety_write(&self.settings) {
             self.notice(format!("Settings were not saved: {e}"));
-            return;
+            return false;
         }
         if let Err(e) = crate::settings::save_to(&self.ports.data_dir, &file) {
             self.notice(format!("Settings were not saved: {e}"));
         }
+        true
     }
 
     /// Reconnect only what already runs (or tried to).
@@ -2573,7 +2597,47 @@ impl Controller {
             new.font = self.settings.font.clone();
         }
         let old = std::mem::replace(&mut self.settings, new);
-        self.persist();
+        // 026-L8-crash-client: revocation takes effect immediately, before
+        // any protected write is attempted: the switch turns off, an
+        // in-flight POST is cancelled and the durable files make the next
+        // start stay off even if the protected write fails or is skipped.
+        let revoked = old.crash_reports && !self.settings.crash_reports;
+        let revoked_durable = if revoked {
+            crate::crash_report::revoke(&self.ports.local_dir, &self.ports.data_dir)
+        } else {
+            true
+        };
+        let protected_written = self.persist();
+        // The revocation result is honest: the session stays off either way,
+        // but when neither the unsealed files nor the protected copy could be
+        // written, show the existing settings error so the person knows.
+        if revoked
+            && !revoked_durable
+            && !protected_written
+            && !self
+                .view
+                .notices
+                .iter()
+                .any(|n| n.starts_with("Settings were not saved"))
+        {
+            self.notice("Settings were not saved: crash reports could not be turned off on disk");
+        }
+        if old.crash_reports != self.settings.crash_reports && !revoked {
+            if protected_written {
+                // 026-L8-crash-client: only a successful protected opt-in
+                // write arms uploads in this session; it also removes the
+                // revocation marker.
+                crate::crash_report::arm(&self.ports.local_dir, &self.ports.data_dir);
+            } else {
+                // 026-L8-crash-client: the protected write failed or was
+                // skipped, so the stored copy still has the old choice. Keep
+                // the UI and runtime on that stored choice.
+                self.settings.crash_reports = old.crash_reports;
+            }
+        }
+        // 026-L8-crash-client: the offline switch follows the in-memory
+        // value the UI shows, never the previously saved provider.
+        crate::crash_report::set_offline(super::offline::on_this_pc(&self.settings.provider));
         let s = self.settings.clone();
         // 026-B2: the notice goes with the mode and with the app it names.
         // A mode that stayed can still change what it is true for: another
@@ -3746,9 +3810,7 @@ impl Controller {
         let speaking = self.ports.speech.speaking();
         let mute_left = self.wake_word.mute_until.is_some_and(|t| now < t);
         let muted = lock(&self.route).muted;
-        let want;
-        let cover;
-        if can && !speaking && !mute_left && !muted {
+        let (want, cover) = if can && !speaking && !mute_left && !muted {
             // Real output peak meter over a continuous interval since this
             // silent spell began (not the open stream): a quiet stream,
             // Heffy's own voice excluded, is silent. Keeping the same start
@@ -3769,16 +3831,13 @@ impl Controller {
             // B2 third review: report only what the meter actually saw, not
             // `now` while the last poll may be up to MAX_GAP older.
             let measured_to = wakesound::measure_end(readings.as_deref(), from, now);
-            want = (true, sound);
-            cover = measured_to.map(|to| (from, to));
+            ((true, sound), measured_to.map(|to| (from, to)))
         } else if can && sent.is_some() && (speaking || mute_left || muted) {
             // Already listening, but Heffy is speaking now (or muted): pause
             // answers until the stream is unmuted again.
-            want = (false, Sound::Unknown);
-            cover = None;
+            ((false, Sound::Unknown), None)
         } else if !can && sent.is_some() {
-            want = (false, Sound::Unknown);
-            cover = None;
+            ((false, Sound::Unknown), None)
         } else {
             return;
         };

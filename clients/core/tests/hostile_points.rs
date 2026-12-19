@@ -31,15 +31,13 @@ fn safety_at(x: f64, y: f64) -> Option<[f64; 2]> {
     for _ in 0..5 {
         let _ = c.pump(Duration::from_millis(20));
     }
-    let at = seen
-        .borrow()
+    seen.borrow()
         .iter()
         .find_map(|e| match e {
             SessionEvent::SafetyStarted { at, .. } => Some(*at),
             _ => None,
         })
-        .expect("the safety event reaches the app");
-    at
+        .expect("the safety event reaches the app")
 }
 
 #[test]

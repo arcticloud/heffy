@@ -175,6 +175,7 @@ impl Launcher {
             .file_name()
             .map(|n| n.to_string_lossy().to_lowercase())
             .unwrap_or_default();
+        let name = name.rsplit(['\\', '/']).next().unwrap_or_default().to_string();
         if name.starts_with("python") {
             Self::dev_python(path)
         } else {
@@ -673,6 +674,13 @@ impl BrainHost {
     }
 
     fn explain_exit(&mut self, code: i32) -> BrainView {
+        // The crash report's local folder follows the brain log:
+        // `<local>\logs\brain.log` belongs to `<local>`; tests give a temp file.
+        let crash_dir = match self.log_path.parent() {
+            Some(p) if p.file_name().and_then(|n| n.to_str()) == Some("logs") => p.parent().unwrap_or(p).to_path_buf(),
+            Some(p) => p.to_path_buf(),
+            None => std::env::temp_dir(),
+        };
         let Some(r) = &mut self.running else {
             return failed("Heffy stopped.".into());
         };
@@ -684,6 +692,13 @@ impl BrainHost {
         let mut l = lock(&r.log);
         l.line(&format!("--- the brain exited (code {code})"));
         let tail = l.tail_text();
+        drop(l);
+        // 026-L8-crash-client: a brain exit with an error is a crash to record.
+        // Only the exit code becomes an error code and one frame; the brain's
+        // output tail is never put into a report.
+        if code != 0 {
+            crate::crash_report::record_brain_exit(&crash_dir, code);
+        }
         home_failure(code, &tail).unwrap_or_else(|| failed(explain(&tail, r.addr.port(), r.bundled, &self.log_path)))
     }
 
@@ -1656,6 +1671,7 @@ mod tests {
         assert!(serve_args(&s, addr()).is_err());
     }
 
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn on_this_pc_sends_no_key_and_no_voice_off_the_computer() {
         let mut s = Settings::default();
@@ -1682,6 +1698,7 @@ mod tests {
 
     /// [G1] With the model on this PC the voice goes only to a speech model
     /// Heffy runs itself, whatever the settings file says.
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn on_this_pc_a_speech_server_on_loopback_never_hears_the_voice() {
         let mut s = Settings::default();

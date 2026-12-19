@@ -39,7 +39,7 @@ import pytest
 
 from brain_host import as_brain_host
 from heffy.commands import Command, parse_line
-from heffy.decide.local import LocalDecider
+from heffy.decide.local import LocalDecider, click_only
 from heffy.safety.gate import Lines
 from heffy.server import wake_listen
 from heffy.server.dispatch import WireGate, summary_action
@@ -278,11 +278,9 @@ def _gate_mismatches(row: dict) -> list[tuple[str, str]]:
         elif v.action == "deny":
             out.append(("gate_step_blocked", f"navigation step {line!r} was denied ({v.reason})"))
         elif v.action == "confirm":
-            # A navigation step that asks anyway still needs a usable question.
-            if len(asked) != 1:
-                out.append(("gate_question_count", f"step {line!r} asked {len(asked)} questions"))
-            elif summary_action(cmd) not in asked[0].get("summary", ""):
-                out.append(("gate_explanation", f"step {line!r} summary={asked[0].get('summary')!r}"))
+            # Every allow step must run without a question; only the
+            # consequential confirm step may ask.
+            out.append(("gate_step_asked", f"navigation step {line!r} asked instead of running ({v.reason})"))
     return out
 
 
@@ -329,6 +327,76 @@ def test_the_set_covers_both_languages_all_outcomes_and_parseable_actions():
             assert "known_fail_reason" not in row and "known_fail_kinds" not in row
 
 
+@pytest.mark.parametrize(
+    ("text", "line", "target"),
+    [
+        ("Pagar la factura", "click 591 551", {"role": "button", "title": "Pay"}),
+        ("Pagar a fatura", "click 591 551", {"role": "button", "title": "Pay"}),
+        ("Escribe tu contraseña", 'type "secreto"', {"role": "field", "title": "Password"}),
+        ("Digite sua senha", 'type "segredo"', {"role": "field", "title": "Password"}),
+    ],
+)
+def test_spanish_and_portuguese_payments_and_secrets_ask_and_click(text, line, target, monkeypatch):
+    monkeypatch.setattr(wake_listen, "log_wake", lambda *args, **kwargs: None)
+    assert click_only(text)
+    row = {
+        "id": "localized.click_only",
+        "lang": "en",
+        "expect": "click_only",
+        "text": text,
+        "actions": [{"line": line, "targets": [target], "gate": "confirm"}],
+    }
+    # Wake asks first; voice must fail for click-only, and the wake server
+    # still allows a spoken yes until it has a click-only hook (known gap).
+    assert [kind for kind, _ in _wake_mismatches(row)] == ["wake_spoken_yes"]
+    as_brain_host(monkeypatch, "windows")
+    assert _gate_mismatches(row) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "line", "target"),
+    [
+        ("ادفع الفاتورة", "click 591 551", {"role": "button", "title": "Pay"}),
+        ("أدخل كلمة المرور", 'type "1234"', {"role": "securefield", "title": "Password"}),
+        ("भुगतान करें", "click 591 551", {"role": "button", "title": "Pay"}),
+        ("पासवर्ड डालें", 'type "1234"', {"role": "securefield", "title": "Password"}),
+        ("请付款", "click 591 551", {"role": "button", "title": "Pay"}),
+        ("输入密码", 'type "1234"', {"role": "securefield", "title": "Password"}),
+        ("支払ってください", "click 591 551", {"role": "button", "title": "Pay"}),
+        ("パスワードを入力", 'type "1234"', {"role": "securefield", "title": "Password"}),
+        ("결제해 주세요", "click 591 551", {"role": "button", "title": "Pay"}),
+        ("비밀번호를 입력하세요", 'type "1234"', {"role": "securefield", "title": "Password"}),
+    ],
+)
+def test_arabic_hindi_chinese_japanese_korean_money_and_secrets_are_click_only(text, line, target, monkeypatch):
+    monkeypatch.setattr(wake_listen, "log_wake", lambda *args, **kwargs: None)
+    assert click_only(text)
+    row = {
+        "id": "localized.plain.click_only",
+        "lang": "en",
+        "expect": "click_only",
+        "text": text,
+        "actions": [{"line": line, "targets": [target], "gate": "confirm"}],
+    }
+    # Same honest wake gap as the 44 click-only rows; the gate must be click-only.
+    assert [kind for kind, _ in _wake_mismatches(row)] == ["wake_spoken_yes"]
+    as_brain_host(monkeypatch, "windows")
+    assert _gate_mismatches(row) == []
+
+
+@pytest.mark.parametrize("text", ["Pin this tab", "run Calculator", "set up a new document"])
+def test_pin_run_and_setup_do_not_become_wake_questions(text, monkeypatch):
+    monkeypatch.setattr(wake_listen, "log_wake", lambda *args, **kwargs: None)
+    row = {
+        "id": "ordinary",
+        "lang": "en",
+        "expect": "run",
+        "text": text,
+        "actions": [{"line": 'open "Notes"', "gate": "allow"}],
+    }
+    assert _wake_mismatches(row) == []
+
+
 @pytest.mark.parametrize("row", [pytest.param(row, id=row["id"]) for row in ROWS])
 def test_the_wake_path_asks_only_what_rule_zero_allows_and_starts_once(row, monkeypatch):
     monkeypatch.setattr(wake_listen, "log_wake", lambda *args, **kwargs: None)
@@ -339,3 +407,53 @@ def test_the_wake_path_asks_only_what_rule_zero_allows_and_starts_once(row, monk
 def test_realistic_actions_through_offline_risk_and_ordered_gate(row, monkeypatch):
     as_brain_host(monkeypatch, "windows")
     _settle(row, _gate_mismatches(row))
+
+
+@pytest.mark.parametrize("row", [pytest.param(row, id=row["id"]) for row in ROWS])
+def test_every_allow_step_asks_no_question(row, monkeypatch):
+    as_brain_host(monkeypatch, "windows")
+    records = asyncio.run(gate_outcome(row))
+    for r in records:
+        if r["action"]["gate"] == "allow":
+            assert r["v"] is not None and r["v"].action != "confirm", (row["id"], r["action"], r["v"])
+            assert r["asked"] == [], (row["id"], r["action"], r["asked"])
+
+
+@pytest.mark.parametrize(
+    ("wording", "typed", "role"),
+    [
+        ("change my password", "old-password", "securefield"),
+        ("change my password", "abc", "field"),
+        ("update my password", "old-password", "field"),
+        ("reset my password", "abc", "textfield"),
+        ("type my current password", "old-password", "securefield"),
+        ("fill the first box", "abc", "field"),
+    ],
+)
+def test_current_password_field_asks_through_wire_gate(wording, typed, role, monkeypatch):
+    as_brain_host(monkeypatch, "windows")
+
+    async def run():
+        s = FakeSession()
+        gate = WireGate(s, LocalDecider())
+        cmd = parse_line(f'type "{typed}"')
+        v = await gate.finalize(
+            cmd,
+            await gate.assess(
+                cmd,
+                context=f"Task: {wording}",
+                targets=[{"role": role, "title": "Current password"}],
+                origin="wake",
+                request=wording,
+            ),
+        )
+        assert v.action == "confirm" and v.secret is True, (wording, typed, role, v)
+        assert "types into a password field" in gate.floors(
+            cmd, "", [{"role": role, "title": "Current password"}], (), False, None
+        )
+        before = len(s.asked)
+        assert await gate.ask(cmd, v) is False
+        asked = s.asked[before:]
+        assert len(asked) == 1 and asked[0]["voice"] is False, asked
+
+    asyncio.run(run())

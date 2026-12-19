@@ -168,6 +168,7 @@ pub fn view_message(view: &AppView, ui: &UiExtras) -> String {
 
 /// What a page posted.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum PageMsg {
     Action(UiAction),
     /// The page's script is running; send it the view.
@@ -263,6 +264,8 @@ pub fn allowed_url(url: &str) -> bool {
         return false;
     }
     const HOSTS: &[&str] = &[
+        // 026-L8-crash-client: the site's privacy page ("Privacy" in Settings).
+        "heffy.dev",
         "openrouter.ai",
         "platform.openai.com",
         "console.anthropic.com",
@@ -298,6 +301,10 @@ pub fn allowed_url(url: &str) -> bool {
     }
     if path.split(['/', '?', '#']).any(|seg| seg == "." || seg == "..") {
         return false;
+    }
+    // 026-L8-crash-client: the site's own privacy page, and nothing else there.
+    if host == "heffy.dev" {
+        return path == "/src/privacy.html";
     }
     let github_ok = host != "github.com" || path == "/arcticloud/heffy" || path.starts_with("/arcticloud/heffy/");
     HOSTS.contains(&host) && github_ok && url.chars().all(|c| !c.is_control() && c != ' ')
@@ -1109,6 +1116,7 @@ mod tests {
         assert_eq!(parse_message(r#"{"type":"ui_open_licences","path":"C:\\Windows\\x.exe"}"#), PageMsg::OpenLicences);
     }
 
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn page_messages_are_actions_or_shell_requests() {
         assert_eq!(parse_message(r#"{"type":"ask","text":"hi"}"#), PageMsg::Action(UiAction::Ask { text: "hi".into() }));
@@ -1128,6 +1136,7 @@ mod tests {
         assert_eq!(parse_message(&json), PageMsg::Action(UiAction::SaveSettings { settings: s }));
     }
 
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn the_view_message_carries_type_and_extras() {
         let mut view = AppView::default();
@@ -1149,6 +1158,7 @@ mod tests {
     }
 
     /// S15: megabytes of model text never reach the page.
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn the_view_message_clamps_the_answer() {
         let mut view = AppView::default();
@@ -1161,6 +1171,7 @@ mod tests {
 
     /// N4: the card's whole text reaches the page, and the page writes it
     /// as text into a box that scrolls and keeps its lines.
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn the_confirm_card_shows_the_whole_text_as_text() {
         let mut view = AppView::default();
@@ -1456,7 +1467,7 @@ mod tests {
         assert!(actions.len() > 40, "{actions:?}");
         // What the pages send: `type: 'x'` outside the h() attributes that
         // set an input's type.
-        let inputs = ["button", "password", "range", "search", "text"];
+        let inputs = ["button", "password", "range", "search", "text", "checkbox"];
         let sent: std::collections::BTreeSet<&str> = JS
             .split("{ type: '")
             .skip(1)
@@ -1509,9 +1520,9 @@ mod tests {
         let ids: Vec<&str> = tabs.split("{ id: '").skip(1).filter_map(|r| r.split('\'').next()).collect();
         let unique: std::collections::BTreeSet<&&str> = ids.iter().collect();
         assert_eq!(ids.len(), unique.len(), "a Settings tab id twice: {ids:?}");
-        assert_eq!(ids, ["general", "models", "voice", "companion", "system"], "five Settings tabs");
+        assert_eq!(ids, ["general", "models", "voice", "companion", "privacy", "system"], "six Settings tabs");
         let tempty = tabs;
-        for label in ["General", "Models & keys", "Voice", "Companion", "System"] {
+        for label in ["General", "Models & keys", "Voice", "Companion", "Privacy", "System"] {
             assert!(tempty.contains(&format!("t: '{label}'")), "{label} tab label");
         }
         // One group each, in the tab it belongs to.

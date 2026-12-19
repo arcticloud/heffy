@@ -1,5 +1,6 @@
 //! The state machine against fake ports: a session channel pair the test
 //! plays the driver on, a brain worker the test answers, a recording mic.
+#![allow(clippy::type_complexity)]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -102,6 +103,8 @@ struct Recorder {
     safety: crate::seal::Stored,
     /// Writes of that copy.
     safety_writes: usize,
+    /// When set, the next safety-copy write fails (test injection).
+    safety_write_error: Option<String>,
     brain: Vec<BrainReq>,
     drivers: Vec<Driver>,
     mic_starts: usize,
@@ -142,6 +145,7 @@ impl Default for Recorder {
         Recorder {
             safety: crate::seal::Stored::Missing,
             safety_writes: 0,
+            safety_write_error: None,
             brain: Vec::new(),
             drivers: Vec::new(),
             mic_starts: 0,
@@ -337,6 +341,9 @@ impl KeyPort for FakeKeys {
     }
     fn safety_write(&mut self, s: &Settings) -> Result<(), String> {
         let mut r = self.0.borrow_mut();
+        if let Some(e) = r.safety_write_error.clone() {
+            return Err(e);
+        }
         r.safety = crate::seal::Stored::Found(crate::seal::Safety::of(s).to_json());
         r.safety_writes += 1;
         Ok(())
@@ -6617,7 +6624,7 @@ fn mismatched_future_versions_are_read_only_even_with_a_pending_installer_transf
     assert_eq!((safety_writes, file_writes), (0, 0), "nothing written despite the pending transfer");
     assert_eq!(std::fs::read(dir.join(crate::settings::FILE)).unwrap(), future_bytes, "future file untouched");
     assert_eq!(boot.settings.schema_version, 99);
-    assert_eq!(boot.settings.launch_at_login, true, "the installer transfer is not applied");
+    assert!(boot.settings.launch_at_login, "the installer transfer is not applied");
     assert_eq!(boot.settings.mode, "background", "the protected copy's values");
 
     // (2) Future protected copy with an extra field, older settings file,
@@ -6651,7 +6658,7 @@ fn mismatched_future_versions_are_read_only_even_with_a_pending_installer_transf
     assert_eq!((safety_writes, file_writes), (0, 0), "nothing written despite the pending transfer");
     assert_eq!(std::fs::read(dir.join(crate::settings::FILE)).unwrap(), file_bytes, "older file untouched");
     assert_eq!(boot.settings.schema_version, 99);
-    assert_eq!(boot.settings.launch_at_login, false, "the installer transfer is not applied");
+    assert!(!boot.settings.launch_at_login, "the installer transfer is not applied");
     assert!(boot.settings.mode == "background" && boot.settings.countdown == 15.0, "known protected fields used");
 }
 
@@ -6703,6 +6710,560 @@ fn saves_never_take_the_schema_stamp_from_the_caller() {
         assert_eq!(crate::settings::load_from(&h.dir).schema_version, current, "file keeps {current}");
         assert_eq!(sealed_safety(&h.rec).schema_version, current, "copy keeps {current}");
     }
+}
+
+// ---- 026-L8-crash-client: opt-in crash reports (issue #16) ----
+
+fn crash_test_frames() -> Vec<String> {
+    vec!["heffy_app::controller::tests::crash+0x1a".into(), "heffy_app::main+0x42".into()]
+}
+
+fn crash_marker(dir: &std::path::Path) -> std::path::PathBuf {
+    crate::crash_report::revoked_marker(dir)
+}
+
+fn record_crash_optin(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(crate::crash_report::optin_file(dir), crate::crash_report::OPTIN_ON).unwrap();
+}
+
+/// A controller over settings whose crash-report opt-in was recorded earlier.
+fn harness_with_crash_optin(settings: Settings) -> Harness {
+    let dir = crate::settings::temp_dir("controller");
+    crate::settings::save_to(&dir, &settings).unwrap();
+    record_crash_optin(&dir);
+    let rec: Shared = Rc::default();
+    rec.borrow_mut().safety = crate::seal::Stored::Found(crate::seal::Safety::of(&settings).to_json());
+    harness_at(dir, rec)
+}
+
+#[test]
+fn crash_reports_are_off_on_a_fresh_profile_and_a_migrated_file_edit_cannot_turn_them_on() {
+    // Fresh profile: off in memory and in the protected copy.
+    let h = Harness::connected(accepted());
+    assert!(!h.ctl.settings().crash_reports);
+    assert!(!sealed_safety(&h.rec).crash_reports);
+
+    // Migration: a file edited outside Heffy to say "on" loses to the
+    // stored copy, which says off; the migrated profile stays off.
+    let base = fixture_document("dry-run-default.json");
+    let rec: Shared = Rc::default();
+    rec.borrow_mut().safety = sealed_like(&base);
+    let mut edited: serde_json::Value = serde_json::from_str(&base).unwrap();
+    edited.as_object_mut().unwrap().insert("crash_reports".into(), serde_json::json!(true));
+    let doc = serde_json::to_string_pretty(&edited).unwrap();
+    let dir = crate::settings::temp_dir("controller-crash-off");
+    std::fs::write(dir.join(crate::settings::FILE), &doc).unwrap();
+    let h = harness_at(dir, rec.clone());
+    assert_eq!(h.ctl.settings().schema_version, crate::settings_migrate::CURRENT);
+    assert!(!h.ctl.settings().crash_reports, "off after migration, whatever the file said");
+    assert!(!sealed_safety(&rec).crash_reports);
+}
+
+#[test]
+fn crash_reports_cannot_be_turned_on_while_the_agent_acts_and_are_sealed_when_turned_on() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let c = calls.clone();
+    let _rt = crate::crash_report::test_support::install(
+        move |_body, _cancel| {
+            *c.lock().unwrap() += 1;
+            Ok(202)
+        },
+        false,
+        false,
+    );
+    let mut h = Harness::connected(accepted());
+    h.event(task(1, "active", "read the page"));
+    assert!(h.ctl.busy());
+    let mut on = h.ctl.settings().clone();
+    on.crash_reports = true;
+    assert_eq!(super::state::weakens_safety(h.ctl.settings(), &on), Some("crash reports"));
+    h.act(UiAction::SaveSettings { settings: on });
+    assert!(!h.ctl.settings().crash_reports, "the agent's run cannot turn it on");
+    // Once the task ends, the person's own switch turns it on and the
+    // protected copy carries the choice.
+    h.event(task(1, "done", "read the page"));
+    let mut on = h.ctl.settings().clone();
+    on.crash_reports = true;
+    h.act(UiAction::SaveSettings { settings: on });
+    assert!(h.ctl.settings().crash_reports);
+    assert!(crate::crash_report::test_support::allowed(), "armed after the protected write");
+    assert!(sealed_safety(&h.rec).crash_reports, "sealed like the other safety settings");
+    assert!(crate::settings::load_from(&h.dir).crash_reports);
+    assert_eq!(*calls.lock().unwrap(), 0, "nothing was sent by the toggle");
+}
+
+#[test]
+fn crash_reports_are_armed_only_after_a_protected_write_and_a_failed_revoke_turns_off_now_and_after_restart() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let c = calls.clone();
+    let _rt = crate::crash_report::test_support::install(
+        move |_body, _cancel| {
+            *c.lock().unwrap() += 1;
+            Ok(202)
+        },
+        false,
+        false,
+    );
+    let mut h = Harness::connected(accepted());
+    assert!(!h.ctl.settings().crash_reports);
+    assert!(!crate::crash_report::test_support::allowed(), "fresh profile starts off");
+
+    // Opt-in while the protected write fails: not armed, not shown on,
+    // and the stored copy stays off; the next start stays off.
+    h.rec.borrow_mut().safety_write_error = Some("Credential Manager refused the write".into());
+    let mut on = h.ctl.settings().clone();
+    on.crash_reports = true;
+    h.act(UiAction::SaveSettings { settings: on });
+    assert!(!h.ctl.settings().crash_reports, "the failed opt-in is not shown as on");
+    assert!(!sealed_safety(&h.rec).crash_reports, "stored copy stays off");
+    assert!(!crate::crash_report::test_support::allowed(), "not armed after a failed opt-in");
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "nothing uploads after a failed opt-in");
+    assert!(!h.ctl.settings().crash_reports);
+
+    // Successful protected opt-in arms uploads; a crash sends one request.
+    h.rec.borrow_mut().safety_write_error = None;
+    let mut on = h.ctl.settings().clone();
+    on.crash_reports = true;
+    h.act(UiAction::SaveSettings { settings: on });
+    assert!(h.ctl.settings().crash_reports);
+    assert!(sealed_safety(&h.rec).crash_reports);
+    assert!(crate::crash_report::test_support::allowed(), "armed after the protected write");
+    assert!(!crash_marker(&h.dir).exists());
+    assert!(
+        crate::crash_report::optin_recorded(&h.dir),
+        "the successful opt-in wrote the unsealed opt-in file"
+    );
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 1, "armed upload sends once");
+
+    // Revoke while the protected write fails: the switch turns off at once,
+    // the UI shows off, and the marker keeps the next start off even though
+    // the protected copy still says on.
+    h.rec.borrow_mut().safety_write_error = Some("Credential Manager refused the write".into());
+    let mut off = h.ctl.settings().clone();
+    off.crash_reports = false;
+    h.act(UiAction::SaveSettings { settings: off });
+    assert!(!h.ctl.settings().crash_reports, "the revocation shows off at once");
+    assert!(crash_marker(&h.dir).exists(), "the durable marker was written first");
+    assert!(
+        !crate::crash_report::optin_recorded(&h.dir),
+        "the revocation deleted the opt-in file first"
+    );
+    assert!(!crate::crash_report::test_support::allowed(), "off immediately even though the write failed");
+    assert!(sealed_safety(&h.rec).crash_reports, "the failed protected write left the stored copy on");
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 1, "nothing uploads after revocation");
+
+    // Restart with the marker and the stale protected "on": stays off.
+    let mut again = harness_at(h.dir.clone(), h.rec.clone());
+    assert!(!again.ctl.settings().crash_reports, "a marked revocation is off after restart");
+    assert!(!crate::crash_report::test_support::allowed(), "not armed after restart");
+    crate::crash_report::record_crash_at(&again.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 1, "nothing uploads after restart");
+
+    // A new successful protected opt-in deletes the marker and arms again.
+    again.rec.borrow_mut().safety_write_error = None;
+    let mut on = again.ctl.settings().clone();
+    on.crash_reports = true;
+    again.act(UiAction::SaveSettings { settings: on });
+    assert!(again.ctl.settings().crash_reports);
+    assert!(sealed_safety(&again.rec).crash_reports);
+    assert!(!crash_marker(&again.dir).exists(), "the opt-in removed the marker");
+    assert!(
+        crate::crash_report::optin_recorded(&again.dir),
+        "the new opt-in wrote the opt-in file"
+    );
+    assert!(crate::crash_report::test_support::allowed());
+    crate::crash_report::record_crash_at(&again.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 2, "armed again after the new opt-in");
+
+    // A successful protected revoke is durable: UI off, stored off, and the
+    // next launch off too.
+    let mut off = again.ctl.settings().clone();
+    off.crash_reports = false;
+    again.act(UiAction::SaveSettings { settings: off });
+    assert!(!again.ctl.settings().crash_reports);
+    assert!(!sealed_safety(&again.rec).crash_reports);
+    assert!(crash_marker(&again.dir).exists());
+    assert!(!crate::crash_report::optin_recorded(&again.dir));
+    crate::crash_report::record_crash_at(&again.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 2, "revoked upload sends nothing");
+    let third = harness_at(again.dir.clone(), again.rec.clone());
+    assert!(!third.ctl.settings().crash_reports, "next launch stays off");
+    assert!(!sealed_safety(&third.rec).crash_reports);
+    assert!(!crate::crash_report::test_support::allowed());
+}
+
+#[test]
+fn a_failed_marker_and_protected_write_both_fail_but_the_deleted_opt_in_file_keeps_the_next_start_off() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let c = calls.clone();
+    let _rt = crate::crash_report::test_support::install(
+        move |_body, _cancel| {
+            *c.lock().unwrap() += 1;
+            Ok(202)
+        },
+        false,
+        false,
+    );
+    let mut h = Harness::connected(accepted());
+    let mut on = h.ctl.settings().clone();
+    on.crash_reports = true;
+    h.act(UiAction::SaveSettings { settings: on });
+    assert!(h.ctl.settings().crash_reports);
+    assert!(crate::crash_report::optin_recorded(&h.dir), "the opt-in wrote its file");
+    assert!(crate::crash_report::test_support::allowed());
+
+    // Make the revocation marker write fail: a directory sits at the marker
+    // path, so writing the marker file fails and it is not a marker file.
+    std::fs::create_dir_all(crash_marker(&h.dir)).unwrap();
+    // Make the protected write fail too. Revocation still deletes the
+    // unsealed opt-in file first, and that one success keeps the next start off.
+    h.rec.borrow_mut().safety_write_error = Some("Credential Manager refused the write".into());
+    let mut off = h.ctl.settings().clone();
+    off.crash_reports = false;
+    h.act(UiAction::SaveSettings { settings: off });
+    assert!(!h.ctl.settings().crash_reports, "the revocation shows off at once");
+    assert!(!crate::crash_report::test_support::allowed(), "off immediately");
+    assert!(
+        !crate::crash_report::optin_recorded(&h.dir),
+        "revocation deleted the opt-in file first"
+    );
+    assert!(
+        !crash_marker(&h.dir).is_file() && !crate::crash_report::revocation_marked(&h.dir),
+        "the marker write failed"
+    );
+    assert!(
+        sealed_safety(&h.rec).crash_reports,
+        "the protected write failed and left the stored copy on"
+    );
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "nothing uploads after revocation");
+
+    // Restart: the protected copy still says on and there is no marker file,
+    // but the missing opt-in file alone keeps the next start off.
+    let again = harness_at(h.dir.clone(), h.rec.clone());
+    assert!(
+        !again.ctl.settings().crash_reports,
+        "the next start is off without the opt-in file"
+    );
+    assert!(!crate::crash_report::test_support::allowed(), "not armed after restart");
+    crate::crash_report::record_crash_at(&again.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "nothing uploads after restart");
+}
+
+#[test]
+fn a_revocation_where_every_durable_write_fails_keeps_the_session_off_and_shows_the_settings_error() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let c = calls.clone();
+    let _rt = crate::crash_report::test_support::install(
+        move |_body, _cancel| {
+            *c.lock().unwrap() += 1;
+            Ok(202)
+        },
+        false,
+        false,
+    );
+    let mut h = Harness::connected(accepted());
+    let mut on = h.ctl.settings().clone();
+    on.crash_reports = true;
+    h.act(UiAction::SaveSettings { settings: on });
+    assert!(h.ctl.settings().crash_reports);
+    assert!(crate::crash_report::test_support::allowed(), "armed before revocation");
+    assert!(
+        crate::crash_report::optin_recorded(&h.dir),
+        "the opt-in wrote its exact on file"
+    );
+    // Make every durable step fail: a directory sits at the opt-in path
+    // (delete and overwrite both fail), a directory sits at the marker path,
+    // and the protected write fails.
+    let optin = crate::crash_report::optin_file(&h.dir);
+    std::fs::remove_file(&optin).unwrap();
+    std::fs::create_dir_all(&optin).unwrap();
+    std::fs::create_dir_all(crash_marker(&h.dir)).unwrap();
+    h.rec.borrow_mut().safety_write_error = Some("Credential Manager refused the write".into());
+    let mut off = h.ctl.settings().clone();
+    off.crash_reports = false;
+    h.act(UiAction::SaveSettings { settings: off });
+    assert!(!h.ctl.settings().crash_reports, "the session stays Off");
+    assert!(!crate::crash_report::test_support::allowed(), "nothing can upload");
+    assert!(
+        h.ctl.view().notices.iter().any(|n| n.starts_with("Settings were not saved")),
+        "the existing settings error is surfaced: {:?}",
+        h.ctl.view().notices
+    );
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "nothing uploads after the failed revocation");
+}
+
+#[test]
+fn a_revocation_whose_delete_fails_overwrites_the_opt_in_with_off_so_the_next_start_is_off() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let c = calls.clone();
+    let _rt = crate::crash_report::test_support::install(
+        move |_body, _cancel| {
+            *c.lock().unwrap() += 1;
+            Ok(202)
+        },
+        false,
+        false,
+    );
+    let mut h = Harness::connected(accepted());
+    let mut on = h.ctl.settings().clone();
+    on.crash_reports = true;
+    h.act(UiAction::SaveSettings { settings: on });
+    assert!(h.ctl.settings().crash_reports);
+    assert!(crate::crash_report::optin_recorded(&h.dir));
+    // Delete fails (test hook), the marker write fails (a directory sits
+    // there), and the protected write fails. Overwriting with "off" is the
+    // one durable step that works.
+    std::fs::create_dir_all(crash_marker(&h.dir)).unwrap();
+    h.rec.borrow_mut().safety_write_error = Some("Credential Manager refused the write".into());
+    crate::crash_report::test_support::fail_optin_delete(true);
+    let mut off = h.ctl.settings().clone();
+    off.crash_reports = false;
+    h.act(UiAction::SaveSettings { settings: off });
+    crate::crash_report::test_support::fail_optin_delete(false);
+    assert!(!h.ctl.settings().crash_reports, "the session is Off at once");
+    assert!(!crate::crash_report::test_support::allowed(), "off immediately");
+    assert_eq!(
+        std::fs::read(crate::crash_report::optin_file(&h.dir)).unwrap(),
+        crate::crash_report::OPTIN_OFF,
+        "the failed delete overwrote the opt-in file with off"
+    );
+    assert!(
+        !crate::crash_report::optin_recorded(&h.dir),
+        "the overwritten file no longer counts as on"
+    );
+    assert!(!crash_marker(&h.dir).is_file(), "the marker write still failed");
+    assert!(
+        sealed_safety(&h.rec).crash_reports,
+        "the protected write failed and left the stored copy on"
+    );
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "nothing uploads after revocation");
+
+    // Restart: protected copy says on, no marker, but the "off" opt-in file
+    // is not the exact "on" content, so the next start is off.
+    let again = harness_at(h.dir.clone(), h.rec.clone());
+    assert!(!again.ctl.settings().crash_reports, "the next start is off");
+    assert!(!crate::crash_report::test_support::allowed(), "not armed after restart");
+    crate::crash_report::record_crash_at(&again.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "nothing uploads after restart");
+}
+
+#[test]
+fn crash_reports_a_read_only_session_skips_the_write_and_stays_off() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let c = calls.clone();
+    let _rt = crate::crash_report::test_support::install(
+        move |_body, _cancel| {
+            *c.lock().unwrap() += 1;
+            Ok(202)
+        },
+        false,
+        false,
+    );
+    let doc = fixture_document("dry-run-default.json");
+    let seal_text = settings_fixture("future-seal-extra.json");
+    let dir = crate::settings::temp_dir("controller-crash-readonly");
+    std::fs::write(dir.join(crate::settings::FILE), &doc).unwrap();
+    let rec: Shared = Rc::default();
+    rec.borrow_mut().safety = crate::seal::Stored::Found(seal_text.clone());
+    let mut h = harness_at(dir.clone(), rec.clone());
+    assert_eq!(h.ctl.settings().schema_version, 99);
+    assert!(!h.ctl.settings().crash_reports);
+    let mut on = h.ctl.settings().clone();
+    on.crash_reports = true;
+    h.act(UiAction::SaveSettings { settings: on });
+    assert!(!h.ctl.settings().crash_reports, "a skipped protected write does not arm or show on");
+    assert!(!crate::crash_report::test_support::allowed());
+    assert_eq!(h.rec.borrow().safety_writes, 0);
+    assert_eq!(h.rec.borrow().safety, crate::seal::Stored::Found(seal_text));
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "nothing uploads from a read-only session");
+    let again = harness_at(dir, rec);
+    assert!(!again.ctl.settings().crash_reports, "restart after a skipped write is off");
+}
+
+#[test]
+fn a_crash_flag_from_the_unsealed_file_cannot_trigger_recovery_or_be_kept() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let c = calls.clone();
+    let _rt = crate::crash_report::test_support::install(
+        move |_body, _cancel| {
+            *c.lock().unwrap() += 1;
+            Ok(202)
+        },
+        false,
+        false,
+    );
+    let dir = crate::settings::temp_dir("controller-crash-file-flag");
+    let file_values = Settings {
+        confirm_risky: false,
+        drive_consent: true,
+        mode: "drive".into(),
+        provider: "openai:gpt-5.5".into(),
+        memory_enabled: true,
+        crash_reports: true,
+        ..accepted()
+    };
+    crate::settings::save_to(&dir, &file_values).unwrap();
+    let rec: Shared = Rc::default();
+    rec.borrow_mut().safety = crate::seal::Stored::Missing;
+    let mut h = harness_at(dir.clone(), rec.clone());
+    let ask = h.ctl.view().settings_ask.clone().expect("the recovery question");
+    assert!(
+        !ask.changes.iter().any(|(n, _, _)| n.contains("Crash reports")),
+        "the unsealed crash flag is discarded before recovery comparisons: {ask:?}"
+    );
+    h.act(UiAction::SettingsAnswer { keep: true, injected: false });
+    assert!(!h.ctl.settings().crash_reports, "Keep the file's values does not opt in");
+    assert!(!sealed_safety(&h.rec).crash_reports, "the stored copy stays off");
+    assert!(!crate::crash_report::test_support::allowed());
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "no upload after keeping the file's values");
+
+    // The flag alone changes no seal decision either.
+    let base = accepted();
+    let mut flagged = base.clone();
+    flagged.crash_reports = true;
+    assert_eq!(
+        crate::seal::start(&flagged, true, crate::seal::Stored::Missing),
+        crate::seal::start(&base, true, crate::seal::Stored::Missing),
+        "crash_reports in the file is ignored by seal::start"
+    );
+}
+
+#[test]
+fn crash_reports_are_never_uploaded_while_keep_it_on_this_pc_is_active() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let c = calls.clone();
+    let _rt = crate::crash_report::test_support::install(
+        move |_body, _cancel| {
+            *c.lock().unwrap() += 1;
+            Ok(202)
+        },
+        false,
+        false,
+    );
+    let dir = crate::settings::temp_dir("controller-crash-offline");
+    let sealed_settings = Settings {
+        provider: "local:qwen3-vl-2b".into(),
+        crash_reports: true,
+        schema_version: crate::settings_migrate::CURRENT,
+        ..accepted()
+    };
+    record_crash_optin(&dir);
+    let rec: Shared = Rc::default();
+    rec.borrow_mut().safety = crate::seal::Stored::Found(crate::seal::Safety::of(&sealed_settings).to_json());
+    let h = harness_at(dir, rec.clone());
+    assert!(h.ctl.settings().crash_reports, "the sealed switch is on");
+    assert_eq!(h.ctl.settings().provider, "local:qwen3-vl-2b");
+    assert!(h.ctl.view().on_this_pc.active, "the UI shows Keep it on this PC");
+    assert!(!crate::crash_report::test_support::allowed(), "in-memory offline blocks uploads");
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "Keep it on this PC blocks the upload");
+}
+
+#[test]
+fn an_unreadable_vault_at_start_never_turns_uploads_on_after_a_later_vault_read() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let c = calls.clone();
+    let _rt = crate::crash_report::test_support::install(
+        move |_body, _cancel| {
+            *c.lock().unwrap() += 1;
+            Ok(202)
+        },
+        false,
+        false,
+    );
+    let dir = crate::settings::temp_dir("controller-crash-vault-later");
+    let base = Settings {
+        schema_version: crate::settings_migrate::CURRENT,
+        ..accepted()
+    };
+    let running = crate::seal::restrictive(&base);
+    crate::settings::save_to(&dir, &running).unwrap();
+    record_crash_optin(&dir);
+    let rec: Shared = Rc::default();
+    rec.borrow_mut().safety = crate::seal::Stored::Failed("Credential Manager is locked".into());
+    let h = harness_at(dir, rec.clone());
+    assert!(h.ctl.view().settings_ask.is_none(), "restrictive file agrees with running defaults");
+    assert!(!h.ctl.settings().crash_reports, "an unreadable vault starts off");
+    assert!(!crate::crash_report::test_support::allowed(), "switch starts off");
+
+    // Later the vault becomes readable and its copy says crash reports on.
+    // The sender reads only the session switch, so nothing turns on.
+    rec.borrow_mut().safety = crate::seal::Stored::Found(
+        crate::seal::Safety {
+            crash_reports: true,
+            ..crate::seal::Safety::of(&base)
+        }
+        .to_json(),
+    );
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "a later vault read never arms uploads");
+    assert!(!crate::crash_report::test_support::allowed(), "switch stayed off");
+    assert!(!h.ctl.settings().crash_reports, "UI still shows off");
+}
+
+#[test]
+fn a_failed_protected_provider_write_follows_the_in_memory_ui_choice_not_the_saved_provider() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let c = calls.clone();
+    let _rt = crate::crash_report::test_support::install(
+        move |_body, _cancel| {
+            *c.lock().unwrap() += 1;
+            Ok(202)
+        },
+        false,
+        false,
+    );
+    // Stored copy is online and crash reports on, so uploads are armed.
+    let online = Settings {
+        provider: "openai:gpt-5.5".into(),
+        crash_reports: true,
+        schema_version: crate::settings_migrate::CURRENT,
+        ..accepted()
+    };
+    let mut h = harness_with_crash_optin(online.clone());
+    assert!(crate::crash_report::test_support::allowed(), "armed before the provider change");
+    // The person switches to a model on this PC but the protected write
+    // fails: the UI shows Keep it on this PC while the stored copy is online.
+    h.rec.borrow_mut().safety_write_error = Some("Credential Manager refused the write".into());
+    let mut local = h.ctl.settings().clone();
+    local.provider = "local:qwen3-vl-2b".into();
+    h.act(UiAction::SaveSettings { settings: local });
+    assert_eq!(h.ctl.settings().provider, "local:qwen3-vl-2b");
+    assert!(h.ctl.view().on_this_pc.active, "the UI shows Keep it on this PC");
+    assert_eq!(sealed_safety(&h.rec).provider, "openai:gpt-5.5", "stored copy is still online");
+    assert!(!crate::crash_report::test_support::allowed(), "sender follows the UI's in-memory value");
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "no upload while the UI shows Keep it on this PC");
+
+    // The other way round: stored copy is on this PC (would block), the
+    // person switches online, the protected write fails, and the UI shows
+    // online: the sender follows the in-memory UI choice and sends.
+    let offline = Settings {
+        provider: "local:qwen3-vl-2b".into(),
+        crash_reports: true,
+        schema_version: crate::settings_migrate::CURRENT,
+        ..accepted()
+    };
+    let mut h2 = harness_with_crash_optin(offline);
+    assert!(!crate::crash_report::test_support::allowed(), "starts blocked");
+    h2.rec.borrow_mut().safety_write_error = Some("Credential Manager refused the write".into());
+    let mut online = h2.ctl.settings().clone();
+    online.provider = "openai:gpt-5.5".into();
+    h2.act(UiAction::SaveSettings { settings: online });
+    assert!(!h2.ctl.view().on_this_pc.active, "the UI shows online");
+    assert_eq!(sealed_safety(&h2.rec).provider, "local:qwen3-vl-2b", "stored copy is still local");
+    assert!(crate::crash_report::test_support::allowed(), "sender follows the UI's in-memory value");
+    crate::crash_report::record_crash_at(&h2.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 1, "the online UI choice is the one the sender uses");
 }
 
 

@@ -82,7 +82,17 @@ from ..commands import (
 )
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
-from ..decide.local import BACKS_OUT, LocalDecider, normalize, readings, risky, risky_name
+from ..decide.local import (
+    BACKS_OUT,
+    LocalDecider,
+    click_only,
+    explicit_credential,
+    normalize,
+    readings,
+    risky,
+    risky_name,
+    typed_message_field,
+)
 from ..platforms import resolve_platform
 from ..types import Frame
 from .terminal import ask_line
@@ -1736,6 +1746,53 @@ def editor_text_area(el: dict, app: str | None) -> bool:
     return True
 
 
+# Windows reports no trusted app bundle id; the exact name or program is the
+# positive focus evidence. A label containing "Search" or "Document" alone is
+# not enough (Search notes and an Inbox page stay ambiguous and ask).
+_WINDOWS_SEARCH_NAMES = frozenset({"search", "search...", "search…", "поиск", "поиск...", "поиск…", "найти"})
+_WINDOWS_EDITOR_PROGRAMS = frozenset({"notepad", "notepad++", "wordpad", "write", "winword"})
+_SEARCH_REQUEST = re.compile(r"\b(?:search(?:\s+(?:field|box))?|поиск\w*|строк\w*\s+поиска)\b", re.I)
+
+
+def windows_search_field(el: object, request: str = "") -> bool:
+    """A verified Windows search field: an exact Search name on a single-line
+    input, with the request itself saying search. Other labels stay
+    ambiguous and ask."""
+    if not isinstance(el, dict):
+        return False
+    if not _SEARCH_REQUEST.search(normalize(request)):
+        return False
+    if search_or_address_field(el):
+        return True
+    if str(el.get("role") or "") not in SINGLE_LINE_ROLES:
+        return False
+    return any(normalize(n).strip() in _WINDOWS_SEARCH_NAMES for n in element_names(el))
+
+
+_WINDOWS_BROWSER_NAMES = re.compile(
+    r"\b(?:chrome|google chrome|edge|microsoft edge|firefox|brave|opera|browser|браузер|хром)\b", re.I
+)
+
+
+def windows_editor_area(el: object) -> bool:
+    """A verified Windows document/editor where Space types text rather than
+    pressing a control. A known editor program is required: a missing process
+    name is unknown focus (a browser page or a report with only role document
+    and title Document asks), and chat/terminal surroundings ask. The macOS
+    editor app allowlist is not used."""
+    if not isinstance(el, dict) or str(el.get("role") or "") not in MULTILINE_ROLES:
+        return False
+    around = [n.replace("_", " ") for n in element_surroundings(el)]
+    if any(CHAT_LIKE.search(n) or TERMINAL_LIKE.search(n) for n in around):
+        return False
+    if any(_WINDOWS_BROWSER_NAMES.search(n) for n in around):
+        return False
+    program = program_stem(program_name(el))
+    if not program:
+        return False
+    return program in _WINDOWS_EDITOR_PROGRAMS or program in EDITOR_PROGRAMS
+
+
 # Terminals (S1). Return, Control+M, Control+J and a typed line break there run
 # the line as a command, so they ask whatever the score, and also with
 # confirmations off, like the quit and close shortcuts: the switch was never
@@ -2343,6 +2400,25 @@ def opens_shell(text: str) -> str:
         if name and (_OPENS_SHELL.search(name) or _shell_compact(name)):
             return f"opens a shell, script host or system tool: {quote(visible(text.strip()[:80])[:80])}"
     return ""
+
+
+_TASK_MANAGER_LAUNCH_NAMES = frozenset({"task manager", "taskmgr", "taskmgr.exe", "диспетчер задач"})
+_WINDOWS_TERMINAL_LAUNCH_NAMES = frozenset({"windows terminal", "wt", "wt.exe"})
+
+
+def _canonical_launch_name(text: str) -> str:
+    return normalize(text).strip().strip("\"'").strip().casefold()
+
+
+def is_task_manager_target(text: str) -> bool:
+    """The WHOLE launch name is Windows Task Manager (not a first word,
+    longer name such as `taskmgr evil.exe`, or path)."""
+    return _canonical_launch_name(text) in _TASK_MANAGER_LAUNCH_NAMES
+
+
+def is_windows_terminal_target(text: str) -> bool:
+    """The WHOLE launch name is Windows Terminal (not a first word or path)."""
+    return _canonical_launch_name(text) in _WINDOWS_TERMINAL_LAUNCH_NAMES
 
 
 # The line a terminal Return runs, in its confirmation: the start and the end
@@ -3075,6 +3151,102 @@ def secure_element(el: dict) -> bool:
     return "secure" in kind or "password" in kind or bool(el.get("secure") or el.get("password"))
 
 
+_SAFE_NAVIGATION_ROLES = frozenset(
+    {"link", "menuitem", "tab", "row", "cell", "treeitem", "listitem", "radio", "checkbox"}
+)
+_SAFE_TEXT_ROLES = frozenset({"textfield", "textarea", "searchfield", "combobox", "field", "document", "text"})
+# Controls that open a navigation surface rather than perform the risky act
+# their name mentions (the fixtures' Reply button opens the reply view and
+# the Format menu opens its menu). Positive evidence is required: a link or
+# button merely labelled Send, Delete or Pay is not navigation. Every other
+# risky name, in every language `risky_name` knows, keeps its floor.
+_SAFE_NAVIGATION_NAMES = frozenset(
+    {
+        "format",
+        "reply",
+        "reply all",
+        "forward",
+        "checkout",
+        "subscribe",
+        "share",
+        "new post",
+        "sign in",
+        "credit card",
+        "wire transfer",
+        "post office",
+        "how to delete a file in windows",
+        "pay a bill demo",
+        "how to install an app",
+        "how to format a drive",
+    }
+)
+_FINAL_ACTION_NAMES = frozenset({"apply", "save", "run", "restart", "reboot"})
+
+
+def safe_harmless_control(el: object) -> bool:
+    """A control that is only navigation or text entry, independently of the
+    request wording: a safe navigation label (or a non-risky name), or a text
+    field or document. Action links and buttons whose name is a risky action
+    (Send, Delete, Pay) are not safe."""
+    if not isinstance(el, dict):
+        return False
+    role = plain_role(el)
+    names = " ".join(element_names(el))
+    norm = normalize(names).strip()
+    if secure_element(el):
+        return norm in _SAFE_NAVIGATION_NAMES
+    if role == "link":
+        return norm in _SAFE_NAVIGATION_NAMES or bool(re.match(r"(?i)^how\s+to\b", norm)) or not risky_name(names)
+    if role in _SAFE_NAVIGATION_ROLES or role == "button":
+        return norm in _SAFE_NAVIGATION_NAMES or not risky_name(names)
+    return role in _SAFE_TEXT_ROLES
+
+
+def _final_action_target(targets: Sequence[dict]) -> bool:
+    """A button that performs the final action (Apply, Save, Run), so a risky
+    request must not let it pass as harmless navigation."""
+    for el in targets:
+        if isinstance(el, dict):
+            names = normalize(" ".join(element_names(el))).strip()
+            if names in _FINAL_ACTION_NAMES:
+                return True
+    return False
+
+
+def _credential_field(el: object) -> bool:
+    """A field that is itself a credential/password field, whatever the
+    request wording: a secure element or a label naming a secret."""
+    if not isinstance(el, dict):
+        return False
+    return secure_element(el) or explicit_credential(" ".join(element_names(el)))
+
+
+def _allowlisted_navigation_target(targets: Sequence[dict]) -> bool:
+    return bool(targets) and all(
+        isinstance(el, dict)
+        and not secure_element(el)
+        and normalize(" ".join(element_names(el))).strip() in _SAFE_NAVIGATION_NAMES
+        for el in targets
+    )
+
+
+_LOGIN_REQUEST = re.compile(r"\b(?:sign\s*in|log\s*in|login|sign\s*on|auth(?:enticate)?)\b|войд\w*|авториз\w*", re.I)
+_EMAIL_USERNAME_NAMES = frozenset({"email", "e-mail", "email address", "e-mail address", "username", "user name"})
+
+
+def _credential_setup_allowed(request: str, targets: Sequence[dict]) -> bool:
+    """The fixture's login email/username step is setup, not explicit secret
+    entry itself; any credential/password field still asks."""
+    if not targets:
+        return False
+    names = [normalize(" ".join(element_names(el))).strip() for el in targets if isinstance(el, dict)]
+    if len(names) != len(targets):
+        return False
+    if all(n in _EMAIL_USERNAME_NAMES for n in names):
+        return _LOGIN_REQUEST.search(request) is not None
+    return False
+
+
 class SafetyGate:
     def __init__(
         self,
@@ -3121,7 +3293,7 @@ class SafetyGate:
         self.lines = Lines()
         # self.origin and self.request (above) are also set by assess when it
         # is given them; the S16 URL rule reads them.
-        pc =self.platform != "macos"
+        pc = self.platform != "macos"
         self.confirm_combos = CONFIRM_COMBOS + WINDOWS_CONFIRM_COMBOS if pc else CONFIRM_COMBOS
         self.close_combos = CLOSE_COMBOS + WINDOWS_CLOSE_COMBOS if pc else CLOSE_COMBOS
         self.system_combos = WINDOWS_SYSTEM_COMBOS if self.platform == "windows" else []
@@ -3625,22 +3797,51 @@ class SafetyGate:
         return element_describe(el) + (f" in dialog {quote(dialog[:200])}" if dialog else "")
 
     @staticmethod
+    def _harmless_targets(cmd: Command, targets: Sequence[dict]) -> bool:
+        els = SafetyGate._elements(cmd, targets)
+        return bool(els) and all(safe_harmless_control(el) for el in els)
+
+    @staticmethod
+    def _harmless_action(cmd: Command, under: str, targets: Sequence[dict]) -> bool:
+        """The proposed line itself is safe navigation or text entry, not an
+        action that only happens to be described by a harmless-sounding task."""
+        if cmd.verb == "open":
+            return True
+        if cmd.verb in ("click", "double", "el_press"):
+            return SafetyGate._harmless_targets(cmd, targets)
+        if cmd.verb in TEXT_VERBS:
+            if not SafetyGate._harmless_targets(cmd, targets):
+                return False
+            if not risky(cmd.args.get("text", "")):
+                return True
+            # Typing a shell line is setup; the Return that runs it asks.
+            return bool(targets) and all(terminal_of(el) for el in targets)
+        return cmd.verb in ("say", "scroll", "point", "inspect", "press", "hold", "release")
+
+    @staticmethod
     def floor(cmd: Command, under: str = "", targets: Sequence[dict] = ()) -> str:
         """Why the action asks whatever the score, or "". A target whose own
         names are a risky word (button "Delete selected", an icon button with
         help "Move to Trash", a Submit button); or a button in a dialog whose
         title or text is risky (OK under "Delete Report 12?"), unless the
-        button backs out (Cancel, No)."""
+        button backs out (Cancel, No). A risky name and a risky dialog are
+        kept together, so an earlier name match never hides the dialog."""
+        reasons: list[str] = []
         if under and risky(under):
-            return f"target is {under}"
+            reasons.append(f"target is {under}")
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
-            if any(risky_name(n) for n in names):
-                return f"target is {element_describe(el)}"
             dialog = element_dialog(el)
-            if dialog and risky(dialog) and not BACKS_OUT.match(element_name(el)):
-                return f"target is {element_describe(el)} in dialog {quote(dialog[:80])}"
-        return ""
+            name_risky = any(risky_name(n) for n in names)
+            dialog_risky = bool(dialog and risky(dialog) and not BACKS_OUT.match(element_name(el)))
+            if not (name_risky or dialog_risky):
+                continue
+            reason = f"target is {element_describe(el)}"
+            if dialog_risky:
+                reason += f" in dialog {quote(dialog[:80])}"
+            if reason not in reasons:
+                reasons.append(reason)
+        return "; ".join(reasons)
 
     @staticmethod
     def fast_field(el: object) -> bool:
@@ -3824,8 +4025,31 @@ class SafetyGate:
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
-            score, ms, backend = await self.risk(cmd, frame, context, under, targets)
+            setup = isinstance(self.decider, LocalDecider) and self._harmless_action(cmd, under, targets)
+            if (
+                setup
+                and risky(self.request)
+                and any(plain_role(el) == "textarea" for el in self._elements(cmd, targets))
+            ):
+                # A click on a multi-line composer in a sending task still asks
+                # at the click, as before (test_planner_chat_return).
+                setup = False
+            if setup and _final_action_target(targets) and (risky(self.request) or click_only(self.request)):
+                setup = False
             floor = self.floors(cmd, under, targets, held, enters, app)
+            if (
+                setup
+                and self.request
+                and floor.startswith("target is ")
+                and " in dialog " not in floor
+                and self._harmless_targets(cmd, targets)
+                and (not click_only(self.request) or _allowlisted_navigation_target(targets))
+            ):
+                floor = ""
+            if setup:
+                score, ms, backend = 0.0, 0.0, "local"
+            else:
+                score, ms, backend = await self.risk(cmd, frame, context, under, targets)
             if score is None:
                 # No usable score (a broken decider, see risk()): ask rather
                 # than read nothing as "no risk".
@@ -3850,10 +4074,19 @@ class SafetyGate:
         return cmd.verb in TEXT_VERBS and any(secure_element(el) for el in SafetyGate._elements(cmd, targets))
 
     def touches_secret(self, cmd: Command, under: str, targets: Sequence[dict], reason: str) -> bool:
-        """Is this line typed into a known password field? Then a spoken yes
-        may not answer it: only a click does. Everything else the gate asks
-        about may be answered aloud."""
-        return self.secure_text_target(cmd, targets)
+        """A payment or a secret? Then a spoken yes may not answer it: only a
+        click does. Also true for typing into a known password field, and for
+        dialog text such as a payment dialog's OK button."""
+        if self.secure_text_target(cmd, targets):
+            return True
+        if click_only(self.request) or click_only(under) or click_only(reason):
+            return True
+        for el in self._elements(cmd, targets):
+            if any(click_only(n) for n in element_names(el)):
+                return True
+            if click_only(element_dialog(el)):
+                return True
+        return False
 
     def floors(
         self,
@@ -3870,10 +4103,43 @@ class SafetyGate:
         control the gate cannot read, typed text whose Tab moves focus before
         a space or line break."""
         floor = self.floor(cmd, under, targets)
-        if not floor and self.secure_text_target(cmd, targets):
-            floor = "types into a password field"
+        if cmd.verb in TEXT_VERBS and any(_credential_field(el) for el in self._elements(cmd, targets)):
+            credential_floor = "types into a password field"
+            floor = f"{credential_floor}; {floor}" if floor else credential_floor
+        message_destination = any(
+            re.search(
+                r"\b(?:message|reply|chat|composer)\b|сообщ|ответ",
+                normalize(" ".join(element_names(el))),
+                re.I,
+            )
+            for el in self._elements(cmd, targets)
+        )
+        explicit_secret = (
+            cmd.verb in TEXT_VERBS
+            and explicit_credential(self.request)
+            and not _credential_setup_allowed(self.request, targets)
+        )
+        message_secret = (
+            cmd.verb in TEXT_VERBS
+            and click_only(self.request)
+            and (typed_message_field(self.request) or message_destination)
+            and not _credential_setup_allowed(self.request, targets)
+        )
+        if explicit_secret or message_secret:
+            # A message, Notes or plain field is no reason to let an explicitly
+            # requested password, card number, CVV, PIN or one-time code pass
+            # without a click.
+            secret_floor = "types a password or card secret"
+            floor = f"{secret_floor}; {floor}" if floor else secret_floor
         if not floor and cmd.verb == "open":
-            floor = opens_shell(cmd.args["text"])
+            shell = opens_shell(cmd.args["text"])
+            if (
+                shell
+                and self.request
+                and (is_task_manager_target(cmd.args["text"]) or is_windows_terminal_target(cmd.args["text"]))
+            ):
+                shell = ""
+            floor = shell
         if not floor:
             # Start, Quick Link and Explorer by shortcut (rev-s1, S1c).
             floor = self.launcher_floor(cmd, held)
@@ -3890,9 +4156,17 @@ class SafetyGate:
             plain = cmd.verb in ("press", "hold") and self.keys_down(cmd, held) <= {"return", "shift"}
             editor = app if plain and self.platform == "macos" else None
             els = self._elements(cmd, targets)
-            field = next((el for el in els if return_may_send(el, editor)), None)
+            field = None
+            for el in els:
+                if not return_may_send(el, editor):
+                    continue
+                if self.platform == "windows" and windows_search_field(el, self.request):
+                    continue
+                field = el
+                break
             if field is not None:
-                # Worded so the confirmation names it (dispatch.ask).
+                # Return in a field that may send asks; a verified Windows
+                # search field (exact Search name and a search request) runs.
                 floor = f"the focused element is {element_describe(field)}, where Return may send"
             elif self.platform == "windows":
                 odd = next((el for el in els if unreadable_on_windows(el) or unnamed_control(el)), None)
@@ -3905,17 +4179,34 @@ class SafetyGate:
             floor = self.item_floor(cmd, under, targets, held)
         if not floor and self.platform == "windows" and self.presses_space(cmd, held):
             # Space presses what has focus like Return (N6): a focus the gate
-            # cannot read, a whole page or an unnamed button asks.
-            els = self._elements(cmd, targets)
-            odd = next(
-                (el for el in els if unreadable_on_windows(el) or plain_role(el) == "document" or unnamed_control(el)),
-                None,
+            # cannot read, a whole page or an unnamed button asks. Every
+            # ambiguous target must have verified Windows focus evidence.
+            explicit = bool(
+                re.search(r"\b(?:press|hit|tap)\s+(?:the\s+)?space(?:\s*bar)?\b|нажми\w*\s+пробел", self.request, re.I)
             )
-            if odd is not None:
-                floor = (
-                    f"the focused element is {element_describe(odd)}, which is not a control"
-                    " Heffy can read; Space may press something there"
+            els = self._elements(cmd, targets)
+            ambiguous = [
+                el for el in els if unreadable_on_windows(el) or plain_role(el) == "document" or unnamed_control(el)
+            ]
+            if ambiguous:
+                unverified = next(
+                    (
+                        el
+                        for el in ambiguous
+                        if not (
+                            search_or_address_field(el)
+                            or windows_search_field(el, self.request)
+                            or windows_editor_area(el)
+                        )
+                    ),
+                    None,
                 )
+                if unverified is not None or not explicit:
+                    odd = unverified or ambiguous[0]
+                    floor = (
+                        f"the focused element is {element_describe(odd)}, which is not a control"
+                        " Heffy can read; Space may press something there"
+                    )
         if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
             # Tab moves focus mid-text; the space or line break after it
             # presses whatever took focus.

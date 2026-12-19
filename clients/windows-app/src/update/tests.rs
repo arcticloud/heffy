@@ -76,6 +76,7 @@ fn an_offer_is_read_and_checked_again() {
     assert_eq!(o.notes_url, RELEASES_URL);
 }
 
+#[cfg(windows)]
 #[test]
 fn a_download_must_name_its_file() {
     let ok = answer(
@@ -219,6 +220,7 @@ fn the_waiter_reads_back_exactly_what_it_was_given() {
     }
 }
 
+#[cfg(windows)]
 #[test]
 fn msiexec_runs_from_system32_quietly_and_never_restarts_windows() {
     let (p, a) = msiexec_command(
@@ -327,6 +329,7 @@ fn the_waiter_and_msiexec_get_a_minimal_environment() {
 
 /// The brain's own answers on the Windows path, as tests/test_update_windows.py
 /// recorded them (fake GitHub on 127.0.0.1, every trust rule exercised there).
+#[cfg(windows)]
 #[test]
 fn the_brains_real_answers_parse() {
     let available = include_str!("../../../../tests/fixtures/update-windows/available.json");

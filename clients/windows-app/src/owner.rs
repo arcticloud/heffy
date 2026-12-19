@@ -120,8 +120,11 @@ pub(crate) fn hmac_sha256(key: &[u8], msg: &[u8]) -> Result<[u8; 32], String> {
 }
 
 #[cfg(not(windows))]
-fn random(_buf: &mut [u8]) -> Result<(), String> {
-    Err("the owner token needs Windows CNG".into())
+fn random(buf: &mut [u8]) -> Result<(), String> {
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(buf))
+        .map_err(|e| format!("no random bytes from the OS: {e}"))
 }
 
 #[cfg(not(windows))]
