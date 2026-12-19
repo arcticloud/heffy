@@ -60,6 +60,7 @@ TABLES = (
     "Environment",
     "Dialog",
     "InstallUISequence",
+    "ControlEvent",
     "CustomAction",
     "Property",
 )
@@ -205,9 +206,7 @@ def problems(tables: dict[str, Table]) -> list[str]:
         out.append("no Shortcut table: no Start menu entry")
     else:
         app = shipped.get("bin\\heffy.exe")
-        targets = {"[bindir]heffy.exe", "[installdir]bin\\heffy.exe"} | (
-            {f"[#{app}]".lower()} if app else set()
-        )
+        targets = {"[bindir]heffy.exe", "[installdir]bin\\heffy.exe"} | ({f"[#{app}]".lower()} if app else set())
         entry = [
             s
             for s in tables["Shortcut"]
@@ -219,15 +218,26 @@ def problems(tables: dict[str, Table]) -> list[str]:
             out.append("Shortcut table: no Start menu entry Heffy running bin\\heffy.exe")
 
     if not any(
-        re.fullmatch(r"[=+!*-]*PATH", e.get("Name", ""), re.IGNORECASE) and "[installdir]bin" in e.get("Value", "").lower()
+        re.fullmatch(r"[=+!*-]*PATH", e.get("Name", ""), re.IGNORECASE)
+        and "[installdir]bin" in e.get("Value", "").lower()
         for e in tables.get("Environment", [])
     ):
         out.append("Environment table: bin\\ is not added to PATH")
 
     dialogs = {d["Dialog"] for d in tables.get("Dialog", [])}
-    shown = {a["Action"] for a in tables.get("InstallUISequence", [])}
+    reachable = {a["Action"] for a in tables.get("InstallUISequence", [])}
+    transitions = [
+        (e["Dialog_"], e["Argument"])
+        for e in tables.get("ControlEvent", [])
+        if e["Event"] in ("NewDialog", "SpawnDialog")
+    ]
+    while True:
+        added = {target for source, target in transitions if source in reachable} - reachable
+        if not added:
+            break
+        reachable |= added
     for name in REQUIRED_DIALOGS:
-        if name not in dialogs or name not in shown:
+        if name not in dialogs or name not in reachable:
             out.append(
                 f"no setup page {name} (Dialog and InstallUISequence tables): the installer closes with no last page"
             )
@@ -240,7 +250,9 @@ def problems(tables: dict[str, Table]) -> list[str]:
     props = {p["Property"]: p["Value"] for p in tables.get("Property", [])}
     got = props.get("UpgradeCode", "").strip("{}").upper()
     if got != UPGRADE_CODE:
-        out.append(f"UpgradeCode is {props.get('UpgradeCode')!r}, expected {{{UPGRADE_CODE}}}: it would not upgrade Heffy")
+        out.append(
+            f"UpgradeCode is {props.get('UpgradeCode')!r}, expected {{{UPGRADE_CODE}}}: it would not upgrade Heffy"
+        )
     return out
 
 

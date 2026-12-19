@@ -167,6 +167,43 @@ def test_each_missing_piece_fails(change, needle):
     assert any(needle in p for p in found), found
 
 
+def test_a_dialog_opened_by_a_button_transition_passes():
+    t = good()
+    t["InstallUISequence"] = [r for r in t["InstallUISequence"] if r["Action"] != "OptionsDlg"]
+    t["ControlEvent"] = [
+        {
+            "Dialog_": "WelcomeDlg",
+            "Control_": "Next",
+            "Event": "NewDialog",
+            "Argument": "OptionsDlg",
+            "Condition": "1",
+            "Ordering": "1",
+        }
+    ]
+    assert check_msi.problems(t) == []
+
+
+def test_a_dialog_reached_through_a_chain_of_transitions_passes():
+    t = good()
+    t["InstallUISequence"] = [r for r in t["InstallUISequence"] if r["Action"] != "OptionsDlg"]
+    t["Dialog"].append({"Dialog": "PreOptionsDlg"})
+    t["ControlEvent"] = [
+        {"Dialog_": "WelcomeDlg", "Control_": "Next", "Event": "NewDialog", "Argument": "PreOptionsDlg"},
+        {"Dialog_": "PreOptionsDlg", "Control_": "Next", "Event": "SpawnDialog", "Argument": "OptionsDlg"},
+    ]
+    assert check_msi.problems(t) == []
+
+
+def test_a_dialog_opened_only_from_an_unreachable_dialog_still_fails():
+    t = good()
+    t["InstallUISequence"] = [r for r in t["InstallUISequence"] if r["Action"] != "OptionsDlg"]
+    t["ControlEvent"] = [
+        {"Dialog_": "FatalError", "Control_": "Back", "Event": "NewDialog", "Argument": "OptionsDlg"},
+    ]
+    found = check_msi.problems(t)
+    assert any("no setup page OptionsDlg" in p for p in found), found
+
+
 def test_a_shortcut_to_the_file_key_and_a_dot_folder_pass():
     t = good()
     t["Shortcut"][0]["Target"] = "[#fExe]"
