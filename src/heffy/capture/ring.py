@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import threading
 from collections import deque
 
@@ -111,43 +112,16 @@ class FrameRing:
     async def wait_first(self, timeout: float = 5.0) -> Frame | None:
         return await self.wait_for(lambda f: True, timeout)
 
-    async def wait_captured_after(self, t: float, timeout: float, client_t: float | None = None) -> Frame | None:
-        """First kept frame captured after dispatch time `t` (session clock),
-        or after `client_t` on the client's own clock when the frame reports
-        when its pixels were captured (`meta["captured"]`). Changed or not: an
-        uncertain action may leave the screen still. A buffered frame captured
-        before the dispatch never matches, however late it arrives.
-
-        Clients send a frame's JPEG before its metadata; with `client_t`, a
-        frame without `captured` waits up to META_GRACE_S for it, as in
-        wait_change_after, so a late frame captured before the dispatch is not
-        taken by arrival time."""
-        loop = asyncio.get_running_loop()
-        seen: dict[int, float] = {}
-        timers: dict[int, asyncio.TimerHandle] = {}
-
-        def wake(key: int) -> None:
-            timers.pop(key, None)
-            self.notify()
-
-        def fresh(f: Frame) -> bool:
-            if not captured_after(f, t, client_t):
-                return False
-            if client_t is None or "captured" in f.meta or f.meta.get("meta_received"):
-                return True
-            now = loop.time()
-            end = seen.setdefault(id(f), now) + META_GRACE_S
-            if now >= end:
-                return True
-            if id(f) not in timers:
-                timers[id(f)] = loop.call_at(end, wake, id(f))
-            return False
-
-        try:
-            return await self.wait_for(fresh, timeout)
-        finally:
-            for h in timers.values():
-                h.cancel()
+    async def wait_captured_after(self, t: float, timeout: float) -> Frame | None:
+        """First kept frame captured after the brain-recorded dispatch at
+        session time `t`. The frame's own capture time is used (client
+        `captured` placed on the session clock by that frame's own offset,
+        see frame_capture_time); changed or not, because an uncertain action
+        may leave the screen still. A frame with no capture-time metadata
+        never matches (fail closed), and a buffered frame captured before the
+        dispatch never does, however late it arrives. The wait runs until
+        the timeout and returns None when no such capture arrives."""
+        return await self.wait_for(lambda f: captured_after(f, t), timeout)
 
     async def wait_change_after(self, t: float, timeout: float, client_t: float | None = None) -> Frame | None:
         """First frame marked changed that shows the screen after an action.
@@ -194,16 +168,42 @@ class FrameRing:
                 h.cancel()
 
 
-def captured_after(f: Frame, t: float, client_t: float | None = None) -> bool:
-    """True when the frame's pixels were captured after a dispatch at session
-    time `t` (or after `client_t` on the client's clock when the frame says
-    when it was captured). Arrival time is only the fallback when no capture
-    time is known."""
+def frame_capture_time(f: Frame) -> float | None:
+    """When the frame's pixels were captured, on the brain's session clock,
+    or None when the frame says no capture time (fail closed: arrival is not
+    capture time). A client frame reports `captured` and its send time `ts`
+    (`client_ts`) on the client's own clock and reached the brain at `f.t`;
+    that frame's own offset places its capture on the session clock:
+    captured + (f.t - client_ts)."""
+    meta = f.meta if isinstance(f.meta, dict) else {}
+    cap, ts = meta.get("captured"), meta.get("client_ts")
+    if (
+        isinstance(cap, (int, float))
+        and not isinstance(cap, bool)
+        and math.isfinite(cap)
+        and isinstance(ts, (int, float))
+        and not isinstance(ts, bool)
+        and math.isfinite(ts)
+    ):
+        return cap + (f.t - ts)
+    return None
+
+
+def captured_after(f: Frame, t: float) -> bool:
+    """True only when the frame says when its pixels were captured and that
+    capture time is after the dispatch at brain session time `t`. A frame
+    without capture-time metadata never counts, whatever its arrival time
+    (fail closed); a buffered frame captured before the dispatch never does
+    either, however late it arrives."""
+    cap_t = frame_capture_time(f)
+    return cap_t is not None and cap_t > t
+
+
+def shows_after(f: Frame, t: float, client_t: float | None) -> bool:
+    """Old settle rule (_settle): with the client's post time, a frame whose
+    `captured` is after it counts; without it, arrival after `t` is the
+    fallback for a client that sends no capture metadata."""
     captured = f.meta.get("captured")
     if client_t is not None and isinstance(captured, (int, float)) and not isinstance(captured, bool):
         return captured > client_t
     return f.t > t
-
-
-def shows_after(f: Frame, t: float, client_t: float | None) -> bool:
-    return captured_after(f, t, client_t)
