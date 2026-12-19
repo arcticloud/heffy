@@ -37,6 +37,21 @@ pub mod winlist;
 #[cfg(windows)]
 pub mod win;
 
+/// The Windows-only `win` API surface the app calls unconditionally, kept
+/// available as the inert non-Windows counterpart.
+#[cfg(not(windows))]
+pub mod win {
+    use crate::open::SystemDirs;
+
+    pub fn system_dirs() -> SystemDirs {
+        SystemDirs::default()
+    }
+
+    pub mod probe {
+        pub fn protect(_pid: u32) {}
+    }
+}
+
 use heffy_client_core::fakes;
 use heffy_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
 

@@ -1,5 +1,6 @@
 //! The state machine against fake ports: a session channel pair the test
 //! plays the driver on, a brain worker the test answers, a recording mic.
+#![allow(clippy::type_complexity)]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -7175,7 +7176,7 @@ fn mismatched_future_versions_are_read_only_even_with_a_pending_installer_transf
     assert_eq!((safety_writes, file_writes), (0, 0), "nothing written despite the pending transfer");
     assert_eq!(std::fs::read(dir.join(crate::settings::FILE)).unwrap(), future_bytes, "future file untouched");
     assert_eq!(boot.settings.schema_version, 99);
-    assert_eq!(boot.settings.launch_at_login, true, "the installer transfer is not applied");
+    assert!(boot.settings.launch_at_login, "the installer transfer is not applied");
     assert_eq!(boot.settings.mode, "background", "the protected copy's values");
 
     // (2) Future protected copy with an extra field, older settings file,
@@ -7209,7 +7210,7 @@ fn mismatched_future_versions_are_read_only_even_with_a_pending_installer_transf
     assert_eq!((safety_writes, file_writes), (0, 0), "nothing written despite the pending transfer");
     assert_eq!(std::fs::read(dir.join(crate::settings::FILE)).unwrap(), file_bytes, "older file untouched");
     assert_eq!(boot.settings.schema_version, 99);
-    assert_eq!(boot.settings.launch_at_login, false, "the installer transfer is not applied");
+    assert!(!boot.settings.launch_at_login, "the installer transfer is not applied");
     assert!(boot.settings.mode == "background" && boot.settings.countdown == 15.0, "known protected fields used");
 }
 
@@ -7328,7 +7329,7 @@ fn crash_reports_cannot_be_turned_on_while_the_agent_acts_and_are_sealed_when_tu
     assert!(h.ctl.busy());
     let mut on = h.ctl.settings().clone();
     on.crash_reports = true;
-    assert_eq!(super::state::weakens_safety(&h.ctl.settings(), &on), Some("crash reports"));
+    assert_eq!(super::state::weakens_safety(h.ctl.settings(), &on), Some("crash reports"));
     h.act(UiAction::SaveSettings { settings: on });
     assert!(!h.ctl.settings().crash_reports, "the agent's run cannot turn it on");
     // Once the task ends, the person's own switch turns it on and the

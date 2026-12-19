@@ -725,6 +725,7 @@ mod overlay_tests {
     /// drawn without a redirection bitmap (DirectComposition, may be
     /// see-through), one with a window region, one whose real frame bounds
     /// could not be read, a cloaked or a minimized one covers nothing.
+    #[allow(clippy::type_complexity)]
     #[test]
     fn only_a_plain_opaque_window_covers_what_is_under_it() {
         let mut plain = raw(1, 10, [0, 0, 2560, 1440]);

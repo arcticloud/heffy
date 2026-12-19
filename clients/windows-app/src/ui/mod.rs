@@ -73,4 +73,5 @@ mod other {
 }
 
 #[cfg(not(windows))]
+#[cfg_attr(not(windows), allow(unused_imports))]
 pub use other::{Shell, demo, fatal};

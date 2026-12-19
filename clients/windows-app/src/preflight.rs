@@ -602,6 +602,7 @@ mod tests {
         assert_eq!(seen.len(), ALL.len());
     }
 
+    #[allow(clippy::type_complexity)]
     #[test]
     fn every_code_comes_from_a_fake_environment() {
         let cases: [(Code, fn(&mut Facts)); 9] = [

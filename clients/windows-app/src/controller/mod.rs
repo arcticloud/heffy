@@ -36,11 +36,16 @@ pub mod wakesound;
 #[cfg(test)]
 mod tests;
 
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender};
+#[cfg(windows)]
+use std::sync::mpsc::channel;
+#[cfg(windows)]
 use std::sync::{Arc, Mutex};
 
+#[cfg(windows)]
 use applog::log;
 use ports::*;
+#[cfg(windows)]
 use state::{Controller, Effect};
 
 use crate::contracts::{MicSource, Settings};

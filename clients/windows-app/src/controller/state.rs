@@ -3822,9 +3822,7 @@ impl Controller {
         let speaking = self.ports.speech.speaking();
         let mute_left = self.wake_word.mute_until.is_some_and(|t| now < t);
         let muted = lock(&self.route).muted;
-        let want;
-        let cover;
-        if can && !speaking && !mute_left && !muted {
+        let (want, cover) = if can && !speaking && !mute_left && !muted {
             // Real output peak meter over a continuous interval since this
             // silent spell began (not the open stream): a quiet stream,
             // Heffy's own voice excluded, is silent. Keeping the same start
@@ -3845,16 +3843,13 @@ impl Controller {
             // B2 third review: report only what the meter actually saw, not
             // `now` while the last poll may be up to MAX_GAP older.
             let measured_to = wakesound::measure_end(readings.as_deref(), from, now);
-            want = (true, sound);
-            cover = measured_to.map(|to| (from, to));
+            ((true, sound), measured_to.map(|to| (from, to)))
         } else if can && sent.is_some() && (speaking || mute_left || muted) {
             // Already listening, but Heffy is speaking now (or muted): pause
             // answers until the stream is unmuted again.
-            want = (false, Sound::Unknown);
-            cover = None;
+            ((false, Sound::Unknown), None)
         } else if !can && sent.is_some() {
-            want = (false, Sound::Unknown);
-            cover = None;
+            ((false, Sound::Unknown), None)
         } else {
             return;
         };
