@@ -18,7 +18,7 @@ from heffy.elements import ElementStore, ElementTable, parse_table
 from heffy.providers.fake import FakeProvider
 from heffy.safety.gate import SafetyGate
 from heffy.server import Hub
-from heffy.server.session import ACTION_TIMES_KEPT
+from heffy.server.session import ACTION_TIMES_KEPT, HEADER
 from heffy.types import Frame
 
 from test_server import frame, send, until
@@ -362,6 +362,46 @@ def test_direct_click_in_a_dialog_an_earlier_line_opened_asks():
             await asyncio.sleep(0.05)
             await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
             await _refused(ws, work, "click 64 68")
+
+    asyncio.run(run())
+
+
+def test_direct_click_after_a_resize_uses_the_matching_frame_and_table():
+    # The batch's first line runs on the first screen; the screen then
+    # resizes (a dialog or another monitor) and the same pixel coordinates
+    # land on a Send button of the new frame. Parsing, safety and dispatch
+    # of the second line must all use that new frame and its table.
+    from io import BytesIO
+
+    from PIL import Image
+
+    async def run():
+        async with client() as (ws, s):
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH, SEND))
+            await asyncio.sleep(0.05)
+            work = asyncio.create_task(s.call("act", lines=["click 105 18", "click 110 68"]))
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == "click 105 18"
+            buf = BytesIO()
+            Image.new("RGB", (256, 192), "white").save(buf, "JPEG")
+            await ws.send(HEADER.pack(1, 0.5, 18) + buf.getvalue())
+            await send(ws, "media.frame.meta", seq=18, display=7)
+            wide_send = dict(SEARCH, title="Send", id="wide-send", x=90, y=50, w=60, h=30)
+            await send(ws, "ax.elements", **payload(wide_send, table="t2", seq=18, size=(256, 192)))
+            await asyncio.sleep(0.05)
+            await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
+            # The local decider scores a click on the new frame's Send button
+            # risky (1.0): the new matching table named it. With the first
+            # frame's mapping or size there was no control under (110, 68).
+            q = await until(ws, "confirm.request")
+            assert "click 110 68" in q["summary"], q["summary"]
+            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=True)
+            sent = (await until(ws, "computer.commands"))["cmds"][0]
+            # Dispatched against that same frame: its seq is the resized frame.
+            assert sent["line"] == "click 110 68"
+            assert sent["seq"] == 18 and sent["frame_seq"] == 18, sent
+            await send(ws, "computer.command.results", results=[dict(cmd_id=sent["cmd_id"], at=1, ok=True)])
+            assert "ok" in (await work)[-1]
 
     asyncio.run(run())
 

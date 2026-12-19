@@ -66,8 +66,7 @@ def test_the_lock_is_fixed_per_user_not_per_data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    folder = ".heffy" if sys.platform == "win32" else OLD
-    assert real_lock_path() == tmp_path / folder / "acting.lock"
+    assert real_lock_path() == tmp_path / ".heffy" / "acting.lock"
 
 
 def test_a_live_run_refuses_while_another_agent_acts():
@@ -248,3 +247,80 @@ def test_the_legacy_lock_only_where_the_old_folder_exists(tmp_path, monkeypatch)
     (tmp_path / OLD).mkdir()
     want = tmp_path / OLD / acting.FILE_NAME if sys.platform == "win32" else None
     assert real_legacy_lock_path() == want
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="legacy folder migration is Windows-only")
+def test_after_migration_both_startup_orders_still_take_the_compatibility_lock(tmp_path, monkeypatch):
+    """home._migrate leaves one validated acting.lock in the old folder. The
+    new build acquires it too, and an older build started before or after the
+    new one is excluded whichever starts first."""
+    from heffy import home
+
+    old = tmp_path / OLD
+    old.mkdir()
+    (old / "app-notes.json").write_text("{}")
+    assert home._migrate(tmp_path, OLD, ".heffy") == ["app-notes.json"]
+    legacy = old / acting.FILE_NAME
+    assert legacy.is_file(), "migration keeps the compatibility lock"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(acting, "lock_path", lambda: tmp_path / ".heffy" / acting.FILE_NAME)
+    monkeypatch.setattr(acting, "legacy_lock_path", real_legacy_lock_path)
+    assert acting.legacy_lock_path() == legacy
+    # Start order 1: the new build acts first; the older build takes only the
+    # old lock and is refused.
+    with acting.acting():
+        assert legacy.exists()
+        probe = subprocess.run(
+            [sys.executable, "-c", HOLDER, str(legacy)],
+            input="",
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
+            timeout=30,
+        )
+        assert "held" not in probe.stdout and "AgentActing" in probe.stderr, (probe.stdout, probe.stderr)
+    # Start order 2: an older build holds the old lock first; the new build
+    # tries the compatibility lock and refuses.
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLDER, str(legacy)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
+    )
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        with pytest.raises(AgentActing):
+            with acting.acting():
+                pass
+    finally:
+        holder.kill()
+        holder.wait(10)
+    with acting.acting():
+        pass  # the older holder is gone: both locks are free again
+
+
+def test_a_subprocess_with_a_temporary_profile_never_touches_another_home(tmp_path):
+    """A child process with its own HOME/USERPROFILE reads only its own old
+    folder, never the developer's real legacy lock or migration."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper() not in ("HOME", "USERPROFILE", "HOMEPATH", "HOMEDRIVE", "HEFFY_APP_KEYS")
+    }
+    env.update(
+        HOME=str(tmp_path),
+        USERPROFILE=str(tmp_path),
+        PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"),
+    )
+    code = (
+        "import sys; from pathlib import Path; from heffy import home; from heffy.safety import acting; "
+        "assert Path.home() == Path(sys.argv[1]); "
+        "assert acting.lock_path() == Path(sys.argv[1]) / '.heffy' / 'acting.lock'; "
+        "assert acting.legacy_lock_path() is None; "
+        "assert home.migrate_legacy() == []; "
+        "assert not (Path(sys.argv[1]) / home.LEGACY_NAME).exists()"
+    )
+    done = subprocess.run([sys.executable, "-c", code, str(tmp_path)], env=env, capture_output=True, text=True, timeout=30)
+    if sys.platform == "win32":
+        assert done.returncode == 0, done.stderr

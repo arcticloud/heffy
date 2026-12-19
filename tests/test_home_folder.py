@@ -1,6 +1,6 @@
 """The brain's folder in the user's home (home.py): ~/.heffy on Windows,
-~/.free and fall elsewhere (the project Heffy started from), and the one-time
-move of what a Windows build from before the Heffy rename kept there."""
+macOS and Linux, and the one-time move of what a Windows build from before
+the Heffy rename kept in the old folder."""
 
 import os
 import subprocess
@@ -15,9 +15,28 @@ WINDOWS = sys.platform == "win32"
 OLD = "." + "free" + "fall"  # the old folder, spelled in pieces (brand check)
 
 
-def test_the_folder_carries_the_products_name_on_windows():
-    assert home.NAME == (".heffy" if WINDOWS else OLD)
+def test_the_folder_carries_the_products_name_on_every_platform():
+    assert home.NAME == ".heffy"
     assert home.home_dir().name == home.NAME
+
+
+def test_existing_data_and_control_clients_use_heffy_on_macos_and_linux():
+    """macOS and Linux kept ~/.heffy (the macOS control helper and existing
+    data read it): the brain's folder, control socket, lock and data default
+    must stay there."""
+    from pathlib import Path
+
+    from heffy.safety import acting
+
+    assert home.NAME == ".heffy"
+    assert home.LEGACY_NAME == OLD
+    assert not home.home_dir().name.startswith(OLD)
+    assert home.home_dir() == Path.home() / ".heffy"
+    assert home.home_dir() / acting.FILE_NAME == Path.home() / ".heffy" / "acting.lock"
+    if sys.platform != "win32":
+        assert home.legacy_dir() is None
+    build_script = (Path(__file__).resolve().parents[1] / "clients/windows/packaging/build-msi.ps1").read_text(encoding="utf-8")
+    assert "brain\\python" in build_script and '"python.exe"' in build_script
 
 
 def test_everything_the_brain_keeps_in_home_is_in_that_folder(tmp_path, monkeypatch):
@@ -72,14 +91,17 @@ def make_old(base):
     return old
 
 
-def test_the_move_brings_everything_and_removes_the_empty_old_folder(tmp_path):
+def test_the_move_brings_everything_and_keeps_the_compatibility_lock(tmp_path):
     make_old(tmp_path)
     moved = home._migrate(tmp_path, OLD, ".heffy")
     assert moved == ["app-notes.json", "models", "tasks.sqlite"]
     new = tmp_path / ".heffy"
     assert (new / "models" / "parakeet" / "model.onnx").read_bytes() == b"weights"
     assert (new / "app-notes.json").read_text() == '{"Mail": ["note"]}'
-    assert not (tmp_path / OLD).exists()
+    # The old folder stays with only its compatibility acting lock: an older
+    # Windows build started later takes that same lock file.
+    assert [p.name for p in (tmp_path / OLD).iterdir()] == [home.COMPAT_LOCK]
+    assert not (new / home.COMPAT_LOCK).exists()
     assert home._migrate(tmp_path, OLD, ".heffy") == []  # once
 
 
@@ -250,7 +272,9 @@ def test_an_older_builds_parakeet_still_counts_after_the_move_and_gigaam_goes_wh
     moved = tmp_path / ".heffy" / "models" / m.folder
     assert local_speech.model_dir(spec) == moved and local_speech.installed(spec)
     assert local_speech.model_dir("gigaam:v4").parent == tmp_path / ".heffy" / "models"
-    assert not (tmp_path / OLD).exists()
+    # The old folder stays only as the folder holding the compatibility lock.
+    assert local_speech.models_root() == tmp_path / ".heffy" / "models"
+    assert [p.name for p in (tmp_path / OLD).iterdir()] == [home.COMPAT_LOCK]
 
 
 def test_private_home_security_accepts_only_trusted_sids_and_inherited_entries():

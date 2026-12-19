@@ -1,10 +1,12 @@
 """The brain's folder in the user's home.
 
-On Windows it is `%USERPROFILE%\\.heffy`; on macOS and Linux it is
-`~/.free` + `fall` (the project Heffy started from), which the macOS app also reads. The folder a person sees in
-their profile carries the product's name. Builds before the Heffy rename on
-Windows kept their files in the folder of the project Heffy started from; `migrate_legacy`
-moves what is in it into the new folder once, when the app starts its brain.
+On every platform, Windows, macOS and Linux, it is `~/.heffy`: the folder a
+person sees in their profile carries the product's name, and the macOS app's
+control helper and existing data use the same folder. Builds before the
+Heffy rename kept their files in the folder of the project Heffy started
+from; on Windows `migrate_legacy` moves what is in it into the new folder
+once, when the app starts its brain, and keeps one compatibility acting lock
+there so an older build started later still excludes this one.
 
 The acting lock (safety/acting.py), the control endpoint (server), the data
 folder (config.data_dir) and the speech and wake models live here. The
@@ -20,8 +22,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-NAME = ".heffy" if sys.platform == "win32" else "." + "free" + "fall"
+NAME = ".heffy"
 LEGACY_NAME = "." + "free" + "fall"  # what a Windows build from before the rename used
+# Kept in the old folder after the move: the acting lock an older Windows
+# build takes, so it still excludes this one whichever starts first.
+COMPAT_LOCK = "acting.lock"
 HOME_ACCESS_EXIT = 73  # brainhost.rs
 HOME_ERROR_EXIT = 74
 # The command line and the brain never act with administrator rights: a
@@ -111,9 +116,9 @@ def check_writable() -> None:
 
 
 def legacy_dir() -> Path | None:
-    """The folder an older build on this computer used, when it is not the
-    current one and exists (Windows only)."""
-    if NAME == LEGACY_NAME:
+    """The folder an older Windows build used, when it is not the current
+    one and exists."""
+    if sys.platform != "win32":
         return None
     old = Path.home() / LEGACY_NAME
     return old if old.is_dir() and not old.is_symlink() and not _is_junction(old) else None
@@ -123,7 +128,7 @@ def migrate_legacy(home: Path | None = None) -> list[str]:
     """Windows: move what an older build kept in the folder of the project
     Heffy started from into `~/.heffy` (`_migrate`). A no-op elsewhere.
     Returns the names moved."""
-    if NAME == LEGACY_NAME:
+    if sys.platform != "win32":
         return []
     return _migrate(Path.home() if home is None else home, LEGACY_NAME, NAME)
 
@@ -137,11 +142,15 @@ def moved_note(moved: list[str]) -> str:
 
 def _migrate(base: Path, old_name: str, new_name: str) -> list[str]:
     """Move each entry of `base/old_name` that `base/new_name` does not have
-    yet into it, then remove the old folder when nothing is left in it. A
-    name both folders hold stays where it is (the new one wins), and so does
-    anything Windows will not move (a file an older brain still has open):
-    the next start tries again. An old folder that is a link or a junction
-    is left alone."""
+    yet into it. A name both folders hold stays where it is (the new one
+    wins), and so does anything Windows will not move (a file an older brain
+    still has open): the next start tries again. An old folder that is a link
+    or a junction is left alone.
+
+    The old folder itself stays, holding one validated compatibility acting
+    lock (`COMPAT_LOCK`): an older Windows build started later takes that same
+    lock instead of creating its own beside a new build that is already
+    acting, and the new build acquires it too (safety/acting.py)."""
     old, new = base / old_name, base / new_name
     try:
         if not old.is_dir() or old.is_symlink() or _is_junction(old):
@@ -149,6 +158,8 @@ def _migrate(base: Path, old_name: str, new_name: str) -> list[str]:
         ensure_home(new)
         moved = []
         for entry in sorted(old.iterdir()):
+            if entry.name == COMPAT_LOCK:
+                continue  # stays in the old folder as the compatibility lock
             target = new / entry.name
             if target.exists() or target.is_symlink():
                 continue
@@ -157,10 +168,13 @@ def _migrate(base: Path, old_name: str, new_name: str) -> list[str]:
                 moved.append(entry.name)
             except OSError:
                 continue
-        try:
-            old.rmdir()  # only when empty
-        except OSError:
-            pass
+        lock = old / COMPAT_LOCK
+        if not lock.exists() and not lock.is_symlink():
+            try:
+                fd = os.open(lock, os.O_CREAT | os.O_WRONLY, 0o600)
+                os.close(fd)
+            except OSError:
+                pass
         return moved
     except OSError:
         return []

@@ -85,12 +85,18 @@ def _no_real_speech_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch
 
 @pytest.fixture(autouse=True)
 def _acting_lock_per_test(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
-    """A live brain takes the acting lock (safety/acting.py): each test gets
-    its own, never the one in the real home folder."""
+    """A live brain takes the acting lock and its Windows compatibility lock
+    (safety/acting.py), and a start with an owner token moves the old folder
+    (home.migrate_legacy): each test gets its own locks under a temporary
+    profile, never the one in the real home folder."""
+    from heffy import home
     from heffy.safety import acting
 
     path = tmp_path_factory.mktemp("acting") / acting.FILE_NAME
+    legacy = tmp_path_factory.mktemp("acting-legacy") / acting.FILE_NAME
     monkeypatch.setattr(acting, "lock_path", lambda: path)
+    monkeypatch.setattr(acting, "legacy_lock_path", lambda: legacy)
+    monkeypatch.setattr(home, "migrate_legacy", lambda home=None: [])
 
 
 @pytest.fixture(autouse=True)
