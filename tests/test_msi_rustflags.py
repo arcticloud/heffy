@@ -4,22 +4,22 @@ import os
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
-from msi_cargo_fixture import cargo_messages
-
-SCRIPT = Path("clients/windows/packaging/build-msi.ps1")
+from msi_cargo_fixture import cargo_messages, copy_build_script
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="tests the Windows PowerShell MSI build script")
+@pytest.mark.skipif(sys.platform != "win32" and not shutil.which("pwsh"), reason="needs PowerShell")
 @pytest.mark.parametrize("original", [None, "-C debuginfo=2"])
 @pytest.mark.parametrize("outcome", ["success", "failure", "throw"])
 def test_msi_restores_rustflags(tmp_path, original, outcome):
-    script = tmp_path / SCRIPT
-    script.parent.mkdir(parents=True)
-    shutil.copyfile(Path(__file__).resolve().parents[1] / SCRIPT, script)
-    env = dict(os.environ, CARGO_OUTCOME=outcome, CARGO_MESSAGES=str(cargo_messages(tmp_path)))
+    script = copy_build_script(tmp_path)
+    env = dict(
+        os.environ,
+        CARGO_OUTCOME=outcome,
+        CARGO_MESSAGES=str(cargo_messages(tmp_path)),
+        BUILD_SCRIPT=str(script),
+    )
     env["CARGO_ENCODED_RUSTFLAGS"] = "fixture"
     if original is None:
         env.pop("RUSTFLAGS", None)
@@ -39,7 +39,7 @@ def test_msi_restores_rustflags(tmp_path, original, outcome):
     function Invoke-WebRequest { throw 'stopped before download' }
     $expected = @{ success = 'stopped before download'; failure = 'cargo build failed'; throw = 'cannot start cargo' }
     try {
-        & .\clients\windows\packaging\build-msi.ps1 -PythonSha256 ('0' * 64)
+        & $env:BUILD_SCRIPT -PythonSha256 ('0' * 64)
     } catch {
         if ($_.Exception.Message -ne $expected[$env:CARGO_OUTCOME]) { throw }
         if ($observed -notlike '*--remap-path-prefix=*=heffy*--remap-path-prefix=*=cargo*') {
