@@ -1102,6 +1102,7 @@ mod layout_tests {
     }
 }
 
+#[cfg(test)]
 mod shell_tests {
     use super::{ax_windows, is_shell_window};
 

@@ -66,8 +66,10 @@ async def _send(ws, kind, **data):
     await ws.send(json.dumps(dict(type=kind, data=data)))
 
 
-async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[FakeMac, Outcome]:
-    as_brain_host(monkeypatch, "macos")
+async def run_case(
+    case: Case, monkeypatch, timeout: float = 20.0, *, platform: str = "macos", heard: bool = False
+) -> tuple[FakeMac, Outcome]:
+    as_brain_host(monkeypatch, platform)
     model = StubModel(case.model)
     monkeypatch.setattr("heffy.server.session.get_provider", lambda *a, **k: model)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")  # never used: the stub plans
@@ -80,6 +82,7 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
     seen: list[str] = []  # event types, for a failure message
     asked: list[str] = []  # confirmations the user was asked
     state = "none"
+    last_cmd: list[str | None] = [None]
 
     def now() -> float:
         return time.monotonic() - t0
@@ -91,7 +94,16 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
         at = now()
         await ws.send(HEADER.pack(1, at, seq) + mac.jpeg())
         await _send(ws, "media.frame.meta", seq=seq, display=7, captured=at)
-        await _send(ws, "client.state", held=[], frontmost_app=mac.front)
+        state_msg = dict(held=[], frontmost_app=mac.front)
+        target_app = mac.key_app if mac.mode == "background" and mac.key_app else mac.front
+        if target_app == "TextEdit":
+            # The real client reports the focused control (client.state.ax_focus);
+            # in a plain TextEdit document it is the text area.
+            focus = dict(role="AXTextArea", title="document")
+            if last_cmd[0] is not None:
+                focus["after_cmd"] = last_cmd[0]
+            state_msg["ax_focus"] = focus
+        await _send(ws, "client.state", **state_msg)
 
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
@@ -100,6 +112,7 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
                 "session.create",
                 mode="background",
                 modes=["dry-run", "background", "drive"],
+                platform=platform,
                 **owner_fields(),
                 displays=[dict(id=7, width_pt=64, height_pt=48, scale=2, origin=[0, 0])],
             )
@@ -146,11 +159,25 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
                             result = dict(cmd_id=c["cmd_id"], at=now(), ok=ok, observed=observed)
                             if error:
                                 result["error"] = error
-                            await _send(ws, "computer.command.results", results=[result])
-                            await asyncio.sleep(0.01)
-                            await show(ws)
+                            last_cmd[0] = c["cmd_id"]
+                            if c["line"].startswith("open "):
+                                # The focused control of the app just opened is
+                                # reported once the client has read it (the brain
+                                # trusts a report 1.2 s after a focus move).
+                                await asyncio.sleep(1.25)
+                                await show(ws)
+                                await _send(ws, "computer.command.results", results=[result])
+                            else:
+                                await _send(ws, "computer.command.results", results=[result])
+                                await asyncio.sleep(0.01)
+                                await show(ws)
 
-            await _send(ws, "input.text.append", text=case.text, spoken=True)
+            if heard:
+                # The Windows flow: the person says the wake name, then the
+                # request; the brain hears the request after the name.
+                await s.wake_heard_request(case.text)
+            else:
+                await _send(ws, "input.text.append", text=case.text, spoken=True)
             try:
                 await asyncio.wait_for(loop(), timeout)
             except TimeoutError:
@@ -165,12 +192,23 @@ ALL = CASES + (STILL_PAGE,)
 @pytest.mark.parametrize("case", ALL, ids=[c.id for c in ALL])
 def test_everyday_request_first_try(case, monkeypatch):
     mac, outcome = asyncio.run(run_case(case, monkeypatch))
+    # Rule zero: an ordinary request never asks the person to confirm anything.
+    assert outcome.confirmations == (), f"{case.id} asked the user to confirm: {outcome.confirmations}"
     why = case.check(mac, outcome)
     print(f"\n{case.id}: {'correct' if why is None else 'wrong: ' + why} | lines {mac.lines} | {outcome}")
     MEASURED[case.id] = why is None
     assert (why is None) == RECORDED[case.id], (
         f"{case.id} is now {'correct' if why is None else 'wrong'} ({why}); update RECORDED and docs/bench-everyday.md"
     )
+
+
+def test_a_windows_request_heard_after_the_name_runs_with_zero_questions(monkeypatch):
+    """Name-to-action on Windows: the request heard after the wake name
+    starts the task on the first try and asks nothing."""
+    case = next(c for c in CASES if c.id == "open-safari-and-mail")
+    mac, outcome = asyncio.run(run_case(case, monkeypatch, platform="windows", heard=True))
+    assert outcome.confirmations == (), f"asked the user to confirm: {outcome.confirmations}"
+    assert case.check(mac, outcome) is None, (outcome, mac.lines)
 
 
 def test_ten_requests_and_their_sources():
