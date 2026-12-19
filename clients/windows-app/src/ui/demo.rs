@@ -141,6 +141,7 @@ pub fn base_view() -> AppView {
         settings,
         notices: Vec::new(),
         update: UpdateView::default(),
+        diag: Default::default(),
         version: "0.2.0".into(),
     }
 }

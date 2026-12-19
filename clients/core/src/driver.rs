@@ -48,6 +48,33 @@ pub enum Inbound {
     AudioEnd {
         pointer: Option<Point>,
     },
+    /// Follow-up answer recording for one open question (origin follow_up,
+    /// bound to task, question and recording). Its audio is media kind 4,
+    /// never push to talk.
+    FollowUpStart {
+        task_id: i64,
+        question_id: String,
+        recording_id: String,
+    },
+    FollowUpAudio {
+        task_id: i64,
+        question_id: String,
+        recording_id: String,
+        audio: CapturedAudio,
+    },
+    FollowUpEnd {
+        task_id: i64,
+        question_id: String,
+        recording_id: String,
+    },
+    /// Discard the follow-up recording and close the question (Stop,
+    /// timeout, lock, no answer): never an empty push-to-talk end.
+    FollowUpCancel {
+        task_id: i64,
+        question_id: String,
+        recording_id: String,
+        reason: Option<String>,
+    },
     LiveStart {
         provider: Option<String>,
         speak: bool,
@@ -918,6 +945,23 @@ fn request<T: Transport>(
             }
             c.end_audio(pointer)
         }
+        Inbound::FollowUpStart {
+            task_id,
+            question_id,
+            recording_id,
+        } => c.start_followup(task_id, &question_id, &recording_id),
+        Inbound::FollowUpAudio { audio, .. } => c.send_followup_audio_at(&audio),
+        Inbound::FollowUpEnd {
+            task_id,
+            question_id,
+            recording_id,
+        } => c.end_followup(task_id, &question_id, &recording_id),
+        Inbound::FollowUpCancel {
+            task_id,
+            question_id,
+            recording_id,
+            reason,
+        } => c.cancel_followup(task_id, &question_id, &recording_id, reason.as_deref()),
         Inbound::LiveStart { provider, speak } => {
             c.resume();
             kept.talk = Talk::default(); // the brain drops a recording when Live starts
@@ -1089,6 +1133,12 @@ fn offline<T: Transport>(
             | Inbound::LocalRoutines(_)
             | Inbound::WakeTestStart { .. }
             | Inbound::WakeTestStop => {}
+            // A follow-up answer belongs to the connection that asked the
+            // question: after a reconnect none of it goes to the new connection.
+            Inbound::FollowUpStart { .. }
+            | Inbound::FollowUpAudio { .. }
+            | Inbound::FollowUpEnd { .. }
+            | Inbound::FollowUpCancel { .. } => {}
             Inbound::ClientState { pointer, frontmost } => {
                 kept.pointer = Some(pointer);
                 kept.frontmost = frontmost;

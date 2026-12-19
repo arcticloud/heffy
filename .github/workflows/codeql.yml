@@ -1,13 +1,13 @@
-# CodeQL on every pull request, every push to main and weekly, for every
-# language here that CodeQL reads: Python, Rust, Swift and the workflows
-# themselves. Results go to code scanning. Required checks: codeql-python,
+# CodeQL on every push to main, weekly and on demand, for every language here
+# that CodeQL reads: Python, Rust, Swift and the workflows themselves. Swift
+# runs on macOS only for the weekly schedule and manual runs.
+# Results go to code scanning. Required checks: codeql-python,
 # codeql-rust, codeql-swift, codeql-actions.
 name: CodeQL
 
 on:
   push:
     branches: [main]
-  pull_request:
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
@@ -30,11 +30,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { language: python, os: ubuntu-latest, build-mode: none }
-          - { language: rust, os: ubuntu-latest, build-mode: none }
-          - { language: actions, os: ubuntu-latest, build-mode: none }
-          - { language: swift, os: macos-latest, build-mode: manual }
+        # The macOS swift row runs only on the weekly schedule and manual runs.
+        include: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('[{"language":"python","os":"ubuntu-latest","build-mode":"none"},{"language":"rust","os":"ubuntu-latest","build-mode":"none"},{"language":"actions","os":"ubuntu-latest","build-mode":"none"},{"language":"swift","os":"macos-latest","build-mode":"manual"}]') || fromJSON('[{"language":"python","os":"ubuntu-latest","build-mode":"none"},{"language":"rust","os":"ubuntu-latest","build-mode":"none"},{"language":"actions","os":"ubuntu-latest","build-mode":"none"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

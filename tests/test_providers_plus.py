@@ -209,7 +209,11 @@ def test_tool_call_lines_follow_the_declared_argument_order():
     assert tool_call_line("type", '{"text": "hi \\"you\\""}') == 'type "hi \\"you\\""'
     assert tool_call_line("scroll", '{"x": 1.0, "y": 2, "dx": 0, "dy": -3}') == "scroll 1 2 0 -3"
     assert tool_call_line("act", '{"line": "press cmd+t"}') == "press cmd+t"
-    assert tool_call_line("done", "not json") == "done"
+    # 026-B5 review, finding 10: malformed arguments are rejected, never run
+    # empty (a truncated `done` must not complete the task).
+    assert tool_call_line("done", "not json") == ""
+    assert tool_call_line("done", '{"summary": "ok"}') == 'done "ok"'
+    assert tool_call_line("click", '{"x": 0, "y": 2}', [CLICK]) == "click 0 2"
 
 
 def test_run_dry_run_with_vercel_against_the_fake_gateway(offline, server, monkeypatch, tmp_path, capsys):

@@ -1,0 +1,6 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"click","args":{"x":60,"y":40}}}]}}]}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"type","args":{"text":"hello"}}}]}}]}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"done","args":{"summary":"Clicked and typed hello"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1000,"candidatesTokenCount":42}}
+

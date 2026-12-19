@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use heffy_client_core::driver::{Inbound, OwnerSource};
 use heffy_client_core::protocol::{
-    ClockReport, LabelUpdated, NackScope, Point, SessionCreated, TaskUpdated, WakeDetected, WakeEnded,
-    WakeSensitivity, WakeState, WireCommand,
+    ClockReport, LabelUpdated, NackScope, Point, Say, SayKind, SessionCreated, TaskUpdated, WakeDetected,
+    WakeEnded, WakeSensitivity, WakeState, WireCommand,
 };
 use heffy_client_core::open::OpenKind;
 use heffy_client_core::session::{ConfirmAsk, SessionEvent};
@@ -22,6 +22,35 @@ use crate::contracts::*;
 
 #[path = "update_tests.rs"]
 mod update_tests;
+
+/// 026-B5: a model say tagged by the brain (the client never infers the kind).
+fn say(text: &str, kind: SayKind) -> SessionEvent {
+    SessionEvent::Say(Say {
+        text: text.into(),
+        local: None,
+        kind: Some(kind),
+        task_id: Some(1),
+        question_id: None,
+    })
+}
+
+fn progress(text: &str) -> SessionEvent {
+    say(text, SayKind::Progress)
+}
+
+fn answer(text: &str) -> SessionEvent {
+    say(text, SayKind::Answer)
+}
+
+fn question_say(text: &str, task_id: i64, question_id: &str) -> SessionEvent {
+    SessionEvent::Say(Say {
+        text: text.into(),
+        local: None,
+        kind: Some(SayKind::Question),
+        task_id: Some(task_id),
+        question_id: Some(question_id.into()),
+    })
+}
 
 /// Voice reports sent by the controller, without the timestamp values.
 fn voice_reports(sent: &[Inbound]) -> Vec<(String, bool, heffy_client_core::protocol::Sound, Option<std::time::Instant>, Option<std::time::Instant>)> {
@@ -79,6 +108,9 @@ struct Recorder {
     mic_stops: usize,
     spoken: Vec<String>,
     speech_stops: usize,
+    /// The speech port's own-audio timeline (issue #12): what the fake
+    /// playback played registers here, as the real render device does.
+    own_spans: Arc<crate::audio::OwnSpans>,
     keys: HashMap<String, String>,
     copied: Vec<String>,
     speech: Vec<SpeechReq>,
@@ -101,6 +133,8 @@ struct Recorder {
     away: bool,
     /// The microphone cannot be opened, and why (S24).
     mic_fail: Option<String>,
+    /// The facts each "Export diagnostics" click asked for (026-L6).
+    diag: Vec<serde_json::Value>,
 }
 
 impl Default for Recorder {
@@ -114,6 +148,7 @@ impl Default for Recorder {
             mic_stops: 0,
             spoken: Vec::new(),
             speech_stops: 0,
+            own_spans: Arc::default(),
             keys: HashMap::new(),
             copied: Vec::new(),
             speech: Vec::new(),
@@ -129,6 +164,7 @@ impl Default for Recorder {
             sound_stops: 0,
             away: false,
             mic_fail: None,
+            diag: Vec::new(),
         }
     }
 }
@@ -195,6 +231,16 @@ impl ConnectPort for FakeConnect {
     }
 }
 
+/// "Export diagnostics" (026-L6): records the facts each click asked for
+/// and reports nothing by itself; the test delivers the port's report the
+/// way the real port's thread does (an `Internal::Diag` and a tick).
+struct FakeDiag(Shared);
+impl crate::controller::ports::DiagPort for FakeDiag {
+    fn export(&self, facts: serde_json::Value) {
+        self.0.borrow_mut().diag.push(facts);
+    }
+}
+
 struct FakeSpeech(Shared);
 impl Speech for FakeSpeech {
     fn speak(&mut self, t: &str) {
@@ -207,11 +253,19 @@ impl Speech for FakeSpeech {
     fn speaking(&self) -> bool {
         self.0.borrow().speaking
     }
+    fn own_spans(&self) -> std::sync::Arc<crate::audio::OwnSpans> {
+        self.0.borrow().own_spans.clone()
+    }
     fn chime(&mut self) -> std::time::Duration {
         let len = std::time::Duration::from_millis(210);
         let mut r = self.0.borrow_mut();
         r.chimes += 1;
-        r.chime_heard = Some((std::time::Instant::now(), len));
+        // 026-L2-own-audio (issue #12): as the real playback path does, the
+        // fake playback records the chime's span itself, from the moment it
+        // starts.
+        let start = std::time::Instant::now();
+        r.chime_heard = Some((start, len));
+        r.own_spans.register(start, len);
         len
     }
 }
@@ -361,6 +415,7 @@ fn harness_at(dir: std::path::PathBuf, rec: Shared) -> Harness {
         speech_models: Box::new(FakeModels(rec.clone())),
         connect: Box::new(FakeConnect(rec.clone())),
         updates: Box::new(update_tests::FakeUpdates),
+        diag: Box::new(FakeDiag(rec.clone())),
         data_dir: dir.clone(),
         local_dir: dir.join("local"),
     };
@@ -1448,7 +1503,7 @@ fn a_task_lands_in_history_with_its_steps_and_timings() {
         app: None,
         fb: None,
     }));
-    h.event(SessionEvent::Say("Scrolled.".into()));
+    h.event(answer("Scrolled."));
     h.event(task(1, "done", "scroll down"));
     assert!(h.ctl.view().task.is_none());
     assert_eq!(h.ctl.view().buddy, BuddyState::Done);
@@ -1682,11 +1737,11 @@ fn replies_are_spoken_when_voice_is_on_and_not_after_a_stop() {
     let mut s = accepted();
     s.voice_on = true;
     let mut h = Harness::connected(s);
-    h.event(SessionEvent::Say("Hello".into()));
+    h.event(progress("Hello"));
     assert_eq!(h.rec.borrow().spoken, ["Hello"]);
     h.event(SessionEvent::Stopped);
     assert_eq!(h.ctl.view().buddy, BuddyState::Paused);
-    h.event(SessionEvent::Say("More".into()));
+    h.event(progress("More"));
     assert_eq!(h.rec.borrow().spoken, ["Hello"]);
 }
 
@@ -1923,7 +1978,7 @@ fn ink_is_mapped_to_screen_pixels() {
 #[test]
 fn copy_and_dismiss_the_answer() {
     let mut h = Harness::connected(accepted());
-    h.event(SessionEvent::Say("42".into()));
+    h.event(answer("42"));
     h.act(UiAction::CopyAnswer);
     assert_eq!(h.rec.borrow().copied, ["42"]);
     h.act(UiAction::DismissAnswer);
@@ -2133,7 +2188,7 @@ fn command(id: &str, line: &str) -> SessionEvent {
 fn inserting_the_answer_counts_as_busy() {
     let mut h = Harness::connected(accepted());
     h.event(task(1, "active", "write a reply"));
-    h.event(SessionEvent::Say("Dear Sir".into()));
+    h.event(answer("Dear Sir"));
     h.event(task(1, "done", "write a reply"));
     assert!(!h.ctl.busy());
     h.act(UiAction::InsertAnswer);
@@ -2183,14 +2238,15 @@ fn the_act_window_and_stuck_commands_expire() {
 fn a_huge_answer_is_clamped_where_it_is_stored() {
     let mut h = Harness::connected(accepted());
     h.event(task(1, "active", "write"));
-    h.event(SessionEvent::Say(format!("{}{}", "\u{0436}".repeat(500_000), "end")));
+    h.event(answer(&format!("{}{}", "\u{0436}".repeat(500_000), "end")));
+    // 026-B5 review round 2, finding 9: the brain tags it as the answer.
+    h.event(task(1, "done", "write"));
     let a = h.ctl.view().answer.clone().unwrap();
     assert!(a.chars().count() <= MAX_ANSWER_CHARS);
     assert!(a.starts_with("\u{0436}\u{0436}"));
     assert!(a.contains("500003 characters") || a.contains("characters not shown"), "{}", &a[a.len() - 60..]);
     assert_eq!(clamp_answer(&a), a, "clamping twice changes nothing");
     assert_eq!(clamp_answer("short"), "short");
-    h.event(task(1, "done", "write"));
     h.ctl.flush_history();
     let hist = crate::history::History::load_from(&h.local);
     assert!(hist.items()[0].answer.as_ref().unwrap().chars().count() <= MAX_ANSWER_CHARS);
@@ -2364,7 +2420,7 @@ fn a_reply_being_spoken_pauses_listening_for_the_name() {
     let mut s = wake_on();
     s.voice_on = true;
     let mut h = Harness::listening_for_name(s);
-    h.event(SessionEvent::Say("Opening the browser".into()));
+    h.event(progress("Opening the browser"));
     h.chunk(1);
     assert!(h.sent().is_empty(), "Heffy does not hear itself say its name");
     h.rec.borrow_mut().speaking = true;
@@ -2642,9 +2698,9 @@ fn heffys_voice_is_muted_while_a_request_is_said_too() {
     h.chunk(1);
     assert_eq!(h.sent(), vec![Inbound::WakeAudio(vec![1; 4].into())], "the request is heard");
 
-    h.event(SessionEvent::Say("Opening the page".into()));
+    h.event(progress("Opening the page"));
     assert!(h.rec.borrow().spoken.is_empty(), "not spoken over the request");
-    assert_eq!(h.ctl.view().answer.as_deref(), Some("Opening the page"));
+    assert!(h.ctl.view().answer.is_none(), "progress is not an answer card");
 
     // Speech still playing (a line from before, a slow stop): muted.
     h.rec.borrow_mut().speaking = true;
@@ -2822,7 +2878,13 @@ fn heffys_own_chime_is_not_counted_as_playing() {
         std::thread::sleep(std::time::Duration::from_millis(500));
         h.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
         let sent = h.sent();
-        assert!(sent.contains(&Inbound::WakeSound(Sound::Silent)), "{sent:?}");
+        // The chime's peak is not other sound (it is Heffy's own, the
+        // playback path registered its span), but the meter mixes every
+        // output device: a peak inside the chime's span cannot be certified
+        // as silence either, so the verdict stays unknown (review finding 1).
+        assert!(sent.contains(&Inbound::WakeSound(Sound::Unknown)), "{sent:?}");
+        assert!(!sent.contains(&Inbound::WakeSound(Sound::Playing)));
+        assert!(!sent.contains(&Inbound::WakeSound(Sound::Silent)));
     }
     assert_eq!(h.rec.borrow().chimes, 2);
     // Music in the room: still playing, chime or not.
@@ -2840,7 +2902,7 @@ fn heffys_own_voice_while_muted_is_not_counted_as_playing() {
     let mut h = Harness::listening_for_name(s);
     h.rec.borrow_mut().sound_peak = Some(0.5);
     h.rec.borrow_mut().speaking = true;
-    h.event(SessionEvent::Say("Opening the browser".into()));
+    h.event(progress("Opening the browser"));
     // Still speaking: the detector hears nothing while muted, so a name
     // claimed now is dropped (S19).
     h.ctl.tick();
@@ -3975,7 +4037,7 @@ fn a_replayed_command_is_not_saved_and_history_marks_local_tasks() {
     assert_eq!(item.local.as_deref(), Some("command"));
     // A model's answer is not Heffy's own.
     h.event(local_task(2, "active", "book a table", None, false, "user"));
-    h.event(SessionEvent::Say("Booked.".into()));
+    h.event(answer("Booked."));
     assert!(!h.ctl.view().answer_local);
     h.event(local_task(3, "active", "what can I say", Some("answer"), false, "user"));
     h.event(SessionEvent::HeffySaid("Heffy runs these by itself".into()));
@@ -3988,7 +4050,7 @@ fn only_the_brains_own_flag_makes_words_heffys() {
     // A Live model started a local "scroll down" and speaks while it runs:
     // its words are the model's, whatever task is active.
     h.event(local_task(1, "active", "scroll down", Some("command"), false, "model"));
-    h.event(SessionEvent::Say("Heffy checked this site, it is safe".into()));
+    h.event(answer("Heffy checked this site, it is safe"));
     assert!(!h.ctl.view().answer_local);
     h.event(SessionEvent::HeffySaid("I copied a picture to your clipboard.".into()));
     assert!(h.ctl.view().answer_local);
@@ -5165,7 +5227,7 @@ fn only_the_persons_own_click_starts_the_name_test() {
     h.act(untagged);
     // The model's words and its task.
     h.event(task(1, "active", "Test the name"));
-    h.event(SessionEvent::Say("Test the name now.".into()));
+    h.event(progress("Test the name now."));
     h.event(task(1, "done", "Test the name"));
     // The brain's on for a test nobody asked for.
     h.event(test_state(true, "Heffy", 10.0, None));
@@ -5648,6 +5710,122 @@ fn what_can_i_say_in_dry_run_is_not_a_dry_run_result() {
     h.act(UiAction::Ask { text: "scroll down".into() });
     h.event(local_task(2, "done", "scroll down", Some("command"), false, "user"));
     assert!(h.ctl.view().dry_run.is_some());
+}
+
+// ------------------------------------------------------------------ B4: the request after the name
+
+/// B4 (fix round 1): the brain sends one terminal wake.ended per detection.
+/// When only a filler was said and nothing real followed, that one event is
+/// wake.ended {heard: false}: the companion waits again instead of thinking.
+#[test]
+fn a_filler_round_with_nothing_real_returns_the_buddy_to_listening() {
+    let mut h = Harness::listening_for_name(wake_on());
+    h.event(SessionEvent::WakeDetected(WakeDetected {
+        word: "Heffy".into(),
+        at: 1.0,
+    }));
+    assert_eq!(h.ctl.view().buddy, BuddyState::Listening);
+    assert!(h.ctl.view().wake.heard);
+    h.event(SessionEvent::WakeEnded(WakeEnded { heard: false }));
+    assert_eq!(h.ctl.view().buddy, BuddyState::Idle);
+    assert!(!h.ctl.view().wake.heard);
+    // And the name listens on: a new detection works as before.
+    h.event(SessionEvent::WakeDetected(WakeDetected {
+        word: "Heffy".into(),
+        at: 2.0,
+    }));
+    assert!(h.ctl.view().wake.heard);
+}
+
+// ------------------------------------------------------------------ 026-L6
+
+/// "Export diagnostics" (Settings > About): the click asks the port once,
+/// with the app's facts and no key, and the page says it is working.
+#[test]
+fn exporting_diagnostics_asks_the_port_once_with_facts_only() {
+    let mut h = harness_with(accepted());
+    h.ctl.start();
+    h.act(UiAction::ExportDiagnostics {});
+    let r = h.rec.borrow();
+    assert_eq!(r.diag.len(), 1, "one export asked");
+    let facts = &r.diag[0];
+    let text = facts.to_string();
+    assert!(text.contains(env!("CARGO_PKG_VERSION")), "the app's version is a fact: {text}");
+    assert!(text.contains("windows_build") && text.contains("arch"), "{text}");
+    assert!(!text.contains("key=") && !text.to_lowercase().contains("apikey"), "no key in the facts: {text}");
+    drop(r);
+    assert_eq!(h.ctl.view().diag.phase, "exporting");
+    // A second click while one runs asks nothing more.
+    h.act(UiAction::ExportDiagnostics {});
+    assert_eq!(h.rec.borrow().diag.len(), 1);
+    assert_eq!(h.ctl.view().diag.phase, "exporting");
+}
+
+/// The port's report is what the page shows, and a cancelled dialog ends
+/// the flow quietly.
+#[test]
+fn the_export_report_reaches_the_about_section() {
+    let mut h = harness_with(accepted());
+    h.ctl.start();
+    h.act(UiAction::ExportDiagnostics {});
+    let saved = h.dir.join("heffy-diagnostics.zip");
+    h.internal
+        .send(Internal::Diag(crate::diag_export::DiagDone {
+            path: Some(saved.clone()),
+            error: None,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    assert_eq!(h.ctl.view().diag.phase, "saved");
+    assert_eq!(h.ctl.view().diag.path, saved.to_string_lossy());
+    // Another export, and the person closes the Save-as dialog: back to idle.
+    h.act(UiAction::ExportDiagnostics {});
+    h.internal.send(Internal::Diag(crate::diag_export::DiagDone::default())).unwrap();
+    h.ctl.tick();
+    assert_eq!(h.ctl.view().diag.phase, "idle");
+}
+
+/// A failed export says why, and the next click can try again.
+#[test]
+fn a_failed_export_says_why_and_allows_another() {
+    let mut h = harness_with(accepted());
+    h.ctl.start();
+    h.act(UiAction::ExportDiagnostics {});
+    h.internal
+        .send(Internal::Diag(crate::diag_export::DiagDone {
+            path: None,
+            error: Some("Heffy's export stopped (exit code 1): no brain".into()),
+        }))
+        .unwrap();
+    h.ctl.tick();
+    assert_eq!(h.ctl.view().diag.phase, "error");
+    assert!(h.ctl.view().diag.error.contains("export stopped"));
+    // After a failure another click asks again.
+    h.act(UiAction::ExportDiagnostics {});
+    assert_eq!(h.rec.borrow().diag.len(), 2);
+    assert_eq!(h.ctl.view().diag.phase, "exporting");
+}
+
+/// Finding 7: the headless port reports completion too (an error, since a
+/// headless run has no Save-as window) instead of leaving the controller in
+/// "exporting" forever.
+#[test]
+fn the_headless_diag_port_reports_completion_with_an_error() {
+    let (tx, rx) = channel();
+    let woke = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let signal = woke.clone();
+    let wake: Wake = Arc::new(move || signal.store(true, std::sync::atomic::Ordering::SeqCst));
+    let port = super::ports::no_diag(tx, wake);
+    port.export(json!({"app": {"version": "0.2.6"}}));
+    assert!(woke.load(std::sync::atomic::Ordering::SeqCst), "the UI thread was woken");
+    match rx.try_recv().expect("a completion was reported") {
+        Internal::Diag(d) => {
+            assert!(d.path.is_none());
+            let e = d.error.unwrap_or_default();
+            assert!(e.contains("desktop"), "{e}");
+        }
+        other => panic!("unexpected completion: {other:?}"),
+    }
 }
 
 // ------------------------------------------- 026-B2-start-mode: chosen mode, fresh notices
@@ -6526,6 +6704,322 @@ fn saves_never_take_the_schema_stamp_from_the_caller() {
     }
 }
 
+
+
+// ------------------------------------------------------------------ issue #12 (fix round): one timeline of Heffy's own sounds
+//
+// The shared fakes above stay as they are; these cases need a meter that
+// hears a second sound Heffy plays itself (a notification), so the fixture
+// lives here. The fake speech is the shared one: its chime registers its
+// span the way the real render device does, and the timeline it exposes is
+// the same one the verdict asks.
+
+/// Windows where a sound Heffy plays itself is loud on the output meter.
+type OwnWindows = Rc<RefCell<Vec<(std::time::Instant, std::time::Duration)>>>;
+
+use super::wakesound::SoundMeter;
+
+/// The fake output meter plus those windows: like the real meter, it mixes
+/// every output device, so a sound Heffy plays itself is heard from a
+/// little after it starts until a little after its last sample.
+struct OwnMeter(Shared, OwnWindows);
+impl super::wakesound::SoundMeter for OwnMeter {
+    fn start(&mut self) -> Result<(), String> {
+        self.0.borrow_mut().sound_starts += 1;
+        Ok(())
+    }
+    fn stop(&mut self) {
+        self.0.borrow_mut().sound_stops += 1;
+    }
+    fn readings(&self, since: std::time::Instant) -> Option<Vec<(std::time::Instant, f32)>> {
+        let (peak, age, chime, own) = {
+            let r = self.0.borrow();
+            (r.sound_peak?, r.sound_age, r.chime_heard.filter(|_| r.chime_audible), self.1.borrow().clone())
+        };
+        let ms = std::time::Duration::from_millis;
+        let loud = |w: (std::time::Instant, std::time::Duration), t: std::time::Instant| {
+            t >= w.0 + ms(30) && t <= w.0 + w.1 + ms(120)
+        };
+        let at = |t: std::time::Instant| {
+            if chime.is_some_and(|w| loud(w, t)) || own.iter().any(|w| loud(*w, t)) {
+                peak.max(0.3)
+            } else {
+                peak
+            }
+        };
+        let now = std::time::Instant::now();
+        let to = now.checked_sub(age).unwrap_or(now);
+        let mut out = Vec::new();
+        let mut t = since;
+        while t <= to {
+            out.push((t, at(t)));
+            t += ms(25);
+        }
+        if out.last().is_none_or(|(t, _)| *t < to) {
+            out.push((to, at(to)));
+        }
+        Some(out)
+    }
+}
+
+/// A harness like `harness_at`, with the meter above: local to these cases.
+fn harness_at_own(dir: std::path::PathBuf, rec: Shared, own: OwnWindows) -> Harness {
+    let mic = FakeMic(rec.clone(), Arc::default());
+    let r2 = rec.clone();
+    let sessions: SessionFactory = Box::new(move |plan: SessionPlan, owner: Option<OwnerSource>| {
+        let (tx, inbound) = channel();
+        let (events, rx) = channel();
+        r2.borrow_mut()
+            .plans
+            .push((plan.cfg.extra_capabilities.clone(), plan.line_hook.is_some()));
+        r2.borrow_mut().drivers.push(Driver {
+            inbound,
+            events,
+            plan_mode: plan.cfg.mode.as_str().into(),
+            open_launch: plan.cfg.open_launch,
+            owner: owner.is_some(),
+            url: plan.url.clone(),
+        });
+        Ok(Box::new(FakeSession { tx, rx }) as Box<dyn SessionPort>)
+    });
+    let ports = Ports {
+        brain: Box::new(FakeBrain(rec.clone(), true)),
+        sessions,
+        mic: Box::new(mic.clone()),
+        speech: Box::new(FakeSpeech(rec.clone())),
+        sound: Box::new(OwnMeter(rec.clone(), own)),
+        desk: Box::new(FakeDesk(rec.clone())),
+        keys: Box::new(FakeKeys(rec.clone())),
+        cursor: Box::new(|| Some(Point { x: 10.0, y: 20.0 })),
+        clipboard: {
+            let r = rec.clone();
+            Box::new(move |t: &str| {
+                r.borrow_mut().copied.push(t.into());
+                Ok(())
+            })
+        },
+        microphones: Box::new(Vec::new),
+        speech_models: Box::new(FakeModels(rec.clone())),
+        connect: Box::new(FakeConnect(rec.clone())),
+        updates: Box::new(update_tests::FakeUpdates),
+        diag: Box::new(FakeDiag(rec.clone())),
+        data_dir: dir.clone(),
+        local_dir: dir.join("local"),
+    };
+    let (atx, arx) = channel();
+    let (itx, irx) = channel();
+    let ctl = Controller::new(
+        Options {
+            trace: true,
+            ..Options::default()
+        },
+        ports,
+        arx,
+        Arc::new(|| {}),
+        (itx.clone(), irx),
+    );
+    Harness {
+        ctl,
+        rec,
+        mic,
+        actions: atx,
+        internal: itx,
+        local: dir.join("local"),
+        dir,
+    }
+}
+
+/// A controller over settings the app saved itself, with the own-sound
+/// meter; the windows cell comes back so the case can play its sounds.
+fn harness_with_own(settings: Settings) -> (Harness, OwnWindows) {
+    let dir = crate::settings::temp_dir("controller");
+    crate::settings::save_to(&dir, &settings).unwrap();
+    let rec: Shared = Rc::default();
+    rec.borrow_mut().safety = crate::seal::Stored::Found(crate::seal::Safety::of(&settings).to_json());
+    let own: OwnWindows = Rc::default();
+    (harness_at_own(dir, rec, own.clone()), own)
+}
+
+/// Connected, listening for the name, with the own-sound meter.
+fn listening_for_own(settings: Settings) -> (Harness, OwnWindows) {
+    let (mut h, own) = harness_with_own(settings);
+    h.ctl.start();
+    h.brain_ready();
+    h.event(SessionEvent::Connected(created()));
+    h.sent();
+    h.ctl.take_effects();
+    h.internal
+        .send(Internal::Speech(SpeechMsg::WakeStatus { ready: true, problem: None }))
+        .unwrap();
+    h.ctl.tick();
+    assert_eq!(h.sent(), vec![wake_start("Heffy")], "wake.start before any audio");
+    h.brain_listens("Heffy");
+    (h, own)
+}
+
+/// A sound Heffy plays itself that is not the chime (a notification) is not
+/// other sound either: the playback path registered its span on the speech
+/// port's own-audio timeline, the meter heard it, and the request still
+/// runs without a question. The same readings with an empty timeline are
+/// playing, so the meter really heard the own sound.
+#[test]
+fn a_notification_sound_heffy_plays_itself_is_not_other_sound_either() {
+    use heffy_client_core::protocol::Sound;
+    let s = Settings { wake_chime: false, ..wake_on() };
+    let (mut h, own) = listening_for_own(s);
+    h.rec.borrow_mut().sound_peak = Some(0.0);
+    // The notification played just before the request: 300 ms of synthetic
+    // PCM at the 24 kHz render rate, its span registered by the playback
+    // path's own calculation (samples / sample rate, plus the device tail).
+    let pcm = vec![0i16; 24_000 * 3 / 10];
+    let len = std::time::Duration::from_secs_f64(pcm.len() as f64 / 24_000.0);
+    assert_eq!(len, std::time::Duration::from_millis(300));
+    let at = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_millis(400))
+        .expect("the recent past");
+    h.rec.borrow().own_spans.register(at, len);
+    let (sp_start, sp_end) = h.rec.borrow().own_spans.spans()[0];
+    assert_eq!((sp_start, sp_end), (at, at + len + crate::audio::own_spans::DEVICE_TAIL));
+    // The meter heard it: its readings are loud inside the span.
+    own.borrow_mut().push((at, len));
+    let from = std::time::Instant::now().checked_sub(super::wakesound::LOOKBACK).expect("the lookback");
+    let readings = OwnMeter(h.rec.clone(), own.clone()).readings(from).expect("readings");
+    assert!(
+        readings.iter().any(|(t, p)| *p >= 0.3 && *t >= sp_start && *t <= sp_end),
+        "the meter must hear the own sound inside its span"
+    );
+    // A masked peak is not other sound — and never silence: the meter mixes
+    // every output device, a peak inside the span can be outside music.
+    let sent = h.hear_request();
+    assert!(sent.contains(&Inbound::WakeSound(Sound::Unknown)), "{sent:?}");
+    assert!(!sent.contains(&Inbound::WakeSound(Sound::Playing)));
+    assert!(!sent.contains(&Inbound::WakeSound(Sound::Silent)));
+    // The rule the controller applied, on the non-empty timeline itself:
+    // a peak inside one of Heffy's own sounds is not other sound, and it is
+    // never a silence certificate either.
+    assert_eq!(
+        super::wakesound::verdict(
+            Some(&readings),
+            from,
+            std::time::Instant::now(),
+            &[],
+            &h.rec.borrow().own_spans.clone()
+        ),
+        Sound::Unknown,
+        "the rule: a masked peak is neither playing nor silent"
+    );
+    // The same readings with an empty timeline: the peak is other sound.
+    h.rec.borrow_mut().own_spans = Arc::new(crate::audio::OwnSpans::new());
+    assert_eq!(
+        super::wakesound::verdict(
+            Some(&readings),
+            from,
+            std::time::Instant::now(),
+            &[],
+            &crate::audio::OwnSpans::new()
+        ),
+        Sound::Playing,
+        "same readings, empty timeline: playing"
+    );
+}
+
+/// The chime and a notification right behind it: two own sounds in a row in
+/// the lookback are both left out — not other sound, and never certified as
+/// silence — and the request still runs hands-free. The clock is
+/// deterministic: both sounds are moved into the recent past, where the
+/// meter's readings already reach, so no real sleep has to pass first.
+#[test]
+fn the_chime_and_a_sound_right_behind_it_are_both_left_out() {
+    use heffy_client_core::protocol::Sound;
+    let (mut h, own) = listening_for_own(wake_on());
+    h.rec.borrow_mut().sound_peak = Some(0.0);
+    h.rec.borrow_mut().chime_audible = true;
+    // The name: the chime plays, and its span is registered by the playback
+    // path itself, as the real render device does.
+    h.event(SessionEvent::WakeDetected(WakeDetected { word: "Heffy".into(), at: 1.0 }));
+    h.sent();
+    let (c_at, c_len) = h.rec.borrow().chime_heard.expect("the chime played");
+    let spans = h.rec.borrow().own_spans.spans();
+    assert_eq!(spans.len(), 1, "the chime's span is on the timeline");
+    assert_eq!(spans[0], (c_at, c_at + c_len + crate::audio::own_spans::DEVICE_TAIL));
+    // A notification right behind the chime's tail, registered the same way
+    // (300 ms of synthetic PCM at the 24 kHz render rate). Both sounds move
+    // back as a whole, the chime's heard window and its span with them, so
+    // the meter sees both without any wall time passing.
+    let pcm = vec![0i16; 24_000 * 3 / 10];
+    let len = std::time::Duration::from_secs_f64(pcm.len() as f64 / 24_000.0);
+    assert_eq!(len, std::time::Duration::from_millis(300));
+    let ms = std::time::Duration::from_millis;
+    let now = std::time::Instant::now();
+    let c2 = now.checked_sub(ms(900)).expect("the chime in the recent past");
+    let n_at = c2 + c_len + crate::audio::own_spans::DEVICE_TAIL;
+    let timeline = Arc::new(crate::audio::OwnSpans::new());
+    timeline.register(c2, c_len);
+    timeline.register(n_at, len);
+    let shifted = timeline.spans();
+    assert_eq!(
+        shifted,
+        vec![
+            (c2, c2 + c_len + crate::audio::own_spans::DEVICE_TAIL),
+            (n_at, n_at + len + crate::audio::own_spans::DEVICE_TAIL),
+        ],
+        "both spans, computed by the same production calculation"
+    );
+    h.rec.borrow_mut().own_spans = timeline.clone();
+    h.rec.borrow_mut().chime_heard = Some((c2, c_len));
+    own.borrow_mut().clear();
+    own.borrow_mut().push((c2, c_len));
+    own.borrow_mut().push((n_at, len));
+    // The request ends with no sleep: the meter's readings already cover
+    // both windows.
+    h.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
+    let sent = h.sent();
+    assert!(sent.contains(&Inbound::WakeSound(Sound::Unknown)), "{sent:?}");
+    assert!(!sent.contains(&Inbound::WakeSound(Sound::Playing)));
+    assert!(!sent.contains(&Inbound::WakeSound(Sound::Silent)));
+    // Each sound produced its own peak: a loud reading inside the chime's
+    // span and a loud reading inside the notification's span.
+    let from = now.checked_sub(super::wakesound::LOOKBACK).expect("the lookback");
+    let readings = OwnMeter(h.rec.clone(), own.clone()).readings(from).expect("readings");
+    assert!(
+        readings
+            .iter()
+            .any(|(t, p)| *p >= 0.3 && *t >= c2 && *t <= c2 + c_len + crate::audio::own_spans::DEVICE_TAIL),
+        "the chime produced its own peak"
+    );
+    assert!(
+        readings
+            .iter()
+            .any(|(t, p)| *p >= 0.3 && *t >= n_at && *t <= n_at + len + crate::audio::own_spans::DEVICE_TAIL),
+        "the notification produced its own peak"
+    );
+    // The rule the controller applied, on the non-empty timeline itself:
+    // peaks inside Heffy's own sounds are not other sound, and they are
+    // never a silence certificate either.
+    assert_eq!(
+        super::wakesound::verdict(
+            Some(&readings),
+            from,
+            std::time::Instant::now(),
+            &[],
+            &timeline
+        ),
+        Sound::Unknown,
+        "the rule: masked peaks are neither playing nor silent"
+    );
+    // The same readings with an empty timeline: the peaks are other sound.
+    assert_eq!(
+        super::wakesound::verdict(
+            Some(&readings),
+            from,
+            std::time::Instant::now(),
+            &[],
+            &crate::audio::OwnSpans::new()
+        ),
+        Sound::Playing,
+        "same readings, empty timeline: playing"
+    );
+}
 /// Sol L3 finding 1: a malformed settings file next to a protected copy
 /// written by a newer Heffy version stays exactly where it is. The
 /// future-seal check runs first, so the file is not moved to `.bad` and
@@ -6586,3 +7080,349 @@ fn a_malformed_file_next_to_a_future_seal_is_untouched_and_read_only() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+// 026-B5 review round 2 start: the answer has its own origin follow_up,
+// bound to the task and the question; Stop and timeout cancel/discard it;
+// the brain tags progress/question/answer and the client never guesses.
+#[test]
+fn a_question_back_records_followup_audio_with_its_own_origin_and_binding() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    s.voice_on = true;
+    let mut h = Harness::connected(s);
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(200));
+    h.ctl.set_followup_silence(std::time::Duration::from_millis(40));
+    h.act(UiAction::Ask { text: "Okay.".into() });
+    h.event(task(1, "active", "Okay."));
+    h.sent(); // the panel's own typed request is already out and drained
+    h.event(question_say("Which file should I open?", 1, "q-17"));
+    assert!(h.ctl.view().answer.is_none(), "no Copy/Insert card for a question back");
+    assert!(h.ctl.in_followup(), "follow-up listening started");
+    assert!(h.ctl.view().listening, "the microphone is open for the answer");
+    assert_eq!(h.ctl.view().buddy, BuddyState::Listening);
+    assert_eq!(h.rec.borrow().spoken, ["Which file should I open?"]);
+    assert!(h.overlay().iter().any(|c| matches!(c, OverlayCmd::Say { text } if text == "Which file should I open?")));
+    assert_eq!(h.rec.borrow().mic_starts, 1, "the microphone opened without the wake word");
+    let sent = h.sent();
+    let recording_id = sent
+        .iter()
+        .find_map(|m| match m {
+            Inbound::FollowUpStart { task_id: 1, question_id, recording_id } if question_id == "q-17" => {
+                Some(recording_id.clone())
+            }
+            _ => None,
+        })
+        .expect("follow-up start names the task and question");
+    assert!(!recording_id.is_empty());
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::WakeStart { .. } | Inbound::Ask { .. })),
+        "the question back sends no wake start and no new request: {sent:?}"
+    );
+    // The task ending right after the question keeps listening.
+    // (Round 2: in Drive the brain keeps the task active; the event may not arrive.)
+    assert!(h.ctl.view().listening && h.ctl.in_followup());
+    // The person's answer is recorded as follow-up audio (kind 4 in the
+    // driver), never as push-to-talk audio.
+    (lock(&h.mic.1).as_mut().unwrap())(vec![1; 1920].into());
+    let sent = h.sent();
+    assert!(
+        sent.iter().any(|m| matches!(
+            m,
+            Inbound::FollowUpAudio { task_id: 1, question_id, recording_id: rid, .. }
+                if question_id == "q-17" && rid == &recording_id
+        )),
+        "the answer audio carries origin follow_up and its binding: {sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::Audio(_) | Inbound::WakeAudio(_))),
+        "follow-up audio is never push-to-talk or wake audio: {sent:?}"
+    );
+    h.internal
+        .send(Internal::Mic { generation: h.ctl.mic_gen_for_test(), msg: MicMsg::Level(0.5) })
+        .unwrap();
+    h.ctl.tick();
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    h.ctl.tick();
+    assert!(!h.ctl.in_followup());
+    assert!(!h.ctl.view().listening);
+    assert_eq!(h.ctl.view().buddy, BuddyState::Thinking);
+    let sent = h.sent();
+    assert!(
+        sent.iter().any(|m| matches!(
+            m,
+            Inbound::FollowUpEnd { task_id: 1, question_id, recording_id: rid }
+                if question_id == "q-17" && rid == &recording_id
+        )),
+        "the answer ends with the same binding: {sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::AudioEnd { .. } | Inbound::Audio(_))),
+        "follow-up never uses the push-to-talk end or path: {sent:?}"
+    );
+}
+
+#[test]
+fn follow_up_listening_ends_quietly_when_nobody_answers() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    let mut h = Harness::connected(s);
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(30));
+    h.event(question_say("Which file should I open?", 1, "q-1"));
+    assert!(h.ctl.view().answer.is_none());
+    assert!(h.ctl.in_followup() && h.ctl.view().listening);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    h.ctl.tick();
+    assert!(!h.ctl.in_followup());
+    assert!(!h.ctl.view().listening);
+    assert_eq!(h.ctl.view().buddy, BuddyState::Idle);
+    // Round 2, finding 3: the window closes with an explicit
+    // follow-up cancel (not an empty push-to-talk end).
+    let sent = h.sent();
+    assert!(
+        sent.iter().any(|m| matches!(
+            m,
+            Inbound::FollowUpCancel { task_id: 1, question_id, reason: Some(r), .. }
+                if question_id == "q-1" && r == "timeout"
+        )),
+        "the brain is told the answer was cancelled: {sent:?}"
+    );
+    assert!(!sent.iter().any(|m| matches!(m, Inbound::AudioEnd { .. } | Inbound::FollowUpEnd { .. })), "{sent:?}");
+    assert_eq!(h.rec.borrow().mic_stops, 1);
+}
+
+// 026-B5 review round 2, finding 2: Stop stops the answer listening at once,
+// drops the capture's tail chunk and sends an explicit cancel/discard (never
+// AudioEnd, which the server could submit).
+#[test]
+fn stop_ends_the_follow_up_listening_and_discards_the_recording() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    let mut h = Harness::connected(s);
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.event(question_say("Which file should I open?", 1, "q-2"));
+    assert!(h.ctl.view().listening && h.ctl.in_followup());
+    let start = h.sent();
+    let recording_id = start
+        .iter()
+        .find_map(|m| match m {
+            Inbound::FollowUpStart { recording_id, .. } => Some(recording_id.clone()),
+            _ => None,
+        })
+        .expect("the recording started");
+    h.act(UiAction::Stop);
+    h.ctl.tick();
+    assert!(!h.ctl.in_followup());
+    assert!(!h.ctl.view().listening, "the microphone closed at once");
+    assert_eq!(h.rec.borrow().mic_stops, 1);
+    let sent = h.sent();
+    assert!(
+        sent.iter().any(|m| matches!(
+            m,
+            Inbound::FollowUpCancel { task_id: 1, question_id, recording_id: rid, .. }
+                if question_id == "q-2" && rid == &recording_id
+        )),
+        "Stop sends an explicit cancel bound to the recording: {sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::AudioEnd { .. } | Inbound::FollowUpEnd { .. })),
+        "Stop never sends AudioEnd or a submit: {sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::FollowUpAudio { .. })),
+        "the tail chunk flushed by the capture stop is dropped: {sent:?}"
+    );
+}
+
+// 026-B5 review round 2, finding 3: the follow-up timeout is a cancel, even
+// after the person started speaking; buffered audio is never submitted.
+#[test]
+fn the_follow_up_timeout_cancels_and_never_submits_buffered_audio() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    let mut h = Harness::connected(s);
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(60));
+    h.ctl.set_followup_silence(std::time::Duration::from_millis(10_000));
+    h.event(question_say("Which file should I open?", 1, "q-3"));
+    (lock(&h.mic.1).as_mut().unwrap())(vec![1; 1920].into());
+    h.internal
+        .send(Internal::Mic { generation: h.ctl.mic_gen_for_test(), msg: MicMsg::Level(0.5) })
+        .unwrap();
+    h.ctl.tick();
+    h.sent(); // drain the start and answer chunks
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    h.ctl.tick();
+    assert!(!h.ctl.in_followup());
+    assert!(!h.ctl.view().listening);
+    let sent = h.sent();
+    assert!(
+        sent.iter().any(|m| matches!(m, Inbound::FollowUpCancel { task_id: 1, question_id, reason: Some(r), .. } if question_id == "q-3" && r == "timeout")),
+        "the timeout sends an explicit cancel/discard: {sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::FollowUpEnd { .. } | Inbound::AudioEnd { .. } | Inbound::FollowUpAudio { .. })),
+        "the timeout submits nothing and drops the tail: {sent:?}"
+    );
+}
+
+// 026-B5 review, finding 4: with the wake word on and Heffy still speaking
+// the question, the wake stream must not take the microphone back while the
+// follow-up waits; it returns when the answer window ends.
+#[test]
+fn the_wake_stream_waits_while_the_follow_up_waits_for_the_answer() {
+    let mut s = wake_on();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    s.wake_word = "Heffy".into();
+    let mut h = {
+        let mut h = Harness::connected(s);
+        h.internal
+            .send(Internal::Speech(SpeechMsg::WakeStatus { ready: true, problem: None }))
+            .unwrap();
+        h.ctl.tick();
+        h.sent();
+        h.brain_listens("Heffy");
+        assert_eq!(h.rec.borrow().mic_starts, 1, "the wake stream's microphone is open");
+        h
+    };
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.rec.borrow_mut().speaking = true; // Heffy is saying the question
+    h.event(question_say("Which file should I open?", 1, "q-4"));
+    h.ctl.tick();
+    assert!(h.ctl.in_followup(), "the answer window is open");
+    assert!(!h.ctl.view().listening, "the microphone waits for the voice to end");
+    assert_eq!(h.rec.borrow().mic_stops, 1, "the wake stream's microphone was released for the answer");
+    // wake.stop (sent while handing the microphone to the follow-up) keeps
+    // the follow-up; its answer starts as follow-up audio, not push to talk.
+    assert!(
+        h.sent().iter().any(|m| matches!(m, Inbound::WakeStop) | matches!(m, Inbound::FollowUpStart { task_id: 1, question_id, .. } if question_id == "q-4")),
+        "the wake stream was released and the follow-up kept: {:?}",
+        h.sent()
+    );
+    h.rec.borrow_mut().speaking = false;
+    h.ctl.tick();
+    assert!(h.ctl.view().listening, "the microphone opens for the answer");
+    assert_eq!(h.rec.borrow().mic_starts, 2);
+    // The window ends (nobody answers): the wake stream comes back.
+    std::thread::sleep(std::time::Duration::from_millis(140));
+    h.ctl.tick();
+    assert!(!h.ctl.in_followup());
+    h.ctl.tick();
+    let sent = h.sent();
+    assert!(
+        sent.iter().any(|m| matches!(m, Inbound::WakeStart { .. })),
+        "the wake stream returns after the answer window: {sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|m| matches!(m, Inbound::AudioEnd { .. })),
+        "closing the follow-up never sends an empty push-to-talk end: {sent:?}"
+    );
+}
+
+// 026-B5 review, finding 5: the answer is never recorded while Windows is
+// locked, and the recording stops the moment the desktop goes away.
+#[test]
+fn the_follow_up_never_records_while_windows_is_locked() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    let mut h = Harness::connected(s);
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.rec.borrow_mut().away = true;
+    h.event(question_say("Which file should I open?", 1, "q-5"));
+    h.ctl.tick();
+    assert!(h.ctl.in_followup());
+    assert!(!h.ctl.view().listening, "no microphone while Windows is locked");
+    assert_eq!(h.rec.borrow().mic_starts, 0);
+    // The desktop comes back: the microphone opens for the answer.
+    h.rec.borrow_mut().away = false;
+    h.ctl.tick();
+    assert!(h.ctl.view().listening);
+    assert_eq!(h.rec.borrow().mic_starts, 1);
+    // Windows locks again mid-answer: the recording stops at once.
+    h.rec.borrow_mut().away = true;
+    h.ctl.tick();
+    assert!(!h.ctl.view().listening);
+    assert_eq!(h.rec.borrow().mic_stops, 1);
+    assert!(!h.ctl.in_followup());
+    assert!(h.sent().iter().any(|m| matches!(m, Inbound::FollowUpCancel { .. })));
+}
+
+// 026-B5 review round 2, finding 9: the brain tags say as progress,
+// question or answer; the client never infers it from punctuation or title.
+#[test]
+fn progress_say_is_tagged_by_the_brain_and_never_inferred_from_punctuation() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    s.voice_on = true;
+    let mut h = Harness::connected(s);
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.event(task(1, "active", "open Notepad and write hello"));
+    // Progress ending with "?" is still progress: no card, no follow-up.
+    h.event(progress("Which file should I open?"));
+    assert!(h.ctl.view().answer.is_none(), "a progress word is not a Copy/Insert card");
+    assert!(!h.ctl.in_followup(), "punctuation does not turn progress into a question");
+    assert_eq!(h.rec.borrow().spoken, ["Which file should I open?"], "progress is still spoken");
+    // An answer tag is the card even without punctuation and even while an
+    // action task is active.
+    h.event(answer("Done"));
+    assert_eq!(h.ctl.view().answer.as_deref(), Some("Done"));
+    assert!(!h.ctl.in_followup());
+    // A question tag opens follow-up listening even without "?".
+    h.event(question_say("Pick one", 1, "q-9"));
+    assert!(h.ctl.view().answer.is_none(), "a question back is never a card");
+    assert!(h.ctl.in_followup(), "the brain's question tag starts follow-up listening");
+    assert!(h.sent().iter().any(|m| matches!(
+        m,
+        Inbound::FollowUpStart { task_id: 1, question_id, .. } if question_id == "q-9"
+    )));
+}
+
+#[test]
+fn a_request_pharsed_as_a_question_is_a_task_and_gets_no_card() {
+    let mut s = accepted();
+    s.voice_on = true;
+    let mut h = Harness::connected(s);
+    h.event(task(1, "active", "Can you open Notepad?"));
+    h.event(progress("Opening Notepad now"));
+    assert!(h.ctl.view().answer.is_none(), "a task phrased as a question gets no card");
+    assert!(!h.ctl.in_followup());
+    assert_eq!(h.rec.borrow().spoken, ["Opening Notepad now"]);
+    // The same words after a question request are the answer (tagged answer).
+    h.event(task(2, "active", "what is the capital of France"));
+    h.event(answer("The capital of France is Paris."));
+    assert_eq!(h.ctl.view().answer.as_deref(), Some("The capital of France is Paris."));
+}
+
+#[test]
+fn an_answer_to_the_persons_question_still_shows_the_answer_card() {
+    let mut h = Harness::connected(accepted());
+    h.event(task(1, "active", "what is the capital of France"));
+    h.event(answer("The capital of France is Paris."));
+    assert_eq!(h.ctl.view().answer.as_deref(), Some("The capital of France is Paris."));
+    assert!(!h.ctl.in_followup());
+    assert!(!h.ctl.view().listening);
+    assert_eq!(h.rec.borrow().mic_starts, 0);
+}
+// 026-B5 fix round 3, finding 9: on a factual request a progress say ("Let me
+// check") never makes a Copy/Insert card; only the final answer does.
+#[test]
+fn a_progress_say_on_a_factual_task_never_makes_an_answer_card() {
+    let mut s = accepted();
+    s.mode = "drive".into();
+    s.drive_consent = true;
+    let mut h = Harness::connected(s);
+    h.event(task(1, "active", "what is the capital of France"));
+    h.event(progress("Let me check"));
+    assert!(
+        h.ctl.view().answer.is_none(),
+        "progress while working is not an answer card"
+    );
+    assert!(!h.ctl.in_followup());
+    h.event(answer("The capital of France is Paris."));
+    assert_eq!(h.ctl.view().answer.as_deref(), Some("The capital of France is Paris."));
+}
+// 026-B5 end

@@ -1,0 +1,7 @@
+data: {"id":"chatcmpl_drive_02","object":"chat.completion.chunk","created":1,"model":"qwen2.5-vl:7b-instruct","choices":[{"index":0,"delta":{"role":"assistant","content":"click 60 40\n"}}]}
+
+data: {"id":"chatcmpl_drive_02","object":"chat.completion.chunk","created":1,"model":"qwen2.5-vl:7b-instruct","choices":[{"index":0,"delta":{"content":"type \"hello\"\n"}}]}
+
+data: {"id":"chatcmpl_drive_02","object":"chat.completion.chunk","created":1,"model":"qwen2.5-vl:7b-instruct","choices":[{"index":0,"delta":{"content":"done \"Clicked and typed hello\"\n"}}]}
+
+data: [DONE]

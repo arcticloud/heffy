@@ -9,6 +9,7 @@ mod brainhost;
 mod companion;
 mod contracts;
 mod controller;
+mod diag_export;
 mod desk;
 mod history;
 mod home_acl;

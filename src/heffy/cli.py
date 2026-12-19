@@ -801,11 +801,98 @@ def brain_start_hint() -> str:
     return f"{w.app} starts one by itself; by hand: {w.serve}"
 
 
+_APP_FACTS_MAX_BYTES = 8192
+_APP_UPDATE_KEYS = frozenset({"status", "error", "version", "last_check", "refusal_code"})
+
+
+def _bounded_text(value: object, limit: int) -> bool:
+    return isinstance(value, str) and len(value) <= limit and all(ch.isprintable() for ch in value)
+
+
+def _clean_app_update(value: object) -> dict | None:
+    """The structured update check fact: expected fields only, bounded."""
+    import math
+
+    if not isinstance(value, dict) or set(value) - _APP_UPDATE_KEYS:
+        return None
+    status = value.get("status")
+    version = value.get("version", "")
+    error = value.get("error", False)
+    last_check = value.get("last_check")
+    refusal_code = value.get("refusal_code", "")
+    if not _bounded_text(status, 32) or not _bounded_text(version, 64) or not _bounded_text(refusal_code, 64):
+        return None
+    if not isinstance(error, bool):
+        return None
+    if isinstance(last_check, bool) or not isinstance(last_check, (int, float)):
+        return None
+    if isinstance(last_check, int) and not 0 <= last_check <= 10_000_000_000:
+        return None
+    if isinstance(last_check, float) and (not math.isfinite(last_check) or not 0 <= last_check <= 10_000_000_000):
+        return None
+    return {
+        "status": status,
+        "error": error,
+        "version": version,
+        "last_check": last_check,
+        "refusal_code": refusal_code,
+    }
+
+
+def _app_facts_from_env(raw: str | None) -> dict | None:
+    """The desktop app's facts from `HEFFY_APP_FACTS`: only `{"app": {...}}`
+    with its expected fields, types and lengths; anything else (unknown
+    top-level keys, wrong types, deep nesting, oversize) is dropped so the
+    bundle keeps its built-in facts. The accepted values are redacted like
+    every setting before they reach `facts.json`."""
+    from .diagnostics_export import redact_settings
+
+    if not raw or len(raw) > _APP_FACTS_MAX_BYTES:
+        return None
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(value, dict) or set(value) != {"app"}:
+        return None
+    app = value["app"]
+    if not isinstance(app, dict) or set(app) - {"version", "windows_build", "arch", "install_mode", "update"}:
+        return None
+    if not all(key in app for key in ("version", "windows_build", "arch", "install_mode")):
+        return None
+    if not _bounded_text(app["version"], 64) or not _bounded_text(app["windows_build"], 64):
+        return None
+    if not _bounded_text(app["arch"], 32) or app["install_mode"] not in ("installed", "development"):
+        return None
+    update = app.get("update")
+    if update is not None:
+        update = _clean_app_update(update)
+        if update is None:
+            return None
+    clean = {
+        "app": {
+            "version": app["version"],
+            "windows_build": app["windows_build"],
+            "arch": app["arch"],
+            "install_mode": app["install_mode"],
+            "update": update,
+        }
+    }
+    redacted = redact_settings(clean)
+    return redacted if isinstance(redacted, dict) and isinstance(redacted.get("app"), dict) else None
+
+
 def cmd_diagnostics_export(args) -> int:
     from .diagnostics_export import export_bundle
 
     cfg = _config_from_args(args, bounded=True)
     out = Path(args.out).expanduser() if args.out else None
+    # The desktop app adds its own non-secret facts (its version, the
+    # Windows build, the architecture, the install mode, what the last
+    # update check found) through one environment entry; only those
+    # expected fields are accepted and they are redacted here like every
+    # setting, so nothing sensitive rides in with them.
+    app_facts = _app_facts_from_env(os.environ.get("HEFFY_APP_FACTS"))
 
     def save_unique(folder: Path) -> Path:
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -813,7 +900,7 @@ def cmd_diagnostics_export(args) -> int:
         for number in range(1, 1000):
             name = f"{base}.zip" if number == 1 else f"{base}-{number}.zip"
             try:
-                return export_bundle(folder / name, {}, cfg=cfg)
+                return export_bundle(folder / name, app_facts, cfg=cfg)
             except FileExistsError:
                 continue
         raise FileExistsError(f"no free diagnostics file name for {base} in {folder}")
@@ -826,7 +913,7 @@ def cmd_diagnostics_export(args) -> int:
         saved = save_unique(out)
     else:
         try:
-            saved = export_bundle(out, {}, cfg=cfg)
+            saved = export_bundle(out, app_facts, cfg=cfg)
         except FileExistsError:
             print(f"error: {out} already exists; choose another --out path", file=sys.stderr)
             return 1

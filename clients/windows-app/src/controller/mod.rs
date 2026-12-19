@@ -202,6 +202,13 @@ pub fn ports_in(
     let brain = brain::BrainWorker::spawn(host, internal.clone(), wake.clone())?;
     let speech_models = speech::SpeechWorker::spawn(internal.clone(), wake.clone())?;
     let updates = crate::update::UpdateWorker::spawn(internal.clone(), wake.clone())?;
+    // "Export diagnostics" (Settings > About): the Save-as dialog and the
+    // brain's one-shot export run on the port's own thread.
+    let diag = crate::diag_export::worker(
+        &std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("heffy.exe")),
+        internal.clone(),
+        wake.clone(),
+    );
     let connect = connect::ConnectWorker::spawn(internal, wake.clone())?;
     let fake = opts.fake;
     Ok(Ports {
@@ -218,6 +225,7 @@ pub fn ports_in(
         speech_models: Box::new(speech_models),
         connect: Box::new(connect),
         updates: Box::new(updates),
+        diag,
         data_dir: store.data_dir,
         local_dir: store.local_dir,
     })

@@ -1687,6 +1687,38 @@ fn a_request_after_the_name_never_starts_on_an_old_frame() {
     h.shutdown();
 }
 
+/// B4 (fix round 1): a filler-only timeout is one terminal wake.ended
+/// {heard: false} for the detection; the real client driver does not drop it
+/// as "an end with no detection taken", so the app returns to listening, and
+/// a second end for the same detection is ignored.
+#[test]
+fn a_filler_only_timeout_reaches_the_app_through_the_client_driver() {
+    let (h, mut brain, _) = held_wake_driver(i32::MAX);
+    brain.say("wake.detected", json!({"word": "Heffy", "at": 1.0}));
+    brain.say("wake.ended", json!({"heard": false}));
+    wait_for(&h.rx, |e| {
+        matches!(e, SessionEvent::WakeEnded(WakeEnded { heard: false }))
+    });
+    brain.say("wake.ended", json!({"heard": false}));
+    std::thread::sleep(Duration::from_millis(150));
+    let mut extra = 0;
+    while let Ok(e) = h.rx.try_recv() {
+        if matches!(e, SessionEvent::WakeEnded(_)) {
+            extra += 1;
+        }
+    }
+    assert_eq!(extra, 0, "one terminal event per detection");
+    // The stream keeps working for the next name.
+    std::thread::sleep(Duration::from_millis(1100));
+    brain.say("wake.detected", json!({"word": "Heffy", "at": 9.0}));
+    wait_for(&h.rx, |e| matches!(e, SessionEvent::WakeDetected(_)));
+    brain.say("wake.ended", json!({"heard": true}));
+    wait_for(&h.rx, |e| {
+        matches!(e, SessionEvent::WakeEnded(WakeEnded { heard: true }))
+    });
+    h.shutdown();
+}
+
 /// Round 2 seam (S17 x S19/S20): the app reports the sound only for a heard
 /// request it accepted (its microphone open and unmuted, the person at the
 /// desk). The brain still asks about one the app did not report, and a yes
@@ -1943,4 +1975,38 @@ fn the_name_test_goes_only_to_a_brain_that_offers_it_and_its_audio_only_while_on
     settle(&mut c);
     c.link_lost();
     assert!(c.start_wake_test(&test).is_err(), "a lost link offers no test");
+}
+
+/// 026-B5 review round 2: follow-up audio is its own origin on the wire:
+/// input.followup.start/end/cancel carry follow_up with the task, question
+/// and recording ids, and the audio is media kind 4, never push to talk.
+#[test]
+fn follow_up_audio_uses_its_own_origin_binding_and_media_kind() {
+    let (mut c, mut brain, _events) = app_session(app_config());
+    c.start_followup(7, "q-1", "rec-1").unwrap();
+    assert_eq!(
+        brain.expect("input.followup.start"),
+        json!({"origin": "follow_up", "task_id": 7, "question_id": "q-1", "recording_id": "rec-1"})
+    );
+    c.send_followup_audio_at(&CapturedAudio::from_pcm_now(vec![1; 960])).unwrap();
+    let (kind, data) = Brain::decode(
+        brain
+            .0
+            .recv(Duration::from_secs(1))
+            .unwrap()
+            .expect("follow-up audio frame"),
+    );
+    assert_eq!(kind, "media");
+    assert_eq!((data["kind"].as_u64(), data["len"].as_u64()), (Some(4), Some(960)));
+    c.end_followup(7, "q-1", "rec-1").unwrap();
+    assert_eq!(
+        brain.expect("input.followup.end"),
+        json!({"origin": "follow_up", "task_id": 7, "question_id": "q-1", "recording_id": "rec-1"})
+    );
+    c.cancel_followup(7, "q-1", "rec-1", Some("timeout")).unwrap();
+    assert_eq!(
+        brain.expect("input.followup.cancel"),
+        json!({"origin": "follow_up", "task_id": 7, "question_id": "q-1", "recording_id": "rec-1", "reason": "timeout"})
+    );
+    assert!(brain.idle(), "follow-up never sends input.audio.end");
 }

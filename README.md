@@ -93,6 +93,8 @@ Settings are in `%APPDATA%\Heffy`. History, the assistant's notes about your app
 
 Uninstalling removes the program, the Start menu entry and the **Open Heffy when I sign in** option. Your settings, history and keys stay, in case you install Heffy again. To remove them too, delete the folders above and the entries starting with `dev.heffy.app/` in Control Panel > Credential Manager > Windows Credentials.
 
+When something goes wrong, Settings > About > Export diagnostics saves one zip of redacted facts, settings and logs wherever you choose, and `heffy-cli diagnostics export` does the same from a terminal.
+
 ## For the command line
 
 The installer also adds two commands to PATH. `heffy-brain.cmd` starts a brain on your own computer, and `heffy-cli` sends it a request. The brain inside the app only accepts the app, so start a separate one for the command line:

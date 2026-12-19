@@ -121,8 +121,9 @@ where = ["src"]
 # tested_models.json: the providers catalog. update_keys.json: public keys that
 # sign the update manifest (design: src/heffy/update.py).
 # instant_phrases/*.json: the phrase tables of local commands in each language
-# (src/heffy/instant_lang.py).
-heffy = ["tested_models.json", "update_keys.json", "model_picks.json", "instant_phrases/*.json"]
+# (src/heffy/instant_lang.py). audio/fillers.txt: words that on their own are
+# not a request after the wake name (src/heffy/server/wake_listen.py, B4).
+heffy = ["tested_models.json", "update_keys.json", "model_picks.json", "instant_phrases/*.json", "audio/fillers.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

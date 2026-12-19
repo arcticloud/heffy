@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
-    WAVEFORMATEX, eRender,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient, IAudioClock, IAudioRenderClient, IMMDevice,
+    IMMDeviceEnumerator, WAVEFORMATEX, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree};
 use windows::Win32::System::Threading::WaitForMultipleObjects;
@@ -180,6 +180,13 @@ impl Drop for VoicePlayer {
 struct Output {
     client: IAudioClient,
     render: IAudioRenderClient,
+    /// The device's own clock, on the shared `Instant` scale: where the
+    /// frames just handed over start sounding (issue #12).
+    clock: super::own_spans::DeviceClock,
+    /// The device's position clock when the driver offers one; None: the
+    /// spans time from `now` instead (they can only keep a verdict at
+    /// unknown, never certify silence).
+    audio_clock: Option<IAudioClock>,
     event: Event,
     fmt: Format,
     frames: u32,
@@ -190,11 +197,21 @@ struct Output {
     scratch_out: Vec<f32>,
     started: bool,
     id: String,
+    /// This stream's spans on the timeline (issue #12): one per batch it
+    /// handed to the device, and a stop cuts the frames it never played out
+    /// of them — at the device position, or at the stop moment itself when
+    /// the position cannot be read.
+    spans: super::own_spans::StreamSpans,
 }
 
 impl Drop for Output {
     fn drop(&mut self) {
+        // The position first: after Stop it is gone. Whatever the device
+        // had queued but never played is cut out of the timeline — with the
+        // position, or at the stop moment itself when it cannot be read.
+        let played_to = self.device_position_time();
         let _ = unsafe { self.client.Stop() };
+        self.spans.stopped(played_to);
     }
 }
 
@@ -248,11 +265,17 @@ fn open_output(dev: &IMMDevice) -> Result<Output, String> {
     };
     let frames = unsafe { client.GetBufferSize() }.map_err(|e| spk_err(&e))?;
     let render: IAudioRenderClient = unsafe { client.GetService() }.map_err(|e| spk_err(&e))?;
+    // The position clock is optional: a driver without it still plays, the
+    // spans then time from `now` (they can only keep the sound verdict at
+    // unknown, never certify silence).
+    let audio_clock: Option<IAudioClock> = unsafe { client.GetService() }.ok();
     let event = Event::new()?;
     unsafe { client.SetEventHandle(event.0) }.map_err(|e| spk_err(&e))?;
     Ok(Output {
         client,
         render,
+        clock: super::own_spans::DeviceClock::new(),
+        audio_clock,
         event,
         fmt,
         frames,
@@ -262,10 +285,35 @@ fn open_output(dev: &IMMDevice) -> Result<Output, String> {
         scratch_out: Vec::new(),
         started: false,
         id: com::device_id(dev),
+        spans: super::own_spans::StreamSpans::new(super::own_spans::global()),
     })
 }
 
 impl Output {
+    /// When the sample the device is playing right now started sounding:
+    /// WASAPI's device position with its timestamp, which is already on the
+    /// 100 ns scale (no second conversion through the QPC frequency: at
+    /// 2 MHz it would land five times off). None: the device clock could
+    /// not be read or does not line up with `now`.
+    fn device_position_time(&self) -> Option<Instant> {
+        let clock = self.audio_clock.as_ref()?;
+        let mut pos = 0u64;
+        let mut qpc = 0u64;
+        unsafe { clock.GetPosition(&mut pos, Some(&mut qpc)) }.ok()?;
+        if pos == 0 || qpc == 0 {
+            return None;
+        }
+        let qpc = i64::try_from(qpc).ok()?;
+        super::own_spans::trusted(self.clock.instant_at_100ns(qpc), Instant::now())
+    }
+
+    /// Publishes the spans batched while the device was not started yet:
+    /// called only after `Start` succeeded, so audio that never got to
+    /// play never registers.
+    fn publish_awaiting(&mut self) {
+        self.spans.started();
+    }
+
     /// Moves queued audio into the device buffer. Returns the device padding
     /// (frames still to be played) after writing.
     fn fill(&mut self, shared: &Shared) -> windows::core::Result<u32> {
@@ -314,11 +362,28 @@ impl Output {
                 }
             }
             self.render.ReleaseBuffer(n as u32, 0)?;
+            // 026-L2-own-audio (issue #12): every sound handed to the device
+            // records the span it will sound for, so `wakesound::verdict` can
+            // leave Heffy's own sounds out. A new sound that goes through the
+            // render device registers itself. The batch starts after the
+            // frames the device still had queued (the padding read at the
+            // top of the write) — from the device position's timestamp or,
+            // without a position clock, from `now` with the same offset.
+            if n > 0 {
+                let position = self.device_position_time();
+                self.spans
+                    .batch(position, Instant::now(), padding, self.fmt.rate, n as u32, self.started);
+            }
         }
         Ok(padding + n as u32)
     }
 
     fn reset(&mut self) {
+        // The position first: after Stop it is gone. The frames this device
+        // never played are cut out of the timeline — with the position, or
+        // at the stop moment itself when it cannot be read; the batches it
+        // had not started on were never published at all.
+        let played_to = self.device_position_time();
         unsafe {
             let _ = self.client.Stop();
             let _ = self.client.Reset();
@@ -326,6 +391,7 @@ impl Output {
         self.started = false;
         self.pending.clear();
         self.resampler.reset();
+        self.spans.stopped(played_to);
     }
 }
 
@@ -406,10 +472,13 @@ fn render_thread(shared: Arc<Shared>) {
             Ok(padding) => {
                 if !o.started && padding > 0 {
                     if unsafe { o.client.Start() }.is_err() {
+                        // Nothing it queued was ever published: the buffered
+                        // spans go away with the device.
                         out = None;
                         continue;
                     }
                     o.started = true;
+                    o.publish_awaiting();
                 }
                 let empty = padding == 0 && o.pending.is_empty() && !has_data;
                 if empty {

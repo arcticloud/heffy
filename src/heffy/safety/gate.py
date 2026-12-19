@@ -3097,14 +3097,16 @@ class SafetyGate:
         request: str = "",
     ):
         self.fast_path = fast_path
-        # S17 (wake word batch): where the task came from ("user": typed or
-        # push to talk; "wake": heard after the wake word, any voice the
-        # microphone picked up; "model": a model, Live or an MCP client) and
-        # the request's own words, for rules stricter for "wake" (S16). A
-        # wake task always asks: confirmations off does not apply to it.
+        # S17 (wake word batch) and 026-B5 review round 2 (follow_up): where the
+        # task came from ("user": typed or push to talk; "wake": heard after the
+        # wake word, any voice the microphone picked up; "follow_up": the spoken
+        # answer to the model's question; "model": a model, Live or an MCP
+        # client) and the request's own words, for rules stricter for voice.
+        # A voice task (wake or follow_up) always asks: confirmations off does
+        # not apply to it.
         self.origin = origin
         self.request = request
-        confirmations = confirmations or origin == "wake"
+        confirmations = confirmations or origin in ("wake", "follow_up")
         # The client's OS (session.create); None: the brain's own OS.
         self.platform = resolve_platform(platform)
         self.decider = decider

@@ -42,6 +42,7 @@ from ..commands import (
     quote,
 )
 from ..decide import base as dq
+from ..decide.acting_tools import TOOLS_INSTRUCTION, acting_tools, is_question_request, looks_like_question
 from ..decide.base import Decider
 from ..open_links import SCHEME
 from ..providers.base import Message, Provider, ProviderError, blip_delay, next_step, unreadable_reply
@@ -540,6 +541,12 @@ class Brain:
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
         self._turn_verbs: set[str] = set()
+        # 026-B5: this turn's plain-text reply answered the person's question.
+        self._plain_answer = False
+        # 026-B5 review, finding 7: this turn asked the person a question back
+        # (ask_user, or a say that ends with "?"). The turn is over: the
+        # actions it already ran stand, planning waits for the answer.
+        self._turn_question = False
         self.draw_budget = draw.DrawBudget()
         # Repeated-step guard: the action lines of this turn and of the last
         # turn that acted, and how many turns in a row repeated them.
@@ -1467,8 +1474,21 @@ class Brain:
         if cmd.verb == "task":
             self._task_cmd(cmd)
         elif cmd.verb == "say":
+            # 026-B5 review round 2, finding 9, and fix round 3: the brain
+            # decides what its words are and tags them in the protocol:
+            # progress, question or answer. A say is a question back when it
+            # ends with "?", an answer only when the turn's planner marked it
+            # the final say of a factual task (right before done or plain
+            # text), and progress otherwise. The client never infers it.
+            say_kind = cmd.args.get("say_kind") or self._say_kind(cmd.args["text"], getattr(cmd, "full_text", None))
+            cmd = replace(cmd, args={**cmd.args, "say_kind": say_kind})
             self.print(f'say: "{cmd.args["text"]}"')
             self.said.append(cmd.args["text"])
+            # 026-B5 review, finding 7: a say that asks the person a question
+            # back (and the request itself was a task, not a question) ends
+            # the turn for good; the answer arrives while the panel listens.
+            if say_kind == "question":
+                self._turn_question = True
         elif cmd.verb in ("answer", "el_answer"):
             self.print(f"answer: {len(cmd.args['text'])} chars")
             self.said.append(cmd.args["text"])
@@ -1897,6 +1917,15 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
+        # 026-B5: in acting modes a model that accepts tools gets the acting
+        # tools and an acting-first instruction, so it does the task instead
+        # of answering in chat. The tools speak this session's coordinate
+        # space: Gemini and the other norm1000 adapters point on the 0-1000
+        # grid, not in pixels (026-B5 review, finding 11).
+        tool_mode = not self.cfg.dry_run and not self.cfg.guide and getattr(self.provider, "supports_tools", False)
+        tools = list(acting_tools(self.space)) if tool_mode else []
+        if tool_mode:
+            prompt += TOOLS_INSTRUCTION
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
@@ -1941,7 +1970,12 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        stream = self.provider.stream(
+            messages,
+            images=images,
+            max_tokens=self.cfg.max_tokens,
+            **({"tools": tools} if tool_mode else {}),
+        )
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
@@ -1954,11 +1988,53 @@ class Brain:
         # skipped like lines after `done`; the turn goes on.
         rejected = False
         skipped: list[str] = []
+        question_queued = False
+        # 026-B5 fix round 3, finding 9: a say on a factual task is held back
+        # until the next command (or the end of the turn) says whether it is
+        # the final say right before done (an answer) or an earlier word
+        # while working (progress).
+        pending_say: list = []
 
-        def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued, rejected
+        def enqueue(p, now: float, ls: float | None, say_kind: str | None = None) -> None:
+            nonlocal n_cmds, done_queued, question_queued
+            n_cmds += 1
+            self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
+            if say_kind is not None:
+                p = replace(p, args={**p.args, "say_kind": say_kind})
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
+            t = ActionTiming(
+                turn=turn,
+                index=n_cmds,
+                command=p.raw,
+                frame_t=obs_t,
+                request_t=request_t,
+                headers_t=headers_t,
+                line_start_t=ls if ls is not None else now,
+                line_done_t=now,
+            )
+            self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
+            context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+            plan = self._plan(p)
+            assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
+            assessments.append(assessment)
+            queue.put_nowait((p, t, assessment, plan))
+            if p.verb == "done":
+                done_queued = True
+            elif p.verb == "say" and (
+                p.args.get("say_kind") or self._say_kind(p.args["text"], getattr(p, "full_text", None))
+            ) == "question":
+                question_queued = True
+
+        def flush_pending(kind: str = "progress") -> None:
+            nonlocal pending_say
+            if not pending_say:
+                return
+            p, now, ls = pending_say.pop()
+            enqueue(p, now, ls, say_kind=kind)
+
+        def handle(parsed: list, now: float, ls: float | None) -> None:
+            nonlocal n_cmds, done_queued, rejected, pending_say
             for p in parsed:
                 if done_queued:
                     # `done` ends the turn: lines the model wrote after it never run.
@@ -1970,32 +2046,40 @@ class Brain:
                     self._log("after_rejected", turn=turn, raw=p.raw)
                     skipped.append(p.raw)
                     continue
+                if question_queued:
+                    # 026-B5 review round 2, finding 7: ask_user (a question
+                    # back to the person) ends the turn. Commands the model
+                    # wrote after it in the same reply never run, and the drop
+                    # is logged.
+                    self.print(f"ignored after ask_user: {p.raw}")
+                    self._log("after_ask", turn=turn, raw=p.raw)
+                    continue
                 if isinstance(p, Rejected):
+                    if pending_say:
+                        flush_pending("progress")
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     rejected = True
                     continue
-                n_cmds += 1
-                self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
-                t = ActionTiming(
-                    turn=turn,
-                    index=n_cmds,
-                    command=p.raw,
-                    frame_t=obs_t,
-                    request_t=request_t,
-                    headers_t=headers_t,
-                    line_start_t=ls if ls is not None else now,
-                    line_done_t=now,
-                )
-                self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
-                context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
-                plan = self._plan(p)
-                assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
-                assessments.append(assessment)
-                queue.put_nowait((p, t, assessment, plan))
-                if p.verb == "done":
-                    done_queued = True
+                if p.verb == "say":
+                    if self._say_kind(p.args["text"], getattr(p, "full_text", None)) == "question":
+                        # A question back is never an answer: it ends the
+                        # reply for good and waits for the person's answer.
+                        flush_pending("progress")
+                        enqueue(p, now, ls, say_kind="question")
+                    elif is_question_request(self.task):
+                        flush_pending("progress")
+                        pending_say.append((p, now, ls))
+                    else:
+                        flush_pending("progress")
+                        enqueue(p, now, ls, say_kind="progress")
+                    continue
+                if pending_say:
+                    # A held say is the final say (answer) only when `done`
+                    # immediately follows it; anything else came earlier.
+                    flush_pending("answer" if p.verb == "done" else "progress")
+                enqueue(p, now, ls)
 
         guard = StreamGuard()
         try:
@@ -2051,6 +2135,30 @@ class Brain:
                     )
                 else:
                     handle(parser.flush(), self.clock.now(), line_start)
+                    flush_pending("progress")
+                    # 026-B5: a model with acting tools sometimes replies in
+                    # plain text. A question back to the person, or an answer
+                    # to a question the person asked, is shown as a say line
+                    # (the app keeps listening for the answer or shows the
+                    # answer card). Plain text for an action task stays
+                    # feedback, so it never becomes an answer card.
+                    reply = " ".join("".join(text_parts).split())
+                    if tool_mode and n_cmds == 0 and reply and not self._stopping():
+                        question_back = looks_like_question(reply)
+                        if question_back or is_question_request(self.task):
+                            said = parse_line(
+                                f"say {quote(reply)}",
+                                width=frame.width,
+                                height=frame.height,
+                                elements=table if table else None,
+                            )
+                            if isinstance(said, Command):
+                                handle([said], self.clock.now(), line_start)
+                                self._plain_answer = not question_back
+                                if not question_back:
+                                    # A plain-text answer ends the task: it is
+                                    # the final say of a factual task.
+                                    flush_pending("answer")
             queue.put_nowait(None)
             await disp_task
         except (asyncio.CancelledError, Exception) as exc:
@@ -2113,6 +2221,14 @@ class Brain:
         """This turn said something and did nothing else: no action, no wait,
         no pointing or inspecting, no done."""
         return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task"}
+
+    def _say_kind(self, text: str, full_text: str | None = None) -> str:
+        """A say that ends with "?" is a question back to the person. Every
+        other say is progress here; the turn planner marks the final say of a
+        factual task as the answer (026-B5 fix round 3, finding 9). The
+        question is decided on the untruncated reply text when the display
+        copy was cut at MAX_REPLY_CHARS (fix round 4, finding 7)."""
+        return "question" if looks_like_question(full_text if full_text is not None else text) else "progress"
 
     def _repeats(self, cmd: Command) -> bool:
         """Record an action line; True when it should not run: the last two
@@ -2517,6 +2633,8 @@ class Brain:
             # _turn hands these to the model and clears them; a turn planned
             # again after a model blip gets them back.
             feedback_before, images_before = list(self.feedback), list(self.extra_images)
+            self._plain_answer = False
+            self._turn_question = False
             turn_task = asyncio.create_task(self._turn(turn))
             if early is not None:
                 try:
@@ -2600,10 +2718,24 @@ class Brain:
                 result.status = "done"
                 result.summary = self._done_summary or " ".join(self.said[-2:]) or "answered"
                 break
+            if self._turn_question:
+                # 026-B5 review, finding 7: a clarification is a terminal turn
+                # outcome even when the same turn ran actions first: the
+                # client opens its microphone for the answer while anything
+                # planned after the question would race it. The answer
+                # continues this task (the server binds it to the question).
+                result.status, result.summary = "asked", self.said[-1] if self.said else ""
+                self._log("asked", turn=turn, said=result.summary)
+                break
             if self._done_summary is None and self._asked():
                 # The model needs the user (the prompt says: use say). Another
                 # turn would only ask again on the same screen; the user
-                # answers with a new request.
+                # answers with a new request. A plain-text answer to the
+                # person's question is a finished task, not a question back.
+                if self._plain_answer:
+                    result.status, result.summary = "done", self.said[-1] if self.said else ""
+                    self._log("answered", turn=turn, said=result.summary)
+                    break
                 result.status, result.summary = "asked", self.said[-1]
                 self._log("asked", turn=turn, said=self.said[-1])
                 break
@@ -2617,7 +2749,7 @@ class Brain:
                     self._log("done_check", ok=False, reason="no visible change after the last action")
                     self.feedback.append(
                         "You wrote done, but your last action changed nothing on screen, so it did not take "
-                        "effect. If the task was already complete before it, reply with done alone; "
+                        "effect. If the task was already complete before it, reply with done \"already complete\"; "
                         "otherwise try another way."
                     )
                     if self._after_repeat(changes0, result):

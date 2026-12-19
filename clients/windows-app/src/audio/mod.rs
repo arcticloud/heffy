@@ -17,6 +17,7 @@
 pub mod chunk;
 pub mod convert;
 pub mod level;
+pub mod own_spans;
 pub mod pcm;
 pub mod resample;
 pub mod text;
@@ -38,6 +39,8 @@ mod tts;
 pub use capture::{EventFn, MicEvent, WasapiMic};
 #[cfg(windows)]
 pub use meter::OutputMeter;
+// 026-L2-own-audio: the timeline of sounds Heffy plays itself (issue #12).
+pub use own_spans::OwnSpans;
 #[cfg(windows)]
 pub use render::VoicePlayer;
 #[cfg(windows)]
