@@ -63,7 +63,14 @@ public static class HeffySelfTestLauncher {
     static extern bool CreateProcessWithLogonW(string user, string domain, string password, uint logonFlags,
         string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir,
         ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+    [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+    static extern uint GetLongPathNameW(string shortPath, StringBuilder longPath, uint size);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    public static string Long(string path) {
+        var sb = new StringBuilder(1024);
+        uint n = GetLongPathNameW(path, sb, (uint) sb.Capacity);
+        return n > 0 && n < sb.Capacity ? sb.ToString(0, (int) n) : path;
+    }
     public static int Start(string user, string password, string exe, string args) {
         var si = new STARTUPINFO();
         si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
@@ -333,7 +340,8 @@ if ($script:SelfTestSid) {
   $ProfileInfo = Get-CimInstance Win32_UserProfile -Filter "SID='$($script:SelfTestSid)'" -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($ProfileInfo -and $ProfileInfo.LocalPath) { $SelfTestTemp = Join-Path $ProfileInfo.LocalPath "AppData\Local\Temp" }
 }
-if (-not $SelfTestHome -or -not $SelfTestHome.StartsWith($SelfTestTemp, [StringComparison]::OrdinalIgnoreCase)) {
+if (-not $SelfTestHome -or -not [HeffySelfTestLauncher]::Long($SelfTestHome).StartsWith(
+    [HeffySelfTestLauncher]::Long($SelfTestTemp), [StringComparison]::OrdinalIgnoreCase)) {
   throw "the self-test did not keep its files in a folder of its own under TEMP ('$SelfTestHome')"
 }
 $Running = @(Get-Installed)
