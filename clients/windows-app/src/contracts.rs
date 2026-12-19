@@ -677,6 +677,14 @@ pub enum UiAction {
     /// "The update was not installed" card: the person dismissed the shared
     /// refusal sentence and action. Changes only what the page shows.
     DismissUpdateRefusal,
+    /// "Repair installation": verify the kept download again with the same
+    /// signature, SHA-256 and size checks and install it if it still passes,
+    /// otherwise check for the update again. It can start an installer, so
+    /// only the person's own click counts, as for CheckUpdates.
+    RepairInstallation {
+        #[serde(default = "synthetic")]
+        injected: bool,
+    },
     /// The panel lost focus / Esc in the panel.
     HidePanel,
     /// Quit Heffy. With a downloaded update this also installs it, so that
@@ -687,6 +695,12 @@ pub enum UiAction {
         #[serde(default = "synthetic")]
         injected: bool,
     },
+    /// "Export diagnostics" (Settings > About): a zip of redacted facts,
+    /// settings, doctor lines and logs, saved where the person chooses. It
+    /// reads no key, reaches no network and sends nothing anywhere, so it
+    /// runs on the person's click alone (the page itself refuses a synthetic
+    /// click, like every other action of its kind).
+    ExportDiagnostics {},
 }
 
 fn yes() -> bool {
@@ -1172,7 +1186,23 @@ pub struct AppView {
     /// Built-in updates.
     #[serde(default)]
     pub update: UpdateView,
+    /// "Export diagnostics" (Settings > About).
+    #[serde(default)]
+    pub diag: DiagView,
     pub version: String,
+}
+
+/// "Export diagnostics" (Settings > About) as the page shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiagView {
+    /// `idle`, `choosing` (the Save-as dialog is open), `exporting`,
+    /// `saved`, `cancelled` or `error`.
+    pub phase: String,
+    /// Where the zip was saved, when it was.
+    pub path: String,
+    /// Why the export could not finish, when it could not.
+    pub error: String,
 }
 
 /// Built-in updates as the panel, Settings and the tray show them.
@@ -1222,6 +1252,17 @@ pub struct UpdateView {
     /// The one action for `refusal_code`, shown on the action button.
     #[serde(default)]
     pub refusal_action: String,
+    /// The last update result in one plain sentence (its install outcome,
+    /// latest download/check failure, or the kept install outcome beside a
+    /// startup verification); empty when nothing was recorded yet.
+    #[serde(default)]
+    pub last_result: String,
+    /// The last update result is a success rather than a failure.
+    #[serde(default)]
+    pub last_result_ok: bool,
+    /// The last attempt failed and this copy can install: show Repair installation.
+    #[serde(default)]
+    pub repair: bool,
 }
 
 /// What the overlay draws. The overlay owns one click-through, top-most,

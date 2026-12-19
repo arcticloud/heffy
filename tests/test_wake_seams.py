@@ -115,7 +115,7 @@ async def _heard(monkeypatch, s, said="open the browser"):
     monkeypatch.setattr(session_mod, "make_stt", lambda *_: SimpleNamespace(transcribe=transcribe))
     await s.receive(json.dumps({"type": "wake.start", "data": {"words": ["Heffy"]}}))
     await s.receive(mic(ScriptedDetector.NAME))
-    for c in [SPEECH] * 20 + [QUIET] * 40:
+    for c in [SPEECH] * 20 + [QUIET] * 65:
         await s.receive(mic(c))
     await settle()
 

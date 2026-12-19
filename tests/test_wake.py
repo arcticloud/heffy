@@ -336,7 +336,7 @@ def run_request(monkeypatch, said, after):
 
 
 def test_the_request_after_the_name_becomes_a_task(monkeypatch):
-    events, heard, started, stops = run_request(monkeypatch, "Heffy, open the browser.", [SPEECH] * 50 + [QUIET] * 40)
+    events, heard, started, stops = run_request(monkeypatch, "Heffy, open the browser.", [SPEECH] * 50 + [QUIET] * 65)
     kinds = [k for k, _ in events]
     assert kinds == ["wake.state", "wake.detected", "wake.ended"]
     assert events[1][1]["word"] == "Heffy" and events[2][1] == {"heard": True}
@@ -346,13 +346,13 @@ def test_the_request_after_the_name_becomes_a_task(monkeypatch):
 
 
 def test_heffy_stop_stops_the_task(monkeypatch):
-    _, _, started, stops = run_request(monkeypatch, "Heffy, stop.", [SPEECH] * 20 + [QUIET] * 40)
+    _, _, started, stops = run_request(monkeypatch, "Heffy, stop.", [SPEECH] * 20 + [QUIET] * 65)
     assert stops == [True] and not started
 
 
 def test_the_name_alone_then_a_pause_then_the_request(monkeypatch):
     events, heard, started, _ = run_request(
-        monkeypatch, "Open the calculator", [QUIET] * 100 + [SPEECH] * 40 + [QUIET] * 40
+        monkeypatch, "Open the calculator", [QUIET] * 100 + [SPEECH] * 40 + [QUIET] * 65
     )
     assert started == ["Open the calculator"]
     # Speech that did not run on from the name: the prefix is not kept.
@@ -407,8 +407,10 @@ def test_a_trigger_with_nothing_after_it_cools_down(monkeypatch):
     asyncio.run(run())
 
 
-def test_a_long_request_is_cut_at_15_seconds(monkeypatch):
-    events, heard, started, _ = run_request(monkeypatch, "scroll down", [SPEECH] * (16 * 50))
+def test_a_long_request_is_cut_at_its_cap(monkeypatch):
+    """B4: the cap is 30 s (the person may pause mid-request, and a filler
+    opens the recording again)."""
+    events, heard, started, _ = run_request(monkeypatch, "scroll down", [SPEECH] * (31 * 50))
     assert events[-1] == ("wake.ended", {"heard": True})
     assert len(heard[0]) <= (wake_listen.MAX_REQUEST_S + 0.6) * RATE * 2
 

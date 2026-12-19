@@ -67,7 +67,7 @@ def say_after_name(monkeypatch, said, sound, *, answer=None, recorded=None, plan
         monkeypatch.setattr(s, "stop", stop)
         await s.receive(json.dumps({"type": "wake.start", "data": {"words": ["Heffy"]}}))
         await s.receive(mic(ScriptedDetector.NAME))
-        for c in [SPEECH] * 20 + [QUIET] * 40:
+        for c in [SPEECH] * 20 + [QUIET] * 65:
             await s.receive(mic(c))
         await settle()
         if sound is not None:
@@ -155,7 +155,7 @@ def test_sound_belongs_to_one_pending_transcription(monkeypatch):
 
         monkeypatch.setattr(session_mod, "make_stt", lambda *_: SimpleNamespace(transcribe=transcribe))
         await s.receive(mic(ScriptedDetector.NAME))
-        for chunk in [SPEECH] * 20 + [QUIET] * 40:
+        for chunk in [SPEECH] * 20 + [QUIET] * 65:
             await s.receive(mic(chunk))
         s.wake_sound_reported({"sound": "playing"})
         await s.receive(mic(ScriptedDetector.NAME))

@@ -1286,11 +1286,7 @@ impl Shell {
     }
 
     fn start_environment(&mut self) {
-        let folder = std::env::var_os("LOCALAPPDATA")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Heffy")
-            .join("WebView2");
+        let folder = crate::settings::local_dir().join(crate::preflight::WEBVIEW2_PROFILE_DIR);
         let _ = std::fs::create_dir_all(&folder);
         let folder = HSTRING::from(folder.as_os_str());
         let options = CoreWebView2EnvironmentOptions::default();
@@ -1599,6 +1595,20 @@ impl Shell {
                     ShellExecuteW(None, w!("open"), &target, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
                 }
             }
+            PageMsg::OpenFolder => {
+                // "Open folder" under "Saved to <path>" (026-L6): only the
+                // folder of the zip the last export wrote, never a path the
+                // page named.
+                let folder = std::path::Path::new(&self.view.diag.path)
+                    .parent()
+                    .filter(|d| d.is_dir())
+                    .map(|d| HSTRING::from(d.as_os_str()));
+                if let Some(f) = folder {
+                    unsafe {
+                        ShellExecuteW(None, w!("open"), &f, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+                    }
+                }
+            }
             PageMsg::Close => {
                 if kind == PageKind::Panel {
                     self.hide_panel();
@@ -1717,6 +1727,15 @@ impl Shell {
                         _ => false,
                     };
                     if !here || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                        *injected = true;
+                    }
+                }
+                if let UiAction::RepairInstallation { injected } = &mut a {
+                    // "Repair installation" can start the installer: the same
+                    // native click check as Restart, in the Settings window,
+                    // while the repair button is offered there.
+                    let shown = self.view.update.repair;
+                    if kind != PageKind::Settings || !shown || !panel_click(self.hosts[i].hwnd, json) {
                         *injected = true;
                     }
                 }

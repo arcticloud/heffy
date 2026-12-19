@@ -42,7 +42,7 @@ from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from .wake_listen import WakeListening
-from ..audio.wake import strip_name
+from ..audio.wake import is_filler, strip_name
 from . import local_routines, routines
 
 HEADER = struct.Struct(">BdI")
@@ -700,71 +700,116 @@ class Session(WakeListening):
     async def listen(self, pcm, early=None, wake_word=None):
         try:
             failure = None
-            text = None
-            if early is not None:
-                # Started in the pause before release; None when they spoke
-                # again after it, or it failed: then transcribe it all.
-                text = await early.take()
-                if text is not None and self.telemetry:
-                    self.telemetry.event("stt_early", wait_ms=round(early.stats.wait_ms, 1))
-            if text is None:
-                # Silence is never transcribed (nor sent to a cloud speech service).
-                text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000) if heard_speech(pcm, 24000) else ""
-            # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
-            # those are not a request, so nothing is planned for them.
-            text = clean_transcript(text)
-            title = text
-            if text and wake_word:
-                # Heard after the name: "Heffy, open mail" asks to open mail.
-                # The task title keeps what was heard, name included, for
-                # clients that advertise `open.launch.direct`; an older client
-                # needs the stripped request as the exact title for a launch.
-                text = strip_name(text, wake_word)
-            if not text:
-                # Nothing was said: end the push to talk quietly, with no
-                # error and no banner. While a task runs, "Listening" would
-                # tell the app the task ended, so it would drop queued work,
-                # let go of held keys and deny pending questions while the
-                # task keeps running here: send the task's own label again
-                # instead. With no task, the completion label is the app's
-                # signal to leave "Thinking" for idle. (After the name the
-                # request already ended with `wake.ended`; this clears the
-                # pill it left waiting.)
-                if self.turn_busy():
-                    keep = self.status
-                    if keep in ("", "Listening", "Paused"):
-                        keep = "Working"
-                    await self.label(keep, again=True)
-                else:
-                    await self.label("Listening", again=True)
-                return
-            failure = "Speech recognized. Task did not start."
-            if is_stop(text):
-                # "stop", "arrête", "توقف" ...: stop like Esc twice, even while
-                # a task runs (a new task would only be refused as busy).
-                failure = "Heard stop. Could not stop the task."
-                await self.stop()
+            while True:
+                text = None
+                if early is not None:
+                    # Started in the pause before release; None when they spoke
+                    # again after it, or it failed: then transcribe it all.
+                    text = await early.take()
+                    if text is not None and self.telemetry:
+                        self.telemetry.event("stt_early", wait_ms=round(early.stats.wait_ms, 1))
+                if text is None:
+                    # Silence is never transcribed (nor sent to a cloud speech service).
+                    text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000) if heard_speech(pcm, 24000) else ""
+                # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
+                # those are not a request, so nothing is planned for them.
+                text = clean_transcript(text)
+                title = text
+                if text and wake_word:
+                    # Heard after the name: "Heffy, open mail" asks to open mail.
+                    # The task title keeps what was heard, name included, for
+                    # clients that advertise `open.launch.direct`; an older client
+                    # needs the stripped request as the exact title for a launch.
+                    text = strip_name(text, wake_word)
+                if wake_word and not text:
+                    # B4: the name alone (or only noise) is not the request: the
+                    # recording opens again for the real one (wake_listen.py).
+                    pcm = await self.wake_again(text)
+                    if pcm is None:
+                        return
+                    early = None
+                    continue
+                if not text:
+                    # Nothing was said: end the push to talk quietly, with no
+                    # error and no banner. While a task runs, "Listening" would
+                    # tell the app the task ended, so it would drop queued work,
+                    # let go of held keys and deny pending questions while the
+                    # task keeps running here: send the task's own label again
+                    # instead. With no task, the completion label is the app's
+                    # signal to leave "Thinking" for idle. (After the name the
+                    # request already ended with `wake.ended`; this clears the
+                    # pill it left waiting.)
+                    if self.turn_busy():
+                        keep = self.status
+                        if keep in ("", "Listening", "Paused"):
+                            keep = "Working"
+                        await self.label(keep, again=True)
+                    else:
+                        await self.label("Listening", again=True)
+                    return
+                failure = "Speech recognized. Task did not start."
+                if wake_word and is_filler(text):
+                    # B4: only filler words ("Okay.") is not the request yet: the
+                    # recording opens again for the real one.
+                    pcm = await self.wake_again(text)
+                    if pcm is None:
+                        return
+                    early = None
+                    continue
+                if is_stop(text):
+                    if wake_word:
+                        await self.wake_request_heard()
+                    # "stop", "arrête", "توقف" ...: stop like Esc twice, even while
+                    # a task runs (a new task would only be refused as busy).
+                    failure = "Heard stop. Could not stop the task."
+                    await self.stop()
+                    if wake_word:
+                        # Always stops (the safe side), but never silently: a
+                        # looping video must not hide what happened (S17).
+                        sound = await self.wake_sound_report()
+                        self._wake_sound_open = False
+                        await self.wake_stop_heard(sound)
+                    return
                 if wake_word:
-                    # Always stops (the safe side), but never silently: a
-                    # looping video must not hide what happened (S17).
-                    await self.wake_stop_heard(await self.wake_sound_report())
+                    # The real request: its one terminal wake.ended carries the
+                    # fresh frame, the sound report and the launch authority.
+                    # Not a key the person pressed: origin "wake". It starts at
+                    # once unless the request itself names something dangerous
+                    # (wake_listen.py).
+                    await self.wake_request_heard()
+                    await self.wake_heard_request(text, title=title if self.launch_direct() else None)
+                    return
+                if not self.guard_tripped():
+                    if self.launch_request(text) and not self.launch_direct():
+                        # An older client requires a confirmed transcript before a
+                        # spoken direct open, and its task title must be exactly
+                        # the confirmed words.
+                        self.idle()
+                        await self.withdraw_wake_question()
+                        self.wake_question = asyncio.create_task(self.wake_ask(text, "talk key", user=True))
+                    else:
+                        await self.start(text, user=True, voice=True)
                 return
-            if wake_word:
-                # Not a key the person pressed: origin "wake". It starts at
-                # once unless the request itself names something dangerous
-                # (wake_listen.py).
-                await self.wake_heard_request(text, title=title if self.launch_direct() else None)
+                if wake_word:
+                    # The real request: its one terminal wake.ended carries the
+                    # fresh frame, the sound report and the launch authority.
+                    # Not a key the person pressed: origin "wake". It starts at
+                    # once unless the request itself names something dangerous
+                    # (wake_listen.py).
+                    await self.wake_request_heard()
+                    await self.wake_heard_request(text, title=title if self.launch_direct() else None)
+                    return
+                if not self.guard_tripped():
+                    if self.launch_request(text) and not self.launch_direct():
+                        # An older client requires a confirmed transcript before a
+                        # spoken direct open, and its task title must be exactly
+                        # the confirmed words.
+                        self.idle()
+                        await self.withdraw_wake_question()
+                        self.wake_question = asyncio.create_task(self.wake_ask(text, "talk key", user=True))
+                    else:
+                        await self.start(text, user=True, voice=True)
                 return
-            if not self.guard_tripped():
-                if self.launch_request(text) and not self.launch_direct():
-                    # An older client requires a confirmed transcript before a
-                    # spoken direct open, and its task title must be exactly
-                    # the confirmed words.
-                    self.idle()
-                    await self.withdraw_wake_question()
-                    self.wake_question = asyncio.create_task(self.wake_ask(text, "talk key", user=True))
-                else:
-                    await self.start(text, user=True, voice=True)
         except MissingSTTKey as exc:
             await self.audio_error(
                 _fit(
@@ -2142,11 +2187,12 @@ class Session(WakeListening):
             tools = []
             self.drop_audio()
             self.audio_overflow = False
-            dropped_wake = self.wake_request is not None
+            dropped_wake = self.wake_request is not None or self.wake_episode_active()
             if dropped_wake:
                 # Esc twice also drops a request being said after the name;
                 # the detector keeps listening for the name.
                 self.wake_request = None
+                self.wake_episode_dropped()
                 detector = self.wake
             if self.live is not None:
                 # Live act/draw/delegate tools, not the one calling stop (the

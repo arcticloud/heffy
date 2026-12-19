@@ -74,7 +74,8 @@ async def say_name_and_request(ws, wire):
         "wake.state on",
     )
     await ws.send(mic(ScriptedDetector.NAME))
-    for chunk in [SPEECH] * 20 + [QUIET] * 40:
+    # B4: a request ends on 1.2 s of silence, so the quiet tail is long enough.
+    for chunk in [SPEECH] * 20 + [QUIET] * 65:
         await ws.send(mic(chunk))
     await wire.until(
         lambda e: e["type"] == "wake.ended" and e["data"] == {"heard": True},
@@ -233,7 +234,8 @@ def test_russian_edge_with_microsoft_comma_is_one_edge_launch(monkeypatch):
             await send(ws, "wake.start", words=[NAME])
             await wire.until(lambda e: e["type"] == "wake.state" and e["data"].get("on") is True, "wake.state on")
             await ws.send(mic(ScriptedDetector.NAME))
-            for chunk in [SPEECH] * 20 + [QUIET] * 40:
+            # B4: a request ends on 1.2 s of silence, so the quiet tail is long enough.
+            for chunk in [SPEECH] * 20 + [QUIET] * 65:
                 await ws.send(mic(chunk))
             await wire.until(
                 lambda e: e["type"] == "wake.ended" and e["data"] == {"heard": True},

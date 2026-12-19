@@ -108,6 +108,9 @@ struct Recorder {
     mic_stops: usize,
     spoken: Vec<String>,
     speech_stops: usize,
+    /// The speech port's own-audio timeline (issue #12): what the fake
+    /// playback played registers here, as the real render device does.
+    own_spans: Arc<crate::audio::OwnSpans>,
     keys: HashMap<String, String>,
     copied: Vec<String>,
     speech: Vec<SpeechReq>,
@@ -130,6 +133,8 @@ struct Recorder {
     away: bool,
     /// The microphone cannot be opened, and why (S24).
     mic_fail: Option<String>,
+    /// The facts each "Export diagnostics" click asked for (026-L6).
+    diag: Vec<serde_json::Value>,
 }
 
 impl Default for Recorder {
@@ -143,6 +148,7 @@ impl Default for Recorder {
             mic_stops: 0,
             spoken: Vec::new(),
             speech_stops: 0,
+            own_spans: Arc::default(),
             keys: HashMap::new(),
             copied: Vec::new(),
             speech: Vec::new(),
@@ -158,6 +164,7 @@ impl Default for Recorder {
             sound_stops: 0,
             away: false,
             mic_fail: None,
+            diag: Vec::new(),
         }
     }
 }
@@ -224,6 +231,16 @@ impl ConnectPort for FakeConnect {
     }
 }
 
+/// "Export diagnostics" (026-L6): records the facts each click asked for
+/// and reports nothing by itself; the test delivers the port's report the
+/// way the real port's thread does (an `Internal::Diag` and a tick).
+struct FakeDiag(Shared);
+impl crate::controller::ports::DiagPort for FakeDiag {
+    fn export(&self, facts: serde_json::Value) {
+        self.0.borrow_mut().diag.push(facts);
+    }
+}
+
 struct FakeSpeech(Shared);
 impl Speech for FakeSpeech {
     fn speak(&mut self, t: &str) {
@@ -236,11 +253,19 @@ impl Speech for FakeSpeech {
     fn speaking(&self) -> bool {
         self.0.borrow().speaking
     }
+    fn own_spans(&self) -> std::sync::Arc<crate::audio::OwnSpans> {
+        self.0.borrow().own_spans.clone()
+    }
     fn chime(&mut self) -> std::time::Duration {
         let len = std::time::Duration::from_millis(210);
         let mut r = self.0.borrow_mut();
         r.chimes += 1;
-        r.chime_heard = Some((std::time::Instant::now(), len));
+        // 026-L2-own-audio (issue #12): as the real playback path does, the
+        // fake playback records the chime's span itself, from the moment it
+        // starts.
+        let start = std::time::Instant::now();
+        r.chime_heard = Some((start, len));
+        r.own_spans.register(start, len);
         len
     }
 }
@@ -390,6 +415,7 @@ fn harness_at(dir: std::path::PathBuf, rec: Shared) -> Harness {
         speech_models: Box::new(FakeModels(rec.clone())),
         connect: Box::new(FakeConnect(rec.clone())),
         updates: Box::new(update_tests::FakeUpdates),
+        diag: Box::new(FakeDiag(rec.clone())),
         data_dir: dir.clone(),
         local_dir: dir.join("local"),
     };
@@ -2851,7 +2877,13 @@ fn heffys_own_chime_is_not_counted_as_playing() {
         std::thread::sleep(std::time::Duration::from_millis(500));
         h.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
         let sent = h.sent();
-        assert!(sent.contains(&Inbound::WakeSound(Sound::Silent)), "{sent:?}");
+        // The chime's peak is not other sound (it is Heffy's own, the
+        // playback path registered its span), but the meter mixes every
+        // output device: a peak inside the chime's span cannot be certified
+        // as silence either, so the verdict stays unknown (review finding 1).
+        assert!(sent.contains(&Inbound::WakeSound(Sound::Unknown)), "{sent:?}");
+        assert!(!sent.contains(&Inbound::WakeSound(Sound::Playing)));
+        assert!(!sent.contains(&Inbound::WakeSound(Sound::Silent)));
     }
     assert_eq!(h.rec.borrow().chimes, 2);
     // Music in the room: still playing, chime or not.
@@ -5679,6 +5711,122 @@ fn what_can_i_say_in_dry_run_is_not_a_dry_run_result() {
     assert!(h.ctl.view().dry_run.is_some());
 }
 
+// ------------------------------------------------------------------ B4: the request after the name
+
+/// B4 (fix round 1): the brain sends one terminal wake.ended per detection.
+/// When only a filler was said and nothing real followed, that one event is
+/// wake.ended {heard: false}: the companion waits again instead of thinking.
+#[test]
+fn a_filler_round_with_nothing_real_returns_the_buddy_to_listening() {
+    let mut h = Harness::listening_for_name(wake_on());
+    h.event(SessionEvent::WakeDetected(WakeDetected {
+        word: "Heffy".into(),
+        at: 1.0,
+    }));
+    assert_eq!(h.ctl.view().buddy, BuddyState::Listening);
+    assert!(h.ctl.view().wake.heard);
+    h.event(SessionEvent::WakeEnded(WakeEnded { heard: false }));
+    assert_eq!(h.ctl.view().buddy, BuddyState::Idle);
+    assert!(!h.ctl.view().wake.heard);
+    // And the name listens on: a new detection works as before.
+    h.event(SessionEvent::WakeDetected(WakeDetected {
+        word: "Heffy".into(),
+        at: 2.0,
+    }));
+    assert!(h.ctl.view().wake.heard);
+}
+
+// ------------------------------------------------------------------ 026-L6
+
+/// "Export diagnostics" (Settings > About): the click asks the port once,
+/// with the app's facts and no key, and the page says it is working.
+#[test]
+fn exporting_diagnostics_asks_the_port_once_with_facts_only() {
+    let mut h = harness_with(accepted());
+    h.ctl.start();
+    h.act(UiAction::ExportDiagnostics {});
+    let r = h.rec.borrow();
+    assert_eq!(r.diag.len(), 1, "one export asked");
+    let facts = &r.diag[0];
+    let text = facts.to_string();
+    assert!(text.contains(env!("CARGO_PKG_VERSION")), "the app's version is a fact: {text}");
+    assert!(text.contains("windows_build") && text.contains("arch"), "{text}");
+    assert!(!text.contains("key=") && !text.to_lowercase().contains("apikey"), "no key in the facts: {text}");
+    drop(r);
+    assert_eq!(h.ctl.view().diag.phase, "exporting");
+    // A second click while one runs asks nothing more.
+    h.act(UiAction::ExportDiagnostics {});
+    assert_eq!(h.rec.borrow().diag.len(), 1);
+    assert_eq!(h.ctl.view().diag.phase, "exporting");
+}
+
+/// The port's report is what the page shows, and a cancelled dialog ends
+/// the flow quietly.
+#[test]
+fn the_export_report_reaches_the_about_section() {
+    let mut h = harness_with(accepted());
+    h.ctl.start();
+    h.act(UiAction::ExportDiagnostics {});
+    let saved = h.dir.join("heffy-diagnostics.zip");
+    h.internal
+        .send(Internal::Diag(crate::diag_export::DiagDone {
+            path: Some(saved.clone()),
+            error: None,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    assert_eq!(h.ctl.view().diag.phase, "saved");
+    assert_eq!(h.ctl.view().diag.path, saved.to_string_lossy());
+    // Another export, and the person closes the Save-as dialog: back to idle.
+    h.act(UiAction::ExportDiagnostics {});
+    h.internal.send(Internal::Diag(crate::diag_export::DiagDone::default())).unwrap();
+    h.ctl.tick();
+    assert_eq!(h.ctl.view().diag.phase, "idle");
+}
+
+/// A failed export says why, and the next click can try again.
+#[test]
+fn a_failed_export_says_why_and_allows_another() {
+    let mut h = harness_with(accepted());
+    h.ctl.start();
+    h.act(UiAction::ExportDiagnostics {});
+    h.internal
+        .send(Internal::Diag(crate::diag_export::DiagDone {
+            path: None,
+            error: Some("Heffy's export stopped (exit code 1): no brain".into()),
+        }))
+        .unwrap();
+    h.ctl.tick();
+    assert_eq!(h.ctl.view().diag.phase, "error");
+    assert!(h.ctl.view().diag.error.contains("export stopped"));
+    // After a failure another click asks again.
+    h.act(UiAction::ExportDiagnostics {});
+    assert_eq!(h.rec.borrow().diag.len(), 2);
+    assert_eq!(h.ctl.view().diag.phase, "exporting");
+}
+
+/// Finding 7: the headless port reports completion too (an error, since a
+/// headless run has no Save-as window) instead of leaving the controller in
+/// "exporting" forever.
+#[test]
+fn the_headless_diag_port_reports_completion_with_an_error() {
+    let (tx, rx) = channel();
+    let woke = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let signal = woke.clone();
+    let wake: Wake = Arc::new(move || signal.store(true, std::sync::atomic::Ordering::SeqCst));
+    let port = super::ports::no_diag(tx, wake);
+    port.export(json!({"app": {"version": "0.2.6"}}));
+    assert!(woke.load(std::sync::atomic::Ordering::SeqCst), "the UI thread was woken");
+    match rx.try_recv().expect("a completion was reported") {
+        Internal::Diag(d) => {
+            assert!(d.path.is_none());
+            let e = d.error.unwrap_or_default();
+            assert!(e.contains("desktop"), "{e}");
+        }
+        other => panic!("unexpected completion: {other:?}"),
+    }
+}
+
 // ------------------------------------------- 026-B2-start-mode: chosen mode, fresh notices
 
 /// The owner's 0.2.5 log: `start: mode background` -> `session: mode dry-run`
@@ -6555,6 +6703,322 @@ fn saves_never_take_the_schema_stamp_from_the_caller() {
     }
 }
 
+
+
+// ------------------------------------------------------------------ issue #12 (fix round): one timeline of Heffy's own sounds
+//
+// The shared fakes above stay as they are; these cases need a meter that
+// hears a second sound Heffy plays itself (a notification), so the fixture
+// lives here. The fake speech is the shared one: its chime registers its
+// span the way the real render device does, and the timeline it exposes is
+// the same one the verdict asks.
+
+/// Windows where a sound Heffy plays itself is loud on the output meter.
+type OwnWindows = Rc<RefCell<Vec<(std::time::Instant, std::time::Duration)>>>;
+
+use super::wakesound::SoundMeter;
+
+/// The fake output meter plus those windows: like the real meter, it mixes
+/// every output device, so a sound Heffy plays itself is heard from a
+/// little after it starts until a little after its last sample.
+struct OwnMeter(Shared, OwnWindows);
+impl super::wakesound::SoundMeter for OwnMeter {
+    fn start(&mut self) -> Result<(), String> {
+        self.0.borrow_mut().sound_starts += 1;
+        Ok(())
+    }
+    fn stop(&mut self) {
+        self.0.borrow_mut().sound_stops += 1;
+    }
+    fn readings(&self, since: std::time::Instant) -> Option<Vec<(std::time::Instant, f32)>> {
+        let (peak, age, chime, own) = {
+            let r = self.0.borrow();
+            (r.sound_peak?, r.sound_age, r.chime_heard.filter(|_| r.chime_audible), self.1.borrow().clone())
+        };
+        let ms = std::time::Duration::from_millis;
+        let loud = |w: (std::time::Instant, std::time::Duration), t: std::time::Instant| {
+            t >= w.0 + ms(30) && t <= w.0 + w.1 + ms(120)
+        };
+        let at = |t: std::time::Instant| {
+            if chime.is_some_and(|w| loud(w, t)) || own.iter().any(|w| loud(*w, t)) {
+                peak.max(0.3)
+            } else {
+                peak
+            }
+        };
+        let now = std::time::Instant::now();
+        let to = now.checked_sub(age).unwrap_or(now);
+        let mut out = Vec::new();
+        let mut t = since;
+        while t <= to {
+            out.push((t, at(t)));
+            t += ms(25);
+        }
+        if out.last().is_none_or(|(t, _)| *t < to) {
+            out.push((to, at(to)));
+        }
+        Some(out)
+    }
+}
+
+/// A harness like `harness_at`, with the meter above: local to these cases.
+fn harness_at_own(dir: std::path::PathBuf, rec: Shared, own: OwnWindows) -> Harness {
+    let mic = FakeMic(rec.clone(), Arc::default());
+    let r2 = rec.clone();
+    let sessions: SessionFactory = Box::new(move |plan: SessionPlan, owner: Option<OwnerSource>| {
+        let (tx, inbound) = channel();
+        let (events, rx) = channel();
+        r2.borrow_mut()
+            .plans
+            .push((plan.cfg.extra_capabilities.clone(), plan.line_hook.is_some()));
+        r2.borrow_mut().drivers.push(Driver {
+            inbound,
+            events,
+            plan_mode: plan.cfg.mode.as_str().into(),
+            open_launch: plan.cfg.open_launch,
+            owner: owner.is_some(),
+            url: plan.url.clone(),
+        });
+        Ok(Box::new(FakeSession { tx, rx }) as Box<dyn SessionPort>)
+    });
+    let ports = Ports {
+        brain: Box::new(FakeBrain(rec.clone(), true)),
+        sessions,
+        mic: Box::new(mic.clone()),
+        speech: Box::new(FakeSpeech(rec.clone())),
+        sound: Box::new(OwnMeter(rec.clone(), own)),
+        desk: Box::new(FakeDesk(rec.clone())),
+        keys: Box::new(FakeKeys(rec.clone())),
+        cursor: Box::new(|| Some(Point { x: 10.0, y: 20.0 })),
+        clipboard: {
+            let r = rec.clone();
+            Box::new(move |t: &str| {
+                r.borrow_mut().copied.push(t.into());
+                Ok(())
+            })
+        },
+        microphones: Box::new(Vec::new),
+        speech_models: Box::new(FakeModels(rec.clone())),
+        connect: Box::new(FakeConnect(rec.clone())),
+        updates: Box::new(update_tests::FakeUpdates),
+        diag: Box::new(FakeDiag(rec.clone())),
+        data_dir: dir.clone(),
+        local_dir: dir.join("local"),
+    };
+    let (atx, arx) = channel();
+    let (itx, irx) = channel();
+    let ctl = Controller::new(
+        Options {
+            trace: true,
+            ..Options::default()
+        },
+        ports,
+        arx,
+        Arc::new(|| {}),
+        (itx.clone(), irx),
+    );
+    Harness {
+        ctl,
+        rec,
+        mic,
+        actions: atx,
+        internal: itx,
+        local: dir.join("local"),
+        dir,
+    }
+}
+
+/// A controller over settings the app saved itself, with the own-sound
+/// meter; the windows cell comes back so the case can play its sounds.
+fn harness_with_own(settings: Settings) -> (Harness, OwnWindows) {
+    let dir = crate::settings::temp_dir("controller");
+    crate::settings::save_to(&dir, &settings).unwrap();
+    let rec: Shared = Rc::default();
+    rec.borrow_mut().safety = crate::seal::Stored::Found(crate::seal::Safety::of(&settings).to_json());
+    let own: OwnWindows = Rc::default();
+    (harness_at_own(dir, rec, own.clone()), own)
+}
+
+/// Connected, listening for the name, with the own-sound meter.
+fn listening_for_own(settings: Settings) -> (Harness, OwnWindows) {
+    let (mut h, own) = harness_with_own(settings);
+    h.ctl.start();
+    h.brain_ready();
+    h.event(SessionEvent::Connected(created()));
+    h.sent();
+    h.ctl.take_effects();
+    h.internal
+        .send(Internal::Speech(SpeechMsg::WakeStatus { ready: true, problem: None }))
+        .unwrap();
+    h.ctl.tick();
+    assert_eq!(h.sent(), vec![wake_start("Heffy")], "wake.start before any audio");
+    h.brain_listens("Heffy");
+    (h, own)
+}
+
+/// A sound Heffy plays itself that is not the chime (a notification) is not
+/// other sound either: the playback path registered its span on the speech
+/// port's own-audio timeline, the meter heard it, and the request still
+/// runs without a question. The same readings with an empty timeline are
+/// playing, so the meter really heard the own sound.
+#[test]
+fn a_notification_sound_heffy_plays_itself_is_not_other_sound_either() {
+    use heffy_client_core::protocol::Sound;
+    let s = Settings { wake_chime: false, ..wake_on() };
+    let (mut h, own) = listening_for_own(s);
+    h.rec.borrow_mut().sound_peak = Some(0.0);
+    // The notification played just before the request: 300 ms of synthetic
+    // PCM at the 24 kHz render rate, its span registered by the playback
+    // path's own calculation (samples / sample rate, plus the device tail).
+    let pcm = vec![0i16; 24_000 * 3 / 10];
+    let len = std::time::Duration::from_secs_f64(pcm.len() as f64 / 24_000.0);
+    assert_eq!(len, std::time::Duration::from_millis(300));
+    let at = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_millis(400))
+        .expect("the recent past");
+    h.rec.borrow().own_spans.register(at, len);
+    let (sp_start, sp_end) = h.rec.borrow().own_spans.spans()[0];
+    assert_eq!((sp_start, sp_end), (at, at + len + crate::audio::own_spans::DEVICE_TAIL));
+    // The meter heard it: its readings are loud inside the span.
+    own.borrow_mut().push((at, len));
+    let from = std::time::Instant::now().checked_sub(super::wakesound::LOOKBACK).expect("the lookback");
+    let readings = OwnMeter(h.rec.clone(), own.clone()).readings(from).expect("readings");
+    assert!(
+        readings.iter().any(|(t, p)| *p >= 0.3 && *t >= sp_start && *t <= sp_end),
+        "the meter must hear the own sound inside its span"
+    );
+    // A masked peak is not other sound — and never silence: the meter mixes
+    // every output device, a peak inside the span can be outside music.
+    let sent = h.hear_request();
+    assert!(sent.contains(&Inbound::WakeSound(Sound::Unknown)), "{sent:?}");
+    assert!(!sent.contains(&Inbound::WakeSound(Sound::Playing)));
+    assert!(!sent.contains(&Inbound::WakeSound(Sound::Silent)));
+    // The rule the controller applied, on the non-empty timeline itself:
+    // a peak inside one of Heffy's own sounds is not other sound, and it is
+    // never a silence certificate either.
+    assert_eq!(
+        super::wakesound::verdict(
+            Some(&readings),
+            from,
+            std::time::Instant::now(),
+            &[],
+            &h.rec.borrow().own_spans.clone()
+        ),
+        Sound::Unknown,
+        "the rule: a masked peak is neither playing nor silent"
+    );
+    // The same readings with an empty timeline: the peak is other sound.
+    h.rec.borrow_mut().own_spans = Arc::new(crate::audio::OwnSpans::new());
+    assert_eq!(
+        super::wakesound::verdict(
+            Some(&readings),
+            from,
+            std::time::Instant::now(),
+            &[],
+            &crate::audio::OwnSpans::new()
+        ),
+        Sound::Playing,
+        "same readings, empty timeline: playing"
+    );
+}
+
+/// The chime and a notification right behind it: two own sounds in a row in
+/// the lookback are both left out — not other sound, and never certified as
+/// silence — and the request still runs hands-free. The clock is
+/// deterministic: both sounds are moved into the recent past, where the
+/// meter's readings already reach, so no real sleep has to pass first.
+#[test]
+fn the_chime_and_a_sound_right_behind_it_are_both_left_out() {
+    use heffy_client_core::protocol::Sound;
+    let (mut h, own) = listening_for_own(wake_on());
+    h.rec.borrow_mut().sound_peak = Some(0.0);
+    h.rec.borrow_mut().chime_audible = true;
+    // The name: the chime plays, and its span is registered by the playback
+    // path itself, as the real render device does.
+    h.event(SessionEvent::WakeDetected(WakeDetected { word: "Heffy".into(), at: 1.0 }));
+    h.sent();
+    let (c_at, c_len) = h.rec.borrow().chime_heard.expect("the chime played");
+    let spans = h.rec.borrow().own_spans.spans();
+    assert_eq!(spans.len(), 1, "the chime's span is on the timeline");
+    assert_eq!(spans[0], (c_at, c_at + c_len + crate::audio::own_spans::DEVICE_TAIL));
+    // A notification right behind the chime's tail, registered the same way
+    // (300 ms of synthetic PCM at the 24 kHz render rate). Both sounds move
+    // back as a whole, the chime's heard window and its span with them, so
+    // the meter sees both without any wall time passing.
+    let pcm = vec![0i16; 24_000 * 3 / 10];
+    let len = std::time::Duration::from_secs_f64(pcm.len() as f64 / 24_000.0);
+    assert_eq!(len, std::time::Duration::from_millis(300));
+    let ms = std::time::Duration::from_millis;
+    let now = std::time::Instant::now();
+    let c2 = now.checked_sub(ms(900)).expect("the chime in the recent past");
+    let n_at = c2 + c_len + crate::audio::own_spans::DEVICE_TAIL;
+    let timeline = Arc::new(crate::audio::OwnSpans::new());
+    timeline.register(c2, c_len);
+    timeline.register(n_at, len);
+    let shifted = timeline.spans();
+    assert_eq!(
+        shifted,
+        vec![
+            (c2, c2 + c_len + crate::audio::own_spans::DEVICE_TAIL),
+            (n_at, n_at + len + crate::audio::own_spans::DEVICE_TAIL),
+        ],
+        "both spans, computed by the same production calculation"
+    );
+    h.rec.borrow_mut().own_spans = timeline.clone();
+    h.rec.borrow_mut().chime_heard = Some((c2, c_len));
+    own.borrow_mut().clear();
+    own.borrow_mut().push((c2, c_len));
+    own.borrow_mut().push((n_at, len));
+    // The request ends with no sleep: the meter's readings already cover
+    // both windows.
+    h.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
+    let sent = h.sent();
+    assert!(sent.contains(&Inbound::WakeSound(Sound::Unknown)), "{sent:?}");
+    assert!(!sent.contains(&Inbound::WakeSound(Sound::Playing)));
+    assert!(!sent.contains(&Inbound::WakeSound(Sound::Silent)));
+    // Each sound produced its own peak: a loud reading inside the chime's
+    // span and a loud reading inside the notification's span.
+    let from = now.checked_sub(super::wakesound::LOOKBACK).expect("the lookback");
+    let readings = OwnMeter(h.rec.clone(), own.clone()).readings(from).expect("readings");
+    assert!(
+        readings
+            .iter()
+            .any(|(t, p)| *p >= 0.3 && *t >= c2 && *t <= c2 + c_len + crate::audio::own_spans::DEVICE_TAIL),
+        "the chime produced its own peak"
+    );
+    assert!(
+        readings
+            .iter()
+            .any(|(t, p)| *p >= 0.3 && *t >= n_at && *t <= n_at + len + crate::audio::own_spans::DEVICE_TAIL),
+        "the notification produced its own peak"
+    );
+    // The rule the controller applied, on the non-empty timeline itself:
+    // peaks inside Heffy's own sounds are not other sound, and they are
+    // never a silence certificate either.
+    assert_eq!(
+        super::wakesound::verdict(
+            Some(&readings),
+            from,
+            std::time::Instant::now(),
+            &[],
+            &timeline
+        ),
+        Sound::Unknown,
+        "the rule: masked peaks are neither playing nor silent"
+    );
+    // The same readings with an empty timeline: the peaks are other sound.
+    assert_eq!(
+        super::wakesound::verdict(
+            Some(&readings),
+            from,
+            std::time::Instant::now(),
+            &[],
+            &crate::audio::OwnSpans::new()
+        ),
+        Sound::Playing,
+        "same readings, empty timeline: playing"
+    );
+}
 /// Sol L3 finding 1: a malformed settings file next to a protected copy
 /// written by a newer Heffy version stays exactly where it is. The
 /// future-seal check runs first, so the file is not moved to `.bad` and

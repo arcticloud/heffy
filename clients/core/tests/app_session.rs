@@ -1687,6 +1687,38 @@ fn a_request_after_the_name_never_starts_on_an_old_frame() {
     h.shutdown();
 }
 
+/// B4 (fix round 1): a filler-only timeout is one terminal wake.ended
+/// {heard: false} for the detection; the real client driver does not drop it
+/// as "an end with no detection taken", so the app returns to listening, and
+/// a second end for the same detection is ignored.
+#[test]
+fn a_filler_only_timeout_reaches_the_app_through_the_client_driver() {
+    let (h, mut brain, _) = held_wake_driver(i32::MAX);
+    brain.say("wake.detected", json!({"word": "Heffy", "at": 1.0}));
+    brain.say("wake.ended", json!({"heard": false}));
+    wait_for(&h.rx, |e| {
+        matches!(e, SessionEvent::WakeEnded(WakeEnded { heard: false }))
+    });
+    brain.say("wake.ended", json!({"heard": false}));
+    std::thread::sleep(Duration::from_millis(150));
+    let mut extra = 0;
+    while let Ok(e) = h.rx.try_recv() {
+        if matches!(e, SessionEvent::WakeEnded(_)) {
+            extra += 1;
+        }
+    }
+    assert_eq!(extra, 0, "one terminal event per detection");
+    // The stream keeps working for the next name.
+    std::thread::sleep(Duration::from_millis(1100));
+    brain.say("wake.detected", json!({"word": "Heffy", "at": 9.0}));
+    wait_for(&h.rx, |e| matches!(e, SessionEvent::WakeDetected(_)));
+    brain.say("wake.ended", json!({"heard": true}));
+    wait_for(&h.rx, |e| {
+        matches!(e, SessionEvent::WakeEnded(WakeEnded { heard: true }))
+    });
+    h.shutdown();
+}
+
 /// Round 2 seam (S17 x S19/S20): the app reports the sound only for a heard
 /// request it accepted (its microphone open and unmuted, the person at the
 /// desk). The brain still asks about one the app did not report, and a yes

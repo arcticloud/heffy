@@ -471,7 +471,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mic = ScriptMic::default();
     let sound = ScriptSound::default();
     let voice: session::SharedVoice = Arc::new(Mutex::new(None));
-    let ports = ports_in(
+    let mut ports = ports_in(
         store,
         &opts,
         itx.clone(),
@@ -482,6 +482,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Box::new(sound.clone()),
         Box::new(super::ports::NeverAway),
     )?;
+    // A headless run has no person to answer the Save-as dialog: the
+    // export port reports completion with an error instead (026-L6).
+    ports.diag = super::ports::no_diag(itx.clone(), wake.clone());
     let ctl = Controller::new(opts.clone(), ports, arx, wake, (itx, irx));
     let mut r = Runner {
         ctl,

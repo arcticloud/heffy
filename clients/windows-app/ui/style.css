@@ -392,6 +392,10 @@ input[type="range"]:disabled { opacity: 0.4; }
 .preflight-refusal .icon { margin-top: 2px; color: var(--warn); }
 .preflight-refusal .preflight-ctl { margin-top: 8px; }
 /* 026-L4-preflight end */
+/* 026-L7-update-record start */
+.r .lbl .last-result-sentence.bad { color: var(--bad); }
+.last-result .ctl .btn { white-space: nowrap; }
+/* 026-L7-update-record end */
 .lbl .progress { margin-top: 8px; max-width: 260px; }
 
 .ask {
