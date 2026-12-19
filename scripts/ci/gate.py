@@ -15,6 +15,7 @@ Exit code 0 when the check passes, 1 with one line per problem otherwise.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import subprocess
 import sys
@@ -61,6 +62,152 @@ EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z][\w.-]*")
 EMAIL_OK = re.compile(r"@(example\.(com|org|net)|users\.noreply\.github\.com)$")
 SKIP_DIRS = ("docs/",)  # the website: generated from a template the export already scanned
 
+# Exact reviewed lines whose two patterns above are known placeholders or public
+# contact lines (test fixtures and the published sponsor address). The key is
+# path:line and the value is a SHA-256 prefix of the stripped line: a moved line
+# or changed text is reported again. Patterns are never relaxed.
+LEAK_ALLOW: dict[str, str] = {
+    "README.md:150": "37ba5369a74a23cd",
+    "clients/windows-app/src/brainhost.rs:1637": "3c4f1733b36a999e",
+    "clients/windows-app/src/brainhost.rs:1807": "2768d14fd13a6d36",
+    "clients/windows-app/src/brainhost.rs:2043": "6e656dd5313a63a9",
+    "clients/windows-app/src/brainhost.rs:2045": "949dce105242479d",
+    "clients/windows-app/src/brainhost.rs:2046": "e38de3f425a1c16b",
+    "clients/windows-app/src/brainhost.rs:2047": "5933b314667372ab",
+    "clients/windows-app/src/brainhost.rs:2048": "57ef36b2f0c0952d",
+    "clients/windows-app/src/brainhost.rs:2049": "17e9d42dd6f55564",
+    "clients/windows-app/src/brainhost.rs:2053": "c6f708c52ceb3e30",
+    "clients/windows-app/src/brainhost.rs:2091": "0b51ad9d2dafb032",
+    "clients/windows-app/src/controller/applog.rs:211": "4ef6a127b7322f0d",
+    "clients/windows-app/src/controller/connect.rs:363": "233acf76c45cd4c6",
+    "clients/windows-app/src/controller/diag.rs:81": "eb548f7a51477133",
+    "clients/windows-app/src/controller/diag.rs:87": "0e40faa69768c49e",
+    "clients/windows-app/src/controller/platform.rs:299": "93dc3e619e5189d4",
+    "clients/windows-app/src/controller/speech.rs:670": "2522309e2aaf2756",
+    "clients/windows-app/src/controller/speech.rs:675": "624ac90a19d6f82f",
+    "clients/windows-app/src/controller/speech.rs:679": "ee34fcdfd619ded9",
+    "clients/windows-app/src/controller/speech.rs:682": "0c895904fe9321d3",
+    "clients/windows-app/src/controller/speech.rs:777": "c037ea6d4e2fd23d",
+    "clients/windows-app/src/controller/tests.rs:4234": "233acf76c45cd4c6",
+    "clients/windows-app/src/controller/tests.rs:5338": "7c7c519c2e5fb12c",
+    "clients/windows-app/src/controller/update_tests.rs:248": "638c51bd9647b806",
+    "clients/windows-app/src/diag_export/tests.rs:123": "cd4ea19244e5f2b4",
+    "clients/windows-app/src/diag_export/tests.rs:147": "8190e7ef30d0645a",
+    "clients/windows-app/src/diag_export/tests.rs:94": "766c1cacc3f6f2d2",
+    "clients/windows-app/src/ui/page.rs:1663": "94631966e60d465a",
+    "clients/windows-app/src/update/mod.rs:1765": "8b47bcff87b7adfa",
+    "clients/windows-app/src/update/mod.rs:1774": "8ebc1d166eda6f8b",
+    "clients/windows-app/src/update/tests.rs:226": "466e476108cb9468",
+    "clients/windows-app/src/update/tests.rs:234": "8b47bcff87b7adfa",
+    "clients/windows-app/src/update/tests.rs:298": "ccf22ad39dfbe6a8",
+    "clients/windows-app/src/update/tests.rs:300": "829f7fa95d1f431d",
+    "clients/windows-app/src/update/tests.rs:302": "d5711824d0cb0a71",
+    "clients/windows-app/src/update/tests.rs:352": "6895735c85510d0e",
+    "clients/windows-app/src/update/tests.rs:392": "829f7fa95d1f431d",
+    "clients/windows-app/src/update/tests.rs:84": "7461c710e1009d34",
+    "clients/windows-app/src/update/tests.rs:87": "51e348454cf6f194",
+    "clients/windows/src/agent.rs:631": "159b032b75638753",
+    "clients/windows/src/agent.rs:720": "2cbfd0a1d3f309d2",
+    "clients/windows/src/agent.rs:757": "2cbfd0a1d3f309d2",
+    "clients/windows/src/agent.rs:761": "4a2a7ba1693ff770",
+    "clients/windows/src/agent.rs:765": "4ae9682970d8596b",
+    "clients/windows/src/agent.rs:769": "4ae9682970d8596b",
+    "clients/windows/src/agent.rs:777": "0a24d859aa25966f",
+    "clients/windows/src/agent.rs:785": "0a24d859aa25966f",
+    "clients/windows/src/agent.rs:790": "34400e4f27ab9522",
+    "clients/windows/src/agent.rs:793": "4ae9682970d8596b",
+    "clients/windows/src/agent.rs:797": "4ae9682970d8596b",
+    "clients/windows/src/agent.rs:823": "2cbfd0a1d3f309d2",
+    "clients/windows/src/agent.rs:827": "0ede802e2c5b636c",
+    "clients/windows/src/agent.rs:830": "82538c37f0eb0949",
+    "clients/windows/src/agent.rs:831": "d41a0f4bcbbeffaa",
+    "clients/windows/src/agent.rs:834": "d7f9bfad8d78c407",
+    "clients/windows/src/agent.rs:839": "751d39fc5efd027b",
+    "clients/windows/src/agent.rs:863": "c064d818b920c78c",
+    "clients/windows/src/agent.rs:867": "20e0e32fccc9f602",
+    "clients/windows/src/agent.rs:870": "1a80706e38b0e1e9",
+    "clients/windows/src/agent.rs:871": "1efd2074c261239e",
+    "clients/windows/src/agent.rs:872": "1b6a91179da37563",
+    "clients/windows/src/agent.rs:885": "792a30c1adba185b",
+    "clients/windows/src/agent.rs:888": "4775230cd1d75dcd",
+    "clients/windows/src/agent.rs:892": "27288bbb7e073a26",
+    "clients/windows/src/datadir.rs:270": "f547f3a3f424f169",
+    "clients/windows/src/datadir.rs:271": "b000eb2daecbfaa2",
+    "clients/windows/src/datadir.rs:277": "f547f3a3f424f169",
+    "clients/windows/src/datadir.rs:278": "1b9d410d92807249",
+    "clients/windows/src/datadir.rs:279": "60bfdb69a0d41849",
+    "clients/windows/src/datadir.rs:285": "8b42c19692fe0f39",
+    "clients/windows/src/datadir.rs:286": "edd9447ba403dc23",
+    "clients/windows/src/datadir.rs:287": "c4efa8bfe7213d58",
+    "clients/windows/src/datadir.rs:296": "3b9e0a12794e60d5",
+    "clients/windows/src/datadir.rs:298": "dbd69504350a2d63",
+    "clients/windows/src/datadir.rs:299": "0a69f6d122c0f086",
+    "clients/windows/src/datadir.rs:300": "548c12a78f6a5d3d",
+    "clients/windows/src/datadir.rs:305": "3cd950cf31b193cf",
+    "clients/windows/src/datadir.rs:306": "c1e8202dc3a3a325",
+    "clients/windows/src/datadir.rs:307": "fed6683784285f47",
+    "clients/windows/src/datadir.rs:320": "3cd950cf31b193cf",
+    "clients/windows/src/datadir.rs:321": "e538f39e63a80b99",
+    "clients/windows/src/datadir.rs:322": "4becef5e77bb6ef5",
+    "clients/windows/src/datadir.rs:323": "85ad40829fbdc391",
+    "clients/windows/src/datadir.rs:324": "aff53700b7bfcf85",
+    "clients/windows/src/datadir.rs:325": "5d6e8ea68f89481a",
+    "clients/windows/src/datadir.rs:326": "3da898128ff476c5",
+    "clients/windows/src/datadir.rs:327": "ec0dfb1090271a27",
+    "clients/windows/src/datadir.rs:332": "a3c00bdd319047d9",
+    "clients/windows/src/datadir.rs:333": "50b32890d191a12e",
+    "clients/windows/src/datadir.rs:334": "fed6683784285f47",
+    "clients/windows/src/datadir.rs:335": "60faf06fc6324e96",
+    "clients/windows/src/datadir.rs:372": "3b9e0a12794e60d5",
+    "clients/windows/src/datadir.rs:373": "5f65cdda4803dd94",
+    "clients/windows/src/datadir.rs:393": "d9e7b30fdfa2f4be",
+    "clients/windows/src/datadir.rs:394": "d348f2013f219180",
+    "clients/windows/src/datadir.rs:397": "3c2188bd7a445fc9",
+    "clients/windows/src/datadir.rs:398": "a960d0e7a8ff0177",
+    "clients/windows/src/datadir.rs:410": "a619ca4688f9c1ba",
+    "clients/windows/src/datadir.rs:413": "e4a95d04fdfa5f7f",
+    "clients/windows/src/datadir.rs:414": "39feed6f33ce6e47",
+    "clients/windows/src/datadir.rs:416": "09b076f542439d4d",
+    "clients/windows/src/datadir.rs:417": "a619ca4688f9c1ba",
+    "clients/windows/src/datadir.rs:419": "b8098dd40a78ed35",
+    "clients/windows/src/datadir.rs:423": "61c1c496fc27b713",
+    "clients/windows/src/open.rs:665": "95c19b7688e87fca",
+    "clients/windows/src/open.rs:670": "853fa9d6f54d4c2f",
+    "clients/windows/src/open.rs:903": "1e7828aac7b9bd51",
+    "clients/windows/src/trust.rs:466": "dfad323fd787fdd4",
+    "clients/windows/src/uia.rs:439": "211615043aba05eb",
+    "clients/windows/src/winlist.rs:371": "344bd44f05df34a7",
+    "site/index.html:389": "7ec7c219b3933e6e",
+    "site/index.html:490": "d7143d56ce4e2c4a",
+    "tests/fixtures/rulezero/requests.jsonl:205": "7767df86e6642cd2",
+    "tests/fixtures/update-windows/downloaded.json:1": "fc346224d76be9a9",
+    "tests/fixtures/update-windows/verified.json:1": "0703b730c76393af",
+    "tests/test_app_brain_user_config.py:124": "e4d4014c05924c24",
+    "tests/test_app_brain_user_config.py:21": "2e71d49e85d23084",
+    "tests/test_app_brain_user_config.py:89": "e4d4014c05924c24",
+    "tests/test_confirm_detail.py:45": "dcbf518970fa9a37",
+    "tests/test_connect.py:220": "b88a23ccb6014d21",
+    "tests/test_diagnostics_export.py:347": "5806236fb0539b41",
+    "tests/test_diagnostics_export.py:348": "10482414c85051ec",
+    "tests/test_gate_confirm_readable.py:129": "0a7d215a2bbbaea5",
+    "tests/test_gate_url_payload.py:276": "0e6048d1a646486f",
+    "tests/test_gate_url_payload.py:71": "f0c9adaa0e8db4a8",
+    "tests/test_gate_url_payload.py:75": "633348706ebb537a",
+    "tests/test_install_ps1.py:494": "65a87ca9b88877bb",
+    "tests/test_launch_every_language.py:46": "17d3e2cb0a477ee5",
+    "tests/test_open_launch.py:352": "17d3e2cb0a477ee5",
+    "tests/test_release_sign_manifest.py:547": "90424e6060d434f6",
+    "tests/test_safety_core_redact.py:155": "1686e5f92e4c4bc6",
+    "tests/test_safety_core_redact.py:293": "a6f009c1a2b4b132",
+    "tests/test_stt_services.py:115": "cdb1378efb80fb0e",
+    "tests/test_update_retry.py:262": "73068208b03eb4c9",
+    "tests/test_update_windows.py:102": "b1689b76d83e8b7b",
+}
+
+
+def line_digest(line: str) -> str:
+    return hashlib.sha256(line.strip().encode("utf-8")).hexdigest()[:16]
+
 
 def tracked_text_files(skip: tuple[str, ...] = SKIP_DIRS) -> list[Path]:
     res = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True)
@@ -83,6 +230,8 @@ def leaks() -> list[str]:
             continue  # binary
         rel = p.relative_to(ROOT)
         for i, line in enumerate(text.splitlines(), start=1):
+            if LEAK_ALLOW.get(f"{rel.as_posix()}:{i}") == line_digest(line):
+                continue
             if MACHINE_PATH.search(line):
                 problems.append(f"{rel}:{i}: machine path: {line.strip()[:160]}")
             for m in EMAIL.finditer(line):
