@@ -70,7 +70,21 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+/// Product builds off Windows fail closed instead of pretending XOR is DPAPI.
+#[cfg(all(not(windows), not(test)))]
+mod imp {
+    pub fn protect(_: &[u8], _: &[u8]) -> Result<Vec<u8>, String> {
+        Err("DPAPI is Windows only".into())
+    }
+
+    pub fn unprotect(_: &[u8], _: &[u8]) -> Result<Vec<u8>, String> {
+        Err("DPAPI is Windows only".into())
+    }
+}
+
+/// Test-only stand-in so the OS-neutral controller tests exercise the
+/// label-bound blob format on Linux without claiming product protection.
+#[cfg(all(test, not(windows)))]
 mod imp {
     const MAGIC: &[u8] = b"heffy-protect\0";
 
