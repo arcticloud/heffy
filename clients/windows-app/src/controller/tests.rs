@@ -6691,7 +6691,7 @@ fn crash_marker(dir: &std::path::Path) -> std::path::PathBuf {
 
 fn record_crash_optin(dir: &std::path::Path) {
     std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(crate::crash_report::optin_file(dir), b"optin\n").unwrap();
+    std::fs::write(crate::crash_report::optin_file(dir), crate::crash_report::OPTIN_ON).unwrap();
 }
 
 /// A controller over settings whose crash-report opt-in was recorded earlier.
@@ -6916,6 +6916,106 @@ fn a_failed_marker_and_protected_write_both_fail_but_the_deleted_opt_in_file_kee
         !again.ctl.settings().crash_reports,
         "the next start is off without the opt-in file"
     );
+    assert!(!crate::crash_report::test_support::allowed(), "not armed after restart");
+    crate::crash_report::record_crash_at(&again.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "nothing uploads after restart");
+}
+
+#[test]
+fn a_revocation_where_every_durable_write_fails_keeps_the_session_off_and_shows_the_settings_error() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let c = calls.clone();
+    let _rt = crate::crash_report::test_support::install(
+        move |_body, _cancel| {
+            *c.lock().unwrap() += 1;
+            Ok(202)
+        },
+        false,
+        false,
+    );
+    let mut h = Harness::connected(accepted());
+    let mut on = h.ctl.settings().clone();
+    on.crash_reports = true;
+    h.act(UiAction::SaveSettings { settings: on });
+    assert!(h.ctl.settings().crash_reports);
+    assert!(crate::crash_report::test_support::allowed(), "armed before revocation");
+    assert!(
+        crate::crash_report::optin_recorded(&h.dir),
+        "the opt-in wrote its exact on file"
+    );
+    // Make every durable step fail: a directory sits at the opt-in path
+    // (delete and overwrite both fail), a directory sits at the marker path,
+    // and the protected write fails.
+    let optin = crate::crash_report::optin_file(&h.dir);
+    std::fs::remove_file(&optin).unwrap();
+    std::fs::create_dir_all(&optin).unwrap();
+    std::fs::create_dir_all(crash_marker(&h.dir)).unwrap();
+    h.rec.borrow_mut().safety_write_error = Some("Credential Manager refused the write".into());
+    let mut off = h.ctl.settings().clone();
+    off.crash_reports = false;
+    h.act(UiAction::SaveSettings { settings: off });
+    assert!(!h.ctl.settings().crash_reports, "the session stays Off");
+    assert!(!crate::crash_report::test_support::allowed(), "nothing can upload");
+    assert!(
+        h.ctl.view().notices.iter().any(|n| n.starts_with("Settings were not saved")),
+        "the existing settings error is surfaced: {:?}",
+        h.ctl.view().notices
+    );
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "nothing uploads after the failed revocation");
+}
+
+#[test]
+fn a_revocation_whose_delete_fails_overwrites_the_opt_in_with_off_so_the_next_start_is_off() {
+    let calls = Arc::new(Mutex::new(0usize));
+    let c = calls.clone();
+    let _rt = crate::crash_report::test_support::install(
+        move |_body, _cancel| {
+            *c.lock().unwrap() += 1;
+            Ok(202)
+        },
+        false,
+        false,
+    );
+    let mut h = Harness::connected(accepted());
+    let mut on = h.ctl.settings().clone();
+    on.crash_reports = true;
+    h.act(UiAction::SaveSettings { settings: on });
+    assert!(h.ctl.settings().crash_reports);
+    assert!(crate::crash_report::optin_recorded(&h.dir));
+    // Delete fails (test hook), the marker write fails (a directory sits
+    // there), and the protected write fails. Overwriting with "off" is the
+    // one durable step that works.
+    std::fs::create_dir_all(crash_marker(&h.dir)).unwrap();
+    h.rec.borrow_mut().safety_write_error = Some("Credential Manager refused the write".into());
+    crate::crash_report::test_support::fail_optin_delete(true);
+    let mut off = h.ctl.settings().clone();
+    off.crash_reports = false;
+    h.act(UiAction::SaveSettings { settings: off });
+    crate::crash_report::test_support::fail_optin_delete(false);
+    assert!(!h.ctl.settings().crash_reports, "the session is Off at once");
+    assert!(!crate::crash_report::test_support::allowed(), "off immediately");
+    assert_eq!(
+        std::fs::read(crate::crash_report::optin_file(&h.dir)).unwrap(),
+        crate::crash_report::OPTIN_OFF,
+        "the failed delete overwrote the opt-in file with off"
+    );
+    assert!(
+        !crate::crash_report::optin_recorded(&h.dir),
+        "the overwritten file no longer counts as on"
+    );
+    assert!(!crash_marker(&h.dir).is_file(), "the marker write still failed");
+    assert!(
+        sealed_safety(&h.rec).crash_reports,
+        "the protected write failed and left the stored copy on"
+    );
+    crate::crash_report::record_crash_at(&h.local, "rust_panic", &crash_test_frames());
+    assert_eq!(*calls.lock().unwrap(), 0, "nothing uploads after revocation");
+
+    // Restart: protected copy says on, no marker, but the "off" opt-in file
+    // is not the exact "on" content, so the next start is off.
+    let again = harness_at(h.dir.clone(), h.rec.clone());
+    assert!(!again.ctl.settings().crash_reports, "the next start is off");
     assert!(!crate::crash_report::test_support::allowed(), "not armed after restart");
     crate::crash_report::record_crash_at(&again.local, "rust_panic", &crash_test_frames());
     assert_eq!(*calls.lock().unwrap(), 0, "nothing uploads after restart");

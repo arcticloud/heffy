@@ -2500,13 +2500,29 @@ impl Controller {
         let old = std::mem::replace(&mut self.settings, new);
         // 026-L8-crash-client: revocation takes effect immediately, before
         // any protected write is attempted: the switch turns off, an
-        // in-flight POST is cancelled and the marker makes the next start
-        // stay off even if the protected write fails or is skipped.
+        // in-flight POST is cancelled and the durable files make the next
+        // start stay off even if the protected write fails or is skipped.
         let revoked = old.crash_reports && !self.settings.crash_reports;
-        if revoked {
-            crate::crash_report::revoke(&self.ports.local_dir, &self.ports.data_dir);
-        }
+        let revoked_durable = if revoked {
+            crate::crash_report::revoke(&self.ports.local_dir, &self.ports.data_dir)
+        } else {
+            true
+        };
         let protected_written = self.persist();
+        // The revocation result is honest: the session stays off either way,
+        // but when neither the unsealed files nor the protected copy could be
+        // written, show the existing settings error so the person knows.
+        if revoked
+            && !revoked_durable
+            && !protected_written
+            && !self
+                .view
+                .notices
+                .iter()
+                .any(|n| n.starts_with("Settings were not saved"))
+        {
+            self.notice("Settings were not saved: crash reports could not be turned off on disk");
+        }
         if old.crash_reports != self.settings.crash_reports && !revoked {
             if protected_written {
                 // 026-L8-crash-client: only a successful protected opt-in
