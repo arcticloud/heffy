@@ -55,6 +55,10 @@ _chime_wave: list[int] | None = None
 _np = None
 WAKE_SOUND_WAIT_S = 3.0  # the client's wake.sound after the transcript; none by then: "unknown"
 WAKE_ASK_S = 30.0  # "Heard: ..." waits this long for a yes, then it is dropped
+# 026-B5: the answer window after a question back. The client listens about
+# 8 s and ends the recording itself; this bound only closes the window if a
+# client never does (so the microphone is never held for the answer alone).
+FOLLOWUP_WINDOW_S = 20.0
 # B2: a spoken yes or no for a confirmation counts only this long after the
 # question was heard, and only while the computer itself is silent.
 WAKE_ANSWER_S = 6.0
@@ -225,6 +229,305 @@ class WakeListening:
     """Mixed into Session (server/session.py)."""
 
     wake_factory = staticmethod(default_detector)
+    # 026-B5: follow-up state defaults for tests and partial hosts that use
+    # this mixin without Session.__init__/init_wake (FakeWake).
+    followup_window: dict | None = None
+    followup_recording: dict | None = None
+    followup_answer: dict | None = None
+    followup_task: asyncio.Task | None = None
+    followup_until: float = 0.0
+
+    # ------------------------------------------------- answer to a question back
+    # 026-B5 review round 2: after the model asks the person a question in an
+    # acting mode, Heffy listens for the answer without the wake word. The
+    # recording has its own origin "follow_up": the client names the task,
+    # question and recording in input.followup.start and sends its PCM as
+    # media kind 4 (followup_audio), never as push-to-talk (kind 2). Only a
+    # matching input.followup.end submits it, once, and the answer reaches the
+    # gate with origin "follow_up" (confirmations on, like wake audio). A
+    # cancel (Stop, timeout, lock, closed microphone) discards everything:
+    # buffered PCM, the early transcription and the continuation token.
+
+    def followup_begin(self, task_id, question: str, earlier: str = "") -> str | None:
+        """Open the one answer window for a question back the model just
+        emitted. Returns its question_id, or None outside an acting mode."""
+        if self.mode not in ("drive", "background") or type(task_id) is not int:
+            return None
+        # A new question replaces any unfinished follow-up from before.
+        self.followup_cancel_all("a new question")
+        token = uuid.uuid4().hex
+        self.followup_window = {
+            "question_id": token,
+            "task_id": task_id,
+            "question": str(question or ""),
+            "earlier": str(earlier or ""),
+            "when": self.clock.now(),
+            "mode": self.mode,
+        }
+        self.followup_until = _monotonic() + FOLLOWUP_WINDOW_S
+        self.audio.clear()  # anything half-heard never joins the answer
+        if self.early is not None:
+            self.early.cancel()
+            self.early = None
+        log_wake("followup: the answer window is open")
+        return token
+
+    def followup_start(self, task_id, question_id, recording_id) -> bool:
+        """`input.followup.start`: bind one recording to the open question."""
+        from .dispatch import FOLLOWUP_TTL_S
+
+        window = self.followup_window
+        if (
+            window is None
+            or type(task_id) is not int
+            or window["task_id"] != task_id
+            or window["question_id"] != question_id
+            or window["mode"] != self.mode
+            or self.mode not in ("drive", "background")
+            or self.clock.now() - window["when"] > FOLLOWUP_TTL_S
+            or _monotonic() > self.followup_until
+        ):
+            log_wake("followup: recording rejected (no matching open question)")
+            return False
+        if self.followup_recording is not None:
+            log_wake("followup: recording rejected (another recording is active)")
+            return False
+        self.followup_recording = {
+            "recording_id": recording_id,
+            "task_id": task_id,
+            "question_id": question_id,
+            "pcm": bytearray(),
+            "early": None,
+        }
+        log_wake("followup: recording started")
+        return True
+
+    def followup_feed(self, payload: bytes, ts: float) -> None:
+        """One media kind 4 (followup_audio) chunk. Never push to talk: with
+        no matching active recording it is dropped."""
+        rec = self.followup_recording
+        if rec is None:
+            return
+        from .dispatch import FOLLOWUP_TTL_S
+
+        window = self.followup_window
+        if window is None or _monotonic() > self.followup_until or self.clock.now() - window["when"] > FOLLOWUP_TTL_S:
+            self.followup_cancel_all("the window ended")
+            return
+        if len(rec["pcm"]) + len(payload) > RATE * 2 * MAX_REQUEST_S:
+            return  # over the bounds: dropped, like any recording
+        rec["pcm"].extend(payload)
+        if rec["early"] is None:
+            try:
+                from ..audio.early import EarlyTranscriber, early_enabled
+                from .session import make_stt
+
+                if early_enabled(self.cfg):
+                    rec["early"] = EarlyTranscriber(make_stt(self.cfg.stt, self.cfg), RATE)
+            except Exception:
+                rec["early"] = None
+        if rec["early"] is not None:
+            try:
+                rec["early"].feed(payload, rec["pcm"])
+            except Exception as exc:
+                log_wake(f"followup: early transcription stopped: {type(exc).__name__}")
+                rec["early"].cancel()
+                rec["early"] = None
+
+    def followup_discard_recording(self) -> None:
+        rec, self.followup_recording = self.followup_recording, None
+        if rec is not None:
+            if rec["early"] is not None:
+                rec["early"].cancel()
+                rec["early"] = None
+            rec["pcm"].clear()
+
+    def followup_invalidate(self) -> None:
+        """The conversation does not continue: forget the question, the
+        recording (its PCM and early transcription), the pending answer and
+        the transcription task of that answer."""
+        self.followup_window = None
+        self.followup_answer = None
+        self.followup_discard_recording()
+        task, self.followup_task = self.followup_task, None
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    def followup_cancel_all(self, why: str) -> None:
+        """Close everything (Stop, a new task, a new question)."""
+        had = self.followup_window is not None or self.followup_recording is not None or self.followup_answer is not None
+        self.followup_invalidate()
+        if had:
+            log_wake(f"followup: window closed ({why})")
+
+    def followup_cancel(self, task_id=None, question_id=None, recording_id=None, why: str = "") -> bool:
+        """`input.followup.cancel`: discard the recording and invalidate the
+        continuation if the binding names the open question or recording, or
+        unconditionally for Stop (`task_id` None). Never submits anything."""
+        if task_id is None and question_id is None and recording_id is None:
+            self.followup_cancel_all(why or "cancelled")
+            return True
+        rec, ans, window = self.followup_recording, self.followup_answer, self.followup_window
+        if rec is not None:
+            matches = (
+                rec["task_id"] == task_id
+                and rec["question_id"] == question_id
+                and rec["recording_id"] == recording_id
+            )
+        elif ans is not None:
+            matches = (
+                ans["task_id"] == task_id
+                and ans["question_id"] == question_id
+                and ans["recording_id"] == recording_id
+            )
+        elif window is not None:
+            # A cancel before the microphone opened (timeout, Stop while the
+            # question still speaks): the question binding identifies it.
+            matches = window["task_id"] == task_id and window["question_id"] == question_id
+        else:
+            matches = False
+        if not matches:
+            log_wake("followup: cancel ignored (stale binding)")
+            return False
+        self.followup_cancel_all(why or "cancelled")
+        return True
+
+    def followup_claim_answer(self) -> dict | None:
+        """The question context an internal origin follow_up start continues,
+        or None. Consumed: the continuation is single-use."""
+        ans, self.followup_answer = self.followup_answer, None
+        if ans is None:
+            return None
+        from .dispatch import FOLLOWUP_TTL_S
+
+        context = ans["context"]
+        if self.clock.now() - context["when"] > FOLLOWUP_TTL_S or self.mode != context["mode"]:
+            return None
+        if not isinstance(context.get("task_id"), int) or not isinstance(context.get("question_id"), str):
+            return None
+        return context
+
+    def followup_hint(self, context: dict, text: str) -> str:
+        """The private hint that carries the original task and question into
+        the continued planner run."""
+        return (
+            "The person is answering your earlier question, so this continues the same task. "
+            f"Their original request was: {context['earlier']!r}. You asked: {context['question']!r}. "
+            f"Their answer is: {' '.join(str(text).split())[:400]!r}. "
+            "Carry out the original request with that answer."
+        )
+
+    async def followup_end(self, task_id, question_id, recording_id) -> None:
+        """`input.followup.end`: the one recording bound to the open question
+        ended on silence. Validated against task, question and recording; the
+        question is consumed at once (single use) and nothing is submitted
+        without a match."""
+        from .dispatch import FOLLOWUP_TTL_S
+
+        rec = self.followup_recording
+        window = self.followup_window
+        if rec is None:
+            log_wake("followup: end ignored (no recording)")
+            return
+        if (
+            rec["task_id"] != task_id
+            or rec["question_id"] != question_id
+            or rec["recording_id"] != recording_id
+        ):
+            log_wake("followup: end rejected (binding does not match the recording)")
+            self.followup_cancel_all("binding mismatch")
+            return
+        if (
+            window is None
+            or window["task_id"] != task_id
+            or window["question_id"] != question_id
+            or window["mode"] != self.mode
+            or _monotonic() > self.followup_until
+            or self.clock.now() - window["when"] > FOLLOWUP_TTL_S
+        ):
+            log_wake("followup: end rejected (the question is not open)")
+            self.followup_cancel_all("the question is not open")
+            return
+        self.followup_recording = None
+        self.followup_window = None
+        context = dict(window)
+        self.followup_answer = {
+            "context": context,
+            "task_id": task_id,
+            "question_id": question_id,
+            "recording_id": recording_id,
+        }
+        pcm = bytes(rec["pcm"])
+        rec["pcm"].clear()
+        early, rec["early"] = rec["early"], None
+        from ..audio.utterance import heard_speech
+
+        if not pcm or not heard_speech(pcm, RATE):
+            log_wake("followup: the window closed without an answer")
+            if early is not None:
+                early.cancel()
+            self.followup_invalidate()
+            return
+        if self.followup_task is not None and not self.followup_task.done():
+            log_wake("followup: still transcribing; the answer is dropped")
+            if early is not None:
+                early.cancel()
+            self.followup_invalidate()
+            return
+        self.followup_task = asyncio.create_task(self.followup_listen(pcm, early, context, recording_id))
+
+    async def followup_listen(self, pcm: bytes, early, context: dict, recording_id: str) -> None:
+        """Transcribe the answer and continue the same task with origin
+        follow_up. It is heard like a request after the name (dangerous
+        requests are asked first) and never claims a token that was
+        invalidated meanwhile (Stop, timeout, a new task)."""
+        from ..audio.utterance import clean_transcript, heard_speech, is_stop
+        from .session import make_stt
+
+        question_id = context["question_id"]
+        text = ""
+        try:
+            if early is not None:
+                text = await early.take() or ""
+            if not text and heard_speech(pcm, RATE):
+                text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, RATE)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log_wake(f"followup: speech failed: {type(exc).__name__}")
+            self.followup_invalidate()
+            return
+        ans = self.followup_answer
+        if ans is None or ans["recording_id"] != recording_id or ans["question_id"] != question_id:
+            log_wake("followup: the answer arrived after its question was invalidated")
+            return
+        if not text:
+            log_wake("followup: no speech recognized in the answer")
+            self.followup_invalidate()
+            return
+        text = clean_transcript(text)
+        if not text:
+            self.followup_invalidate()
+            return
+        if is_stop(text):
+            log_wake("followup: the answer was stop")
+            self.followup_invalidate()
+            await self.stop()
+            return
+        log_wake(f"followup: the answer continues the task ({len(text)} characters)")
+        try:
+            await self.wake_heard_request(text, origin="follow_up")
+        except Exception as exc:
+            log_wake(f"followup: the answer could not start a task: {type(exc).__name__}")
+            self.followup_invalidate()
+        else:
+            if self.followup_answer is ans and self.wake_question is None and not self.guard_tripped():
+                # Nothing started and no confirmation waits: do not leave the
+                # token behind for another request to claim.
+                self.followup_invalidate()
+        finally:
+            if self.followup_task is asyncio.current_task():
+                self.followup_task = None
 
     def init_wake(self) -> None:
         self.wake = None  # the detector while listening for the name
@@ -258,6 +561,16 @@ class WakeListening:
         self._wake_test_tail_until = 0.0
         self._voice_confirm: VoiceAsk | None = None  # spoken yes/no for an open question (B2)
         self._voice_reset_pending = False  # reset the detector after a spoken answer
+        # 026-B5: the answer window after a question back to the person.
+        # followup_window: the open question {question_id, task_id, question,
+        # earlier, when, mode}; followup_recording: the one active recording
+        # {recording_id, task_id, question_id, pcm, early}; followup_answer:
+        # the pending continuation bound to one question and recording.
+        self.followup_window: dict | None = None
+        self.followup_recording: dict | None = None
+        self.followup_answer: dict | None = None
+        self.followup_task: asyncio.Task | None = None
+        self.followup_until = 0.0
         # B4: the wake word whose last recording was not a request yet (the
         # name alone, or only filler words), the audio heard while its
         # transcript was being made, the tries of one detection so far, and
@@ -441,6 +754,10 @@ class WakeListening:
     def wake_drop(self) -> None:
         """Forget the detector and any unfinished request: nothing of it is kept."""
         self.voice_answer_cancel()
+        # 026-B5 review round 2: turning the wake stream off (also the
+        # handoff when follow-up listening opens the microphone) must not
+        # touch the answer window, its recording or its continuation. Media
+        # kind 4 is never push to talk, so nothing of it can become one.
         while self._wake_out:
             self._wake_out.pop().close()
         if self.wake_request is not None:
@@ -1114,14 +1431,14 @@ class WakeListening:
         finally:
             self._task_title = None
 
-    async def wake_heard_request(self, text: str, *, title: str | None = None) -> None:
-        """A request transcribed after the name (not a stop): it starts at
-        once, like any other request, and is asked first only when the
-        request itself names something dangerous (the gate's own word list:
-        sending, deleting, paying, passwords, ...). Whether this computer was
-        playing sound does not matter: the steps that follow still ask before
-        anything dangerous. Busy: refused like any other request (ValueError,
-        the caller reports it)."""
+    async def wake_heard_request(
+        self, text: str, *, title: str | None = None, origin: str = "wake"
+    ) -> None:
+        """A request transcribed after the name (not a stop), or the answer
+        to the model's question (origin "follow_up"): it is asked first when
+        the request itself names something dangerous (the gate's own word
+        list: sending, deleting, paying, passwords, ...) and then runs with
+        that origin, so the gate keeps confirmations on like wake audio."""
         from ..decide.local import harmless_lead, risky
 
         # B4: the request is real: nothing of a filler round is kept, and no
@@ -1137,17 +1454,19 @@ class WakeListening:
         # direct open; clients with `open.launch.direct` start it in silence.
         if (not risky(text) or harmless_lead(text)) and (self.launch_direct() or not self.launch_request(text)):
             self._wake_sound_open = False
-            log_wake(f"request heard: started (origin wake, {len(text)} characters)")
-            await self._start_with_title(text, title, origin="wake")
+            log_wake(f"request heard: started (origin {origin}, {len(text)} characters)")
+            await self._start_with_title(text, title, origin=origin)
             return
-        sound = await self.wake_sound_report()
+        sound = "unknown" if origin == "follow_up" else await self.wake_sound_report()
         self._wake_sound_open = False
         if self.guard_tripped():
             return
         log_wake(f"request heard with a dangerous word, sound was {sound}: asked first ({len(text)} characters)")
-        self.wake_question = asyncio.create_task(self.wake_ask(text, sound, title=title))
+        self.wake_question = asyncio.create_task(self.wake_ask(text, sound, title=title, origin=origin))
 
-    async def wake_ask(self, text: str, sound: str, *, user: bool = False, title: str | None = None) -> None:
+    async def wake_ask(
+        self, text: str, sound: str, *, user: bool = False, title: str | None = None, origin: str = "wake"
+    ) -> None:
         """Show "Heard: <request>" with Yes / No; only a yes starts it."""
         key = uuid.uuid4().hex
         self._wake_question_key = key
@@ -1169,7 +1488,7 @@ class WakeListening:
             voice = detail is None
             approved = await self.request(
                 key, "confirm.request", WAKE_ASK_S, confirm_id=key, summary=f"Heard: {heard}",
-                countdown_s=WAKE_ASK_S, wake=True, voice=voice, **extra,
+                countdown_s=WAKE_ASK_S, wake=origin == "wake", voice=voice, **extra,
             )
             self._wake_question_key = None
             if approved is True and not self.turn_busy() and not self.guard_tripped():
@@ -1178,7 +1497,7 @@ class WakeListening:
                 if user:
                     await self._start_with_title(text, title, user=True)
                 else:
-                    await self._start_with_title(text, title, origin="wake")
+                    await self._start_with_title(text, title, origin=origin)
             else:
                 log_wake("heard request not started: " + ("no" if approved is False else "no answer"))
         except asyncio.CancelledError:
@@ -1190,6 +1509,10 @@ class WakeListening:
             self._wake_question_key = None
             if self.wake_question is asyncio.current_task():
                 self.wake_question = None
+            if not started:
+                # 026-B5: a heard request that did not start continues
+                # nothing (the answer marker, if this was one, is forgotten).
+                self.followup_invalidate()
             if not started and not cancelled and not self.turn_busy():
                 await self.label("Listening")
 

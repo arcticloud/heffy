@@ -63,6 +63,9 @@ pub enum MediaKind {
     AudioIn = 2,
     /// Brain -> client PCM16 24 kHz mono agent voice.
     VoiceOut = 3,
+    /// Client -> brain PCM16 24 kHz mono follow-up answer audio (origin
+    /// follow_up, bound to one question and recording; never push to talk).
+    FollowUpAudio = 4,
 }
 
 impl MediaKind {
@@ -71,6 +74,7 @@ impl MediaKind {
             1 => Some(MediaKind::ScreenFrame),
             2 => Some(MediaKind::AudioIn),
             3 => Some(MediaKind::VoiceOut),
+            4 => Some(MediaKind::FollowUpAudio),
             _ => None,
         }
     }

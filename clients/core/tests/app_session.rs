@@ -1976,3 +1976,37 @@ fn the_name_test_goes_only_to_a_brain_that_offers_it_and_its_audio_only_while_on
     c.link_lost();
     assert!(c.start_wake_test(&test).is_err(), "a lost link offers no test");
 }
+
+/// 026-B5 review round 2: follow-up audio is its own origin on the wire:
+/// input.followup.start/end/cancel carry follow_up with the task, question
+/// and recording ids, and the audio is media kind 4, never push to talk.
+#[test]
+fn follow_up_audio_uses_its_own_origin_binding_and_media_kind() {
+    let (mut c, mut brain, _events) = app_session(app_config());
+    c.start_followup(7, "q-1", "rec-1").unwrap();
+    assert_eq!(
+        brain.expect("input.followup.start"),
+        json!({"origin": "follow_up", "task_id": 7, "question_id": "q-1", "recording_id": "rec-1"})
+    );
+    c.send_followup_audio_at(&CapturedAudio::from_pcm_now(vec![1; 960])).unwrap();
+    let (kind, data) = Brain::decode(
+        brain
+            .0
+            .recv(Duration::from_secs(1))
+            .unwrap()
+            .expect("follow-up audio frame"),
+    );
+    assert_eq!(kind, "media");
+    assert_eq!((data["kind"].as_u64(), data["len"].as_u64()), (Some(4), Some(960)));
+    c.end_followup(7, "q-1", "rec-1").unwrap();
+    assert_eq!(
+        brain.expect("input.followup.end"),
+        json!({"origin": "follow_up", "task_id": 7, "question_id": "q-1", "recording_id": "rec-1"})
+    );
+    c.cancel_followup(7, "q-1", "rec-1", Some("timeout")).unwrap();
+    assert_eq!(
+        brain.expect("input.followup.cancel"),
+        json!({"origin": "follow_up", "task_id": 7, "question_id": "q-1", "recording_id": "rec-1", "reason": "timeout"})
+    );
+    assert!(brain.idle(), "follow-up never sends input.audio.end");
+}

@@ -7,6 +7,7 @@ from typing import AsyncIterator, Sequence
 
 from ..redact import redact_provider_text
 from ._http import sse_json
+from ._tools import gemini_tools, tool_call_line
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 
@@ -34,7 +35,14 @@ def default_thinking(model: str) -> dict | None:
     return {"thinkingLevel": "minimal"}
 
 
-def build_payload(messages: list[Message], images: Sequence[Frame], max_tokens: int, thinking: dict | None) -> dict:
+def build_payload(
+    messages: list[Message],
+    images: Sequence[Frame],
+    max_tokens: int,
+    thinking: dict | None,
+    tools: Sequence[ToolSpec] = (),
+    tool_choice: str = "auto",
+) -> dict:
     system = "\n\n".join(m.content for m in messages if m.role == "system")
     contents: list[dict] = []
     for m in messages:
@@ -53,6 +61,10 @@ def build_payload(messages: list[Message], images: Sequence[Frame], max_tokens: 
     payload: dict = {"contents": contents, "generationConfig": gen}
     if system:
         payload["systemInstruction"] = {"parts": [{"text": system}]}
+    if tools:
+        payload["tools"] = gemini_tools(tools)
+        mode = {"auto": "AUTO", "any": "ANY", "required": "ANY", "none": "NONE"}.get(tool_choice or "auto", "AUTO")
+        payload["toolConfig"] = {"functionCallingConfig": {"mode": mode}}
     return payload
 
 
@@ -68,6 +80,7 @@ def _drop_thinking_for_retry(payload: dict, exc: ProviderError) -> bool:
 class GeminiProvider:
     supports_images = True
     supports_audio_in = True  # via inline audio parts; the MVP streams text only
+    supports_tools = True
     # Gemini writes points on a 0-1000 grid whatever the prompt asks; the brain
     # converts them to the frame's pixels (commands.grid_to_frame).
     coordinate_space = "norm1000"
@@ -94,7 +107,7 @@ class GeminiProvider:
         url = f"{self.base_url}/models/{self.model}:streamGenerateContent?alt=sse"
         headers = {"x-goog-api-key": self._key, "content-type": "application/json"}
         self.timing = StreamTiming()
-        payload = build_payload(messages, images, max_tokens, self.thinking)
+        payload = build_payload(messages, images, max_tokens, self.thinking, tools)
         retried = False
         while True:
             yielded = False
@@ -109,8 +122,20 @@ class GeminiProvider:
                         raise ProviderError(f"Gemini error: {status}" + (f": {detail}" if detail else ""))
                     for cand in ev.get("candidates", []):
                         for part in cand.get("content", {}).get("parts", []):
+                            if part.get("thought"):
+                                continue
+                            fc = part.get("functionCall") or part.get("function_call")
+                            if isinstance(fc, dict):
+                                name = fc.get("name")
+                                if isinstance(name, str) and name:
+                                    line = tool_call_line(name, fc.get("args") or {}, tools)
+                                    if line.strip():
+                                        self.timing.mark_token()
+                                        yielded = True
+                                        yield f"\n{line}\n"
+                                continue
                             text = part.get("text")
-                            if text and not part.get("thought"):
+                            if text:
                                 self.timing.mark_token()
                                 # Any output rules out retrying the first request.
                                 # Only a nonblank reply confirms the fallback.

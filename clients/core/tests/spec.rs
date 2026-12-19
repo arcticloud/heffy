@@ -121,6 +121,37 @@ fn client_payloads_fit_the_spec() {
             pointer: Some(Point { x: 1.0, y: 2.0 }),
         },
     );
+    keys_fit(
+        &s,
+        "InputFollowUpStart",
+        &InputFollowUpStart {
+            origin: "follow_up".into(),
+            task_id: 1,
+            question_id: "q1".into(),
+            recording_id: "r1".into(),
+        },
+    );
+    keys_fit(
+        &s,
+        "InputFollowUpEnd",
+        &InputFollowUpEnd {
+            origin: "follow_up".into(),
+            task_id: 1,
+            question_id: "q1".into(),
+            recording_id: "r1".into(),
+        },
+    );
+    keys_fit(
+        &s,
+        "InputFollowUpCancel",
+        &InputFollowUpCancel {
+            origin: "follow_up".into(),
+            task_id: 1,
+            question_id: "q1".into(),
+            recording_id: "r1".into(),
+            reason: Some("stopped".into()),
+        },
+    );
     let platforms: Vec<&str> = s["$defs"]["SessionCreate"]["properties"]["platform"]["enum"]
         .as_array()
         .unwrap()
