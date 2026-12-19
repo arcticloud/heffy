@@ -17,6 +17,7 @@ mod hotkeys;
 mod keys;
 mod overlay;
 mod owner;
+mod crash_report;
 mod preflight;
 mod protect;
 mod seal;
@@ -683,6 +684,7 @@ fn absolute_file_args(args: Vec<String>, cwd: Option<&std::path::Path>) -> Vec<S
 }
 
 fn main() {
+    crash_report::install_panic_hook();
     let started_in = std::env::current_dir().ok();
     let exe = std::env::current_exe().ok();
     let raw: Vec<String> = std::env::args().skip(1).collect();
