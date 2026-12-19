@@ -272,6 +272,10 @@ mod tests {
             image: image.map(|png| CopyImage { png: png.into(), width: Some(2), height: Some(1) }),
 
             launch: None,
+            task_id: None,
+            step_id: None,
+            retry: None,
+            attempt: None,
         }
     }
 

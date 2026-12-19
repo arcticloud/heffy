@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from test_instant import NoNetwork, ack, client, send, until
+from test_instant import NoNetwork, ack, client, frame, send, until
 
 from heffy import instant, instant_lang
 from heffy.server import local_routines
@@ -104,9 +104,50 @@ def test_the_persons_own_request_still_runs_its_routine(monkeypatch):
         async with client("drive") as (ws, s):
             await routines(ws, dict(name="two down", steps=["scroll down", "scroll down"]))
             await send(ws, "input.text.append", text="run two down")
-            c = (await until(ws, "computer.commands"))["cmds"][0]
-            assert c["line"].startswith("scroll ")
-            await ack(ws, c)
+            c1 = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c1["line"].startswith("scroll ") and c1["step_id"]
+            await ack(ws, c1)
+            await asyncio.sleep(0.02)
+            await ws.send(frame(18))
+            c2 = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c2["line"] == c1["line"]
+            assert c2["step_id"] and c2["step_id"] != c1["step_id"], (c1, c2)
+            await ack(ws, c2)
+            t = await until(ws, "task.updated", state="done")
+            assert t["local"] == "routine"
+            assert [a[2] for a in s.acted].count(c1["line"]) == 2
+
+    asyncio.run(run())
+
+
+def test_an_authored_step_never_reuses_an_id_held_by_already_applied(monkeypatch):
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            await routines(ws, dict(name="two down", steps=["scroll down", "scroll down"]))
+            await send(ws, "input.text.append", text="run two down")
+            c1 = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c1["line"].startswith("scroll ") and c1["step_id"]
+            # The client's ledger reports the first scroll as already applied:
+            # its id is held for a planner continuation, never for an authored
+            # step of the routine.
+            await send(
+                ws,
+                "computer.command.results",
+                results=[dict(
+                    cmd_id=c1["cmd_id"], at=1, ok=True,
+                    observed={"via": "ledger", "status": "already_applied", "step_id": c1["step_id"]},
+                )],
+            )
+            await asyncio.sleep(0.02)
+            await ws.send(frame(18))
+            c2 = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c2["line"] == c1["line"]
+            assert c2["step_id"] and c2["step_id"] != c1["step_id"], "the authored step reused the held id"
+            await ack(ws, c2)
+            t = await until(ws, "task.updated", state="done")
+            assert t["local"] == "routine"
 
     asyncio.run(run())
 

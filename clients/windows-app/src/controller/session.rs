@@ -71,6 +71,7 @@ pub fn factory(fake: bool, wake: Wake, voice: SharedVoice) -> SessionFactory {
             background,
             target,
             line_hook,
+            ledger_hook,
         } = plan;
         let make_backends = move || {
             if fake {
@@ -98,6 +99,7 @@ pub fn factory(fake: bool, wake: Wake, voice: SharedVoice) -> SessionFactory {
             })),
             waker: Some(Arc::new(move || w())),
             line_hook,
+            ledger_hook,
             ..DriverOptions::default()
         };
         let handle = spawn_session(cfg, &url, make_backends, make_monitor, opts)?;

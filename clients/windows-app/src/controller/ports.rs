@@ -11,7 +11,7 @@ use heffy_client_core::privacy::TargetBinding;
 use heffy_client_core::protocol::Point;
 use heffy_client_core::session::{ClientConfig, SessionEvent};
 
-use heffy_client_core::session::LineHook;
+use heffy_client_core::session::{LedgerHook, LineHook};
 
 pub use super::connect::{ConnectMsg, ConnectPort, ConnectReq};
 pub use super::speech::{SpeechMsg, SpeechPort, SpeechReq};
@@ -134,6 +134,8 @@ pub struct SessionPlan {
     pub target: Option<TargetBinding>,
     /// Draw lines (when the session advertises `draw`).
     pub line_hook: Option<LineHook>,
+    /// The exactly-once ledger of task actions (issue #11).
+    pub ledger_hook: Option<LedgerHook>,
 }
 
 /// One running session (the core driver, or a test channel pair).

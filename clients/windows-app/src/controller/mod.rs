@@ -24,6 +24,7 @@ pub mod clipboard;
 pub mod connect;
 pub mod drawing;
 pub mod headless;
+pub mod ledger;
 pub mod offline;
 pub mod platform;
 pub mod ports;

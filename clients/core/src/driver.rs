@@ -25,7 +25,7 @@ use crate::backend::Backends;
 use crate::media::CapturedAudio;
 use crate::privacy::TargetBinding;
 use crate::protocol::{Point, Sound, WakeSensitivity, WakeStart, WakeTestStart};
-use crate::session::{Client, ClientConfig, LineHook, OwnerAuth, SessionEvent, TaskOp, UserMonitor};
+use crate::session::{Client, ClientConfig, LedgerHook, LineHook, OwnerAuth, SessionEvent, TaskOp, UserMonitor};
 use crate::transport::{Transport, WsTransport, loopback_addr};
 
 /// What the UI asks of the session.
@@ -165,6 +165,8 @@ pub struct DriverOptions {
     pub retry_max: Duration,
     /// Lines the client handles itself (drawing); runs on the session thread.
     pub line_hook: Option<LineHook>,
+    /// The app's exactly-once ledger (issue #11); runs on the session thread.
+    pub ledger_hook: Option<LedgerHook>,
 }
 
 impl Default for DriverOptions {
@@ -173,6 +175,7 @@ impl Default for DriverOptions {
             owner: None,
             voice: None,
             line_hook: None,
+            ledger_hook: None,
             waker: None,
             create_timeout: Duration::from_secs(10),
             retry_first: Duration::from_millis(500),
@@ -719,6 +722,11 @@ where
                 }
                 inner.as_mut().and_then(|h| h(cmd, ctx))
             }));
+            // The app's exactly-once ledger (issue #11) answers a repeated
+            // step before the session runs it.
+            if let Some(ledger) = opts.ledger_hook.take() {
+                c.set_ledger(ledger);
+            }
             client.insert(c)
         }
     };

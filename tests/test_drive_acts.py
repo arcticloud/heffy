@@ -54,7 +54,8 @@ def _loopback(address) -> bool:
 
 
 def _local_socket(sock, address) -> bool:
-    return getattr(sock, "family", None) == socket.AF_UNIX and isinstance(address, (str, bytes))
+    af_unix = getattr(socket, "AF_UNIX", None)
+    return af_unix is not None and getattr(sock, "family", None) == af_unix and isinstance(address, (str, bytes))
 
 
 @pytest.fixture
@@ -81,6 +82,7 @@ def offline(monkeypatch):
     return blocked
 
 
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="AF_UNIX sockets are not available on this platform")
 def test_offline_allows_local_sockets_and_blocks_network(offline, tmp_path):
     path = tmp_path / "ws"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
