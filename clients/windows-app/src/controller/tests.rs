@@ -6306,12 +6306,13 @@ fn the_shell_lets_only_a_real_panel_click_through_to_run_for_real() {
         .nth(1)
         .expect("the rule");
     let rule = &rule[..rule.find("\n                }").unwrap()];
+    let flat = rule.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        rule.contains("self.view.dry_run.as_ref().is_some_and(|d| d.task_id == *task_id)"),
+        flat.contains("self.view.dry_run.as_ref().is_some_and(|d| d.task_id == *task_id)"),
         "{rule}"
     );
     assert!(
-        rule.contains(
+        flat.contains(
             "kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json)"
         ),
         "{rule}"
@@ -6910,12 +6911,13 @@ fn the_shell_lets_only_a_real_panel_click_through_to_work_in() {
         .nth(1)
         .expect("the rule");
     let rule = &rule[..rule.find("\n                }").unwrap()];
+    let flat = rule.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        rule.contains("self.view.opened.as_ref().is_some_and(|d| d.task_id == *task_id && d.button.is_some())"),
+        flat.contains("self.view.opened.as_ref().is_some_and(|d| d.task_id == *task_id && d.button.is_some())"),
         "{rule}"
     );
     assert!(
-        rule.contains(
+        flat.contains(
             "kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json)"
         ),
         "{rule}"

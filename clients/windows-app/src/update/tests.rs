@@ -616,8 +616,9 @@ fn an_environment_entry_may_start_with_any_letter() {
 #[test]
 fn the_user_environment_is_read_only_for_a_restart() {
     let src = include_str!("mod.rs");
-    assert!(src.contains("reopen_env: if relaunch { win_env::user_env()"));
-    assert!(!src.contains("reopen_env: win_env::user_env()"));
+    let flat = src.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("reopen_env: if relaunch { win_env::user_env()"));
+    assert!(!flat.contains("reopen_env: win_env::user_env()"));
 }
 
 // ------------------------------------------------------- update retry/backoff

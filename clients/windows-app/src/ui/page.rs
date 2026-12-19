@@ -1759,9 +1759,9 @@ mod tests {
         assert!(voice.contains("'Try your voice'"));
         assert!(voice.contains("'Advanced'"));
         let contracts = lf(include_str!("../contracts.rs"));
+        let flat = contracts.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            contracts.contains("ChooseStartMode { mode: String },")
-                && contracts.contains("pub start_mode_chosen: bool,")
+            flat.contains("ChooseStartMode { mode: String, }") && contracts.contains("pub start_mode_chosen: bool,")
         );
         let state = lf(include_str!("../controller/state.rs"));
         assert!(state.contains("if !matches!(mode, \"drive\" | \"background\" | \"dry-run\") {"));
