@@ -90,7 +90,7 @@ LINUX_TARGET := x86_64-unknown-linux-gnu
 
 venv:
 	@if [ ! -x $(PY) ]; then if command -v uv >/dev/null 2>&1; then uv venv --quiet --python ">=3.11" .venv; else python3 -m venv .venv; fi; fi
-	@if command -v uv >/dev/null 2>&1; then uv pip install --quiet --python $(PY) -e '.[dev]'; else $(PY) -m pip install --quiet --disable-pip-version-check -e '.[dev]'; fi
+	@if command -v uv >/dev/null 2>&1; then uv pip install --quiet --python $(PY) -e '.[dev,local-stt]'; else $(PY) -m pip install --quiet --disable-pip-version-check -e '.[dev,local-stt]'; fi
 
 test-all: test-brain test-macos test-clients
 
@@ -177,9 +177,10 @@ COV_FAIL_UNDER := $(COV_FLOOR)
 else
 COV_FAIL_UNDER := 0
 endif
-# Own temp folder: the shared system one is cleaned up by other pytest runs on
-# the same machine, which fails tests at setup.
-PYTEST_ARGS := -p no:cacheprovider --basetemp .scratch/pytest-tmp
+# Own temp folder under the system temp dir, outside the checkout: the shared
+# system one is cleaned up by other pytest runs on the same machine, which
+# fails tests at setup, and a private key test must live outside the repository.
+PYTEST_ARGS := -p no:cacheprovider --basetemp $(shell mktemp -d 2>/dev/null || mktemp -d -t heffy-pytest)
 # These scans only use the standard library. Prefer an existing project
 # interpreter, or the Python 3.11+ selected by the standalone CI job.
 GATE_PY = $(firstword $(wildcard $(PY)) $(wildcard $(TPY)/python) python3)
