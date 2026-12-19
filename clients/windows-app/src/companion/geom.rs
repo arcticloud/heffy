@@ -129,6 +129,7 @@ pub fn parse_d(d: &str) -> Result<Vec<Seg>, String> {
 /// An arc's centre form (SVG implementation notes F.6.5): centre, radii
 /// (scaled up when too small), cos and sin of the rotation, start angle and
 /// sweep, radians.
+#[allow(clippy::type_complexity)]
 pub fn arc_center(from: (f64, f64), seg: (f64, f64, f64, bool, bool, f64, f64)) -> Option<(f64, f64, f64, f64, f64, f64, f64, f64)> {
     let (rx, ry, rot, large, sweep, x2, y2) = seg;
     let (x1, y1) = from;

@@ -332,6 +332,18 @@ pub struct Job {
     handle: usize,
 }
 
+#[cfg(not(windows))]
+impl Job {
+    pub fn contains(&self, _pid: u32) -> bool {
+        false
+    }
+}
+
+#[cfg(not(windows))]
+impl Drop for Job {
+    fn drop(&mut self) {}
+}
+
 /// Spawn `cmd` inside a new kill-on-close [`Job`]. `creation_flags` are the
 /// Windows process creation flags (`CREATE_NO_WINDOW`, ...); ignored
 /// elsewhere. The process starts suspended and runs only once it is in the
@@ -815,6 +827,7 @@ mod tests {
     /// S11f: the paths the checks use are the ones the Heffy installer lays
     /// out: `<install>\bin\heffy.exe` and `<install>\brain\python\python.exe`,
     /// and that brain is one of the app's own images.
+    #[cfg(windows)]
     #[test]
     fn the_checks_use_the_layout_the_installer_makes() {
         let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging");

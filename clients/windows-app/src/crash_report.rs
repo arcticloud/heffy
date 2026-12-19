@@ -118,6 +118,7 @@ impl Cancel {
     /// Registers this attempt (and its opened request handle on Windows) in
     /// the shared slot. Returns false when revocation already cancelled it.
     fn register(self: &Arc<Self>, handle: Option<usize>) -> bool {
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut state = lock(&self.state);
         if state.cancelled {
             return false;
@@ -2725,7 +2726,7 @@ mod tests {
         let (addr, rx, server) = fake_server(202);
         let _rt = test_support::install(transport_to(addr), true, false);
         record_brain_exit(&dir, 0);
-        assert!(reports_dir(&dir).join(LOCAL_REPORT).exists() == false);
+        assert!(!reports_dir(&dir).join(LOCAL_REPORT).exists());
         assert!(pending_files(&dir).is_empty());
         record_brain_exit(&dir, 7);
         let (_head, body) = rx.recv_timeout(Duration::from_secs(5)).expect("one request");

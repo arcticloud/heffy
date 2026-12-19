@@ -664,12 +664,12 @@ impl Track {
     /// The track's value `t` seconds into the state.
     pub fn value(&self, t: f64, mic: f64) -> f64 {
         let t = t - self.delay;
-        let raw = match &self.src {
+        match &self.src {
             Source::Wave(a, p, ph) => {
                 let s = a * (std::f64::consts::TAU * (t / p + ph)).sin();
-                return if self.ch.factor() { 1.0 + s } else { s };
+                if self.ch.factor() { 1.0 + s } else { s }
             }
-            Source::Mic(b, g) => return b + g * mic.clamp(0.0, 1.0),
+            Source::Mic(b, g) => b + g * mic.clamp(0.0, 1.0),
             Source::Keys(k) => {
                 let d = duration(k);
                 if let Some((lo, hi)) = self.every {
@@ -694,8 +694,7 @@ impl Track {
                     keys_at(k, t, self.ease)
                 }
             }
-        };
-        raw
+        }
     }
 
     /// Whether the track moves at `t`, and when it next starts to if not.

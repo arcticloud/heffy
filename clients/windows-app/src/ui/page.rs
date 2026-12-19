@@ -168,6 +168,7 @@ pub fn view_message(view: &AppView, ui: &UiExtras) -> String {
 
 /// What a page posted.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum PageMsg {
     Action(UiAction),
     /// The page's script is running; send it the view.
@@ -1115,6 +1116,7 @@ mod tests {
         assert_eq!(parse_message(r#"{"type":"ui_open_licences","path":"C:\\Windows\\x.exe"}"#), PageMsg::OpenLicences);
     }
 
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn page_messages_are_actions_or_shell_requests() {
         assert_eq!(parse_message(r#"{"type":"ask","text":"hi"}"#), PageMsg::Action(UiAction::Ask { text: "hi".into() }));
@@ -1134,6 +1136,7 @@ mod tests {
         assert_eq!(parse_message(&json), PageMsg::Action(UiAction::SaveSettings { settings: s }));
     }
 
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn the_view_message_carries_type_and_extras() {
         let mut view = AppView::default();
@@ -1155,6 +1158,7 @@ mod tests {
     }
 
     /// S15: megabytes of model text never reach the page.
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn the_view_message_clamps_the_answer() {
         let mut view = AppView::default();
@@ -1167,6 +1171,7 @@ mod tests {
 
     /// N4: the card's whole text reaches the page, and the page writes it
     /// as text into a box that scrolls and keeps its lines.
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn the_confirm_card_shows_the_whole_text_as_text() {
         let mut view = AppView::default();

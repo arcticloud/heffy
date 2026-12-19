@@ -125,6 +125,7 @@ fn to_ready(h: &mut Harness) -> Staged {
     Staged::of(&offer("0.9.0"))
 }
 
+#[cfg(windows)]
 #[test]
 fn a_check_downloads_a_verified_update_and_the_panel_offers_restart() {
     let mut h = Harness::connected(accepted());
@@ -146,6 +147,7 @@ fn a_check_downloads_a_verified_update_and_the_panel_offers_restart() {
     assert!(h.ctl.take_effects().contains(&Effect::Quit));
 }
 
+#[cfg(windows)]
 #[test]
 fn a_downloaded_update_installs_when_the_person_quits() {
     let mut h = Harness::connected(accepted());
@@ -159,6 +161,7 @@ fn a_downloaded_update_installs_when_the_person_quits() {
 }
 
 /// R1-6: a click a program made (the shell marks it `injected`) installs nothing.
+#[cfg(windows)]
 #[test]
 fn a_synthetic_restart_or_quit_installs_nothing() {
     let mut h = Harness::connected(accepted());
@@ -182,6 +185,7 @@ fn quitting_without_an_update_starts_nothing() {
     assert!(rec(|r| r.launches.is_empty()));
 }
 
+#[cfg(windows)]
 #[test]
 fn restart_waits_until_the_task_ends() {
     let mut h = Harness::connected(accepted());
@@ -193,6 +197,7 @@ fn restart_waits_until_the_task_ends() {
     assert_eq!(h.ctl.view().update.phase, "ready");
 }
 
+#[cfg(windows)]
 #[test]
 fn an_installer_that_fails_its_last_check_is_dropped_and_said() {
     let mut h = Harness::connected(accepted());
@@ -331,6 +336,7 @@ fn no_notice_before_onboarding_is_done() {
 
 /// A start after a restart: the kept download is offered only once the
 /// brain verified it again with this build's key.
+#[cfg(windows)]
 #[test]
 fn a_ready_update_is_verified_again_at_the_next_start() {
     let mut h = Harness::connected(accepted());
@@ -368,6 +374,7 @@ fn a_ready_update_is_verified_again_at_the_next_start() {
 /// What any process of this user can put in the folder (an installer and a
 /// manifest that claims a newer version) is never offered when the brain
 /// does not verify it, and is removed.
+#[cfg(windows)]
 #[test]
 fn a_planted_update_that_does_not_verify_is_removed_quietly() {
     let mut h = Harness::connected(accepted());
@@ -396,6 +403,7 @@ fn a_planted_update_that_does_not_verify_is_removed_quietly() {
 }
 
 /// The update that is installed already: no check at all, the folder is emptied.
+#[cfg(windows)]
 #[test]
 fn an_installed_update_is_cleaned_away_without_a_check() {
     let mut h = Harness::connected(accepted());
@@ -434,6 +442,7 @@ fn as_administrator_nothing_about_updates_runs() {
 
 /// After the person said no to Windows' prompt, quitting does not ask again;
 /// Restart still installs, and forgets the "no".
+#[cfg(windows)]
 #[test]
 fn a_declined_prompt_is_not_asked_again_at_quit() {
     let mut h = Harness::connected(accepted());
@@ -462,6 +471,7 @@ fn a_declined_prompt_is_not_asked_again_at_quit() {
     assert!(!updates_dir(&again).join(crate::update::DECLINED_FILE).exists());
 }
 
+#[cfg(windows)]
 #[test]
 fn a_declined_prompt_keeps_quit_from_installing() {
     let mut h = Harness::connected(accepted());
@@ -487,6 +497,7 @@ fn a_declined_prompt_keeps_quit_from_installing() {
     assert!(rec(|r| r.launches.is_empty()), "no prompt loop at every quit");
 }
 
+#[cfg(windows)]
 #[test]
 fn the_daily_check_runs_once_a_day_only_when_on() {
     let checks = || rec(|r| r.reqs.iter().filter(|q| matches!(q, UpdateReq::Check { .. })).count());
@@ -558,6 +569,7 @@ fn newer_downloaded(h: &mut Harness, version: &str) {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn a_check_asked_for_while_an_update_waits_finds_a_newer_one_and_replaces_it() {
     let mut h = Harness::connected(accepted());
@@ -578,6 +590,7 @@ fn a_check_asked_for_while_an_update_waits_finds_a_newer_one_and_replaces_it() {
     assert_eq!(launched[0].1.version, "0.9.1", "the newer one installs, never the one it replaced");
 }
 
+#[cfg(windows)]
 #[test]
 fn the_daily_check_runs_while_an_update_waits() {
     let mut h = Harness::connected(Settings { update_auto: Some(true), ..accepted() });
@@ -593,6 +606,7 @@ fn the_daily_check_runs_while_an_update_waits() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn nothing_newer_or_a_failed_check_leaves_the_waiting_update_waiting() {
     let mut h = Harness::connected(accepted());
@@ -618,6 +632,7 @@ fn nothing_newer_or_a_failed_check_leaves_the_waiting_update_waiting() {
     assert_eq!(rec(|r| r.launches.clone()), vec![(h.local.clone(), s, true)]);
 }
 
+#[cfg(windows)]
 #[test]
 fn a_download_that_fails_while_one_waits_checks_the_waiting_one_again() {
     let mut h = Harness::connected(accepted());
@@ -741,6 +756,7 @@ fn attempt(
 
 /// Every attempt of a stage is recorded as it happens, with its real number,
 /// the stage's start time and the versions — not everything as "attempt 1".
+#[cfg(windows)]
 #[test]
 fn every_update_attempt_is_recorded_for_diagnostics() {
     let mut h = Harness::connected(accepted());
@@ -842,6 +858,7 @@ fn every_update_attempt_is_recorded_for_diagnostics() {
 
 /// A kept download that fails its second check is said, not dropped in
 /// silence: the panel shows the reason and the one next action.
+#[cfg(windows)]
 #[test]
 fn a_kept_download_that_fails_to_verify_again_is_said() {
     let mut h = Harness::connected(accepted());
@@ -889,6 +906,7 @@ fn a_release_this_copy_cannot_take_points_at_the_releases_page() {
 
 /// A failed install at quit is in the diagnostics, and the download stays
 /// for the next start to verify and offer again.
+#[cfg(windows)]
 #[test]
 fn a_failed_install_at_quit_is_recorded_and_kept_for_the_next_start() {
     let mut h = Harness::connected(accepted());
@@ -911,6 +929,7 @@ fn a_failed_install_at_quit_is_recorded_and_kept_for_the_next_start() {
 
 /// Startup verification after a failed install at quit never overwrites the
 /// recorded install outcome: the result file keeps both.
+#[cfg(windows)]
 #[test]
 fn startup_verification_keeps_the_install_outcome_in_the_result_file() {
     let mut h = Harness::connected(accepted());
@@ -958,6 +977,7 @@ fn startup_verification_keeps_the_install_outcome_in_the_result_file() {
 /// Sol review round 3, finding 2: the waiter's refusal (a downgrade or a
 /// declined UAC prompt) is read once at start and shown in the app view as
 /// the shared sentence and its one action, until the person dismisses it.
+#[cfg(windows)]
 #[test]
 fn a_refused_update_shows_its_sentence_and_action_until_dismissed() {
     use crate::preflight::{Code, message};
@@ -1059,6 +1079,7 @@ fn the_last_update_result_shows_in_one_sentence_and_repair_only_after_a_failure(
 /// passes the brain's checks. Repair installation verifies it again with the
 /// same checks and, when they pass, installs that kept MSI without checking
 /// for the update again. A synthetic click does nothing.
+#[cfg(windows)]
 #[test]
 fn repair_with_a_still_valid_kept_installer_reuses_it_without_checking_again() {
     let mut h = Harness::connected(accepted());
@@ -1138,6 +1159,7 @@ fn repair_with_a_still_valid_kept_installer_reuses_it_without_checking_again() {
 /// A tampered kept MSI fails the same verification before install: Repair
 /// installation never starts the installer, removes the bad file and checks
 /// for the update again.
+#[cfg(windows)]
 #[test]
 fn repair_with_a_tampered_installer_never_installs_it_and_checks_again() {
     let mut h = Harness::connected(accepted());
@@ -1553,6 +1575,7 @@ fn repair_whose_launch_integrity_check_fails_checks_again() {
 /// for verification) still write a terminal failure, so Settings shows it
 /// and offers Repair; when an Attempted event did arrive, it stands and no
 /// extra attempt is invented.
+#[cfg(windows)]
 #[test]
 fn worker_failures_without_an_attempt_are_still_recorded() {
     let read_json = |h: &Harness| -> serde_json::Value {
@@ -1731,6 +1754,7 @@ fn an_elevated_copy_does_not_read_the_last_result_file() {
 /// updated sentence with no Repair button. With HEFFY_L7_CAPTURE_DIR set the
 /// real UpdateView before and after Repair is written there for the
 /// screenshots, so the after-Repair screen is captured from this test.
+#[cfg(windows)]
 #[test]
 fn repair_transition_after_a_tampered_kept_installer_ends_updated_and_captures_the_view() {
     let at = 1_797_681_600.0; // 19 Dec 2026, 12:00 UTC
