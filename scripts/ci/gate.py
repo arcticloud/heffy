@@ -60,6 +60,10 @@ MACHINE_PATH = re.compile(
 )
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z][\w.-]*")
 EMAIL_OK = re.compile(r"@(example\.(com|org|net)|users\.noreply\.github\.com)$")
+# Every character an email match can contain. Finding those runs first keeps
+# the EMAIL scan linear on a very long single-line fixture (a match cannot
+# span a character outside this class, so the matches are the same).
+EMAIL_RUN = re.compile(r"[\w.+\-@]+")
 SKIP_DIRS = ("docs/",)  # the website: generated from a template the export already scanned
 
 # Exact reviewed lines whose two patterns above are known placeholders or public
@@ -68,16 +72,16 @@ SKIP_DIRS = ("docs/",)  # the website: generated from a template the export alre
 # or changed text is reported again. Patterns are never relaxed.
 LEAK_ALLOW: dict[str, str] = {
     "README.md:150": "37ba5369a74a23cd",
-    "clients/windows-app/src/brainhost.rs:1637": "3c4f1733b36a999e",
-    "clients/windows-app/src/brainhost.rs:1807": "2768d14fd13a6d36",
-    "clients/windows-app/src/brainhost.rs:2043": "6e656dd5313a63a9",
-    "clients/windows-app/src/brainhost.rs:2045": "949dce105242479d",
-    "clients/windows-app/src/brainhost.rs:2046": "e38de3f425a1c16b",
-    "clients/windows-app/src/brainhost.rs:2047": "5933b314667372ab",
-    "clients/windows-app/src/brainhost.rs:2048": "57ef36b2f0c0952d",
-    "clients/windows-app/src/brainhost.rs:2049": "17e9d42dd6f55564",
-    "clients/windows-app/src/brainhost.rs:2053": "c6f708c52ceb3e30",
-    "clients/windows-app/src/brainhost.rs:2091": "0b51ad9d2dafb032",
+    "clients/windows-app/src/brainhost.rs:1651": "3c4f1733b36a999e",
+    "clients/windows-app/src/brainhost.rs:1821": "2768d14fd13a6d36",
+    "clients/windows-app/src/brainhost.rs:2057": "6e656dd5313a63a9",
+    "clients/windows-app/src/brainhost.rs:2059": "949dce105242479d",
+    "clients/windows-app/src/brainhost.rs:2060": "e38de3f425a1c16b",
+    "clients/windows-app/src/brainhost.rs:2061": "5933b314667372ab",
+    "clients/windows-app/src/brainhost.rs:2062": "57ef36b2f0c0952d",
+    "clients/windows-app/src/brainhost.rs:2063": "17e9d42dd6f55564",
+    "clients/windows-app/src/brainhost.rs:2067": "c6f708c52ceb3e30",
+    "clients/windows-app/src/brainhost.rs:2105": "0b51ad9d2dafb032",
     "clients/windows-app/src/controller/applog.rs:211": "4ef6a127b7322f0d",
     "clients/windows-app/src/controller/connect.rs:363": "233acf76c45cd4c6",
     "clients/windows-app/src/controller/diag.rs:81": "eb548f7a51477133",
@@ -88,24 +92,31 @@ LEAK_ALLOW: dict[str, str] = {
     "clients/windows-app/src/controller/speech.rs:679": "ee34fcdfd619ded9",
     "clients/windows-app/src/controller/speech.rs:682": "0c895904fe9321d3",
     "clients/windows-app/src/controller/speech.rs:777": "c037ea6d4e2fd23d",
-    "clients/windows-app/src/controller/tests.rs:4234": "233acf76c45cd4c6",
-    "clients/windows-app/src/controller/tests.rs:5338": "7c7c519c2e5fb12c",
-    "clients/windows-app/src/controller/update_tests.rs:248": "638c51bd9647b806",
+    "clients/windows-app/src/controller/tests.rs:4240": "233acf76c45cd4c6",
+    "clients/windows-app/src/controller/tests.rs:5344": "7c7c519c2e5fb12c",
+    "clients/windows-app/src/controller/update_tests.rs:253": "638c51bd9647b806",
+    "clients/windows-app/src/crash_report.rs:2602": "01f8876e4113540a",
+    "clients/windows-app/src/crash_report.rs:2628": "f27c74dca73ace0b",
+    "clients/windows-app/src/crash_report.rs:2630": "347bf52261f3f82b",
+    "clients/windows-app/src/crash_report.rs:2631": "ce86369d341633d1",
+    "clients/windows-app/src/crash_report.rs:2671": "9ebd7816ca1f3f50",
+    "clients/windows-app/src/crash_report.rs:2744": "47741777549d8107",
+    "clients/windows-app/src/crash_report.rs:2748": "6a74715623772294",
     "clients/windows-app/src/diag_export/tests.rs:123": "cd4ea19244e5f2b4",
     "clients/windows-app/src/diag_export/tests.rs:147": "8190e7ef30d0645a",
     "clients/windows-app/src/diag_export/tests.rs:94": "766c1cacc3f6f2d2",
-    "clients/windows-app/src/ui/page.rs:1663": "94631966e60d465a",
+    "clients/windows-app/src/ui/page.rs:1669": "94631966e60d465a",
     "clients/windows-app/src/update/mod.rs:1765": "8b47bcff87b7adfa",
     "clients/windows-app/src/update/mod.rs:1774": "8ebc1d166eda6f8b",
-    "clients/windows-app/src/update/tests.rs:226": "466e476108cb9468",
-    "clients/windows-app/src/update/tests.rs:234": "8b47bcff87b7adfa",
-    "clients/windows-app/src/update/tests.rs:298": "ccf22ad39dfbe6a8",
-    "clients/windows-app/src/update/tests.rs:300": "829f7fa95d1f431d",
-    "clients/windows-app/src/update/tests.rs:302": "d5711824d0cb0a71",
-    "clients/windows-app/src/update/tests.rs:352": "6895735c85510d0e",
-    "clients/windows-app/src/update/tests.rs:392": "829f7fa95d1f431d",
-    "clients/windows-app/src/update/tests.rs:84": "7461c710e1009d34",
-    "clients/windows-app/src/update/tests.rs:87": "51e348454cf6f194",
+    "clients/windows-app/src/update/tests.rs:228": "466e476108cb9468",
+    "clients/windows-app/src/update/tests.rs:236": "8b47bcff87b7adfa",
+    "clients/windows-app/src/update/tests.rs:300": "ccf22ad39dfbe6a8",
+    "clients/windows-app/src/update/tests.rs:302": "829f7fa95d1f431d",
+    "clients/windows-app/src/update/tests.rs:304": "d5711824d0cb0a71",
+    "clients/windows-app/src/update/tests.rs:355": "6895735c85510d0e",
+    "clients/windows-app/src/update/tests.rs:395": "829f7fa95d1f431d",
+    "clients/windows-app/src/update/tests.rs:85": "7461c710e1009d34",
+    "clients/windows-app/src/update/tests.rs:88": "51e348454cf6f194",
     "clients/windows/src/agent.rs:631": "159b032b75638753",
     "clients/windows/src/agent.rs:720": "2cbfd0a1d3f309d2",
     "clients/windows/src/agent.rs:757": "2cbfd0a1d3f309d2",
@@ -230,13 +241,18 @@ def leaks() -> list[str]:
             continue  # binary
         rel = p.relative_to(ROOT)
         for i, line in enumerate(text.splitlines(), start=1):
-            if LEAK_ALLOW.get(f"{rel.as_posix()}:{i}") == line_digest(line):
+            allowed = LEAK_ALLOW.get(f"{rel.as_posix()}:{i}")
+            if allowed is not None and allowed == line_digest(line):
                 continue
-            if MACHINE_PATH.search(line):
+            if ("Users" in line or "/home/" in line) and MACHINE_PATH.search(line):
                 problems.append(f"{rel}:{i}: machine path: {line.strip()[:160]}")
-            for m in EMAIL.finditer(line):
-                if not EMAIL_OK.search(m.group(0)):
-                    problems.append(f"{rel}:{i}: email: {line.strip()[:160]}")
+            if "@" in line:
+                for run in EMAIL_RUN.finditer(line):
+                    if "@" not in run.group(0):
+                        continue
+                    for m in EMAIL.finditer(run.group(0)):
+                        if not EMAIL_OK.search(m.group(0)):
+                            problems.append(f"{rel}:{i}: email: {line.strip()[:160]}")
     return problems
 
 

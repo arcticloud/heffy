@@ -88,11 +88,37 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    pub fn protect(_: &[u8], _: &[u8]) -> Result<Vec<u8>, String> {
-        Err("DPAPI is Windows only".into())
+    const MAGIC: &[u8] = b"heffy-protect\0";
+
+    pub fn protect(data: &[u8], label: &[u8]) -> Result<Vec<u8>, String> {
+        let mut out = Vec::with_capacity(MAGIC.len() + 1 + label.len() + data.len());
+        out.extend_from_slice(MAGIC);
+        out.push(label.len() as u8);
+        out.extend_from_slice(label);
+        for (i, b) in data.iter().enumerate() {
+            let k = label.get(i % label.len().max(1)).copied().unwrap_or(0x5a) ^ (i as u8).wrapping_mul(31);
+            out.push(b ^ k);
+        }
+        Ok(out)
     }
-    pub fn unprotect(_: &[u8], _: &[u8]) -> Result<Vec<u8>, String> {
-        Err("DPAPI is Windows only".into())
+
+    pub fn unprotect(blob: &[u8], label: &[u8]) -> Result<Vec<u8>, String> {
+        let head = MAGIC.len() + 1;
+        if blob.len() < head || &blob[..MAGIC.len()] != MAGIC || blob[MAGIC.len()] as usize != label.len() {
+            return Err("not protected data for this label".into());
+        }
+        if blob.len() < head + label.len() || &blob[head..head + label.len()] != label {
+            return Err("not protected data for this label".into());
+        }
+        let data = &blob[head + label.len()..];
+        Ok(data
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let k = label.get(i % label.len().max(1)).copied().unwrap_or(0x5a) ^ (i as u8).wrapping_mul(31);
+                b ^ k
+            })
+            .collect())
     }
 }
 

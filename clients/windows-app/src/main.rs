@@ -10,6 +10,7 @@ mod brainhost;
 mod companion;
 mod contracts;
 mod controller;
+mod crash_report;
 mod desk;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod diag_export;
@@ -695,6 +696,7 @@ fn absolute_file_args(args: Vec<String>, cwd: Option<&std::path::Path>) -> Vec<S
 }
 
 fn main() {
+    crash_report::install_panic_hook();
     let started_in = std::env::current_dir().ok();
     let exe = std::env::current_exe().ok();
     let raw: Vec<String> = std::env::args().skip(1).collect();
