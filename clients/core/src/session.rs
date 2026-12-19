@@ -1447,9 +1447,7 @@ impl<T: Transport> Client<T> {
             let higher = self
                 .last_step
                 .as_ref()
-                .map_or(true, |(_, _, old_serial, old_attempt)| {
-                    rank > (*old_serial, old_attempt.unwrap_or(0))
-                });
+                .is_none_or(|(_, _, old_serial, old_attempt)| rank > (*old_serial, old_attempt.unwrap_or(0)));
             if higher {
                 self.last_step = Some((task.to_string(), step.to_string(), serial, attempt));
             }
@@ -1486,10 +1484,7 @@ impl<T: Transport> Client<T> {
         let captured = self.now();
         // Snapshot the ledger stamp when the capture starts: the highest
         // (step, attempt) received so far, whether applied or not (issue #11).
-        let after = self
-            .last_step
-            .as_ref()
-            .map(|(t, s, _, a)| (t.clone(), s.clone(), *a));
+        let after = self.last_step.as_ref().map(|(t, s, _, a)| (t.clone(), s.clone(), *a));
         let frame = self.b.capture.grab(display, &plan);
         if let Some(note) = self.b.capture.take_note() {
             self.note(note);
