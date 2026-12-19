@@ -467,7 +467,11 @@ impl WinCapture {
         }
         let after = self.fresh_after;
         let d3d = &self.d3d;
-        self.streams.get_mut(&hwnd).unwrap().latest(d3d, after).map(|(img, _)| img)
+        self.streams
+            .get_mut(&hwnd)
+            .unwrap()
+            .latest(d3d, after)
+            .map(|(img, _)| img)
     }
 
     fn encode(&self, img: Bgra, owner: Option<TargetBinding>) -> Result<Frame, String> {

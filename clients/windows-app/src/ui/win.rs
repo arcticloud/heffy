@@ -12,16 +12,16 @@ use crate::contracts::{AppView, BrainState, BuddyState, Shortcut, UiAction, Upda
 use crate::hotkeys;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler, WebMessageReceivedEventHandler,
-    take_pwstr,
+    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    ProcessFailedEventHandler, WebMessageReceivedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -44,8 +44,8 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_LARGE_ICON, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
-    Shell_NotifyIconGetRect, Shell_NotifyIconW, ShellExecuteW,
+    NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect,
+    Shell_NotifyIconW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Interface, PCSTR, PCWSTR, PWSTR, w};
@@ -136,7 +136,11 @@ fn pop() -> Option<Ev> {
 }
 
 fn controller_for(hwnd: HWND) -> Option<ICoreWebView2Controller> {
-    CONTROLLERS.with(|c| c.try_borrow().ok().and_then(|c| c.iter().find(|(h, _)| *h == hwnd.0 as isize).map(|(_, c)| c.clone())))
+    CONTROLLERS.with(|c| {
+        c.try_borrow()
+            .ok()
+            .and_then(|c| c.iter().find(|(h, _)| *h == hwnd.0 as isize).map(|(_, c)| c.clone()))
+    })
 }
 
 /// WebView2 fills the client area. Only translate its origin, since the
@@ -209,11 +213,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if let Some((w, h)) = min {
                 let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
                 let style = WINDOW_STYLE(unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32);
-                let mut r = RECT { left: 0, top: 0, right: geom::scale(w as f64, dpi), bottom: geom::scale(h as f64, dpi) };
+                let mut r = RECT {
+                    left: 0,
+                    top: 0,
+                    right: geom::scale(w as f64, dpi),
+                    bottom: geom::scale(h as f64, dpi),
+                };
                 unsafe {
                     let _ = AdjustWindowRectExForDpi(&mut r, style, false, WINDOW_EX_STYLE::default(), dpi);
                     let info = &mut *(lp.0 as *mut MINMAXINFO);
-                    info.ptMinTrackSize = POINT { x: r.right - r.left, y: r.bottom - r.top };
+                    info.ptMinTrackSize = POINT {
+                        x: r.right - r.left,
+                        y: r.bottom - r.top,
+                    };
                 }
                 return LRESULT(0);
             }
@@ -221,7 +233,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_DPICHANGED if role == ROLE_WINDOW => {
             let r = unsafe { &*(lp.0 as *const RECT) };
             unsafe {
-                let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
             }
             return LRESULT(0);
         }
@@ -289,7 +309,8 @@ fn tray_pick_is_real(
     key: bool,
     mut click: impl FnMut(super::clicks::Button, &[i32; 4]) -> bool,
 ) -> bool {
-    let by_click = rect.is_some_and(|r| click(super::clicks::Button::Left, &r) || click(super::clicks::Button::Right, &r));
+    let by_click =
+        rect.is_some_and(|r| click(super::clicks::Button::Left, &r) || click(super::clicks::Button::Right, &r));
     key || by_click
 }
 
@@ -479,10 +500,19 @@ fn style_window(hwnd: HWND, panel: bool, want_backdrop: bool) -> bool {
         if !want_backdrop {
             return false;
         }
-        let kind = if panel { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_MAINWINDOW };
+        let kind = if panel {
+            DWMSBT_TRANSIENTWINDOW
+        } else {
+            DWMSBT_MAINWINDOW
+        };
         let ok = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const _ as _, 4).is_ok();
         if ok {
-            let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+            let m = MARGINS {
+                cxLeftWidth: -1,
+                cxRightWidth: -1,
+                cyTopHeight: -1,
+                cyBottomHeight: -1,
+            };
             let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
         }
         ok
@@ -691,7 +721,10 @@ impl RefreshQueue {
 fn monitor_at(x: i32, y: i32) -> (Rect, Rect, u32) {
     unsafe {
         let mon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
         let _ = GetMonitorInfoW(mon, &mut mi);
         let (mut dx, mut dy) = (96u32, 96u32);
         let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
@@ -736,7 +769,8 @@ pub(crate) fn set_clipboard(owner: HWND, text: &str) -> bool {
 /// Private mode picker.
 fn running_apps() -> Vec<String> {
     use windows::Win32::System::Threading::{
-        GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
     };
     unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
         unsafe {
@@ -760,8 +794,16 @@ fn running_apps() -> Vec<String> {
     }
     let own = unsafe { GetCurrentProcessId() };
     let skip = [
-        "applicationframehost", "textinputhost", "shellexperiencehost", "searchhost", "startmenuexperiencehost",
-        "lockapp", "heffy", "heffy-app", "heffy-brain", "systemsettingsbroker",
+        "applicationframehost",
+        "textinputhost",
+        "shellexperiencehost",
+        "searchhost",
+        "startmenuexperiencehost",
+        "lockapp",
+        "heffy",
+        "heffy-app",
+        "heffy-brain",
+        "systemsettingsbroker",
     ];
     let mut names: Vec<String> = Vec::new();
     for pid in pids {
@@ -769,14 +811,22 @@ fn running_apps() -> Vec<String> {
             continue;
         }
         unsafe {
-            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { continue };
+            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                continue;
+            };
             let mut buf = [0u16; 520];
             let mut len = buf.len() as u32;
             if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok() {
                 let path = String::from_utf16_lossy(&buf[..len as usize]);
-                let stem = std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                let stem = std::path::Path::new(&path)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
                 let low = stem.to_lowercase();
-                if !stem.is_empty() && !skip.contains(&low.as_str()) && !names.iter().any(|n| n.eq_ignore_ascii_case(&stem)) {
+                if !stem.is_empty()
+                    && !skip.contains(&low.as_str())
+                    && !names.iter().any(|n| n.eq_ignore_ascii_case(&stem))
+                {
                     names.push(low);
                 }
             }
@@ -790,7 +840,9 @@ fn running_apps() -> Vec<String> {
 /// Windows voices for spoken replies (Settings > Time & language > Speech).
 fn system_voices() -> Vec<String> {
     use windows::Media::SpeechSynthesis::SpeechSynthesizer;
-    let Ok(all) = SpeechSynthesizer::AllVoices() else { return Vec::new() };
+    let Ok(all) = SpeechSynthesizer::AllVoices() else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     if let Ok(n) = all.Size() {
         for i in 0..n {
@@ -812,7 +864,15 @@ fn mic_access() -> String {
         let mut size = (buf.len() * 2) as u32;
         let k = HSTRING::from(key);
         let r = unsafe {
-            RegGetValueW(HKEY_CURRENT_USER, &k, w!("Value"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as _), Some(&mut size))
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                &k,
+                w!("Value"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr() as _),
+                Some(&mut size),
+            )
         };
         if r.is_ok() {
             let n = (size as usize / 2).saturating_sub(1);
@@ -846,10 +906,28 @@ impl Shell {
         TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
 
         let make = |class: PCWSTR, ex: WINDOW_EX_STYLE, style: WINDOW_STYLE, parent: Option<HWND>| unsafe {
-            CreateWindowExW(ex, class, w!("Heffy"), style, 0, 0, 0, 0, parent, None, instance(), None)
-                .map_err(|e| format!("could not create a window: {e}"))
+            CreateWindowExW(
+                ex,
+                class,
+                w!("Heffy"),
+                style,
+                0,
+                0,
+                0,
+                0,
+                parent,
+                None,
+                instance(),
+                None,
+            )
+            .map_err(|e| format!("could not create a window: {e}"))
         };
-        let msg_hwnd = make(w!("HeffyShellMsg"), WINDOW_EX_STYLE::default(), WINDOW_STYLE::default(), Some(HWND_MESSAGE))?;
+        let msg_hwnd = make(
+            w!("HeffyShellMsg"),
+            WINDOW_EX_STYLE::default(),
+            WINDOW_STYLE::default(),
+            Some(HWND_MESSAGE),
+        )?;
         set_role(msg_hwnd, ROLE_MSG);
         let tray_hwnd = make(w!("HeffyShellMsg"), WS_EX_TOOLWINDOW, WS_POPUP, None)?;
         set_role(tray_hwnd, ROLE_TRAY);
@@ -864,7 +942,12 @@ impl Shell {
         } {
             eprintln!("heffy: no session notifications: {e}");
         }
-        let panel = make(w!("HeffyPanel"), WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WS_POPUP | WS_CLIPCHILDREN, None)?;
+        let panel = make(
+            w!("HeffyPanel"),
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            WS_POPUP | WS_CLIPCHILDREN,
+            None,
+        )?;
         set_role(panel, ROLE_PANEL);
         set_capture_affinity(panel, false);
 
@@ -918,7 +1001,10 @@ impl Shell {
 
     /// Wakes the UI thread so `run`'s tick closure runs soon.
     pub fn waker(&self) -> Arc<dyn Waker> {
-        Arc::new(WakeHandle { hwnd: self.msg_hwnd.0 as isize, pending: self.wake_pending.clone() })
+        Arc::new(WakeHandle {
+            hwnd: self.msg_hwnd.0 as isize,
+            pending: self.wake_pending.clone(),
+        })
     }
 
     /// The message loop. `tick` runs on the UI thread after every wake and
@@ -935,7 +1021,10 @@ impl Shell {
                 break;
             }
             if r == -1 {
-                result = Err(format!("the message loop failed: {}", windows::core::Error::from_thread()));
+                result = Err(format!(
+                    "the message loop failed: {}",
+                    windows::core::Error::from_thread()
+                ));
                 break;
             }
             unsafe {
@@ -1029,7 +1118,9 @@ impl Shell {
             return;
         }
         self.confirm_seen = id.clone();
-        let _ = self.actions.send(UiAction::ConfirmShown { id: id.unwrap_or_default() });
+        let _ = self.actions.send(UiAction::ConfirmShown {
+            id: id.unwrap_or_default(),
+        });
     }
 
     pub fn show_panel(&mut self) {
@@ -1075,7 +1166,10 @@ impl Shell {
         if kind == PageKind::Panel {
             self.show_panel();
         } else {
-            self.open_window(kind, nav.map(|t| serde_json::json!({"type": "ui_nav", "to": t}).to_string()));
+            self.open_window(
+                kind,
+                nav.map(|t| serde_json::json!({"type": "ui_nav", "to": t}).to_string()),
+            );
         }
     }
 
@@ -1120,7 +1214,11 @@ impl Shell {
         if talk != Shortcut::CTRL_SHIFT_SPACE {
             self.extras.talk_note = None;
         }
-        self.extras.shortcut_error = if problems.is_empty() { None } else { Some(problems.join(" ")) };
+        self.extras.shortcut_error = if problems.is_empty() {
+            None
+        } else {
+            Some(problems.join(" "))
+        };
         self.update_tip();
         self.push_view();
         match problems.is_empty() {
@@ -1263,9 +1361,9 @@ impl Shell {
     /// inside the tray icon, or with None a key the person pressed just now.
     fn tray_input_real(&self, button: Option<super::clicks::Button>) -> bool {
         match button {
-            Some(b) => self.tray_rect().is_some_and(|r| {
-                super::clicks::take_real_click(b, Some(&[r.left, r.top, r.right, r.bottom]))
-            }),
+            Some(b) => self
+                .tray_rect()
+                .is_some_and(|r| super::clicks::take_real_click(b, Some(&[r.left, r.top, r.right, r.bottom]))),
             None => crate::hotkeys::recent_real_key(super::clicks::MAX_AGE),
         }
     }
@@ -1345,9 +1443,19 @@ impl Shell {
                 let bg = if self.backdrop {
                     COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 }
                 } else if apps_dark() {
-                    COREWEBVIEW2_COLOR { A: 255, R: 0x20, G: 0x20, B: 0x23 }
+                    COREWEBVIEW2_COLOR {
+                        A: 255,
+                        R: 0x20,
+                        G: 0x20,
+                        B: 0x23,
+                    }
                 } else {
-                    COREWEBVIEW2_COLOR { A: 255, R: 0xF1, G: 0xF2, B: 0xF4 }
+                    COREWEBVIEW2_COLOR {
+                        A: 255,
+                        R: 0xF1,
+                        G: 0xF2,
+                        B: 0xF4,
+                    }
                 };
                 let _ = c2.SetDefaultBackgroundColor(bg);
             }
@@ -1387,12 +1495,24 @@ impl Shell {
                 &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
                     if let Some(args) = args {
                         let mut s = PWSTR::null();
-                        let source = if args.Source(&mut s).is_ok() { take_pwstr(s) } else { String::new() };
+                        let source = if args.Source(&mut s).is_ok() {
+                            take_pwstr(s)
+                        } else {
+                            String::new()
+                        };
                         let mut p = PWSTR::null();
                         if args.WebMessageAsJson(&mut p).is_ok() {
                             let json = take_pwstr(p);
-                            let ok = ours_msg.lock().ok().and_then(|o| o.clone()).is_some_and(|o| page::same_source(&o, &source));
-                            push(if ok { Ev::Message(key, json) } else { Ev::Foreign(key, source) });
+                            let ok = ours_msg
+                                .lock()
+                                .ok()
+                                .and_then(|o| o.clone())
+                                .is_some_and(|o| page::same_source(&o, &source));
+                            push(if ok {
+                                Ev::Message(key, json)
+                            } else {
+                                Ev::Foreign(key, source)
+                            });
                         }
                     }
                     Ok(())
@@ -1406,13 +1526,21 @@ impl Shell {
                 &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                     if let Some(args) = args {
                         let mut p = PWSTR::null();
-                        let uri = if args.Uri(&mut p).is_ok() { take_pwstr(p) } else { String::new() };
+                        let uri = if args.Uri(&mut p).is_ok() {
+                            take_pwstr(p)
+                        } else {
+                            String::new()
+                        };
                         let allow = match ours.lock() {
                             Ok(mut o) => page::first_navigation(&mut o, &uri),
                             Err(_) => false,
                         };
                         if page::dev_env("HEFFY_UI_DEBUG").is_some() {
-                            eprintln!("heffy: navigation {} {}", if allow { "allowed" } else { "refused" }, uri.chars().take(40).collect::<String>());
+                            eprintln!(
+                                "heffy: navigation {} {}",
+                                if allow { "allowed" } else { "refused" },
+                                uri.chars().take(40).collect::<String>()
+                            );
                         }
                         if !allow {
                             let _ = args.SetCancel(true);
@@ -1472,9 +1600,7 @@ impl Shell {
             // S14e: the tray answers a person, not a program's SendInput.
             Ev::TrayClick if self.tray_input_real(Some(super::clicks::Button::Left)) => self.toggle_panel(true),
             Ev::TrayKey if self.tray_input_real(None) => self.toggle_panel(true),
-            Ev::TrayMenu
-                if self.tray_input_real(Some(super::clicks::Button::Right)) || self.tray_input_real(None) =>
-            {
+            Ev::TrayMenu if self.tray_input_real(Some(super::clicks::Button::Right)) || self.tray_input_real(None) => {
                 self.tray_menu()
             }
             Ev::TrayClick | Ev::TrayKey | Ev::TrayMenu => {
@@ -1527,7 +1653,10 @@ impl Shell {
                 }
             }
             Ev::Foreign(_, source) => {
-                eprintln!("heffy: ignored a message from {}", source.chars().take(60).collect::<String>());
+                eprintln!(
+                    "heffy: ignored a message from {}",
+                    source.chars().take(60).collect::<String>()
+                );
             }
             Ev::Crashed(key) => {
                 // The page's renderer died: start it over in the same window.
@@ -1545,7 +1674,11 @@ impl Shell {
     fn on_page(&mut self, i: usize, json: &str) {
         let kind = self.hosts[i].kind;
         if page::dev_env("HEFFY_UI_DEBUG").is_some() {
-            eprintln!("heffy: {} page -> {}", kind.name(), json.chars().take(160).collect::<String>());
+            eprintln!(
+                "heffy: {} page -> {}",
+                kind.name(),
+                json.chars().take(160).collect::<String>()
+            );
         }
         match page::parse_message(json) {
             PageMsg::Ready => {
@@ -1645,13 +1778,21 @@ impl Shell {
                     // it shows, and only a click from the mouse (not
                     // SendInput) answers it there.
                     let shown = self.view.confirm.as_ref().is_some_and(|c| c.id == *id);
-                    if kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                    if kind != PageKind::Panel
+                        || !self.panel_visible
+                        || !shown
+                        || !panel_click(self.hosts[i].hwnd, json)
+                    {
                         *injected = true;
                     }
                 }
                 if let UiAction::BackgroundHint { id, injected, .. } = &mut a {
                     let shown = self.view.background_hint.as_ref() == Some(id);
-                    if kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                    if kind != PageKind::Panel
+                        || !self.panel_visible
+                        || !shown
+                        || !panel_click(self.hosts[i].hwnd, json)
+                    {
                         *injected = true;
                     }
                 }
@@ -1660,15 +1801,27 @@ impl Shell {
                     // request again: the same rule as a question's Yes. The
                     // panel shows that result, and one real click on it.
                     let shown = self.view.dry_run.as_ref().is_some_and(|d| d.task_id == *task_id);
-                    if kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                    if kind != PageKind::Panel
+                        || !self.panel_visible
+                        || !shown
+                        || !panel_click(self.hosts[i].hwnd, json)
+                    {
                         *injected = true;
                     }
                 }
                 if let UiAction::WorkIn { task_id, injected } = &mut a {
                     // "Work in <app>" picks the app the launch step opened
                     // for Background: the same rule as a question's Yes.
-                    let shown = self.view.opened.as_ref().is_some_and(|d| d.task_id == *task_id && d.button.is_some());
-                    if kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                    let shown = self
+                        .view
+                        .opened
+                        .as_ref()
+                        .is_some_and(|d| d.task_id == *task_id && d.button.is_some());
+                    if kind != PageKind::Panel
+                        || !self.panel_visible
+                        || !shown
+                        || !panel_click(self.hosts[i].hwnd, json)
+                    {
                         *injected = true;
                     }
                 }
@@ -1676,7 +1829,8 @@ impl Shell {
                     // "Test the name" opens the microphone: the same rule as
                     // a question's Yes, in the visible panel or the Settings
                     // window, while the page offers the test.
-                    let shown = self.view.wake_test.available && !self.view.wake_test.on && !self.view.wake_test.starting;
+                    let shown =
+                        self.view.wake_test.available && !self.view.wake_test.on && !self.view.wake_test.starting;
                     let here = match kind {
                         PageKind::Panel => self.panel_visible,
                         PageKind::Settings => true,
@@ -1690,7 +1844,11 @@ impl Shell {
                     // The first-check notice opts into network checks: the
                     // same rule as a question's Yes, in the visible panel,
                     // while it shows the notice.
-                    if kind != PageKind::Panel || !self.panel_visible || !self.view.update.notice || !panel_click(self.hosts[i].hwnd, json) {
+                    if kind != PageKind::Panel
+                        || !self.panel_visible
+                        || !self.view.update.notice
+                        || !panel_click(self.hosts[i].hwnd, json)
+                    {
                         *injected = true;
                     }
                 }
@@ -1750,7 +1908,11 @@ impl Shell {
                     // U3-2: the same rule for "keep the file's settings?":
                     // the panel shows it, and one real click answers.
                     let shown = self.view.settings_ask.is_some();
-                    if kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                    if kind != PageKind::Panel
+                        || !self.panel_visible
+                        || !shown
+                        || !panel_click(self.hosts[i].hwnd, json)
+                    {
                         *injected = true;
                     }
                 }
@@ -1844,7 +2006,11 @@ impl Shell {
         }
         // The click on the tray icon that took focus from the panel hid it a
         // moment ago: that click meant "close".
-        if from_tray && self.panel_hidden_at.is_some_and(|t| t.elapsed() < Duration::from_millis(300)) {
+        if from_tray
+            && self
+                .panel_hidden_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
+        {
             return;
         }
         let anchor = self.tray_rect();
@@ -1907,7 +2073,11 @@ impl Shell {
         let w = geom::scale(PANEL_WIDTH, dpi);
         let h = geom::scale(self.panel_css_height, dpi);
         let (x, y, h) = geom::place_panel(w, h, anchor, mon, work, geom::scale(PANEL_GAP, dpi));
-        let flags = if raise { SWP_NOACTIVATE } else { SWP_NOACTIVATE | SWP_NOZORDER };
+        let flags = if raise {
+            SWP_NOACTIVATE
+        } else {
+            SWP_NOACTIVATE | SWP_NOZORDER
+        };
         unsafe {
             let _ = SetWindowPos(self.hosts[0].hwnd, Some(HWND_TOPMOST), x, y, w, h, flags);
         }
@@ -1952,12 +2122,24 @@ impl Shell {
         };
         let (cx, cy) = cursor();
         let (_, work, dpi) = monitor_at(cx, cy);
-        let style = if resizable { WS_OVERLAPPEDWINDOW } else { WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX };
-        let mut r = RECT { left: 0, top: 0, right: geom::scale(w as f64, dpi), bottom: geom::scale(h as f64, dpi) };
+        let style = if resizable {
+            WS_OVERLAPPEDWINDOW
+        } else {
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+        };
+        let mut r = RECT {
+            left: 0,
+            top: 0,
+            right: geom::scale(w as f64, dpi),
+            bottom: geom::scale(h as f64, dpi),
+        };
         unsafe {
             let _ = AdjustWindowRectExForDpi(&mut r, style, false, WINDOW_EX_STYLE::default(), dpi);
         }
-        let (ww, wh) = ((r.right - r.left).min(work.width()), (r.bottom - r.top).min(work.height()));
+        let (ww, wh) = (
+            (r.right - r.left).min(work.width()),
+            (r.bottom - r.top).min(work.height()),
+        );
         let x = work.left + (work.width() - ww) / 2;
         let y = work.top + (work.height() - wh) / 2;
         let title = HSTRING::from(kind.title());
@@ -2230,7 +2412,17 @@ impl Drop for Shell {
 
 impl Host {
     fn new(kind: PageKind, hwnd: HWND) -> Host {
-        Host { kind, hwnd, controller: None, webview: None, ready: false, painted: false, sent: String::new(), show_when_painted: false, nav: None }
+        Host {
+            kind,
+            hwnd,
+            controller: None,
+            webview: None,
+            ready: false,
+            painted: false,
+            sent: String::new(),
+            show_when_painted: false,
+            nav: None,
+        }
     }
 }
 
@@ -2258,7 +2450,10 @@ pub(super) enum TrayItem {
     Open,
     Settings,
     History,
-    Update { label: String, enabled: bool },
+    Update {
+        label: String,
+        enabled: bool,
+    },
     Quit,
 }
 
@@ -2287,14 +2482,21 @@ fn tray_can_stop(v: &AppView) -> bool {
     v.listening
         || v.task.is_some()
         || v.live_on
-        || matches!(v.buddy, BuddyState::Listening | BuddyState::Thinking | BuddyState::Working)
+        || matches!(
+            v.buddy,
+            BuddyState::Listening | BuddyState::Thinking | BuddyState::Working
+        )
         || matches!(v.label.as_str(), "Listening" | "Thinking" | "Working")
 }
 
 /// The updates item is shown only while something is actually happening or
 /// an update waits; an idle "Check for updates..." lives in Settings.
 fn tray_update_visible(u: &UpdateView) -> bool {
-    u.error || matches!(u.phase.as_str(), "checking" | "verifying" | "downloading" | "ready" | "installing")
+    u.error
+        || matches!(
+            u.phase.as_str(),
+            "checking" | "verifying" | "downloading" | "ready" | "installing"
+        )
 }
 
 /// The tray menu's items in order: status, what needs an answer now (fix,
@@ -2356,7 +2558,13 @@ mod tray_tests {
     use super::TrayItem;
 
     fn ready_view() -> AppView {
-        AppView { brain: BrainView { state: BrainState::Ready, detail: None }, ..AppView::default() }
+        AppView {
+            brain: BrainView {
+                state: BrainState::Ready,
+                detail: None,
+            },
+            ..AppView::default()
+        }
     }
 
     /// G2-1: no place for the item means no click counts (it fails closed);
@@ -2367,7 +2575,10 @@ mod tray_tests {
         let item = Some([100, 200, 300, 230]);
         let always = |_: Button, _: &[i32; 4]| true;
         let never = |_: Button, _: &[i32; 4]| false;
-        assert!(!super::tray_pick_is_real(None, false, always), "a click with no place to check it against");
+        assert!(
+            !super::tray_pick_is_real(None, false, always),
+            "a click with no place to check it against"
+        );
         assert!(super::tray_pick_is_real(item, false, always));
         assert!(!super::tray_pick_is_real(item, false, never));
         assert!(super::tray_pick_is_real(None, true, never), "a real confirm key");
@@ -2385,11 +2596,19 @@ mod tray_tests {
     #[test]
     fn the_tray_item_follows_the_update() {
         let at = |phase: &str, progress: Option<f64>| {
-            super::tray_update_item(&UpdateView { phase: phase.into(), version: "0.3.0".into(), progress, ..UpdateView::default() })
+            super::tray_update_item(&UpdateView {
+                phase: phase.into(),
+                version: "0.3.0".into(),
+                progress,
+                ..UpdateView::default()
+            })
         };
         assert_eq!(at("idle", None), ("Check for updates...".into(), true));
         assert_eq!(at("checking", None), ("Checking for updates...".into(), false));
-        assert_eq!(at("downloading", Some(0.42)), ("Downloading Heffy 0.3.0 (42%)".into(), false));
+        assert_eq!(
+            at("downloading", Some(0.42)),
+            ("Downloading Heffy 0.3.0 (42%)".into(), false)
+        );
         assert_eq!(at("ready", None), ("Restart to update to 0.3.0...".into(), true));
         assert_eq!(at("installing", None), ("Installing the update...".into(), false));
         assert_eq!(at("verifying", None), ("Checking for updates...".into(), false));
@@ -2409,10 +2628,17 @@ mod tray_tests {
         v.confirm = Some(ConfirmView::default());
         assert_eq!(super::tray_status(&v), "\u{25cf} Waiting for you");
         v.confirm = None;
-        v.settings_ask = Some(SettingsAsk { reason: "unsafe".into(), ..SettingsAsk::default() });
+        v.settings_ask = Some(SettingsAsk {
+            reason: "unsafe".into(),
+            ..SettingsAsk::default()
+        });
         assert_eq!(super::tray_status(&v), "\u{25cf} Waiting for you");
         v.settings_ask = None;
-        v.cant_think = Some(CantThink { short: "No brain connected".into(), fix: "connect".into(), ..CantThink::default() });
+        v.cant_think = Some(CantThink {
+            short: "No brain connected".into(),
+            fix: "connect".into(),
+            ..CantThink::default()
+        });
         assert_eq!(super::tray_status(&v), "\u{25cf} The brain isn't running");
         v.cant_think = None;
         v.brain.state = BrainState::Starting;
@@ -2432,7 +2658,10 @@ mod tray_tests {
         assert_eq!(items[2], TrayItem::Open);
         assert!(items.contains(&TrayItem::Settings));
         assert!(!items.contains(&TrayItem::History), "empty history is hidden");
-        assert!(!items.iter().any(|i| matches!(i, TrayItem::Update { .. })), "idle updates are hidden");
+        assert!(
+            !items.iter().any(|i| matches!(i, TrayItem::Update { .. })),
+            "idle updates are hidden"
+        );
         assert_eq!(items.last(), Some(&TrayItem::Quit));
 
         v.cant_think = Some(CantThink {
@@ -2441,7 +2670,11 @@ mod tray_tests {
             ..CantThink::default()
         });
         let items = super::tray_items(&v);
-        assert_eq!(items[2], TrayItem::Fix("Fix: Another program has my port".into()), "fix is first");
+        assert_eq!(
+            items[2],
+            TrayItem::Fix("Fix: Another program has my port".into()),
+            "fix is first"
+        );
 
         let mut v = ready_view();
         v.confirm = Some(ConfirmView::default());
@@ -2482,14 +2715,30 @@ mod tray_tests {
         v.recent = vec![HistoryItem::default()];
         assert!(super::tray_items(&v).contains(&TrayItem::History));
 
-        v.update = UpdateView { phase: "idle".into(), ..UpdateView::default() };
-        assert!(!super::tray_items(&v).iter().any(|i| matches!(i, TrayItem::Update { .. })));
-        v.update = UpdateView { phase: "downloading".into(), version: "0.3.0".into(), progress: Some(0.42), ..UpdateView::default() };
+        v.update = UpdateView {
+            phase: "idle".into(),
+            ..UpdateView::default()
+        };
+        assert!(
+            !super::tray_items(&v)
+                .iter()
+                .any(|i| matches!(i, TrayItem::Update { .. }))
+        );
+        v.update = UpdateView {
+            phase: "downloading".into(),
+            version: "0.3.0".into(),
+            progress: Some(0.42),
+            ..UpdateView::default()
+        };
         assert!(super::tray_items(&v).contains(&TrayItem::Update {
             label: "Downloading Heffy 0.3.0 (42%)".into(),
             enabled: false,
         }));
-        v.update = UpdateView { phase: "ready".into(), version: "0.3.0".into(), ..UpdateView::default() };
+        v.update = UpdateView {
+            phase: "ready".into(),
+            version: "0.3.0".into(),
+            ..UpdateView::default()
+        };
         assert!(super::tray_items(&v).contains(&TrayItem::Update {
             label: "Restart to update to 0.3.0...".into(),
             enabled: true,
@@ -2503,11 +2752,22 @@ mod panel_tests {
     use crate::contracts::{AppView, CantThink, ConfirmView};
 
     fn confirm(id: &str) -> ConfirmView {
-        ConfirmView { id: id.into(), summary: "Send the email?".into(), seconds_left: 12.0, voice: false, detail: None }
+        ConfirmView {
+            id: id.into(),
+            summary: "Send the email?".into(),
+            seconds_left: 12.0,
+            voice: false,
+            detail: None,
+        }
     }
 
     fn cant_think(short: &str) -> CantThink {
-        CantThink { short: short.into(), line: format!("I can\u{2019}t think right now: {short}."), fix: "retry".into(), saved: false }
+        CantThink {
+            short: short.into(),
+            line: format!("I can\u{2019}t think right now: {short}."),
+            fix: "retry".into(),
+            saved: false,
+        }
     }
 
     /// UX-3a: only a new question id or a new brain error asks for the panel;
@@ -2523,7 +2783,10 @@ mod panel_tests {
         let first = new.clone();
         let mut later = new.clone();
         later.confirm.as_mut().unwrap().seconds_left = 7.0;
-        assert!(!super::needs_panel_for(&first, &later), "the same question ticking down");
+        assert!(
+            !super::needs_panel_for(&first, &later),
+            "the same question ticking down"
+        );
         let mut second = later.clone();
         second.confirm = Some(confirm("c2"));
         assert!(super::needs_panel_for(&later, &second), "a new question id");

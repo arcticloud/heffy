@@ -780,7 +780,10 @@ impl<T: Transport> Client<T> {
     pub fn send_heard_replay(&mut self, text: &str) -> Result<(), String> {
         self.resume();
         self.clear_launch();
-        self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text, "replay": true, "wake": true }))?;
+        self.send(
+            ev::INPUT_TEXT_APPEND,
+            &json!({ "text": text, "replay": true, "wake": true }),
+        )?;
         if self.launch_step() && !self.live_on() {
             self.launch_request = Some((text.to_string(), "wake", false));
         }
@@ -1031,8 +1034,13 @@ impl<T: Transport> Client<T> {
     /// A wake.detected counts only from a proven brain, while this client
     /// listens for the name, and within the rate (S19).
     fn take_wake_detected(&mut self, word: &str, now: Instant) -> bool {
-        if self.session.is_none() || !self.wake_listen || self.live_on()
-            || !self.wake_name.as_ref().is_some_and(|name| *name == word.trim().to_lowercase())
+        if self.session.is_none()
+            || !self.wake_listen
+            || self.live_on()
+            || !self
+                .wake_name
+                .as_ref()
+                .is_some_and(|name| *name == word.trim().to_lowercase())
         {
             return false;
         }
@@ -1046,7 +1054,9 @@ impl<T: Transport> Client<T> {
     /// After `wake.ended {heard: true}`: whether this computer was playing
     /// sound while the name and the request were heard (S17).
     pub fn send_wake_sound(&mut self, sound: Sound) -> Result<(), String> {
-        if let Some((origin, until, direct)) = self.launch_voice.as_mut() && *origin == "wake" {
+        if let Some((origin, until, direct)) = self.launch_voice.as_mut()
+            && *origin == "wake"
+        {
             *direct = sound == Sound::Silent && Instant::now() < *until;
         }
         self.send(ev::WAKE_SOUND, &WakeSound { sound })
@@ -1088,7 +1098,12 @@ impl<T: Transport> Client<T> {
         if !self.brain_local_routines {
             return Ok(());
         }
-        self.send(ev::LOCAL_ROUTINES_SET, &LocalRoutinesSet { routines: routines.to_vec() })
+        self.send(
+            ev::LOCAL_ROUTINES_SET,
+            &LocalRoutinesSet {
+                routines: routines.to_vec(),
+            },
+        )
     }
 
     /// Activate, dismiss or finish a task by the brain's id.
@@ -1464,7 +1479,11 @@ impl<T: Transport> Client<T> {
                 }
                 if r.wake == Some(true) && r.cmd_id.is_none() {
                     if let Some((origin, until, _)) = self.launch_voice.take() {
-                        if let Some(text) = r.summary.strip_prefix("Heard: ").filter(|_| r.detail.is_none() && Instant::now() < until) {
+                        if let Some(text) = r
+                            .summary
+                            .strip_prefix("Heard: ")
+                            .filter(|_| r.detail.is_none() && Instant::now() < until)
+                        {
                             self.launch_heard = Some((r.confirm_id.clone(), text.to_string(), origin));
                         }
                     }
@@ -1483,7 +1502,12 @@ impl<T: Transport> Client<T> {
                 // A heard request always needs the person's own answer.
                 let approved = r.wake != Some(true) && self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
                 // The id and size only: the summary can hold typed text (U3-15).
-                self.note(format!("confirm {:?}: {} ({} characters)", approved, r.confirm_id, r.summary.chars().count()));
+                self.note(format!(
+                    "confirm {:?}: {} ({} characters)",
+                    approved,
+                    r.confirm_id,
+                    r.summary.chars().count()
+                ));
                 if self.events.is_some() {
                     self.emit(SessionEvent::ConfirmDone {
                         confirm_id: r.confirm_id.clone(),
@@ -1583,7 +1607,9 @@ impl<T: Transport> Client<T> {
                 }
                 if t.state == "active" {
                     let builtin = t.planned_by.as_deref() == Some("builtin");
-                    let direct = builtin && self.launch_step() && t.local.as_deref() == Some("command")
+                    let direct = builtin
+                        && self.launch_step()
+                        && t.local.as_deref() == Some("command")
                         && self.launch_voice.is_some_and(|(origin, until, direct)| {
                             direct && t.origin.as_deref() == Some(origin) && Instant::now() < until
                         });
@@ -1595,11 +1621,14 @@ impl<T: Transport> Client<T> {
                         let (origin, _, _) = self.launch_voice.take().unwrap();
                         self.launch_task = Some((key.clone(), t.title.clone(), origin));
                     } else if let Some((request, origin, _)) = self.launch_request.take() {
-                        let matches = builtin
-                            && t.origin.as_deref() == Some(origin)
-                            && (t.title == request || heard == request);
+                        let matches =
+                            builtin && t.origin.as_deref() == Some(origin) && (t.title == request || heard == request);
                         self.launch_task = matches.then_some((key.clone(), t.title.clone(), origin));
-                    } else if !builtin || self.launch_task.as_ref().is_some_and(|(id, title, origin)| id != &key || title != &t.title || t.origin.as_deref() != Some(*origin)) {
+                    } else if !builtin
+                        || self.launch_task.as_ref().is_some_and(|(id, title, origin)| {
+                            id != &key || title != &t.title || t.origin.as_deref() != Some(*origin)
+                        })
+                    {
                         self.launch_task = None;
                     }
                 } else if self.launch_task.as_ref().is_some_and(|(id, _, _)| id == &key) {
@@ -1656,7 +1685,10 @@ impl<T: Transport> Client<T> {
                 }
             }
             BrainEvent::VoiceActNow(request) => {
-                if self.voice_act_now() && !self.stopped && !self.live_on() && self.confirms.is_empty()
+                if self.voice_act_now()
+                    && !self.stopped
+                    && !self.live_on()
+                    && self.confirms.is_empty()
                     && voice_act_phrase(&request.text)
                 {
                     let direct = self.launch_voice.take().is_some_and(|(origin, until, direct)| {
@@ -1805,7 +1837,9 @@ impl<T: Transport> Client<T> {
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
         }
-        if c.launch == Some(true) && let Line::Open { target } = &line {
+        if c.launch == Some(true)
+            && let Line::Open { target } = &line
+        {
             if c.mode != Some(self.cfg.mode) {
                 return Err(open::LAUNCH_REFUSED.into());
             }
@@ -1982,9 +2016,10 @@ impl<T: Transport> Client<T> {
     /// reach the launcher. Other commands still use the usual mode and scope.
     fn launch(&mut self, text: &str, link: Option<&open::Link>) -> Result<Value, String> {
         let wake = self.wake_name.as_deref();
-        let allowed = self.launch_task.as_ref().is_some_and(|(_, request, _)| {
-            open::launch_matches(without_wake_name(request, wake), text)
-        });
+        let allowed = self
+            .launch_task
+            .as_ref()
+            .is_some_and(|(_, request, _)| open::launch_matches(without_wake_name(request, wake), text));
         if !self.launch_step() || self.live_on() || !allowed {
             return Err(open::LAUNCH_REFUSED.into());
         }
@@ -2251,10 +2286,8 @@ fn without_wake_name<'a>(title: &'a str, name: Option<&str>) -> &'a str {
         return head;
     }
     let rest = head.char_indices().nth(count).map_or("", |(i, _)| &head[i..]);
-    rest.trim_start_matches(|c: char| {
-        c.is_whitespace() || matches!(c, ',' | ';' | ':' | '-' | '\u{2014}' | '.' | '!')
-    })
-    .trim()
+    rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':' | '-' | '\u{2014}' | '.' | '!'))
+        .trim()
 }
 
 /// A new spoken request can authorize only the immediate transcription.
@@ -2262,15 +2295,20 @@ const VOICE_REQUEST_WINDOW: Duration = Duration::from_secs(30);
 
 /// The words "Heffy, do it right away", with or without the name.
 fn voice_act_phrase(text: &str) -> bool {
-    let mut phrase = text
-        .trim()
-        .trim_end_matches(['.', '!', '?', '…'])
-        .trim()
-        .to_lowercase();
+    let mut phrase = text.trim().trim_end_matches(['.', '!', '?', '…']).trim().to_lowercase();
     let prefixes = [
-        "hey heffy,", "hey heffy ", "heffy,", "heffy ",
-        "хэй хеффи,", "хэй хеффи ", "хэй хэффи,", "хэй хэффи ",
-        "хеффи,", "хеффи ", "хэффи,", "хэффи ",
+        "hey heffy,",
+        "hey heffy ",
+        "heffy,",
+        "heffy ",
+        "хэй хеффи,",
+        "хэй хеффи ",
+        "хэй хэффи,",
+        "хэй хэффи ",
+        "хеффи,",
+        "хеффи ",
+        "хэффи,",
+        "хэффи ",
     ];
     if let Some(prefix) = prefixes.iter().find(|p| phrase.starts_with(**p)) {
         phrase = phrase[prefix.len()..].trim().to_string();
@@ -2292,7 +2330,9 @@ fn wake_rate_ok(hits: &mut VecDeque<Instant>, now: Instant) -> bool {
         hits.pop_front();
     }
     if hits.len() >= WAKE_MAX_PER_MINUTE
-        || hits.back().is_some_and(|t| now.saturating_duration_since(*t) < WAKE_MIN_GAP)
+        || hits
+            .back()
+            .is_some_and(|t| now.saturating_duration_since(*t) < WAKE_MIN_GAP)
     {
         return false;
     }

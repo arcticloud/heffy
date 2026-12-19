@@ -45,7 +45,13 @@ pub type Muted = [(Instant, Option<Instant>)];
 /// the chime happens to overlap. A masked peak keeps the verdict from
 /// saying `Playing`, and it also withholds `Silent` (nothing can be
 /// certified while the meter could have been hearing outside sound).
-pub fn verdict(readings: Option<&[(Instant, f32)]>, from: Instant, to: Instant, muted: &Muted, own: &OwnSpans) -> Sound {
+pub fn verdict(
+    readings: Option<&[(Instant, f32)]>,
+    from: Instant,
+    to: Instant,
+    muted: &Muted,
+    own: &OwnSpans,
+) -> Sound {
     let Some(all) = readings else { return Sound::Unknown };
     let unmuted = |t: Instant| !muted.iter().any(|(a, b)| t >= *a && b.is_none_or(|b| t <= b));
     let inside: Vec<(Instant, f32)> = all.iter().copied().filter(|(t, _)| *t >= from && *t <= to).collect();
@@ -67,7 +73,9 @@ pub fn verdict(readings: Option<&[(Instant, f32)]>, from: Instant, to: Instant, 
     };
     let covered = first.0.saturating_duration_since(from) <= MAX_GAP
         && to.saturating_duration_since(last.0) <= MAX_GAP
-        && inside.windows(2).all(|w| w[1].0.saturating_duration_since(w[0].0) <= MAX_GAP);
+        && inside
+            .windows(2)
+            .all(|w| w[1].0.saturating_duration_since(w[0].0) <= MAX_GAP);
     if covered && !own_peak {
         Sound::Silent
     } else {
@@ -136,7 +144,9 @@ mod tests {
     use super::*;
 
     fn steady(from: Instant, secs: f64, peak: f32) -> Vec<(Instant, f32)> {
-        (0..=(secs * 40.0) as u64).map(|i| (from + Duration::from_millis(25 * i), peak)).collect()
+        (0..=(secs * 40.0) as u64)
+            .map(|i| (from + Duration::from_millis(25 * i), peak))
+            .collect()
     }
 
     /// An empty own-audio timeline: no sound Heffy plays in the test's window.
@@ -174,10 +184,16 @@ mod tests {
         let own = no_own();
         for bad in [f32::NAN, -0.1, 1.1] {
             r[20].1 = bad;
-            assert_eq!(verdict(Some(&r), t, t + Duration::from_secs(1), &[], &own), Sound::Unknown);
+            assert_eq!(
+                verdict(Some(&r), t, t + Duration::from_secs(1), &[], &own),
+                Sound::Unknown
+            );
         }
         r[10].1 = 0.2;
-        assert_eq!(verdict(Some(&r), t, t + Duration::from_secs(1), &[], &own), Sound::Playing);
+        assert_eq!(
+            verdict(Some(&r), t, t + Duration::from_secs(1), &[], &own),
+            Sound::Playing
+        );
     }
 
     #[test]
@@ -187,7 +203,10 @@ mod tests {
         let now = t0 + Duration::from_millis(1250);
         let own = no_own();
         assert_eq!(verdict(Some(&readings), t0, now, &[], &own), Sound::Silent);
-        assert_eq!(measure_end(Some(&readings), t0, now), Some(t0 + Duration::from_millis(1000)));
+        assert_eq!(
+            measure_end(Some(&readings), t0, now),
+            Some(t0 + Duration::from_millis(1000))
+        );
         assert_eq!(measure_end(Some(&[]), t0, now), None);
     }
 
@@ -353,7 +372,11 @@ mod tests {
         let gapped = OwnSpans::new();
         gapped.register(t0 + Duration::from_millis(500), Duration::from_millis(210)); // ends +860 ms
         gapped.register(t0 + Duration::from_millis(900), Duration::from_millis(300));
-        assert_eq!(verdict(Some(&r), t0, to, &[], &gapped), Sound::Playing, "a gap is other sound");
+        assert_eq!(
+            verdict(Some(&r), t0, to, &[], &gapped),
+            Sound::Playing,
+            "a gap is other sound"
+        );
     }
 
     /// Music that starts inside the chime's device tail still counts as
@@ -375,7 +398,11 @@ mod tests {
         for x in &mut only_tail[32..34] {
             x.1 = 0.4; // 0.8 s to 0.85 s: inside the tail
         }
-        assert_eq!(verdict(Some(&only_tail), t0, to, &[], &chime), Sound::Unknown, "never silent");
+        assert_eq!(
+            verdict(Some(&only_tail), t0, to, &[], &chime),
+            Sound::Unknown,
+            "never silent"
+        );
     }
 
     /// A reading inside an own span still certifies coverage: the meter did

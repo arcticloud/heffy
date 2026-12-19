@@ -523,7 +523,9 @@ class Brain:
         self._stroke_points = 0
         self._stroke_capped = False
         self._opened: str | None = None  # name of the last `open "..."` that ran
-        self._open_done: str | None = None  # the `open` that ran last, with nothing done after it (one request, one open)
+        self._open_done: str | None = (
+            None  # the `open` that ran last, with nothing done after it (one request, one open)
+        )
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
@@ -1965,9 +1967,11 @@ class Brain:
             queue.put_nowait((p, t, assessment, plan))
             if p.verb == "done":
                 done_queued = True
-            elif p.verb == "say" and (
-                p.args.get("say_kind") or self._say_kind(p.args["text"], getattr(p, "full_text", None))
-            ) == "question":
+            elif (
+                p.verb == "say"
+                and (p.args.get("say_kind") or self._say_kind(p.args["text"], getattr(p, "full_text", None)))
+                == "question"
+            ):
                 question_queued = True
 
         def flush_pending(kind: str = "progress") -> None:
@@ -2614,7 +2618,7 @@ class Brain:
                     self._log("done_check", ok=False, reason="no visible change after the last action")
                     self.feedback.append(
                         "You wrote done, but your last action changed nothing on screen, so it did not take "
-                        "effect. If the task was already complete before it, reply with done \"already complete\"; "
+                        'effect. If the task was already complete before it, reply with done "already complete"; '
                         "otherwise try another way."
                     )
                     if self._after_repeat(changes0, result):

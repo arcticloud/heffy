@@ -20,7 +20,11 @@ fn heffy_windows_loads_its_dlls_from_system32_only() {
     let dlls = imports(exe);
     eprintln!("heffy-windows.exe imports {dlls:?}");
     assert!(dlls.len() > 3);
-    assert_eq!(runtime_imports(&dlls), Vec::<String>::new(), "the CRT is linked in (N6)");
+    assert_eq!(
+        runtime_imports(&dlls),
+        Vec::<String>::new(),
+        "the CRT is linked in (N6)"
+    );
 }
 
 /// Every `.rs` file under `dir`.

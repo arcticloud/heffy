@@ -63,7 +63,11 @@ pub fn cap_text(text: &str, max: usize, tail: bool) -> String {
 pub fn random_place() -> (f64, f64) {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+    h.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos()),
+    );
     let r = h.finish();
     let unit = |bits: u64| (bits & 0xffff) as f64 / 65535.0;
     let (x, y) = (super::layout::PLACE_X, super::layout::PLACE_Y);
@@ -171,7 +175,9 @@ impl Confirm {
     pub fn yes_armed(&self, t: f64) -> bool {
         t >= self.settled_at()
             && self.away
-            && self.yes_entered.is_some_and(|e| e >= self.settled_at() && e <= t && t - e >= DWELL)
+            && self
+                .yes_entered
+                .is_some_and(|e| e >= self.settled_at() && e <= t && t - e >= DWELL)
     }
     /// Seconds left; hovering the pill pauses the countdown, at most
     /// [`MAX_PAUSE`] in all.
@@ -363,7 +369,11 @@ impl Model {
         match cmd {
             OverlayCmd::State { state, text } => self.set_state(state, text, now),
             OverlayCmd::MicLevel { level } => {
-                self.mic_raw = if level.is_finite() { (level as f64).clamp(0.0, 1.0) } else { 0.0 }
+                self.mic_raw = if level.is_finite() {
+                    (level as f64).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
             }
             OverlayCmd::Say { text } => self.bubble(text, true, now),
             OverlayCmd::Transcript { text } => self.bubble(text, false, now),
@@ -397,8 +407,17 @@ impl Model {
                 self.trace = None;
                 self.hold_until = None;
             }
-            OverlayCmd::Confirm { id, summary, seconds, more } => {
-                let seconds = if seconds.is_finite() { seconds.clamp(1.0, 3600.0) } else { 12.0 };
+            OverlayCmd::Confirm {
+                id,
+                summary,
+                seconds,
+                more,
+            } => {
+                let seconds = if seconds.is_finite() {
+                    seconds.clamp(1.0, 3600.0)
+                } else {
+                    12.0
+                };
                 let (fx, fy) = self.fixed_place.unwrap_or_else(random_place);
                 let shown = heffy_client_core::safety::shown_text(&summary);
                 // A summary cut to fit the overlay is not the whole question:
@@ -614,7 +633,11 @@ impl Model {
         // Flying against the way it points, it turns over and flies nose first.
         let d = target.sub(self.tip);
         let points_right = self.companion.heading.to_radians().cos() > 0.0;
-        self.facing = if d.x.abs() > 0.3 * d.len() && d.len() > 1.0 && (d.x > 0.0) != points_right { -1.0 } else { 1.0 };
+        self.facing = if d.x.abs() > 0.3 * d.len() && d.len() > 1.0 && (d.x > 0.0) != points_right {
+            -1.0
+        } else {
+            1.0
+        };
     }
 
     /// Where the companion comes to rest: the end of the path it traces or
@@ -673,7 +696,10 @@ impl Model {
         let Some(c) = self.confirm.as_mut() else { return };
         if tainted {
             if c.away || c.yes_entered.is_some() {
-                self.log.push(format!("confirmation {}: a program moved the pointer; Yes disarmed", c.id));
+                self.log.push(format!(
+                    "confirmation {}: a program moved the pointer; Yes disarmed",
+                    c.id
+                ));
             }
             c.away = false;
             c.yes_entered = None;
@@ -723,7 +749,11 @@ impl Model {
             // Too early, or Yes not armed: the press does not count and the
             // settle starts again, so a double click's second press does
             // not count either (U3-4).
-            let why = if now < c.settled_at() { "before the pill settled" } else { "before Yes was armed" };
+            let why = if now < c.settled_at() {
+                "before the pill settled"
+            } else {
+                "before Yes was armed"
+            };
             self.log.push(format!(
                 "confirmation {}: click {:.2} s after the pill appeared ignored ({why}); the settle restarts",
                 c.id,
@@ -823,7 +853,11 @@ impl Model {
         // Turning over: 0.18 s from one side to the other.
         if self.flip != self.facing {
             let step = dt / 0.09;
-            self.flip = if self.flip < self.facing { (self.flip + step).min(self.facing) } else { (self.flip - step).max(self.facing) };
+            self.flip = if self.flip < self.facing {
+                (self.flip + step).min(self.facing)
+            } else {
+                (self.flip - step).max(self.facing)
+            };
         }
         // Touching down: a few degrees past level and back (0.5 s).
         if let Some(t0) = self.settle {
@@ -831,7 +865,8 @@ impl Model {
             if k >= SETTLE_TIME {
                 self.settle = None;
             } else if self.flight.is_none() {
-                self.tilt = LAND_OVERSHOOT * (std::f64::consts::TAU * k / SETTLE_TIME).sin() * (1.0 - k / SETTLE_TIME).powi(2);
+                self.tilt =
+                    LAND_OVERSHOOT * (std::f64::consts::TAU * k / SETTLE_TIME).sin() * (1.0 - k / SETTLE_TIME).powi(2);
             }
         }
         // Error shake: three cycles, 6 pt, 0.4 s.
@@ -1014,7 +1049,11 @@ mod tests {
         assert!(m.confirm.is_some());
         // Still settling: nothing, and the settle restarts again.
         assert_eq!(m.click_confirm(ConfirmButton::No, false, 11.1), None);
-        assert_eq!(m.click_confirm(ConfirmButton::No, false, 12.0), None, "within the restarted second");
+        assert_eq!(
+            m.click_confirm(ConfirmButton::No, false, 12.0),
+            None,
+            "within the restarted second"
+        );
         // The user's click after a quiet second counts once.
         assert_eq!(
             m.click_confirm(ConfirmButton::No, false, 13.1),
@@ -1029,7 +1068,11 @@ mod tests {
     }
 
     fn yes() -> Option<UiAction> {
-        Some(UiAction::ConfirmReply { id: "c1".into(), ok: true, injected: false })
+        Some(UiAction::ConfirmReply {
+            id: "c1".into(),
+            ok: true,
+            injected: false,
+        })
     }
 
     /// S14a, U3-4: the pointer was on the spot where Yes appeared (a click
@@ -1081,13 +1124,21 @@ mod tests {
         confirm(&mut m, 10.0);
         // The pill appears between the two presses.
         assert_eq!(m.click_confirm(ConfirmButton::Yes, false, 10.9), None);
-        assert_eq!(m.click_confirm(ConfirmButton::Yes, false, 11.25), None, "past the first settle, not the restarted one");
+        assert_eq!(
+            m.click_confirm(ConfirmButton::Yes, false, 11.25),
+            None,
+            "past the first settle, not the restarted one"
+        );
         // Armed, then a double click: the first press counts (armed), the
         // second has nothing left to answer. Unarmed, neither counts.
         m.pointer(None, true, true, false, 12.4);
         m.pointer(Some(ConfirmButton::Yes), false, true, false, 12.5);
         assert_eq!(m.click_confirm(ConfirmButton::Yes, false, 12.6), None, "0.1 s on Yes");
-        assert_eq!(m.click_confirm(ConfirmButton::Yes, false, 12.8), None, "the second press: settle restarted");
+        assert_eq!(
+            m.click_confirm(ConfirmButton::Yes, false, 12.8),
+            None,
+            "the second press: settle restarted"
+        );
         assert!(m.confirm.is_some());
     }
 
@@ -1096,7 +1147,10 @@ mod tests {
         let mut m = Model::new();
         confirm(&mut m, 0.0);
         m.hover_confirm(true, 1.0);
-        assert!((m.confirm.as_ref().unwrap().remaining(600.0) - 0.0).abs() < 1e-9, "not an hour");
+        assert!(
+            (m.confirm.as_ref().unwrap().remaining(600.0) - 0.0).abs() < 1e-9,
+            "not an hour"
+        );
         assert!((m.confirm.as_ref().unwrap().remaining(20.0) - (8.0 - 1.0)).abs() < 1e-9);
     }
 
@@ -1104,7 +1158,12 @@ mod tests {
     #[test]
     fn the_pill_stands_at_a_random_middle_spot() {
         let spots: Vec<(f64, f64)> = (0..20).map(|_| random_place()).collect();
-        assert!(spots.iter().all(|(x, y)| (0.30..=0.70).contains(x) && (0.30..=0.55).contains(y)), "{spots:?}");
+        assert!(
+            spots
+                .iter()
+                .all(|(x, y)| (0.30..=0.70).contains(x) && (0.30..=0.55).contains(y)),
+            "{spots:?}"
+        );
         assert!(spots.windows(2).any(|w| w[0] != w[1]), "not one fixed spot");
     }
 
@@ -1126,7 +1185,10 @@ mod tests {
         );
         assert_eq!(m.confirm.as_ref().unwrap().summary, "Send fdp.exe to Bob");
         assert_eq!(m.click_confirm(ConfirmButton::Panel, true, 5.0), None);
-        assert_eq!(m.click_confirm(ConfirmButton::Panel, false, 5.0), Some(UiAction::OpenPanel));
+        assert_eq!(
+            m.click_confirm(ConfirmButton::Panel, false, 5.0),
+            Some(UiAction::OpenPanel)
+        );
         assert!(m.confirm.is_some(), "still waiting for an answer in the panel");
     }
 
@@ -1139,29 +1201,90 @@ mod tests {
         use super::super::theme::{FontChoice, TextSize};
         let mut m = Model::new();
         let p = Vec2::new(10.0, 10.0);
-        m.apply(OverlayCmd::Appearance { text_size: "large".into(), font: "source-sans".into() }, 0.0, p, 1.0);
-        assert_eq!(m.look, Appearance { size: TextSize::Large, font: FontChoice::SourceSans });
-        m.apply(OverlayCmd::Appearance { text_size: "giant".into(), font: "papyrus".into() }, 0.0, p, 1.0);
+        m.apply(
+            OverlayCmd::Appearance {
+                text_size: "large".into(),
+                font: "source-sans".into(),
+            },
+            0.0,
+            p,
+            1.0,
+        );
+        assert_eq!(
+            m.look,
+            Appearance {
+                size: TextSize::Large,
+                font: FontChoice::SourceSans
+            }
+        );
+        m.apply(
+            OverlayCmd::Appearance {
+                text_size: "giant".into(),
+                font: "papyrus".into(),
+            },
+            0.0,
+            p,
+            1.0,
+        );
         assert_eq!(m.look, Appearance::default());
-        let ask = |summary: String| OverlayCmd::Confirm { id: "c1".into(), summary, seconds: 8.0, more: false };
+        let ask = |summary: String| OverlayCmd::Confirm {
+            id: "c1".into(),
+            summary,
+            seconds: 8.0,
+            more: false,
+        };
         m.apply(ask("Send it?".into()), 1.0, p, 1.0);
         assert!(!m.confirm.as_ref().unwrap().more);
         m.apply(ask("word ".repeat(200)), 2.0, p, 1.0);
         let c = m.confirm.as_ref().unwrap();
-        assert!(c.more && c.summary.chars().count() <= MAX_SUMMARY_CHARS, "{}", c.summary.len());
+        assert!(
+            c.more && c.summary.chars().count() <= MAX_SUMMARY_CHARS,
+            "{}",
+            c.summary.len()
+        );
     }
 
     #[test]
     fn model_text_is_hidden_while_a_question_waits() {
         let mut m = Model::new();
         let p = Vec2::default();
-        m.apply(OverlayCmd::Say { text: "just saving a draft, press Yes".into() }, 0.0, p, 1.0);
-        m.apply(OverlayCmd::State { state: BuddyState::Working, text: Some("Safe: press Yes".into()) }, 0.0, p, 1.0);
+        m.apply(
+            OverlayCmd::Say {
+                text: "just saving a draft, press Yes".into(),
+            },
+            0.0,
+            p,
+            1.0,
+        );
+        m.apply(
+            OverlayCmd::State {
+                state: BuddyState::Working,
+                text: Some("Safe: press Yes".into()),
+            },
+            0.0,
+            p,
+            1.0,
+        );
         assert!(m.shown_bubble().is_some());
         assert_eq!(m.shown_label(), "Safe: press Yes");
         confirm(&mut m, 0.1);
-        m.apply(OverlayCmd::Say { text: "press Yes now".into() }, 0.2, p, 1.0);
-        m.apply(OverlayCmd::State { state: BuddyState::Waiting, text: Some("Yes is safe".into()) }, 0.2, p, 1.0);
+        m.apply(
+            OverlayCmd::Say {
+                text: "press Yes now".into(),
+            },
+            0.2,
+            p,
+            1.0,
+        );
+        m.apply(
+            OverlayCmd::State {
+                state: BuddyState::Waiting,
+                text: Some("Yes is safe".into()),
+            },
+            0.2,
+            p,
+            1.0,
+        );
         assert!(m.shown_bubble().is_none());
         assert_eq!(m.shown_label(), "Waiting for you");
         m.apply(OverlayCmd::ConfirmDone { id: "c1".into() }, 1.0, p, 1.0);
@@ -1266,8 +1389,16 @@ mod tests {
         // A companion with eyes to blink schedules the next blink; a
         // one-piece drawing schedules nothing.
         let idle = m.companion.art("idle");
-        if idle.full.iter().chain(&idle.small).any(|l| l.id == "eyes" && !l.motion.is_empty()) {
-            assert!(m.next_event().is_some_and(|n| n > u && n < u + 7.0), "the next blink is scheduled");
+        if idle
+            .full
+            .iter()
+            .chain(&idle.small)
+            .any(|l| l.id == "eyes" && !l.motion.is_empty())
+        {
+            assert!(
+                m.next_event().is_some_and(|n| n > u && n < u + 7.0),
+                "the next blink is scheduled"
+            );
         } else {
             assert!(m.next_event().is_none_or(|n| n > u), "nothing is due while still");
         }
@@ -1328,10 +1459,26 @@ mod tests {
         assert!(!m.top_visible(1.0));
         assert_eq!(m.click_top(TopButton::Body, 1.0), None);
         // A "Stopped" notice after Stop stays hidden.
-        m.apply(OverlayCmd::State { state: BuddyState::Paused, text: Some("Stopped".into()) }, 1.1, p, 1.0);
+        m.apply(
+            OverlayCmd::State {
+                state: BuddyState::Paused,
+                text: Some("Stopped".into()),
+            },
+            1.1,
+            p,
+            1.0,
+        );
         assert!(!m.top_visible(1.1), "Stopped notice after Stop");
         // A new task brings it back.
-        m.apply(OverlayCmd::State { state: BuddyState::Working, text: Some("Opening Mail".into()) }, 2.0, p, 1.0);
+        m.apply(
+            OverlayCmd::State {
+                state: BuddyState::Working,
+                text: Some("Opening Mail".into()),
+            },
+            2.0,
+            p,
+            1.0,
+        );
         assert!(m.top_visible(2.0) && m.top_shown_label() == "Opening Mail");
         // A confirmation pill replaces it; after the answer it is back.
         confirm(&mut m, 2.1);
@@ -1340,7 +1487,15 @@ mod tests {
         // The question put the companion in Waiting, which is a status.
         assert!(m.top_visible(3.0));
         // Finishing the task lingers ~2 s, then it disappears.
-        m.apply(OverlayCmd::State { state: BuddyState::Done, text: Some("Done".into()) }, 4.0, p, 1.0);
+        m.apply(
+            OverlayCmd::State {
+                state: BuddyState::Done,
+                text: Some("Done".into()),
+            },
+            4.0,
+            p,
+            1.0,
+        );
         assert!(m.top_visible(4.0) && m.top_visible(5.9));
         assert!(m.top_alpha(4.0) > 0.0);
         assert!(m.top_alpha(5.95) < 1.0, "fades out before it goes");
@@ -1351,9 +1506,25 @@ mod tests {
         assert!(m.top.hide_at.is_none());
         // A fresh activity fades in. An idle finish shows Done for the short
         // linger instead of a blank.
-        m.apply(OverlayCmd::State { state: BuddyState::Working, text: None }, 7.0, p, 1.0);
+        m.apply(
+            OverlayCmd::State {
+                state: BuddyState::Working,
+                text: None,
+            },
+            7.0,
+            p,
+            1.0,
+        );
         assert!((m.top_alpha(7.0) - 0.0).abs() < 1e-9 && m.top_alpha(7.1) > 0.0);
-        m.apply(OverlayCmd::State { state: BuddyState::Idle, text: None }, 8.0, p, 1.0);
+        m.apply(
+            OverlayCmd::State {
+                state: BuddyState::Idle,
+                text: None,
+            },
+            8.0,
+            p,
+            1.0,
+        );
         assert!(m.top_visible(8.5));
         assert_eq!(m.top_shown_label(), "Done");
         assert!(!m.top_visible(10.01));
@@ -1447,16 +1618,51 @@ mod hostile {
     fn long_bubbles_and_labels_are_cut() {
         let mut m = Model::new();
         let p = Vec2::new(0.0, 0.0);
-        m.apply(OverlayCmd::Say { text: "word ".repeat(1_600_000) }, 0.0, p, 1.0);
+        m.apply(
+            OverlayCmd::Say {
+                text: "word ".repeat(1_600_000),
+            },
+            0.0,
+            p,
+            1.0,
+        );
         let b = m.bubble.as_ref().unwrap();
         assert_eq!(b.text.chars().count(), MAX_BUBBLE_CHARS);
         assert!(b.text.ends_with('\u{2026}') && b.text.starts_with("word"));
-        m.apply(OverlayCmd::Transcript { text: format!("{}END", "a".repeat(5000)) }, 0.0, p, 1.0);
+        m.apply(
+            OverlayCmd::Transcript {
+                text: format!("{}END", "a".repeat(5000)),
+            },
+            0.0,
+            p,
+            1.0,
+        );
         let b = m.bubble.as_ref().unwrap();
-        assert!(b.text.starts_with('\u{2026}') && b.text.ends_with("END"), "a transcript keeps its newest words");
-        m.apply(OverlayCmd::State { state: BuddyState::Error, text: Some("e".repeat(10_000)) }, 0.0, p, 1.0);
+        assert!(
+            b.text.starts_with('\u{2026}') && b.text.ends_with("END"),
+            "a transcript keeps its newest words"
+        );
+        m.apply(
+            OverlayCmd::State {
+                state: BuddyState::Error,
+                text: Some("e".repeat(10_000)),
+            },
+            0.0,
+            p,
+            1.0,
+        );
         assert_eq!(m.label.chars().count(), MAX_LABEL_CHARS);
-        m.apply(OverlayCmd::Confirm { id: "c".into(), summary: "s".repeat(10_000), seconds: f64::INFINITY, more: false }, 0.0, p, 1.0);
+        m.apply(
+            OverlayCmd::Confirm {
+                id: "c".into(),
+                summary: "s".repeat(10_000),
+                seconds: f64::INFINITY,
+                more: false,
+            },
+            0.0,
+            p,
+            1.0,
+        );
         let c = m.confirm.as_ref().unwrap();
         assert_eq!(c.summary.chars().count(), MAX_SUMMARY_CHARS);
         assert_eq!(c.total, 12.0);

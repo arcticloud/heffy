@@ -19,7 +19,7 @@ from heffy.server import session as session_mod
 from heffy.server import wake_listen
 from heffy.server.dispatch import WireGate
 from heffy.server.wake_listen import SOUNDS, voice_answer
-from test_wake import QUIET, SPEECH, ScriptedDetector, mic, new_session, settle
+from test_wake import QUIET, SPEECH, mic, new_session, settle
 
 
 def answers(text, want):
@@ -127,6 +127,7 @@ def test_a_spoken_no_drops_it_and_a_wrong_word_is_not_an_answer(monkeypatch):
         await start_wake(s)
         stub_stt(monkeypatch, "нет")
         started = []
+
         async def start(text, **kw):
             started.append((text, kw))
 
@@ -196,6 +197,7 @@ def test_a_spoken_answer_counts_only_within_a_few_seconds_after_the_question(mon
         await start_wake(s)
         stub_stt(monkeypatch, "да")
         started = []
+
         async def start(text, **kw):
             started.append((text, kw))
 
@@ -369,17 +371,13 @@ def test_a_stale_silent_before_the_answer_audio_does_not_approve_it(monkeypatch)
         await settle()
         (q,) = asks(ws.events)
         # Silent was measured only up to 0.8, before the answer audio at 1.0.
-        await say(
-            ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "silent"}, cover=(0.0, 0.8)
-        )
+        await say(ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "silent"}, cover=(0.0, 0.8))
         await answer_audio(s, ts=1.0)
         await asyncio.sleep(0.05)
         assert not done(ws.events) and not started, "a stale silent must not approve the answer"
         # A fresh report covering the answer audio confirms silence and lets
         # the yes through.
-        await say(
-            ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "silent"}, cover=(0.0, 1.2)
-        )
+        await say(ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "silent"}, cover=(0.0, 1.2))
         await asyncio.wait_for(task, 2)
         assert started == [("open the browser", {"origin": "wake"})]
         assert done(ws.events) == [{"confirm_id": q["confirm_id"], "approved": True}]
@@ -441,21 +439,15 @@ def test_sound_playing_while_waiting_for_coverage_taints_the_yes(monkeypatch):
         task = asyncio.create_task(s.wake_ask("open the browser", "playing"))
         await settle()
         (q,) = asks(ws.events)
-        await say(
-            ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "silent"}, cover=(0.0, 0.8)
-        )
+        await say(ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "silent"}, cover=(0.0, 0.8))
         await answer_audio(s, ts=1.0)
         await asyncio.sleep(0.05)
         assert not done(ws.events) and not started
         # While waiting for coverage, the next report says this computer was
         # playing sound over the answer audio: the attempt is lost, even if a
         # later silent report covers it.
-        await say(
-            ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "playing"}, cover=(0.0, 1.1)
-        )
-        await say(
-            ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "silent"}, cover=(0.0, 1.2)
-        )
+        await say(ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "playing"}, cover=(0.0, 1.1))
+        await say(ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "silent"}, cover=(0.0, 1.2))
         await asyncio.sleep(0.05)
         assert not done(ws.events) and not started
         # A click still works.
@@ -487,16 +479,12 @@ def test_answer_audio_coverage_must_include_the_whole_captured_chunk(monkeypatch
         # Media ts is the capture time of the chunk's first sample; the last
         # sample ends 8000 bytes / 2 / 24000 = 0.1667 s later. A report ending
         # at the first sample's timestamp therefore does not cover the audio.
-        await say(
-            ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "silent"}, cover=(0.0, 1.0)
-        )
+        await say(ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "silent"}, cover=(0.0, 1.0))
         await answer_audio(s, ts=1.0)
         await asyncio.sleep(0.03)
         assert not done(ws.events) and not started, "coverage ending at the first sample is not enough"
         # A fresh report covering the end of the last sample lets it through.
-        await say(
-            ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "silent"}, cover=(0.0, 1.17)
-        )
+        await say(ws, s, {"confirm_id": q["confirm_id"], "ready": True, "sound": "silent"}, cover=(0.0, 1.17))
         await asyncio.wait_for(task, 2)
         assert started == [("open the browser", {"origin": "wake"})]
         assert done(ws.events) == [{"confirm_id": q["confirm_id"], "approved": True}]
@@ -523,9 +511,7 @@ def test_confirm_voice_fields_are_validated(monkeypatch):
                 await s.receive(json.dumps({"type": "confirm.voice", "data": bad}))
         # An unknown confirm_id is ignored, not an error.
         await s.receive(
-            json.dumps(
-                {"type": "confirm.voice", "data": {"confirm_id": "missing", "ready": True, "sound": "silent"}}
-            )
+            json.dumps({"type": "confirm.voice", "data": {"confirm_id": "missing", "ready": True, "sound": "silent"}})
         )
 
     asyncio.run(run())

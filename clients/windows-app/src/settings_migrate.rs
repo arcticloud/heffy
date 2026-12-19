@@ -53,7 +53,10 @@ pub fn version_of(raw: &Value) -> u32 {
 /// chain then runs nothing and writes nothing.
 #[allow(dead_code)]
 pub fn future(file_raw: Option<&Value>, seal_raw: Option<&Value>) -> bool {
-    [file_raw, seal_raw].into_iter().flatten().any(|raw| version_of(raw) > CURRENT)
+    [file_raw, seal_raw]
+        .into_iter()
+        .flatten()
+        .any(|raw| version_of(raw) > CURRENT)
 }
 
 /// What the start of the app does with the settings schema.
@@ -79,8 +82,18 @@ pub struct Migration {
 #[allow(dead_code)]
 pub fn at_start(settings: &Settings, file_raw: Option<&Value>, seal_raw: Option<&Value>) -> Migration {
     if future(file_raw, seal_raw) {
-        let version = [file_raw, seal_raw].into_iter().flatten().map(version_of).max().unwrap_or(CURRENT);
-        return Migration { settings: None, ran: Vec::new(), future: true, version };
+        let version = [file_raw, seal_raw]
+            .into_iter()
+            .flatten()
+            .map(version_of)
+            .max()
+            .unwrap_or(CURRENT);
+        return Migration {
+            settings: None,
+            ran: Vec::new(),
+            future: true,
+            version,
+        };
     }
     let file_version = file_raw.map(version_of);
     let seal_version = seal_raw.map_or(1, version_of);
@@ -93,8 +106,17 @@ pub fn at_start(settings: &Settings, file_raw: Option<&Value>, seal_raw: Option<
 /// settings save path.
 pub fn at_versions(settings: &Settings, file_version: Option<u32>, seal_version: u32) -> Migration {
     if seal_version > CURRENT || file_version.is_some_and(|v| v > CURRENT) {
-        let version = [file_version, Some(seal_version)].into_iter().flatten().max().unwrap_or(CURRENT);
-        return Migration { settings: None, ran: Vec::new(), future: true, version };
+        let version = [file_version, Some(seal_version)]
+            .into_iter()
+            .flatten()
+            .max()
+            .unwrap_or(CURRENT);
+        return Migration {
+            settings: None,
+            ran: Vec::new(),
+            future: true,
+            version,
+        };
     }
     // The protected copy decides the profile's version when it was read;
     // the chain only runs for a profile whose copy was readable, which the
@@ -116,10 +138,20 @@ pub fn at_versions(settings: &Settings, file_version: Option<u32>, seal_version:
     }
     let needs_stamp = seal_version < CURRENT || file_version.is_some_and(|v| v < CURRENT) || !ran.is_empty();
     if !needs_stamp {
-        return Migration { settings: None, ran, future: false, version: seal_version };
+        return Migration {
+            settings: None,
+            ran,
+            future: false,
+            version: seal_version,
+        };
     }
     s.schema_version = CURRENT;
-    Migration { settings: Some(s), ran, future: false, version: seal_version }
+    Migration {
+        settings: Some(s),
+        ran,
+        future: false,
+        version: seal_version,
+    }
 }
 
 /// What the start of the app decided about both settings documents.
@@ -142,11 +174,7 @@ pub struct Boot {
 /// reads the settings. Reads both documents as raw JSON first, decides the
 /// schema state before any repair or write, and saves through
 /// `safety_write` and the settings file only when something changed.
-pub fn boot(
-    data_dir: &Path,
-    stored: Stored,
-    safety_write: &mut dyn FnMut(&Settings) -> Result<(), String>,
-) -> Boot {
+pub fn boot(data_dir: &Path, stored: Stored, safety_write: &mut dyn FnMut(&Settings) -> Result<(), String>) -> Boot {
     let machine = crate::autostart::installed_machine_transfer();
     let had_protected_copy = matches!(stored, Stored::Found(_));
     let legacy = if had_protected_copy || machine.is_some() {
@@ -191,7 +219,11 @@ pub fn boot_with(
 
     // A document from a newer schema: use the known protected fields,
     // read-only for the session; never rewrite, never repair, no question.
-    let future_version = [file_version, seal_version].into_iter().flatten().filter(|v| *v > CURRENT).max();
+    let future_version = [file_version, seal_version]
+        .into_iter()
+        .flatten()
+        .filter(|v| *v > CURRENT)
+        .max();
     if let Some(version) = future_version {
         log(&format!(
             "settings: schema version {} is newer than this build ({}); Heffy runs with the protected copy's values and changed nothing",
@@ -200,14 +232,24 @@ pub fn boot_with(
         return match crate::seal::start(&file_settings, exists, stored) {
             Start::Use { mut settings, .. } => {
                 settings.schema_version = version;
-                Boot { settings, ask: None, notice: None, read_only: true }
+                Boot {
+                    settings,
+                    ask: None,
+                    notice: None,
+                    read_only: true,
+                }
             }
             Start::Ask { running, file, why } => {
                 log(match why {
                     Why::Missing => "settings: no protected copy; asking",
                     Why::Unreadable(_) => "settings: the protected copy could not be read; asking",
                 });
-                Boot { settings: running, ask: Some((file, why)), notice: None, read_only: true }
+                Boot {
+                    settings: running,
+                    ask: Some((file, why)),
+                    notice: None,
+                    read_only: true,
+                }
             }
         };
     }
@@ -232,7 +274,11 @@ pub fn boot_with(
         settings = safety.apply(&file_settings);
     } else {
         match crate::seal::start(&file_settings, exists, stored) {
-            Start::Use { settings: start_settings, write, notice: n } => {
+            Start::Use {
+                settings: start_settings,
+                write,
+                notice: n,
+            } => {
                 settings = start_settings;
                 start_write = write;
                 start_file_due = write && exists;
@@ -246,7 +292,12 @@ pub fn boot_with(
                     Why::Missing => "settings: no protected copy; asking",
                     Why::Unreadable(_) => "settings: the protected copy could not be read; asking",
                 });
-                return Boot { settings: running, ask: Some((file, why)), notice: None, read_only: false };
+                return Boot {
+                    settings: running,
+                    ask: Some((file, why)),
+                    notice: None,
+                    read_only: false,
+                };
             }
         }
     }
@@ -314,7 +365,10 @@ pub fn boot_with(
         log(line);
     }
     if committed && migrated {
-        log(&format!("settings: the settings schema was migrated to version {}", CURRENT));
+        log(&format!(
+            "settings: the settings schema was migrated to version {}",
+            CURRENT
+        ));
     }
     if stale && !migrated && !transfer_write && !start_write {
         log("settings: the settings file was older than the protected copy and was written again from it");
@@ -332,7 +386,12 @@ pub fn boot_with(
             log(&format!("settings: {e}"));
         }
     }
-    Boot { settings, ask: None, notice, read_only: false }
+    Boot {
+        settings,
+        ask: None,
+        notice,
+        read_only: false,
+    }
 }
 
 #[cfg(test)]
@@ -360,7 +419,15 @@ mod tests {
         // The stamped documents: the second run is a no-op.
         let stamped = json!({"schema_version": CURRENT});
         let second = at_start(&s, Some(&stamped), Some(&stamped));
-        assert_eq!(second, Migration { settings: None, ran: Vec::new(), future: false, version: CURRENT });
+        assert_eq!(
+            second,
+            Migration {
+                settings: None,
+                ran: Vec::new(),
+                future: false,
+                version: CURRENT
+            }
+        );
     }
 
     #[test]

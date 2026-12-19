@@ -46,7 +46,9 @@ def require_normal_user() -> None:
     except OSError as exc:
         raise ElevatedProcessError(f"Heffy could not check its Windows permissions. {exc}") from exc
     if elevated:
-        raise ElevatedProcessError("Heffy is running as administrator. Open Heffy from the Start menu with your usual permissions.")
+        raise ElevatedProcessError(
+            "Heffy is running as administrator. Open Heffy from the Start menu with your usual permissions."
+        )
 
 
 def home_dir() -> Path:
@@ -69,7 +71,7 @@ def ensure_home(directory: Path | None = None) -> Path:
         info = directory.lstat()
         reparse = getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
         if not stat.S_ISDIR(info.st_mode) or reparse:
-            raise OSError("The path must be a folder in your profile, with no link or junction.")
+            raise OSError("The path must be a folder in your profile, with no link or junction.") from None
         # A folder made by an older build (or by hand) may exist with a broad
         # ACL. Writing to it can succeed while anyone else can read its
         # control token, so check privacy too and make the failure repairable.
@@ -77,7 +79,7 @@ def ensure_home(directory: Path | None = None) -> Path:
             raise PermissionError(
                 f'Heffy could not verify that its data folder at "{directory}" is private: {problem} '
                 "Heffy can repair its folder permissions."
-            )
+            ) from None
     return directory
 
 

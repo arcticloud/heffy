@@ -305,7 +305,10 @@ def model_check(health: dict | None, cfg, port: int = 8765, check_now=None, plan
         status, fix = "no_vision", "Open Heffy, go to Settings > Models and pick a model that sees images."
         message = message or f"The provider says {model} takes no images, and Heffy has to see the screen."
     elif problem == "url":
-        status, fix = "check_failed", "Open Heffy, go to Settings > Models and check the server address you gave for this model."
+        status, fix = (
+            "check_failed",
+            "Open Heffy, go to Settings > Models and check the server address you gave for this model.",
+        )
     elif problem in _UNREACHABLE and vendor in LOCAL_SERVERS:
         name, start = LOCAL_SERVERS[vendor]
         status, fix = "server_down", f"Start {name} ({start}) and load {model}."
@@ -355,7 +358,7 @@ def speech_check(health: dict | None) -> dict:
 
 
 def _windows_microphone() -> str:
-    """"allowed", "blocked" or "unknown": the Windows privacy switches for
+    """ "allowed", "blocked" or "unknown": the Windows privacy switches for
     the microphone (the whole device, this user, and desktop apps)."""
     try:
         import winreg
@@ -409,7 +412,10 @@ def permissions_check(microphone=None, elevated=None) -> dict:
                 required=False,
             )
         return check(
-            True, "ok", "Screen capture needs no permission on Windows. The microphone is not blocked." + limit, required=False
+            True,
+            "ok",
+            "Screen capture needs no permission on Windows. The microphone is not blocked." + limit,
+            required=False,
         )
     from .cli import _perm_checks
 

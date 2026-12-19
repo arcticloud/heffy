@@ -9,8 +9,8 @@ mod brainhost;
 mod companion;
 mod contracts;
 mod controller;
-mod diag_export;
 mod desk;
+mod diag_export;
 mod history;
 mod home_acl;
 mod hotkeys;
@@ -272,7 +272,10 @@ fn admin_owner(sd: &heffy_windows::trust::Security) -> bool {
     // nothing about who may change the folder or file: such a chain is
     // refused like a planted one.
     sd.dacl.is_some()
-        && sd.owner.as_deref().is_some_and(|o| heffy_windows::trust::SYSTEM_SIDS.contains(&o))
+        && sd
+            .owner
+            .as_deref()
+            .is_some_and(|o| heffy_windows::trust::SYSTEM_SIDS.contains(&o))
 }
 
 #[cfg(windows)]
@@ -286,8 +289,8 @@ fn trusted_line_in(
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_APPEND_DATA, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        READ_CONTROL,
+        FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, READ_CONTROL,
     };
     if windows_dir.as_os_str().is_empty() {
         return false;
@@ -297,11 +300,14 @@ fn trusted_line_in(
     // below it is opened: a planted link or directory is never followed,
     // and a held handle cannot be renamed or deleted, so nothing can be
     // swapped in between the check and the write.
-    let chain = [windows_dir.to_path_buf(), windows_dir.join("Logs"), windows_dir.join("Logs").join("Heffy")];
+    let chain = [
+        windows_dir.to_path_buf(),
+        windows_dir.join("Logs"),
+        windows_dir.join("Logs").join("Heffy"),
+    ];
     let mut held = Vec::new();
     for path in chain.iter() {
-        let dir = match hold_dir(path)
-        {
+        let dir = match hold_dir(path) {
             // Only a plain directory owned as expected: a planted link or
             // directory is never followed, and nothing is created inside
             // one either.
@@ -342,7 +348,9 @@ fn trusted_line_in(
         },
         _ => return false,
     };
-    let Some((sd, _)) = heffy_windows::trust::file_security(&file) else { return false };
+    let Some((sd, _)) = heffy_windows::trust::file_security(&file) else {
+        return false;
+    };
     let mut info = ByHandleInfo::default();
     // SAFETY: a live handle the checks above held on to, and a struct of
     // the documented layout.
@@ -1177,7 +1185,10 @@ mod start_tests {
         assert_eq!(
             shown.into_inner(),
             vec![
-                ("Heffy could not start.".to_string(), Some("the panel could not be built".to_string())),
+                (
+                    "Heffy could not start.".to_string(),
+                    Some("the panel could not be built".to_string())
+                ),
                 (home_acl::ADMIN_MESSAGE.to_string(), Some("no desktop".to_string())),
             ]
         );
@@ -1222,7 +1233,9 @@ mod start_tests {
         // production owner check itself is tested just below.
         let me = heffy_windows::trust::current_user_sid().unwrap();
         let ok = move |sd: &heffy_windows::trust::Security| {
-            sd.owner.as_deref().is_some_and(|o| o == me || heffy_windows::trust::SYSTEM_SIDS.contains(&o))
+            sd.owner
+                .as_deref()
+                .is_some_and(|o| o == me || heffy_windows::trust::SYSTEM_SIDS.contains(&o))
         };
         assert!(!trusted_line_in(
             std::path::Path::new(""),
@@ -1262,7 +1275,10 @@ mod start_tests {
                 .map(|o| o.status.success())
                 .unwrap_or(false)
         };
-        assert!(mklink("/H", &path, &other), "the hard link can be made in the same volume");
+        assert!(
+            mklink("/H", &path, &other),
+            "the hard link can be made in the same volume"
+        );
         assert!(!trusted_line_in(&root, "a hard-linked file", &ok));
         std::fs::remove_file(&path).unwrap();
         // A symbolic link (a reparse point) as the file is refused too, when
@@ -1270,7 +1286,11 @@ mod start_tests {
         // integrity does not grant).
         if mklink("", &path, &other) {
             assert!(!trusted_line_in(&root, "a linked file", &ok));
-            assert_eq!(std::fs::read_to_string(&other).unwrap(), "", "nothing written through the link");
+            assert_eq!(
+                std::fs::read_to_string(&other).unwrap(),
+                "",
+                "nothing written through the link"
+            );
             std::fs::remove_file(&path).unwrap();
         }
         // A junction in the chain points elsewhere: never followed, nothing
@@ -1281,7 +1301,10 @@ mod start_tests {
         std::fs::remove_dir(root.join("Logs").join("Heffy")).ok();
         assert!(mklink("/J", &root.join("Logs").join("Heffy"), &away));
         assert!(!trusted_line_in(&root, "through a junction", &ok));
-        assert!(std::fs::read_dir(&away).unwrap().next().is_none(), "the junction stayed closed");
+        assert!(
+            std::fs::read_dir(&away).unwrap().next().is_none(),
+            "the junction stayed closed"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1297,7 +1320,10 @@ mod start_tests {
             assert!(admin_owner(&sd(owner)), "{owner} owns the trusted chain");
         }
         assert!(!admin_owner(&sd("S-1-5-21-123")), "a user does not");
-        assert!(!admin_owner(&heffy_windows::trust::Security { owner: None, dacl: Some(Vec::new()) }));
+        assert!(!admin_owner(&heffy_windows::trust::Security {
+            owner: None,
+            dacl: Some(Vec::new())
+        }));
         // A NULL DACL grants everyone everything: refused even when the
         // owner is one of the trusted accounts.
         let null_dacl = |owner: Option<&str>| heffy_windows::trust::Security {
@@ -1305,7 +1331,10 @@ mod start_tests {
             dacl: None,
         };
         for owner in heffy_windows::trust::SYSTEM_SIDS {
-            assert!(!admin_owner(&null_dacl(Some(owner))), "a NULL DACL proves nothing, not even for {owner}");
+            assert!(
+                !admin_owner(&null_dacl(Some(owner))),
+                "a NULL DACL proves nothing, not even for {owner}"
+            );
         }
         assert!(!admin_owner(&null_dacl(None)));
     }
@@ -1370,7 +1399,8 @@ mod start_tests {
         // The dialog path exists exactly once, in `finish`'s Dialog arm.
         // (The pattern is split so this source line cannot match itself.)
         assert_eq!(
-            main.matches(concat!("Report::Dialog => dialog(fx, ", "line, detail),")).count(),
+            main.matches(concat!("Report::Dialog => dialog(fx, ", "line, detail),"))
+                .count(),
             1
         );
     }

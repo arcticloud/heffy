@@ -70,7 +70,10 @@ fn same_events_media_header_and_modes() {
     assert_eq!(s["x-endpoint"]["default_url"], json!(DEFAULT_BRAIN_URL));
     // Every capability a Rust client can send, the ones merged in from
     // separate branches included (wake: S20, ax.at: S12, open).
-    for cap in CAPABILITIES.into_iter().chain([CAP_LIVE, CAP_VOICE_OUT, CAP_OPEN, CAP_WAKE, CAP_AX_AT]) {
+    for cap in CAPABILITIES
+        .into_iter()
+        .chain([CAP_LIVE, CAP_VOICE_OUT, CAP_OPEN, CAP_WAKE, CAP_AX_AT])
+    {
         assert!(s["x-capabilities"].as_array().unwrap().contains(&json!(cap)), "{cap}");
     }
 }

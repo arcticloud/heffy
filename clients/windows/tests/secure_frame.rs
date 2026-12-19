@@ -87,7 +87,12 @@ fn focus_control(window: HWND, id: i32) {
 fn decode(jpeg: &[u8]) -> (u32, u32, Vec<u8>) {
     let path = std::env::temp_dir().join(format!("heffy-secure-{}.jpg", std::process::id()));
     std::fs::write(&path, jpeg).unwrap();
-    let wide: Vec<u16> = path.as_os_str().to_string_lossy().encode_utf16().chain(Some(0)).collect();
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
     // SAFETY: WIC calls on this thread (COM initialized by win::init).
     let out = unsafe {
         let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
@@ -130,7 +135,10 @@ fn mean_inside(frame: &Frame, region: [f64; 4], rect: [f64; 4]) -> f64 {
     let y0 = ((rect[1] - region[1]) * s + 4.0) as u32;
     let x1 = ((rect[0] + rect[2] - region[0]) * s - 4.0) as u32;
     let y1 = ((rect[1] + rect[3] - region[1]) * s - 4.0) as u32;
-    assert!(x1 > x0 && y1 > y0 && x1 <= w && y1 <= h, "the field is inside the frame");
+    assert!(
+        x1 > x0 && y1 > y0 && x1 <= w && y1 <= h,
+        "the field is inside the frame"
+    );
     let (mut sum, mut n) = (0u64, 0u64);
     for y in y0..y1 {
         for x in x0..x1 {

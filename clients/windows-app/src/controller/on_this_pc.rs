@@ -10,8 +10,8 @@
 //!   voice the Windows one. `brainhost` keeps keys and cloud speech away
 //!   from such a brain, and `set_live` keeps Live off.
 
-use crate::controller::offline::{self, OfflineMsg, OfflineReq, VISION_NAME, mb};
 use super::*;
+use crate::controller::offline::{self, OfflineMsg, OfflineReq, VISION_NAME, mb};
 
 /// What `Models::installing` / `removing` hold while this runs.
 pub(super) const ON_THIS_PC: &str = "on-this-pc";
@@ -36,7 +36,10 @@ pub(super) fn keep_local(s: &mut Settings, ready: &[String], fallback: &str) {
     // Speech on this PC means a model Heffy runs itself. Any other name is a
     // server (`custom-stt:`, `whisper-local:`), and one on 127.0.0.1 may send
     // the voice on, so it does not stay. [G1]
-    let own = s.voice_local && s.speech_model.as_deref().is_some_and(|m| crate::controller::speech::info(m).is_some());
+    let own = s.voice_local
+        && s.speech_model
+            .as_deref()
+            .is_some_and(|m| crate::controller::speech::info(m).is_some());
     if !own {
         s.voice_local = false;
         let here = s
@@ -89,7 +92,9 @@ impl Controller {
             v.state = "checking".into();
         }
         let language = self.settings.voice_language.clone();
-        self.ports.speech_models.send(SpeechReq::Offline(OfflineReq::Plan { language }));
+        self.ports
+            .speech_models
+            .send(SpeechReq::Offline(OfflineReq::Plan { language }));
     }
 
     fn keep_on_this_pc(&mut self) {
@@ -105,7 +110,10 @@ impl Controller {
         }
         let v = &self.view.on_this_pc;
         if v.state == "unavailable" {
-            let why = v.error.clone().unwrap_or_else(|| "This PC cannot run the model.".into());
+            let why = v
+                .error
+                .clone()
+                .unwrap_or_else(|| "This PC cannot run the model.".into());
             self.notice(why);
             return;
         }
@@ -144,7 +152,9 @@ impl Controller {
             // would meet "access denied". It starts on `Internal::BrainStopped`.
             self.models.repair_install = Some(speech);
         } else {
-            self.ports.speech_models.send(SpeechReq::Offline(OfflineReq::Install { speech }));
+            self.ports
+                .speech_models
+                .send(SpeechReq::Offline(OfflineReq::Install { speech }));
         }
     }
 
@@ -175,13 +185,24 @@ impl Controller {
     pub(super) fn on_offline(&mut self, m: OfflineMsg) {
         let active = offline::on_this_pc(&self.settings.provider);
         match m {
-            OfflineMsg::Plan { vision: _, speech, need, total, ready, problem, fast, card } => {
+            OfflineMsg::Plan {
+                vision: _,
+                speech,
+                need,
+                total,
+                ready,
+                problem,
+                fast,
+                card,
+            } => {
                 self.models.on_this_pc_plan = false;
                 let busy = self.models.installing.as_deref() == Some(ON_THIS_PC)
                     || self.models.removing.as_deref() == Some(ON_THIS_PC);
                 let v = &mut self.view.on_this_pc;
                 v.vision_name = VISION_NAME.into();
-                v.speech_name = crate::controller::speech::info(&speech).map(|i| i.name.to_string()).unwrap_or_default();
+                v.speech_name = crate::controller::speech::info(&speech)
+                    .map(|i| i.name.to_string())
+                    .unwrap_or_default();
                 v.speech = speech;
                 v.need_mb = mb(need);
                 v.total_mb = mb(total);
@@ -225,7 +246,12 @@ impl Controller {
                     v.total_mb = mb(total);
                 }
             }
-            OfflineMsg::Ready { vision, speech, ms, device } => {
+            OfflineMsg::Ready {
+                vision,
+                speech,
+                ms,
+                device,
+            } => {
                 self.models.installing = None;
                 self.trace(format!("on_this_pc_ready:{device}"));
                 if self.busy() {
@@ -277,7 +303,11 @@ impl Controller {
                 let v = &mut self.view.on_this_pc;
                 v.step.clear();
                 v.state = "missing".into();
-                v.error = Some(if removing { format!("Not removed: {}", short(&why)) } else { short(&why) });
+                v.error = Some(if removing {
+                    format!("Not removed: {}", short(&why))
+                } else {
+                    short(&why)
+                });
                 self.end_repair();
                 self.on_this_pc_plan();
             }

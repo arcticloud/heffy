@@ -11,7 +11,9 @@ from test_instant import NoNetwork, ack, client, send, until
 from heffy import instant_lang
 from heffy.server import local_routines
 
-RU_HELP = "\u0447\u0442\u043e \u044f \u043c\u043e\u0433\u0443 \u0441\u043a\u0430\u0437\u0430\u0442\u044c"  # "what can I say"
+RU_HELP = (
+    "\u0447\u0442\u043e \u044f \u043c\u043e\u0433\u0443 \u0441\u043a\u0430\u0437\u0430\u0442\u044c"  # "what can I say"
+)
 RU_RUN = "\u0432\u044b\u043f\u043e\u043b\u043d\u0438 "  # "run "
 RU_WITH = " \u0441\u043e \u0441\u043b\u043e\u0432\u0430\u043c\u0438 "  # " with the words "
 
@@ -46,7 +48,9 @@ def _help_asks():
     from pathlib import Path
 
     cases = json.loads((Path(__file__).parent / "fixtures" / "instant_lang_cases.json").read_text(encoding="utf-8"))
-    return [(t, code) for code, v in cases.items() if isinstance(v, dict) for t, kind in v.get("yes", []) if kind == "help"]
+    return [
+        (t, code) for code, v in cases.items() if isinstance(v, dict) for t, kind in v.get("yes", []) if kind == "help"
+    ]
 
 
 HELP_ASKS = _help_asks()
@@ -80,7 +84,11 @@ def test_the_routine_list_answers_with_names_and_steps(monkeypatch):
             await send(ws, "input.text.append", text="my routines")
             assert (await until(ws, "say"))["text"] == instant_lang.text("en", "routines_none")
             await done(ws, s)
-            await routines(ws, dict(name="search", steps=["find", "type"], blank=1), dict(name="two down", steps=["scroll down", "scroll down"]))
+            await routines(
+                ws,
+                dict(name="search", steps=["find", "type"], blank=1),
+                dict(name="two down", steps=["scroll down", "scroll down"]),
+            )
             await send(ws, "input.text.append", text="my routines")
             text = (await until(ws, "say"))["text"]
             assert text.splitlines() == [
@@ -293,7 +301,12 @@ def test_a_bad_list_leaves_the_session_list_as_it_was(monkeypatch):
 
 def test_resolve_finds_the_longest_name_and_the_words_after_with():
     table = local_routines.catalog(
-        {"routines": [{"name": "search", "steps": ["type"], "blank": 0}, {"name": "search page", "steps": ["find", "type"], "blank": 1}]}
+        {
+            "routines": [
+                {"name": "search", "steps": ["type"], "blank": 0},
+                {"name": "search page", "steps": ["find", "type"], "blank": 1},
+            ]
+        }
     )
     r, value = local_routines.resolve(table, "search page with cheap ferries", "en")
     assert r.name == "search page" and value == "cheap ferries"

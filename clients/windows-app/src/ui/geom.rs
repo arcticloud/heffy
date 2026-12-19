@@ -11,7 +11,12 @@ pub struct Rect {
 
 impl Rect {
     pub const fn new(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
-        Rect { left, top, right, bottom }
+        Rect {
+            left,
+            top,
+            right,
+            bottom,
+        }
     }
     pub fn width(&self) -> i32 {
         self.right - self.left
@@ -60,7 +65,11 @@ pub fn taskbar_edge(monitor: Rect, work: Rect, anchor: Option<Rect>) -> Edge {
         (x - monitor.left, Edge::Left),
         (monitor.right - x, Edge::Right),
     ];
-    d.iter().copied().min_by_key(|v| v.0).map(|v| v.1).unwrap_or(Edge::Bottom)
+    d.iter()
+        .copied()
+        .min_by_key(|v| v.0)
+        .map(|v| v.1)
+        .unwrap_or(Edge::Bottom)
 }
 
 /// The panel's top-left and its (possibly shortened) height. `gap` is the
@@ -164,7 +173,10 @@ mod tests {
 
     #[test]
     fn auto_hidden_taskbar_uses_the_icon_side() {
-        assert_eq!(taskbar_edge(MON, MON, Some(Rect::new(1800, 1050, 1820, 1078))), Edge::Bottom);
+        assert_eq!(
+            taskbar_edge(MON, MON, Some(Rect::new(1800, 1050, 1820, 1078))),
+            Edge::Bottom
+        );
         assert_eq!(taskbar_edge(MON, MON, Some(Rect::new(1800, 2, 1820, 30))), Edge::Top);
         assert_eq!(taskbar_edge(MON, MON, None), Edge::Bottom);
     }

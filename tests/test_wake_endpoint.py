@@ -304,6 +304,7 @@ def test_fillers_only_end_at_the_shared_cap_and_the_name_listens_again(monkeypat
 
 # --------------------------------------------------- fix round 1: Sol's review findings
 
+
 def _chime_pcm() -> bytes:
     """The client's wake chime (clients/windows-app/src/audio/tts.rs chime_samples):
     two notes, 90 ms + 120 ms, 24 kHz mono PCM16."""
@@ -498,6 +499,7 @@ def test_the_30_second_deadline_is_shared_across_filler_retries(monkeypatch):
 def test_the_stt_tail_rejects_oversized_chunks_and_stays_bounded(monkeypatch):
     """Finding 7: audio over the chunk bounds never reaches the tail or the
     transcription, and the tail append never holds more than TAIL_S."""
+
     async def run():
         slow = asyncio.Event()
         s, ws, stt, started, _ = await harness(monkeypatch, ["Okay.", "open notepad"], hold_first=slow)

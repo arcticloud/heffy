@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     DEVICE_STATE, DEVICE_STATE_ACTIVE, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient,
     IMMNotificationClient_Impl, eRender,
@@ -104,7 +104,8 @@ mod tests {
         };
         assert_eq!(meter.since(now), vec![(now, 0.0)]);
         let callback: IMMNotificationClient = EndpointChanges(changed).into();
-        unsafe { callback.OnDefaultDeviceChanged(eRender, windows::Win32::Media::Audio::eConsole, PCWSTR::null()) }.unwrap();
+        unsafe { callback.OnDefaultDeviceChanged(eRender, windows::Win32::Media::Audio::eConsole, PCWSTR::null()) }
+            .unwrap();
         assert!(meter.since(now).is_empty());
     }
 }

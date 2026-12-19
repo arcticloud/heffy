@@ -21,9 +21,15 @@ const JS: &str = include_str!("../../ui/app.js");
 /// the name 'Source' for unmodified copies; Appearance still says which face
 /// it is.
 const FONTS: [(&str, &[u8]); 3] = [
-    ("Atkinson Hyperlegible Next", include_bytes!("../../fonts/atkinson-hyperlegible/web/atkinson-hyperlegible.woff2")),
+    (
+        "Atkinson Hyperlegible Next",
+        include_bytes!("../../fonts/atkinson-hyperlegible/web/atkinson-hyperlegible.woff2"),
+    ),
     ("Lexend", include_bytes!("../../fonts/lexend/web/lexend.woff2")),
-    ("Heffy Sans Narrow", include_bytes!("../../fonts/source-sans-3/web/source-sans-3.woff2")),
+    (
+        "Heffy Sans Narrow",
+        include_bytes!("../../fonts/source-sans-3/web/source-sans-3.woff2"),
+    ),
 ];
 
 fn with_fonts(kind: PageKind) -> bool {
@@ -48,7 +54,11 @@ fn base64(bytes: &[u8]) -> String {
     for c in bytes.chunks(3) {
         let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
         for i in 0..4 {
-            out.push(if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+            out.push(if i <= c.len() {
+                A[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
         }
     }
     out
@@ -63,7 +73,12 @@ pub enum PageKind {
 }
 
 impl PageKind {
-    pub const ALL: [PageKind; 4] = [PageKind::Panel, PageKind::Settings, PageKind::History, PageKind::Onboarding];
+    pub const ALL: [PageKind; 4] = [
+        PageKind::Panel,
+        PageKind::Settings,
+        PageKind::History,
+        PageKind::Onboarding,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -102,10 +117,18 @@ pub fn html(kind: PageKind, nonce: &str, backdrop: bool) -> String {
         .replace("{{NONCE}}", nonce)
         // The companions' drawings (Settings, onboarding) and the app mark,
         // as data the script reads; built in, `<` escaped.
-        .replacen("{{DATA}}", &crate::companion::page_json(matches!(kind, PageKind::Settings | PageKind::Onboarding)), 1)
+        .replacen(
+            "{{DATA}}",
+            &crate::companion::page_json(matches!(kind, PageKind::Settings | PageKind::Onboarding)),
+            1,
+        )
         // Last: the fonts, stylesheet and script are inserted whole, never
         // scanned for placeholders.
-        .replacen("{{FONTS}}", &if with_fonts(kind) { font_faces() } else { String::new() }, 1)
+        .replacen(
+            "{{FONTS}}",
+            &if with_fonts(kind) { font_faces() } else { String::new() },
+            1,
+        )
         .replacen("{{CSS}}", CSS, 1)
         .replacen("{{JS}}", JS, 1)
 }
@@ -117,7 +140,12 @@ pub fn nonce() -> String {
     let mut out = String::new();
     for _ in 0..2 {
         let mut h = RandomState::new().build_hasher();
-        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        h.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0),
+        );
         out.push_str(&format!("{:016x}", h.finish()));
     }
     out
@@ -158,7 +186,11 @@ pub fn view_message(view: &AppView, ui: &UiExtras) -> String {
     if let Some(o) = v.as_object_mut() {
         o.insert("type".into(), "view".into());
         // S15: never more than the app keeps, whatever the view holds.
-        if let Some(a) = view.answer.as_deref().filter(|a| a.len() > crate::contracts::MAX_ANSWER_CHARS) {
+        if let Some(a) = view
+            .answer
+            .as_deref()
+            .filter(|a| a.len() > crate::contracts::MAX_ANSWER_CHARS)
+        {
             o.insert("answer".into(), crate::contracts::clamp_answer(a).into());
         }
         o.insert("ui".into(), serde_json::to_value(ui).unwrap_or_default());
@@ -253,11 +285,17 @@ pub fn same_source(ours: &str, source: &str) -> bool {
 /// Links a page may open in the browser: where to get each provider's key,
 /// the project, local model servers, and the microphone privacy page.
 pub fn allowed_url(url: &str) -> bool {
-    const EXACT: &[&str] = &["ms-settings:privacy-microphone", "ms-settings:sound", "ms-settings:startupapps"];
+    const EXACT: &[&str] = &[
+        "ms-settings:privacy-microphone",
+        "ms-settings:sound",
+        "ms-settings:startupapps",
+    ];
     if EXACT.contains(&url) {
         return true;
     }
-    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     if host.contains('@') || host.contains(':') {
         return false;
@@ -309,7 +347,8 @@ pub fn allowed_url(url: &str) -> bool {
 /// `clients/windows/packaging/THIRD-PARTY-NOTICES.txt`.
 pub const LICENCES_NAME: &str = "THIRD-PARTY-NOTICES.txt";
 /// The same file in the repository, for a build that is not installed.
-pub const LICENCES_URL: &str = "https://github.com/arcticloud/heffy/blob/main/clients/windows/packaging/THIRD-PARTY-NOTICES.txt";
+pub const LICENCES_URL: &str =
+    "https://github.com/arcticloud/heffy/blob/main/clients/windows/packaging/THIRD-PARTY-NOTICES.txt";
 
 /// `<install>\THIRD-PARTY-NOTICES.txt` for the app at
 /// `<install>\bin\heffy.exe`, when it is there as a file. The page only asks
@@ -328,7 +367,11 @@ mod tests {
     /// checkout gave it (Git for Windows with core.autocrlf writes CRLF), so
     /// the checks below that quote several lines hold on every checkout.
     fn lf(s: &'static str) -> &'static str {
-        if s.contains('\r') { Box::leak(s.replace("\r\n", "\n").into_boxed_str()) } else { s }
+        if s.contains('\r') {
+            Box::leak(s.replace("\r\n", "\n").into_boxed_str())
+        } else {
+            s
+        }
     }
     static JS: std::sync::LazyLock<&'static str> = std::sync::LazyLock::new(|| lf(super::JS));
     static CSS: std::sync::LazyLock<&'static str> = std::sync::LazyLock::new(|| lf(super::CSS));
@@ -342,7 +385,10 @@ mod tests {
             assert!(!h.contains("unsafe-inline") && !h.contains("unsafe-eval"));
             assert!(h.contains(&format!("data-page=\"{}\"", k.name())));
             assert!(!h.contains("{{"), "no placeholder left in {k:?}");
-            assert!(!h.contains("src=\"http") && !h.contains("url(http") && !h.contains("url(\"http"), "nothing loads from the network");
+            assert!(
+                !h.contains("src=\"http") && !h.contains("url(http") && !h.contains("url(\"http"),
+                "nothing loads from the network"
+            );
             assert!(h.contains("<script nonce=\"abc123\">") && h.contains("<style nonce=\"abc123\">"));
         }
         assert_ne!(nonce(), nonce());
@@ -392,13 +438,23 @@ mod tests {
             }
             let l = (mx + mn) / 2.0;
             let sat = d / (1.0 - (2.0 * l - 1.0).abs());
-            let h = if mx == r { ((g - b) / d).rem_euclid(6.0) } else if mx == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+            let h = if mx == r {
+                ((g - b) / d).rem_euclid(6.0)
+            } else if mx == g {
+                (b - r) / d + 2.0
+            } else {
+                (r - g) / d + 4.0
+            };
             (h * 60.0, sat)
         }
         fn lum(c: [f64; 3]) -> f64 {
             let f = |x: f64| {
                 let x = x / 255.0;
-                if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+                if x <= 0.04045 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                }
             };
             0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
         }
@@ -417,42 +473,82 @@ mod tests {
             for (i, _) in src.match_indices("rgba(") {
                 let body = &src[i + 5..i + src[i..].find(')').unwrap()];
                 // A colour built in code ('rgba(' + r + ...) is not a literal.
-                let Ok(n) = body.split(',').map(|t| t.trim().parse::<f64>()).collect::<Result<Vec<_>, _>>() else { continue };
+                let Ok(n) = body
+                    .split(',')
+                    .map(|t| t.trim().parse::<f64>())
+                    .collect::<Result<Vec<_>, _>>()
+                else {
+                    continue;
+                };
                 colours.push((format!("rgba({body})"), [n[0], n[1], n[2]]));
             }
         }
         assert!(colours.len() > 60, "{}", colours.len());
         for (name, c) in &colours {
             let (h, sat) = hue_sat(*c);
-            assert!(!(sat > 0.45 && (8.0..36.0).contains(&h)), "orange colour {name} (hue {h:.0})");
-            assert!(!(sat > 0.35 && (245.0..300.0).contains(&h)), "violet colour {name} (hue {h:.0})");
-            assert!(!(sat > 0.35 && (180.0..245.0).contains(&h)), "blue accent colour {name} (hue {h:.0}) in the chrome");
+            assert!(
+                !(sat > 0.45 && (8.0..36.0).contains(&h)),
+                "orange colour {name} (hue {h:.0})"
+            );
+            assert!(
+                !(sat > 0.35 && (245.0..300.0).contains(&h)),
+                "violet colour {name} (hue {h:.0})"
+            );
+            assert!(
+                !(sat > 0.35 && (180.0..245.0).contains(&h)),
+                "blue accent colour {name} (hue {h:.0}) in the chrome"
+            );
         }
         // The light tokens are in :root, the dark ones in the media block.
         let dark_at = CSS.find("@media (prefers-color-scheme: dark)").expect("a dark theme");
         let var = |name: &str, dark: bool| {
-            let (from, pre) = if dark { (dark_at, format!("    --{name}: #")) } else { (0, format!("  --{name}: #")) };
-            let at = from + CSS[from..].find(&pre).unwrap_or_else(|| panic!("--{name} (dark {dark})"));
+            let (from, pre) = if dark {
+                (dark_at, format!("    --{name}: #"))
+            } else {
+                (0, format!("  --{name}: #"))
+            };
+            let at = from
+                + CSS[from..]
+                    .find(&pre)
+                    .unwrap_or_else(|| panic!("--{name} (dark {dark})"));
             rgb(&CSS[at + pre.len()..at + pre.len() + 6])
         };
         for dark in [false, true] {
-            assert!(ratio(var("on-fill", dark), var("fill", dark)) >= 4.5, "text on the primary button (dark {dark})");
-            assert!(ratio(var("on-fill", dark), var("fill-hover", dark)) >= 4.5, "text on the hovered primary button (dark {dark})");
+            assert!(
+                ratio(var("on-fill", dark), var("fill", dark)) >= 4.5,
+                "text on the primary button (dark {dark})"
+            );
+            assert!(
+                ratio(var("on-fill", dark), var("fill-hover", dark)) >= 4.5,
+                "text on the hovered primary button (dark {dark})"
+            );
             let (_, sat) = hue_sat(var("fill", dark));
             assert!(sat < 0.1, "the primary button is graphite, not a colour (dark {dark})");
         }
         assert!(ratio(var("ink", false), var("mica", false)) >= 7.0);
         for v in ["ink-2", "ink-3", "ok", "bad", "warn"] {
-            assert!(ratio(var(v, false), var("mica", false)) >= 4.5, "--{v} on the light window");
+            assert!(
+                ratio(var(v, false), var("mica", false)) >= 4.5,
+                "--{v} on the light window"
+            );
         }
         for v in ["ok", "bad", "warn"] {
-            assert!(ratio(var(v, true), var("mica", true)) >= 4.5, "--{v} on the dark window");
+            assert!(
+                ratio(var(v, true), var("mica", true)) >= 4.5,
+                "--{v} on the dark window"
+            );
         }
-        assert!(CSS.contains(":focus-visible { outline: 2px solid var(--ink);"), "the focus ring is ink, in both themes");
+        assert!(
+            CSS.contains(":focus-visible { outline: 2px solid var(--ink);"),
+            "the focus ring is ink, in both themes"
+        );
         // The overlay (pill, drawings, confirmation) keeps the cobalt of the
         // companion it draws.
         let light = crate::overlay::theme::Palette::new(false);
-        assert_eq!([light.canopy.r, light.canopy.g, light.canopy.b].map(|x| (x * 255.0).round() as u8), [0x3D, 0x5B, 0xFF]);
+        assert_eq!(
+            [light.canopy.r, light.canopy.g, light.canopy.b].map(|x| (x * 255.0).round() as u8),
+            [0x3D, 0x5B, 0xFF]
+        );
         for dark in [false, true] {
             let p = crate::overlay::theme::Palette::new(dark);
             for c in [p.canopy, p.canopy_hi, p.canopy_deep] {
@@ -470,14 +566,23 @@ mod tests {
     fn no_two_functions_in_the_page_script_share_a_name() {
         let mut seen = std::collections::HashMap::new();
         for (n, line) in JS.lines().enumerate() {
-            let rest = line.strip_prefix("  function ").or_else(|| line.strip_prefix("  async function "));
+            let rest = line
+                .strip_prefix("  function ")
+                .or_else(|| line.strip_prefix("  async function "));
             let Some(rest) = rest else { continue };
-            let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$').collect();
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
+                .collect();
             if let Some(first) = seen.insert(name.clone(), n + 1) {
                 panic!("app.js declares {name} twice, on lines {first} and {}", n + 1);
             }
         }
-        assert!(seen.contains_key("checkLine") && seen.contains_key("sttCheckLine"), "{:?}", seen.len());
+        assert!(
+            seen.contains_key("checkLine") && seen.contains_key("sttCheckLine"),
+            "{:?}",
+            seen.len()
+        );
     }
 
     /// Merge 3: voice added three keys to the controller's list, and the API
@@ -489,10 +594,16 @@ mod tests {
         let at = JS.find("const KEY_NAMES = {").expect("KEY_NAMES");
         let names = &JS[at..at + JS[at..].find("};").unwrap()];
         for env in crate::contracts::KEY_ENVS {
-            assert!(names.contains(&format!("{env}: '")), "{env} has no name in the API keys tab");
+            assert!(
+                names.contains(&format!("{env}: '")),
+                "{env} has no name in the API keys tab"
+            );
         }
         assert!(!JS.contains("(and the OpenAI key, for voice)"));
-        assert!(JS.contains("STT_SERVICES.find((x) => x.key === env)"), "speech keys link to where to get one");
+        assert!(
+            JS.contains("STT_SERVICES.find((x) => x.key === env)"),
+            "speech keys link to where to get one"
+        );
     }
 
     /// UX-1: the onboarding is four visible steps — the brain, what leaves
@@ -508,18 +619,31 @@ mod tests {
         let list = |name: &str| -> Vec<String> {
             let at = ob.find(&format!("const {name} = ")).unwrap_or_else(|| panic!("{name}"));
             let line = &ob[at..at + ob[at..].find(';').unwrap()];
-            line.split(['[', '{']).nth(1).unwrap().split([',', ']', '}']).map(|t| t.trim().trim_matches('\'').to_string()).filter(|t| !t.is_empty()).collect()
+            line.split(['[', '{'])
+                .nth(1)
+                .unwrap()
+                .split([',', ']', '}'])
+                .map(|t| t.trim().trim_matches('\'').to_string())
+                .filter(|t| !t.is_empty())
+                .collect()
         };
         let steps = list("STEPS");
         assert_eq!(steps, ["agent", "share", "voice", "ready"]);
         let tabs = list("TABS");
         assert_eq!(tabs, ["Brain", "Share and access", "Voice and mode", "Ready"]);
         let tab_of = list("TAB_OF");
-        let mut indices: Vec<i32> = tab_of.iter().map(|kv| kv.split(':').nth(1).unwrap().trim().parse().unwrap()).collect();
+        let mut indices: Vec<i32> = tab_of
+            .iter()
+            .map(|kv| kv.split(':').nth(1).unwrap().trim().parse().unwrap())
+            .collect();
         assert_eq!(tab_of.len(), steps.len(), "every step has a pill: {tab_of:?}");
         indices.retain(|i| *i >= 0);
         indices.dedup();
-        assert_eq!(indices, (0..tabs.len() as i32).collect::<Vec<_>>(), "each pill is one step's or more, in order");
+        assert_eq!(
+            indices,
+            (0..tabs.len() as i32).collect::<Vec<_>>(),
+            "each pill is one step's or more, in order"
+        );
         // Every step opens on a turn, and every turn is one step's.
         let first = list("FIRST");
         assert_eq!(first.len(), steps.len(), "{first:?}");
@@ -556,12 +680,18 @@ mod tests {
         ] {
             assert!(ob.contains(want), "the onboarding step lost: {want}");
         }
-        assert_eq!(ob.matches("t: 'Finish'").count(), 1, "one Finish button for the ready step");
+        assert_eq!(
+            ob.matches("t: 'Finish'").count(),
+            1,
+            "one Finish button for the ready step"
+        );
         assert!(ob.contains("' of ' + TABS.length"), "the step line counts the pills");
         assert!(!ob.contains("of 3"), "no fixed count of three");
         // The wake word is on for a new install, so the permission line says
         // it also listens for the name.
-        assert!(JS.contains("'Hears you while you hold the talk keys, and listens on this PC for its name while the wake word is on.'"));
+        assert!(JS.contains(
+            "'Hears you while you hold the talk keys, and listens on this PC for its name while the wake word is on.'"
+        ));
     }
 
     /// Round 3: the conversation keeps the locks of the steps it replaced.
@@ -595,7 +725,11 @@ mod tests {
         ] {
             assert!(ob.contains(want), "the onboarding lost: {want}");
         }
-        assert_eq!(ob.matches("type: 'wake_setup'").count(), 2, "Start listening and Try again only");
+        assert_eq!(
+            ob.matches("type: 'wake_setup'").count(),
+            2,
+            "Start listening and Try again only"
+        );
         // A key goes only into a check with its provider, never saved first.
         assert!(!ob.contains("type: 'save_key'"));
     }
@@ -613,7 +747,10 @@ mod tests {
                 assert_eq!(faces, FONTS.len(), "{k:?}");
                 assert!(h.contains("font-src data:;"), "{k:?}");
                 for (family, _) in FONTS {
-                    assert!(h.contains(&format!("font-family:\"{family}\";src:url(data:font/woff2;base64,")), "{family} in {k:?}");
+                    assert!(
+                        h.contains(&format!("font-family:\"{family}\";src:url(data:font/woff2;base64,")),
+                        "{family} in {k:?}"
+                    );
                     assert!(CSS.contains(&format!("\"{family}\"")), "the stylesheet names {family}");
                 }
             } else {
@@ -628,7 +765,10 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts");
         for family in ["atkinson-hyperlegible", "lexend", "source-sans-3"] {
             let licence = std::fs::read_to_string(dir.join(family).join("OFL.txt")).unwrap_or_default();
-            assert!(licence.contains("SIL OPEN FONT LICENSE Version 1.1"), "{family} ships with its licence");
+            assert!(
+                licence.contains("SIL OPEN FONT LICENSE Version 1.1"),
+                "{family} ships with its licence"
+            );
         }
         assert_eq!(base64(b""), "");
         assert_eq!(base64(b"f"), "Zg==");
@@ -638,7 +778,11 @@ mod tests {
         // The values of settings.text_size and settings.font, and a class for each.
         for (list, values, prefix) in [
             ("const TEXT_SIZES = [", ["small", "default", "large", "xlarge"], ".ts-"),
-            ("const FONTS = [", ["system", "atkinson", "lexend", "source-sans"], ".pf-"),
+            (
+                "const FONTS = [",
+                ["system", "atkinson", "lexend", "source-sans"],
+                ".pf-",
+            ),
         ] {
             let at = JS.find(list).unwrap_or_else(|| panic!("{list}"));
             let body = &JS[at..at + JS[at..].find("];").unwrap()];
@@ -647,7 +791,10 @@ mod tests {
                 assert!(CSS.contains(&format!("{prefix}{v} ")), "{prefix}{v} in the stylesheet");
             }
         }
-        assert!(JS.contains("save({ text_size: ") && JS.contains("save({ font: "), "Appearance saves both");
+        assert!(
+            JS.contains("save({ text_size: ") && JS.contains("save({ font: "),
+            "Appearance saves both"
+        );
     }
 
     /// The pages' WOFF2 cuts are Modified Versions under the SIL OFL, so none
@@ -666,7 +813,10 @@ mod tests {
         fn names(sfnt: &[u8]) -> Vec<(u16, String)> {
             let be16 = |o: usize| u16::from_be_bytes([sfnt[o], sfnt[o + 1]]);
             let be32 = |o: usize| u32::from_be_bytes([sfnt[o], sfnt[o + 1], sfnt[o + 2], sfnt[o + 3]]) as usize;
-            let dir = (0..be16(4) as usize).map(|i| 12 + 16 * i).find(|&o| &sfnt[o..o + 4] == b"name").expect("a name table");
+            let dir = (0..be16(4) as usize)
+                .map(|i| 12 + 16 * i)
+                .find(|&o| &sfnt[o..o + 4] == b"name")
+                .expect("a name table");
             let at = be32(dir + 8);
             let strings = at + be16(at + 4) as usize;
             let mut out = Vec::new();
@@ -684,13 +834,20 @@ mod tests {
         // DirectWrite decodes the WOFF2 the way the WebView does.
         fn unpack(woff2: &[u8]) -> Vec<u8> {
             unsafe {
-                let f: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED).expect("a DirectWrite factory");
+                let f: IDWriteFactory5 =
+                    DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED).expect("a DirectWrite factory");
                 let stream = f
-                    .UnpackFontFile(DWRITE_CONTAINER_TYPE_WOFF2, woff2.as_ptr() as *const _, woff2.len() as u32)
+                    .UnpackFontFile(
+                        DWRITE_CONTAINER_TYPE_WOFF2,
+                        woff2.as_ptr() as *const _,
+                        woff2.len() as u32,
+                    )
                     .expect("DirectWrite unpacks the WOFF2");
                 let size = stream.GetFileSize().expect("its size");
                 let (mut start, mut ctx) = (std::ptr::null_mut(), std::ptr::null_mut());
-                stream.ReadFileFragment(&mut start, 0, size, &mut ctx).expect("its bytes");
+                stream
+                    .ReadFileFragment(&mut start, 0, size, &mut ctx)
+                    .expect("its bytes");
                 let bytes = std::slice::from_raw_parts(start as *const u8, size as usize).to_vec();
                 stream.ReleaseFileFragment(ctx);
                 bytes
@@ -707,31 +864,60 @@ mod tests {
                 }
                 shipped += 1;
                 let bytes = std::fs::read(file.path()).unwrap();
-                assert!(FONTS.iter().any(|(_, b)| *b == bytes.as_slice()), "{:?} is one of the page fonts", file.path());
+                assert!(
+                    FONTS.iter().any(|(_, b)| *b == bytes.as_slice()),
+                    "{:?} is one of the page fonts",
+                    file.path()
+                );
                 let n = names(&unpack(&bytes));
                 for (id, s) in n.iter().filter(|(id, _)| !KEEP.contains(id)) {
                     for r in RESERVED {
-                        assert!(!s.contains(r), "{:?}: name {id} {s:?} carries the reserved {r:?}", file.path());
+                        assert!(
+                            !s.contains(r),
+                            "{:?}: name {id} {s:?} carries the reserved {r:?}",
+                            file.path()
+                        );
                     }
                 }
-                assert!(n.iter().any(|(id, s)| *id == 13 && s.contains("SIL Open Font License")), "{:?} keeps its licence", file.path());
+                assert!(
+                    n.iter().any(|(id, s)| *id == 13 && s.contains("SIL Open Font License")),
+                    "{:?} keeps its licence",
+                    file.path()
+                );
             }
         }
         assert_eq!(shipped, FONTS.len());
         for (family, bytes) in FONTS {
             let n = names(&unpack(bytes));
-            assert!(n.iter().any(|(id, s)| *id == 1 && s == family), "{family} is the cut's own family name");
+            assert!(
+                n.iter().any(|(id, s)| *id == 1 && s == family),
+                "{family} is the cut's own family name"
+            );
         }
         // The renamed cut keeps Adobe's copyright, Reserved Font Name and trademark records.
         let cut = names(&unpack(FONTS[2].1));
-        assert!(cut.contains(&(1, "Heffy Sans Narrow".to_string())) && cut.contains(&(16, "Heffy Sans Narrow".to_string())));
+        assert!(
+            cut.contains(&(1, "Heffy Sans Narrow".to_string())) && cut.contains(&(16, "Heffy Sans Narrow".to_string()))
+        );
         assert!(cut.contains(&(6, "HeffySansNarrow-Regular".to_string())));
-        assert!(cut.iter().any(|(id, s)| *id == 0 && s.contains("Adobe") && s.contains("Reserved Font Name")));
-        assert!(cut.iter().any(|(id, s)| *id == 7 && s.starts_with("Source is a trademark of Adobe")));
+        assert!(
+            cut.iter()
+                .any(|(id, s)| *id == 0 && s.contains("Adobe") && s.contains("Reserved Font Name"))
+        );
+        assert!(
+            cut.iter()
+                .any(|(id, s)| *id == 7 && s.starts_with("Source is a trademark of Adobe"))
+        );
         // The full TTF the overlay embeds is the original file under its own name.
-        let ttf = crate::overlay::fonts::FILES.iter().find(|f| f.folder == "source-sans-3").unwrap();
+        let ttf = crate::overlay::fonts::FILES
+            .iter()
+            .find(|f| f.folder == "source-sans-3")
+            .unwrap();
         assert!(names(ttf.bytes).contains(&(16, "Source Sans 3".to_string())));
-        assert_eq!(crate::overlay::theme::FontChoice::SourceSans.family(), Some("Source Sans 3"));
+        assert_eq!(
+            crate::overlay::theme::FontChoice::SourceSans.family(),
+            Some("Source Sans 3")
+        );
         // The person reads the face's real name; the saved value is the contract.
         assert!(JS.contains("{ v: 'source-sans', t: 'Source Sans 3', d: 'Narrow, fits more words' }"));
         assert!(CSS.contains(".pf-source-sans { --pf: \"Heffy Sans Narrow\", var(--font); }"));
@@ -750,14 +936,27 @@ mod tests {
     fn every_offered_key_has_its_steps_on_its_own_host() {
         let start = JS.find("  const KEY_HINTS = ").expect("the table") + "  const KEY_HINTS = ".len();
         let end = start + JS[start..].find(";\n  // KEY_HINTS end").expect("the end mark");
-        let table: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&JS[start..end]).expect("strict JSON");
+        let table: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&JS[start..end]).expect("strict JSON");
         // The providers that ask for a key: the brain's and speech to text's.
         let vendors = |list: &str| -> Vec<(String, bool)> {
             let at = JS.find(list).unwrap_or_else(|| panic!("{list}"));
             let body = &JS[at..at + JS[at..].find("\n  ];").unwrap()];
-            body.split("{ v: '").skip(1).map(|s| (s[..s.find('\'').unwrap()].to_string(), !s[..s.find('}').unwrap_or(s.len())].contains("key: null"))).collect()
+            body.split("{ v: '")
+                .skip(1)
+                .map(|s| {
+                    (
+                        s[..s.find('\'').unwrap()].to_string(),
+                        !s[..s.find('}').unwrap_or(s.len())].contains("key: null"),
+                    )
+                })
+                .collect()
         };
-        let mut offered: Vec<String> = vendors("const PROVIDERS = [").into_iter().filter(|(_, k)| *k).map(|(v, _)| v).collect();
+        let mut offered: Vec<String> = vendors("const PROVIDERS = [")
+            .into_iter()
+            .filter(|(_, k)| *k)
+            .map(|(v, _)| v)
+            .collect();
         for (v, _) in vendors("const STT_SERVICES = [") {
             if !offered.contains(&v) {
                 offered.push(v);
@@ -783,19 +982,44 @@ mod tests {
             }
         };
         let host = |url: &str| -> String {
-            let rest = url.strip_prefix("https://").unwrap_or_else(|| panic!("https only: {url}"));
+            let rest = url
+                .strip_prefix("https://")
+                .unwrap_or_else(|| panic!("https only: {url}"));
             rest.split(['/', '?', '#']).next().unwrap().to_string()
         };
-        let on_own = |v: &str, url: &str| own(v).iter().any(|d| host(url) == *d || host(url).ends_with(&format!(".{d}")));
+        let on_own = |v: &str, url: &str| {
+            own(v)
+                .iter()
+                .any(|d| host(url) == *d || host(url).ends_with(&format!(".{d}")))
+        };
         for (v, e) in &table {
-            let s = |k: &str| e.get(k).and_then(|x| x.as_str()).unwrap_or_else(|| panic!("{v}.{k}")).to_string();
+            let s = |k: &str| {
+                e.get(k)
+                    .and_then(|x| x.as_str())
+                    .unwrap_or_else(|| panic!("{v}.{k}"))
+                    .to_string()
+            };
             let page = s("page");
-            assert!(on_own(v, &page) && allowed_url(&page), "{v}: {page} is the provider's own page and the shell opens it");
+            assert!(
+                on_own(v, &page) && allowed_url(&page),
+                "{v}: {page} is the provider's own page and the shell opens it"
+            );
             let source = s("source");
-            assert!(on_own(v, &source), "{v}: the steps come from the provider's own documentation, {source}");
+            assert!(
+                on_own(v, &source),
+                "{v}: the steps come from the provider's own documentation, {source}"
+            );
             let checked = s("checked");
-            assert!(checked.len() == 10 && checked.as_bytes()[4] == b'-' && checked.starts_with("20"), "{v}: checked {checked}");
-            let steps: Vec<String> = e["steps"].as_array().expect("steps").iter().map(|x| x.as_str().unwrap().to_string()).collect();
+            assert!(
+                checked.len() == 10 && checked.as_bytes()[4] == b'-' && checked.starts_with("20"),
+                "{v}: checked {checked}"
+            );
+            let steps: Vec<String> = e["steps"]
+                .as_array()
+                .expect("steps")
+                .iter()
+                .map(|x| x.as_str().unwrap().to_string())
+                .collect();
             assert!((3..=5).contains(&steps.len()), "{v}: three to five steps");
             if let Some(p) = e.get("prefix").and_then(|x| x.as_str()) {
                 assert!(!p.is_empty() && p.is_ascii() && !p.contains(' '), "{v}: prefix {p:?}");
@@ -814,7 +1038,10 @@ mod tests {
                 }
                 // A key is pasted into the field and nowhere else.
                 for (i, _) in low.match_indices("paste") {
-                    assert!(low[i..].starts_with("paste it here") || low[i..].starts_with("paste the key here"), "{v}: {t:?}");
+                    assert!(
+                        low[i..].starts_with("paste it here") || low[i..].starts_with("paste the key here"),
+                        "{v}: {t:?}"
+                    );
                 }
             }
         }
@@ -823,20 +1050,43 @@ mod tests {
         assert!(anthropic.contains("Somewhere else"), "{anthropic}");
         // Setup's key step, the provider list, Settings > API keys and
         // Models, and speech to text all use the same block.
-        assert!(JS.contains("'How to get this key'") && JS.contains("'How do I get a key?'") && JS.contains("'Show all steps'"));
-        assert!(JS.matches("keyHelp(").count() >= 5, "the key step, API keys, Models and speech to text");
-        assert!(JS.contains("orow(x.t, (KEY_HINTS[x.v] || {}).list,") && JS.contains("orow('Your own server', CUSTOM_LIST,"));
-        assert!(JS.contains("x.v === 'openrouter' ? h('span', { class: 'note' }, 'Recommended')"), "OpenRouter stays Recommended");
+        assert!(
+            JS.contains("'How to get this key'")
+                && JS.contains("'How do I get a key?'")
+                && JS.contains("'Show all steps'")
+        );
+        assert!(
+            JS.matches("keyHelp(").count() >= 5,
+            "the key step, API keys, Models and speech to text"
+        );
+        assert!(
+            JS.contains("orow(x.t, (KEY_HINTS[x.v] || {}).list,")
+                && JS.contains("orow('Your own server', CUSTOM_LIST,")
+        );
+        assert!(
+            JS.contains("x.v === 'openrouter' ? h('span', { class: 'note' }, 'Recommended')"),
+            "OpenRouter stays Recommended"
+        );
         // The advice after a failed check: only how the text starts.
         let at = JS.find("function keyOwner(").unwrap();
         let advice = &JS[at..at + JS[at..].find("\n  }\n\n").unwrap()];
         let at2 = JS.find("function keyAdvice(").unwrap();
         let advice2 = &JS[at2..at2 + JS[at2..].find("\n  }\n").unwrap()];
         for body in [advice, advice2] {
-            assert!(!body.contains("+ typed") && !body.contains("typed +") && !body.contains("typed.slice") && !body.contains("typed.length"), "the key is never shown back");
+            assert!(
+                !body.contains("+ typed")
+                    && !body.contains("typed +")
+                    && !body.contains("typed.slice")
+                    && !body.contains("typed.length"),
+                "the key is never shown back"
+            );
         }
         // Old key links are gone: the first step is the way to the page.
-        assert!(!JS.contains("'Get a key at '") && !JS.contains("'Make a new key at '") && !JS.contains("link('Get one at '"));
+        assert!(
+            !JS.contains("'Get a key at '")
+                && !JS.contains("'Make a new key at '")
+                && !JS.contains("link('Get one at '")
+        );
     }
 
     /// The seam between the pages and the overlay: the Appearance page offers
@@ -849,22 +1099,43 @@ mod tests {
         let values = |list: &str| -> Vec<String> {
             let at = JS.find(list).unwrap_or_else(|| panic!("{list}"));
             let body = &JS[at..at + JS[at..].find("];").unwrap()];
-            body.split("v: '").skip(1).map(|s| s[..s.find('\'').unwrap()].to_string()).collect()
+            body.split("v: '")
+                .skip(1)
+                .map(|s| s[..s.find('\'').unwrap()].to_string())
+                .collect()
         };
         let sizes: Vec<String> = TextSize::ALL.iter().map(|t| t.key().to_string()).collect();
         let fonts: Vec<String> = FontChoice::ALL.iter().map(|f| f.key().to_string()).collect();
-        assert_eq!(values("const TEXT_SIZES = ["), sizes, "the page's sizes are the overlay's");
+        assert_eq!(
+            values("const TEXT_SIZES = ["),
+            sizes,
+            "the page's sizes are the overlay's"
+        );
         assert_eq!(values("const FONTS = ["), fonts, "the page's fonts are the overlay's");
         // An unknown value: the page shows the default, the overlay and the
         // settings file use the same one.
         let (ds, df) = (TextSize::default().key(), FontChoice::default().key());
         assert_eq!((ds, df), ("default", "system"));
-        assert!(JS.contains(&format!("? s.text_size : '{ds}')")), "the page falls back to {ds}");
-        assert!(JS.contains(&format!("? s.font : '{df}')")), "the page falls back to {df}");
+        assert!(
+            JS.contains(&format!("? s.text_size : '{ds}')")),
+            "the page falls back to {ds}"
+        );
+        assert!(
+            JS.contains(&format!("? s.font : '{df}')")),
+            "the page falls back to {df}"
+        );
         let s = crate::contracts::Settings::default();
-        assert_eq!((s.text_size.as_str(), s.font.as_str()), (ds, df), "a new settings file starts on the same default");
+        assert_eq!(
+            (s.text_size.as_str(), s.font.as_str()),
+            (ds, df),
+            "a new settings file starts on the same default"
+        );
         let a = crate::overlay::theme::Appearance::of("huge", "comic-sans");
-        assert_eq!((a.size, a.font), (TextSize::default(), FontChoice::default()), "the overlay falls back too");
+        assert_eq!(
+            (a.size, a.font),
+            (TextSize::default(), FontChoice::default()),
+            "the overlay falls back too"
+        );
     }
 
     /// G2-1: the tray's Quit and Check-for-updates count only a real click on
@@ -877,9 +1148,15 @@ mod tests {
         let tray = &win[win.find("fn tray_menu(&mut self)").unwrap()..];
         let tray = &tray[..tray.find("fn cleanup(&mut self)").unwrap()];
         let reset = tray.find("super::clicks::reset();").expect("the clicks are forgotten");
-        assert!(reset < tray.find("TrackPopupMenuEx(").unwrap(), "before the menu opens, not after");
+        assert!(
+            reset < tray.find("TrackPopupMenuEx(").unwrap(),
+            "before the menu opens, not after"
+        );
         assert!(tray.contains("MENU_ITEMS.with_borrow_mut(Vec::clear);"));
-        assert!(!tray.contains("GetMenuItemRect"), "the menu is gone by then; the place is read while it is up");
+        assert!(
+            !tray.contains("GetMenuItemRect"),
+            "the menu is gone by then; the place is read while it is up"
+        );
         assert!(win.contains("WM_MENUSELECT if role == ROLE_TRAY => note_menu_item(wp, lp)"));
         assert!(tray.contains("tray_pick_is_real(rect, crate::hotkeys::take_real_confirm_key(since)"));
         assert!(!tray.contains("recent_real_key"), "any key counts again");
@@ -894,7 +1171,9 @@ mod tests {
         assert!(!JS.contains("send({ type: 'check_updates' })"), "a bare check is back");
         assert!(JS.contains("answerButtons(() => 0, () => true)('Check now', '', () => ({ type: 'check_updates' }))"));
         let win = include_str!("win.rs");
-        let arm = &win[win.find("if let UiAction::CheckUpdates { injected } = &mut a {").unwrap()..];
+        let arm = &win[win
+            .find("if let UiAction::CheckUpdates { injected } = &mut a {")
+            .unwrap()..];
         let arm = &arm[..arm.find("if let UiAction::RestartToUpdate").unwrap()];
         assert!(arm.contains("panel_click(self.hosts[i].hwnd, json)"));
     }
@@ -903,13 +1182,22 @@ mod tests {
     /// that takes a real click only (the shell checks it before one UAC).
     #[test]
     fn home_access_denial_offers_a_real_click_repair_button() {
-        assert!(!JS.contains("send({ type: 'repair_home_access' })"), "a bare repair message is back");
-        assert!(JS.contains("answerButtons(() => V && V.brain.detail, () => V && V.brain.state === 'home_access_denied')"));
+        assert!(
+            !JS.contains("send({ type: 'repair_home_access' })"),
+            "a bare repair message is back"
+        );
+        assert!(
+            JS.contains("answerButtons(() => V && V.brain.detail, () => V && V.brain.state === 'home_access_denied')")
+        );
         assert!(JS.contains("'Repair access'") && JS.contains("Windows will ask for permission once."));
         assert!(JS.contains("b.state === 'home_access_denied'"));
         let win = include_str!("win.rs");
-        let arm = &win[win.find("if let UiAction::RepairHomeAccess { injected } = &mut a {").unwrap()..];
-        let arm = &arm[..arm.find("if let UiAction::CheckUpdates { injected } = &mut a {").unwrap()];
+        let arm = &win[win
+            .find("if let UiAction::RepairHomeAccess { injected } = &mut a {")
+            .unwrap()..];
+        let arm = &arm[..arm
+            .find("if let UiAction::CheckUpdates { injected } = &mut a {")
+            .unwrap()];
         assert!(arm.contains("self.view.brain.state != BrainState::HomeAccessDenied"));
         assert!(arm.contains("panel_click(self.hosts[i].hwnd, json)"));
         assert!(JS.contains("'repair_home_access'"));
@@ -921,7 +1209,9 @@ mod tests {
     /// controller keeps it, no update card competing with the error.
     #[test]
     fn the_error_card_speaks_in_one_voice_and_hides_the_update() {
-        let panel = &JS[JS.find("function Panel()").unwrap()..JS.find("// ---------------------------------------------------------------- History").unwrap()];
+        let panel = &JS[JS.find("function Panel()").unwrap()
+            ..JS.find("// ---------------------------------------------------------------- History")
+                .unwrap()];
         assert!(panel.contains("const connectBtn = button('Connect a model', 'primary'"));
         assert!(panel.contains("setText(probTitle, 'Heffy can\u{2019}t think right now.');"));
         assert!(panel.contains("Your request is saved."));
@@ -936,7 +1226,10 @@ mod tests {
         let css = lf(include_str!("../../ui/style.css"));
         assert!(css.contains(".p-problem .p-saved {") && css.contains(".p-problem .p-works {"));
         let contracts = lf(include_str!("../contracts.rs"));
-        assert!(contracts.contains("    pub saved: bool,"), "CantThink carries whether the request is kept");
+        assert!(
+            contracts.contains("    pub saved: bool,"),
+            "CantThink carries whether the request is kept"
+        );
         let state = lf(include_str!("../controller/state.rs"));
         assert!(state.contains("self.saved_ask = Some(t.to_string());"));
         assert!(state.contains("if let Some(text) = self.saved_ask.take()"));
@@ -946,12 +1239,17 @@ mod tests {
     /// proof), and the shell checks that click like a question's Yes.
     #[test]
     fn g8_the_update_notice_answers_only_to_a_real_click() {
-        assert!(!JS.contains("send({ type: 'update_notice', keep"), "a bare notice answer is back");
+        assert!(
+            !JS.contains("send({ type: 'update_notice', keep"),
+            "a bare notice answer is back"
+        );
         let notice = JS.split("const noticeBtn = ").nth(1).unwrap().lines().next().unwrap();
         assert!(notice.contains("answerButtons(") && notice.contains("type: 'update_notice', keep"));
         assert_eq!(JS.matches("noticeBtn('").count(), 2);
         let win = include_str!("win.rs");
-        let arm = &win[win.find("if let UiAction::UpdateNotice { injected, .. } = &mut a {").unwrap()..];
+        let arm = &win[win
+            .find("if let UiAction::UpdateNotice { injected, .. } = &mut a {")
+            .unwrap()..];
         let arm = &arm[..arm.find("if let UiAction::RestartToUpdate").unwrap()];
         assert!(arm.contains("panel_click(self.hosts[i].hwnd, json)") && arm.contains("self.view.update.notice"));
     }
@@ -961,8 +1259,14 @@ mod tests {
     /// not a bare message, which the shell takes as made by a program.
     #[test]
     fn g1_restart_and_quit_buttons_carry_the_proof_of_a_real_click() {
-        assert!(!JS.contains("send({ type: 'restart_to_update' })"), "a bare restart message is back");
-        assert!(!JS.contains("iconBtn('power'"), "the panel's Quit is a plain icon button again");
+        assert!(
+            !JS.contains("send({ type: 'restart_to_update' })"),
+            "a bare restart message is back"
+        );
+        assert!(
+            !JS.contains("iconBtn('power'"),
+            "the panel's Quit is a plain icon button again"
+        );
         let restart = JS.split("const restartBtn = ").nth(1).unwrap().lines().next().unwrap();
         assert!(restart.contains("answerButtons(") && restart.contains("type: 'restart_to_update'"));
         let quit = &JS[JS.find("const quitBtn = ").unwrap()..];
@@ -970,7 +1274,11 @@ mod tests {
         assert!(quit.contains("answerButtons(") && quit.contains("() => ({ type: 'quit' })"));
         // All three Restart places and the panel's Quit use them.
         assert_eq!(JS.matches("restartBtn('").count(), 3);
-        assert!(JS.contains("h('div', { class: 'p-foot-row' }, goes, iconBtn('clock', 'History', 'open_history'), quitBtn)"));
+        assert!(
+            JS.contains(
+                "h('div', { class: 'p-foot-row' }, goes, iconBtn('clock', 'History', 'open_history'), quitBtn)"
+            )
+        );
         // The proof is what answerButtons adds to the action.
         assert!(JS.contains("send({ ...reply, injected: false, points: [...press.point, ...release] })"));
     }
@@ -983,11 +1291,20 @@ mod tests {
     fn yes_waits_for_the_whole_question_to_be_read() {
         assert!(JS.contains("Math.min(696,"), "the panel stops at 696 px");
         assert!(JS.contains("readyAt = performance.now() + 1240"), "the settle time");
-        assert!(JS.contains("(e, b) => settled(e) && (!b.classList.contains('yes') || readToEnd())"), "Yes waits for the end of the text");
+        assert!(
+            JS.contains("(e, b) => settled(e) && (!b.classList.contains('yes') || readToEnd())"),
+            "Yes waits for the end of the text"
+        );
         assert!(JS.contains("send({ ...reply, injected: false, points: [...press.point, ...release] })"));
         assert!(JS.contains("e.isTrusted && e.isPrimary && e.pointerType === 'mouse' && e.button === 0"));
-        assert!(JS.contains("type: 'confirm_reply', id: V.confirm.id"), "the reply carries the question's id");
-        let css = CSS.split(".c-actions.stack").nth(1).expect("the buttons stack when two do not fit");
+        assert!(
+            JS.contains("type: 'confirm_reply', id: V.confirm.id"),
+            "the reply carries the question's id"
+        );
+        let css = CSS
+            .split(".c-actions.stack")
+            .nth(1)
+            .expect("the buttons stack when two do not fit");
         assert!(css.split('}').next().unwrap().contains("grid-template-columns: 1fr"));
     }
 
@@ -1002,10 +1319,19 @@ mod tests {
         assert!(JS.contains("h('button', { class: 'btn no', type: 'button', tabindex: '-1' }, 'Don’t send')"));
         assert!(JS.contains("h('button', { class: 'btn primary yes', type: 'button', tabindex: '-1' }, 'Allow')"));
         assert!(JS.contains("Click Allow. Voice can’t approve this."));
-        assert!(JS.contains("c.voice && !c.detail"), "a detail question shows click-only text");
+        assert!(
+            JS.contains("c.voice && !c.detail"),
+            "a detail question shows click-only text"
+        );
         assert!(JS.contains("'No answer counts as No.'"));
         assert!(JS.contains("Math.min(15, Math.max(1, Math.round(S().countdown) + d))"));
-        let rule = CSS.split(".c-note").nth(1).expect("the note style").split('}').next().unwrap();
+        let rule = CSS
+            .split(".c-note")
+            .nth(1)
+            .expect("the note style")
+            .split('}')
+            .next()
+            .unwrap();
         assert!(rule.contains("white-space: pre-line"), "{rule}");
     }
 
@@ -1018,7 +1344,9 @@ mod tests {
     /// one line for a minute after a task ends, and Live is a small switch.
     #[test]
     fn the_panel_is_quiet_and_keeps_every_function() {
-        let panel = &JS[JS.find("function Panel()").unwrap()..JS.find("// ---------------------------------------------------------------- History").unwrap()];
+        let panel = &JS[JS.find("function Panel()").unwrap()
+            ..JS.find("// ---------------------------------------------------------------- History")
+                .unwrap()];
         // S20: the open microphone takes the header's words and its red dot.
         assert!(panel.contains("const micOpen = !!wk.listening || !!v.listening;"));
         assert!(panel.contains("statusText.classList.toggle('hot', micOpen);"));
@@ -1027,24 +1355,51 @@ mod tests {
         let head = &panel[..panel.find("const head").unwrap()];
         assert!(head.contains("role: 'status'"), "the header's words are read out");
         // Where things go: the short line, and the whole sentence behind it.
-        assert!(panel.contains("setText(goesLine, goesText(v));") && panel.contains("setText(goesFull, sendingText(v) + '.');"));
+        assert!(
+            panel.contains("setText(goesLine, goesText(v));")
+                && panel.contains("setText(goesFull, sendingText(v) + '.');")
+        );
         assert!(panel.contains("'aria-expanded': 'false', 'aria-controls': 'p-goes-full'"));
         let short = &JS[JS.find("function goesText").unwrap()..];
         let short = &short[..short.find("\n  }").unwrap()];
-        assert!(short.contains("recipients(s, v.live_on)"), "the short line names the same companies");
+        assert!(
+            short.contains("recipients(s, v.live_on)"),
+            "the short line names the same companies"
+        );
         // History, Quit, Live and the last result are still on the panel.
-        assert!(panel.contains("iconBtn('clock', 'History', 'open_history')") && panel.contains("'Quit Heffy'") && panel.contains("quitBtn"));
-        assert!(panel.contains("role: 'switch', 'aria-label': 'Live mode', onclick: () => {") && panel.contains("send({ type: 'live', on: !V.live_on });"));
-        assert!(panel.contains("const LAST_FOR = 60;") && panel.contains("onclick: () => send({ type: 'open_history' }) }, lastGlyph"));
+        assert!(
+            panel.contains("iconBtn('clock', 'History', 'open_history')")
+                && panel.contains("'Quit Heffy'")
+                && panel.contains("quitBtn")
+        );
+        assert!(
+            panel.contains("role: 'switch', 'aria-label': 'Live mode', onclick: () => {")
+                && panel.contains("send({ type: 'live', on: !V.live_on });")
+        );
+        assert!(
+            panel.contains("const LAST_FOR = 60;")
+                && panel.contains("onclick: () => send({ type: 'open_history' }) }, lastGlyph")
+        );
         // And idle carries nothing else: no Recent list, no rows of text.
-        for gone in ["'Recent'", "'See all'", "p-wakemic", "p-sending", "p-heard", "'Talk while it watches and acts'", "modelLink"] {
+        for gone in [
+            "'Recent'",
+            "'See all'",
+            "p-wakemic",
+            "p-sending",
+            "p-heard",
+            "'Talk while it watches and acts'",
+            "modelLink",
+        ] {
             assert!(!panel.contains(gone), "{gone} is back on the panel");
         }
         let top = &panel[panel.find("const top = ").unwrap()..];
         // UpdateCard shows only the notice before the first update check or an
         // update that is ready to install, and folds to one line after Later.
         // An error on screen puts it away until it is fixed.
-        assert_eq!(&top[..top.find(';').unwrap()], "const top = h('div', { class: 'p-top' }, head, problem, askCard, confirmCard, ask, notices, updateCard, modeBox)");
+        assert_eq!(
+            &top[..top.find(';').unwrap()],
+            "const top = h('div', { class: 'p-top' }, head, problem, askCard, confirmCard, ask, notices, updateCard, modeBox)"
+        );
         assert!(panel.contains("const updateCard = UpdateCard();"));
         assert!(panel.contains("show(updateCard, !problemShown);"));
     }
@@ -1057,17 +1412,47 @@ mod tests {
     /// drive and guide.
     #[test]
     fn the_panel_shows_two_main_modes_and_folds_the_rest() {
-        let panel = &JS[JS.find("function Panel()").unwrap()..JS.find("// ---------------------------------------------------------------- History").unwrap()];
-        assert!(panel.contains("{ v: 'dry-run', t: 'Show me'"), "Show me is one of the two main choices");
-        assert!(panel.contains("{ v: 'drive', t: 'Do it'"), "Do it is one of the two main choices");
-        assert!(panel.contains("const PANEL_MORE_MODES = [") && panel.contains("{ v: 'background', t: 'Background'") && panel.contains("{ v: 'guide', t: 'Guide'"));
-        assert!(panel.contains("'More modes'") && panel.contains("'aria-expanded': 'false'") && panel.contains("'aria-controls': 'p-more-modes'"));
+        let panel = &JS[JS.find("function Panel()").unwrap()
+            ..JS.find("// ---------------------------------------------------------------- History")
+                .unwrap()];
+        assert!(
+            panel.contains("{ v: 'dry-run', t: 'Show me'"),
+            "Show me is one of the two main choices"
+        );
+        assert!(
+            panel.contains("{ v: 'drive', t: 'Do it'"),
+            "Do it is one of the two main choices"
+        );
+        assert!(
+            panel.contains("const PANEL_MORE_MODES = [")
+                && panel.contains("{ v: 'background', t: 'Background'")
+                && panel.contains("{ v: 'guide', t: 'Guide'")
+        );
+        assert!(
+            panel.contains("'More modes'")
+                && panel.contains("'aria-expanded': 'false'")
+                && panel.contains("'aria-controls': 'p-more-modes'")
+        );
         assert!(panel.contains("const extra = V.mode === 'background' || V.mode === 'guide';"));
-        assert!(panel.contains("const open = moreOpen || extra;"), "Drive or Guide opens More modes");
+        assert!(
+            panel.contains("const open = moreOpen || extra;"),
+            "Drive or Guide opens More modes"
+        );
         assert!(panel.contains("moreBtn.setAttribute('aria-expanded', String(open));"));
-        assert!(panel.contains("send({ type: 'set_mode', mode: m })"), "the mode values are unchanged");
-        assert!(panel.contains("send(m === 'drive' ? { type: 'choose_start_mode', mode: m } : { type: 'set_mode', mode: m })"), "pressing Do it is the one OK");
-        assert!(panel.contains("modeLine(Object.assign({}, v.settings, { mode: v.mode }))"), "the mode line stays");
+        assert!(
+            panel.contains("send({ type: 'set_mode', mode: m })"),
+            "the mode values are unchanged"
+        );
+        assert!(
+            panel.contains(
+                "send(m === 'drive' ? { type: 'choose_start_mode', mode: m } : { type: 'set_mode', mode: m })"
+            ),
+            "pressing Do it is the one OK"
+        );
+        assert!(
+            panel.contains("modeLine(Object.assign({}, v.settings, { mode: v.mode }))"),
+            "the mode line stays"
+        );
         assert!(panel.contains("const modeBox = h('div', { class: 'p-mode' }, modeSeg, moreBtn, moreModes"));
         // Settings still offers all four modes in its own control.
         assert!(JS.contains("segments('Mode', MODES, () => V.mode, (m) => { send({ type: 'set_mode', mode: m }); }, (m) => m === 'drive' && !S().drive_consent)"));
@@ -1087,7 +1472,10 @@ mod tests {
         const BUDGET: usize = 1_400_000;
         for k in PageKind::ALL {
             let n = html(k, "n", false).len();
-            assert!(n < BUDGET, "{k:?} is {n} bytes; WebView2 loads at most about {BUDGET} (the companion assets are too heavy)");
+            assert!(
+                n < BUDGET,
+                "{k:?} is {n} bytes; WebView2 loads at most about {BUDGET} (the companion assets are too heavy)"
+            );
         }
     }
 
@@ -1106,33 +1494,63 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert!(allowed_url(LICENCES_URL));
         assert_eq!(parse_message(r#"{"type":"ui_open_licences"}"#), PageMsg::OpenLicences);
-        assert_eq!(parse_message(r#"{"type":"ui_open_licences","path":"C:\\Windows\\x.exe"}"#), PageMsg::OpenLicences);
+        assert_eq!(
+            parse_message(r#"{"type":"ui_open_licences","path":"C:\\Windows\\x.exe"}"#),
+            PageMsg::OpenLicences
+        );
     }
 
     #[test]
     fn page_messages_are_actions_or_shell_requests() {
-        assert_eq!(parse_message(r#"{"type":"ask","text":"hi"}"#), PageMsg::Action(UiAction::Ask { text: "hi".into() }));
+        assert_eq!(
+            parse_message(r#"{"type":"ask","text":"hi"}"#),
+            PageMsg::Action(UiAction::Ask { text: "hi".into() })
+        );
         assert_eq!(parse_message(r#"{"type":"stop"}"#), PageMsg::Action(UiAction::Stop));
-        assert_eq!(parse_message(r#"{"type":"set_mode","mode":"drive"}"#), PageMsg::Action(UiAction::SetMode { mode: "drive".into() }));
-        assert_eq!(parse_message(r#"{"type":"ui_size","height":512.5}"#), PageMsg::Size(512.5));
-        assert_eq!(parse_message(r#"{"type":"ui_record","on":true}"#), PageMsg::Record(true));
+        assert_eq!(
+            parse_message(r#"{"type":"set_mode","mode":"drive"}"#),
+            PageMsg::Action(UiAction::SetMode { mode: "drive".into() })
+        );
+        assert_eq!(
+            parse_message(r#"{"type":"ui_size","height":512.5}"#),
+            PageMsg::Size(512.5)
+        );
+        assert_eq!(
+            parse_message(r#"{"type":"ui_record","on":true}"#),
+            PageMsg::Record(true)
+        );
         assert_eq!(parse_message(r#"{"type":"ui_ready"}"#), PageMsg::Ready);
-        assert_eq!(parse_message(r#"{"type":"ui_companion","id":"paw-cat"}"#), PageMsg::Companion("paw-cat".into()));
-        assert_eq!(parse_message(r#"{"type":"ui_pose","name":"wave-hello"}"#), PageMsg::Pose("wave-hello".into()));
+        assert_eq!(
+            parse_message(r#"{"type":"ui_companion","id":"paw-cat"}"#),
+            PageMsg::Companion("paw-cat".into())
+        );
+        assert_eq!(
+            parse_message(r#"{"type":"ui_pose","name":"wave-hello"}"#),
+            PageMsg::Pose("wave-hello".into())
+        );
         assert!(matches!(parse_message("not json"), PageMsg::Unknown(_)));
-        assert!(matches!(parse_message(r#"{"type":"format_disk"}"#), PageMsg::Unknown(_)));
+        assert!(matches!(
+            parse_message(r#"{"type":"format_disk"}"#),
+            PageMsg::Unknown(_)
+        ));
         // A whole settings object round-trips (the Settings page posts it).
         let mut s = Settings::default();
         s.talk_shortcut = Shortcut::CTRL_SHIFT_SPACE;
         let json = serde_json::to_string(&UiAction::SaveSettings { settings: s.clone() }).unwrap();
-        assert_eq!(parse_message(&json), PageMsg::Action(UiAction::SaveSettings { settings: s }));
+        assert_eq!(
+            parse_message(&json),
+            PageMsg::Action(UiAction::SaveSettings { settings: s })
+        );
     }
 
     #[test]
     fn the_view_message_carries_type_and_extras() {
         let mut view = AppView::default();
         view.answer = Some("42".into());
-        let ui = UiExtras { talk: "Ctrl+Space".into(), ..Default::default() };
+        let ui = UiExtras {
+            talk: "Ctrl+Space".into(),
+            ..Default::default()
+        };
         let v: serde_json::Value = serde_json::from_str(&view_message(&view, &ui)).unwrap();
         assert_eq!(v["type"], "view");
         assert_eq!(v["answer"], "42");
@@ -1176,10 +1594,19 @@ mod tests {
         view.confirm.as_mut().unwrap().detail = None;
         let v: serde_json::Value = serde_json::from_str(&view_message(&view, &UiExtras::default())).unwrap();
         assert!(v["confirm"].get("detail").is_none());
-        assert!(JS.contains("setText(cDetail, c.detail"), "the detail is set as text, never as markup");
+        assert!(
+            JS.contains("setText(cDetail, c.detail"),
+            "the detail is set as text, never as markup"
+        );
         assert!(!JS.contains("cDetail.innerHTML"));
         let css = lf(include_str!("../../ui/style.css"));
-        let rule = css.split(".p-confirm .c-detail").nth(1).expect("a style for the box").split('}').next().unwrap();
+        let rule = css
+            .split(".p-confirm .c-detail")
+            .nth(1)
+            .expect("a style for the box")
+            .split('}')
+            .next()
+            .unwrap();
         for want in ["overflow-y: auto", "white-space: pre-wrap", "max-height"] {
             assert!(rule.contains(want), "{want} in {rule}");
         }
@@ -1192,7 +1619,12 @@ mod tests {
         let mut ours = None;
         assert!(!first_navigation(&mut ours, "https://evil.example/"), "not even first");
         assert!(first_navigation(&mut ours, "data:text/html;charset=utf-8;base64,PCFk"));
-        for later in ["data:text/html,<script>chrome.webview.postMessage(1)</script>", "about:blank", "https://openrouter.ai/", "file:///C:/x.html"] {
+        for later in [
+            "data:text/html,<script>chrome.webview.postMessage(1)</script>",
+            "about:blank",
+            "https://openrouter.ai/",
+            "file:///C:/x.html",
+        ] {
             assert!(!first_navigation(&mut ours, later), "{later}");
         }
         let ours = ours.unwrap();
@@ -1213,7 +1645,10 @@ mod tests {
         assert!(allowed_url("ms-settings:privacy-microphone"));
         assert!(allowed_url("https://console.groq.com/keys"));
         assert!(allowed_url("https://learn.chatgpt.com/docs/codex/cli"));
-        assert!(!allowed_url("https://chatgpt.com/codex/install.ps1"), "the page links to the guide, never to a script");
+        assert!(
+            !allowed_url("https://chatgpt.com/codex/install.ps1"),
+            "the page links to the guide, never to a script"
+        );
         assert!(!allowed_url("http://openrouter.ai/keys"));
         assert!(!allowed_url("https://openrouter.ai.evil.com/"));
         assert!(!allowed_url("https://user@openrouter.ai/"));
@@ -1257,7 +1692,10 @@ mod tests {
         for url in js.split('\'').filter(|s| s.starts_with("https://")) {
             assert!(allowed_url(url), "{url}");
         }
-        assert!(!js.contains("Check for updates once a day"), "no promise of an update check that does not exist");
+        assert!(
+            !js.contains("Check for updates once a day"),
+            "no promise of an update check that does not exist"
+        );
     }
 
     /// The JS between `from` and the next `to` after it.
@@ -1287,14 +1725,19 @@ mod tests {
         assert!(share.contains("go('voice', 'I understand')") && !share.contains("go('perm'"));
         assert!(share.contains("send({ type: 'accept_disclosure' })"));
         assert!(share.contains("off: S().capture_mode === 'private' && !S().private_app"));
-        assert!(share.contains("'Hears you while you hold the talk keys, and listens on this PC for its name while the wake word is on.'"));
+        assert!(share.contains(
+            "'Hears you while you hold the talk keys, and listens on this PC for its name while the wake word is on.'"
+        ));
         // The mode question is the top of the voice step; its answer goes to
         // the controller, which saves it, and the page shows a pick only when
         // the controller says one was made.
         let voice = js_part("      voice: (() => {", "      ready: (() => {");
         let mode = js_part("        const choose = (mode) =>", "        const testable = () =>");
         assert!(voice.contains("say: () => 'Should I do things for you, or only show what I would do?'"));
-        assert!(voice.contains("tile('hand', 'Do it for me'") && voice.contains("h('span', { class: 'note' }, 'Recommended')"));
+        assert!(
+            voice.contains("tile('hand', 'Do it for me'")
+                && voice.contains("h('span', { class: 'note' }, 'Recommended')")
+        );
         assert!(voice.contains("tile('eye', 'Only show me', 'I open apps, folders and links when you ask. For other tasks, I show what I would do.'"));
         assert!(voice.contains("I do the task on your whole screen") && voice.contains("I ask first only before something dangerous: deleting, sending, paying, passwords, system settings, installing or running a command."));
         assert!(mode.contains("const choose = (mode) => { send({ type: 'choose_start_mode', mode }); };"));
@@ -1305,7 +1748,10 @@ mod tests {
         assert!(voice.contains("'Try your voice'"));
         assert!(voice.contains("'Advanced'"));
         let contracts = lf(include_str!("../contracts.rs"));
-        assert!(contracts.contains("ChooseStartMode { mode: String },") && contracts.contains("pub start_mode_chosen: bool,"));
+        assert!(
+            contracts.contains("ChooseStartMode { mode: String },")
+                && contracts.contains("pub start_mode_chosen: bool,")
+        );
         let state = lf(include_str!("../controller/state.rs"));
         assert!(state.contains("if !matches!(mode, \"drive\" | \"background\" | \"dry-run\") {"));
         // The ready step holds the companion, the practice run, the switches
@@ -1314,13 +1760,27 @@ mod tests {
         assert!(ready.contains("practice.hero") && ready.contains("practice.run()"));
         assert!(ready.contains("'Show me'"));
         assert!(!ready.contains("set_mode") && !ready.contains("How should I help?"));
-        assert!(ready.contains("sw('Open Heffy when I sign in'") && ready.contains("sw('Also speak replies'") && ready.contains("sw('Remember my recent tasks'"));
+        assert!(
+            ready.contains("sw('Open Heffy when I sign in'")
+                && ready.contains("sw('Also speak replies'")
+                && ready.contains("sw('Remember my recent tasks'")
+        );
         assert_eq!(ready.matches("t: 'Finish'").count(), 1, "one Finish on the ready step");
         // The rule the page mirrors is the shell's.
-        assert!(state.contains("Some(Mode::Background) if private_app(s).is_none() => (") && state.contains("Some(Mode::Drive) if !s.drive_consent => ("));
-        assert!(JS.contains("if (m === 'background' && !sharedApp(s)) return { mode: 'launch'") && JS.contains("if (m === 'drive' && !s.drive_consent) return { mode: 'dry-run'"));
-        assert!(JS.contains("note: 'Opens apps and acts in the one you let it work in, while you keep working. Your pointer stays put.'"));
-        assert!(JS.contains("note: 'Shows what it would do. It still opens apps, folders and links you ask for directly.'"));
+        assert!(
+            state.contains("Some(Mode::Background) if private_app(s).is_none() => (")
+                && state.contains("Some(Mode::Drive) if !s.drive_consent => (")
+        );
+        assert!(
+            JS.contains("if (m === 'background' && !sharedApp(s)) return { mode: 'launch'")
+                && JS.contains("if (m === 'drive' && !s.drive_consent) return { mode: 'dry-run'")
+        );
+        assert!(JS.contains(
+            "note: 'Opens apps and acts in the one you let it work in, while you keep working. Your pointer stays put.'"
+        ));
+        assert!(
+            JS.contains("note: 'Shows what it would do. It still opens apps, folders and links you ask for directly.'")
+        );
         // "All set" per mode.
         let ready = js_part("  function readyLine(s, talk) {", "\n  }\n");
         assert!(ready.contains("if (r.mode === 'launch') return ask + 'I open it, and Work in Notepad in the panel lets me act inside it.';"));
@@ -1332,26 +1792,51 @@ mod tests {
         // the controller and the shell read.
         let out = js_part("    let outGen = 0, outAt = Infinity;", "    function drawLast(v) {");
         assert!(out.contains("const oBtn = answerButtons(() => outGen, (e) => e.timeStamp >= outAt);"));
-        assert!(out.contains("{ type: 'run_for_real', task_id: V.dry_run.task_id }") && out.contains("{ type: 'work_in', task_id: V.opened.task_id }"));
-        assert_eq!(JS.matches("type: 'run_for_real'").count(), 1, "sent from that button only");
+        assert!(
+            out.contains("{ type: 'run_for_real', task_id: V.dry_run.task_id }")
+                && out.contains("{ type: 'work_in', task_id: V.opened.task_id }")
+        );
+        assert_eq!(
+            JS.matches("type: 'run_for_real'").count(),
+            1,
+            "sent from that button only"
+        );
         assert_eq!(JS.matches("type: 'work_in'").count(), 1, "sent from that button only");
         assert!(!JS.contains("rerun_for_real"));
-        assert!(contracts.contains("RunForReal {\n        task_id: String,") && contracts.contains("WorkIn {\n        task_id: String,"));
-        assert!(out.contains("window.addEventListener('ff-shown', settleOut);") && out.contains("outAt = performance.now() + 600;"));
+        assert!(
+            contracts.contains("RunForReal {\n        task_id: String,")
+                && contracts.contains("WorkIn {\n        task_id: String,")
+        );
+        assert!(
+            out.contains("window.addEventListener('ff-shown', settleOut);")
+                && out.contains("outAt = performance.now() + 600;")
+        );
         assert!(out.contains("setText(outText, o ? (o.button && o.line.includes(PRESS) ? o.line.slice(0, o.line.indexOf(PRESS)) : o.line) : d.line);") && out.contains("setText(workBtn, (o && o.button) || '');"));
         // No button where it could not do it for real: no app (the
         // controller's needs_app), or the Demo model for anything but an open.
-        assert!(out.contains("const why = !d || d.opens ? null") && out.contains(": d.needs_app ? ['To do it for real, I need one app to work in.'"));
-        assert!(out.contains("show(realBtn, !!d && !why && !v.background_hint && !s.background_hint_dismissed);") && out.contains("show(workBtn, !!(o && o.button));"));
+        assert!(
+            out.contains("const why = !d || d.opens ? null")
+                && out.contains(": d.needs_app ? ['To do it for real, I need one app to work in.'")
+        );
+        assert!(
+            out.contains("show(realBtn, !!d && !why && !v.background_hint && !s.background_hint_dismissed);")
+                && out.contains("show(workBtn, !!(o && o.button));")
+        );
         assert!(JS.contains("const actInner = h('div', null, now, answer, last, lastHow, outcome);"));
         // A long app name wraps between words, never inside one.
         let css = lf(include_str!("../../ui/style.css"));
         assert!(css.contains(".p-out-act { display: flex; align-items: flex-end; justify-content: flex-end;"));
         assert!(css.contains("white-space: normal; overflow-wrap: anywhere; word-break: normal; text-wrap: balance;"));
         // The cant-think card says "Heffy can't think right now" once, then the cause.
-        assert!(JS.contains("const CT = 'Heffy can\u{2019}t think right now: ';") && state.contains("line: format!(\"Heffy can\\u{2019}t think right now: {line}\")"));
+        assert!(
+            JS.contains("const CT = 'Heffy can\u{2019}t think right now: ';")
+                && state.contains("line: format!(\"Heffy can\\u{2019}t think right now: {line}\")")
+        );
         // The cant-think card's "brain" fix opens Settings on the brain.
-        assert!(JS.contains("send({ type: 'open_settings_at', tab: 'models:brain' })") && JS.contains("h('div', { class: 'group', 'data-anchor': 'brain' }"));
+        assert!(
+            JS.contains("send({ type: 'open_settings_at', tab: 'models:brain' })")
+                && JS.contains("h('div', { class: 'group', 'data-anchor': 'brain' }")
+        );
     }
 
     /// Test the name (Settings > Voice): only a real mouse click starts it,
@@ -1362,27 +1847,56 @@ mod tests {
     fn test_the_name_starts_only_from_a_real_click_and_shows_the_brains_words() {
         let wt = js_part("    const testable = () =>", "    const wakeGroup = group('Wake word',");
         assert!(wt.contains("answerButtons(() => wtGen, () => testable())('Test the name', 'small', () => (testable() ? { type: 'wake_test_start' } : null));"));
-        assert_eq!(JS.matches("type: 'wake_test_start'").count(), 2, "Settings and onboarding, from their own buttons only");
+        assert_eq!(
+            JS.matches("type: 'wake_test_start'").count(),
+            2,
+            "Settings and onboarding, from their own buttons only"
+        );
         // The onboarding's Try your voice is the same brain test, also only
         // from a real mouse click, with the same Cancel and microphone meter.
-        let ob = js_part("function OnboardingPage()", "\n  }\n\n  // The voice step's wake word state");
+        let ob = js_part(
+            "function OnboardingPage()",
+            "\n  }\n\n  // The voice step's wake word state",
+        );
         assert!(ob.contains("answerButtons(() => wtGen, () => testable())('Try your voice', 'small primary', () => (testable() ? { type: 'wake_test_start' } : null));"));
         assert!(ob.contains("button('Cancel', 'small', () => send({ type: 'wake_test_stop' }))"));
         assert!(ob.contains("const db = t.on && t.level_db != null ? Math.max(-60, Math.min(0, t.level_db)) : -60;"));
         assert!(ob.contains("wtMeter.classList.toggle('open', !!t.gate_open);"));
-        assert!(ob.contains("setText(wtMsg, t.error || r.message || '');") && ob.contains("setText(wtHint, (!t.error && r.hint_text) || '');"));
+        assert!(
+            ob.contains("setText(wtMsg, t.error || r.message || '');")
+                && ob.contains("setText(wtHint, (!t.error && r.hint_text) || '');")
+        );
         assert!(wt.contains("button('Cancel', 'small', () => send({ type: 'wake_test_stop' }))"));
         let contracts = lf(include_str!("../contracts.rs"));
-        assert!(contracts.contains("WakeTestStart {\n        #[serde(default = \"synthetic\")]\n        injected: bool,") && contracts.contains("    WakeTestStop,"));
-        for f in ["pub available: bool,", "pub starting: bool,", "pub on: bool,", "pub word: Option<String>,", "pub seconds_left: Option<u32>,", "pub level_db: Option<f64>,", "pub gate_open: bool,", "pub hint_text: Option<String>,", "pub error: Option<String>,"] {
+        assert!(
+            contracts.contains("WakeTestStart {\n        #[serde(default = \"synthetic\")]\n        injected: bool,")
+                && contracts.contains("    WakeTestStop,")
+        );
+        for f in [
+            "pub available: bool,",
+            "pub starting: bool,",
+            "pub on: bool,",
+            "pub word: Option<String>,",
+            "pub seconds_left: Option<u32>,",
+            "pub level_db: Option<f64>,",
+            "pub gate_open: bool,",
+            "pub hint_text: Option<String>,",
+            "pub error: Option<String>,",
+        ] {
             assert!(contracts.contains(f), "{f}");
         }
         let win = lf(include_str!("win.rs"));
         assert!(win.contains("if let UiAction::WakeTestStart { injected } = &mut a {"));
         assert!(wt.contains("'Not sure I hear you? Say the name and I will tell you what I hear.'"));
         assert!(wt.contains("show(testRow, !!(t.available || t.on || t.starting || t.error));"));
-        assert!(wt.contains("setText(wtMsg, t.error || r.message || '');") && wt.contains("setText(wtHint, (!t.error && r.hint_text) || '');"));
-        assert!(wt.contains("((wtShown + 60) / 60 * 100)") && wt.contains("wtMeter.classList.toggle('open', !!t.gate_open);"));
+        assert!(
+            wt.contains("setText(wtMsg, t.error || r.message || '');")
+                && wt.contains("setText(wtHint, (!t.error && r.hint_text) || '');")
+        );
+        assert!(
+            wt.contains("((wtShown + 60) / 60 * 100)")
+                && wt.contains("wtMeter.classList.toggle('open', !!t.gate_open);")
+        );
         assert!(JS.contains("row('Sensitivity', 'Normal is right for most rooms.',"));
     }
 
@@ -1398,20 +1912,41 @@ mod tests {
         assert!(models.contains("row(liveSays, liveDesc, liveKey, { icon: 'mic', cls: 'live-state' })"));
         assert!(models.contains("button('', 'small', () => window.dispatchEvent(new CustomEvent('ff-nav', { detail: 'models:' + (LIVE_KEY[providerOf(S().live_provider || '').vendor] || ['', ''])[0] })))"));
         assert!(models.contains("show(liveKey, !ls.ready && !!ls.button)"));
-        assert!(models.contains("h('span', { class: 'mono live-id sel' })"), "the id only as small text");
-        assert!(JS.contains("text: 'Live talk needs ' + article + vendor + ' key.'") && JS.contains("button: 'Add ' + vendor + ' key'"));
+        assert!(
+            models.contains("h('span', { class: 'mono live-id sel' })"),
+            "the id only as small text"
+        );
+        assert!(
+            JS.contains("text: 'Live talk needs ' + article + vendor + ' key.'")
+                && JS.contains("button: 'Add ' + vendor + ' key'")
+        );
         assert!(JS.contains("text: 'Live talk is ready.'"));
         assert!(JS.contains("const LIVE_KEY = { 'gemini-live': ['GEMINI_API_KEY', 'Gemini'], 'openai-realtime': ['OPENAI_API_KEY', 'OpenAI'] };"));
         // The brain in words.
-        assert!(models.contains("h('span', null, brainSays, ' It plans every step") && JS.contains("return 'I think with ' + (name || "));
+        assert!(
+            models.contains("h('span', null, brainSays, ' It plans every step")
+                && JS.contains("return 'I think with ' + (name || ")
+        );
         // Advanced: the Live model is gone from it, each field says what it is
         // for, and where the brain runs is folded for developers.
-        let more = js_part("    const dev = expander('For developers'", "    return h('div', null, main, live,");
-        assert!(more.contains("row('Brain URL', 'The address the app talks to its brain at. Local by default.'") && more.contains("'auto_start_brain'"));
-        assert!(more.contains("expander('Safety check and the brain'") && more.contains("row('Safety decider', 'Decides whether a step is risky and must ask you first.'"));
+        let more = js_part(
+            "    const dev = expander('For developers'",
+            "    return h('div', null, main, live,",
+        );
+        assert!(
+            more.contains("row('Brain URL', 'The address the app talks to its brain at. Local by default.'")
+                && more.contains("'auto_start_brain'")
+        );
+        assert!(
+            more.contains("expander('Safety check and the brain'")
+                && more.contains("row('Safety decider', 'Decides whether a step is risky and must ask you first.'")
+        );
         assert!(!more.contains("Live"));
         // The panel's switch: hidden unless Live has its key, never "not set up".
-        let chip = js_part("    const live = h('button', { class: 'p-livechip'", "/* 026-B1-messages end */");
+        let chip = js_part(
+            "    const live = h('button', { class: 'p-livechip'",
+            "/* 026-B1-messages end */",
+        );
         assert!(chip.contains("if (!V.live_on && !ls.ready) return;"));
         assert!(chip.contains("send({ type: 'live', on: !V.live_on });"));
         assert!(JS.contains("show(live, ready && !asking && !busy && canLive);"));
@@ -1420,11 +1955,16 @@ mod tests {
         assert!(JS.contains("detail: 'models:' + (LIVE_KEY[providerOf(S().live_provider || '').vendor]"));
         assert_eq!(
             parse_message(r#"{"type":"open_settings_at","tab":"models:GEMINI_API_KEY"}"#),
-            PageMsg::Action(UiAction::OpenSettingsAt { tab: "models:GEMINI_API_KEY".into() })
+            PageMsg::Action(UiAction::OpenSettingsAt {
+                tab: "models:GEMINI_API_KEY".into()
+            })
         );
         // Models & keys opens the key a button sent the person for, and the
         // old `keys:` links still land there.
-        assert!(JS.contains("const el = h('div', { class: 'r key-r', 'data-anchor': env }") && JS.contains("wantKey === env ||"));
+        assert!(
+            JS.contains("const el = h('div', { class: 'r key-r', 'data-anchor': env }")
+                && JS.contains("wantKey === env ||")
+        );
     }
 
     /// Merge 6 seam: every message a page sends has a handler with that
@@ -1466,7 +2006,10 @@ mod tests {
         let shell = include_str!("page.rs");
         for t in &sent {
             if t.starts_with("ui_") {
-                assert!(shell.contains(&format!("\"{t}\" => PageMsg::")), "{t}: the shell does not read it");
+                assert!(
+                    shell.contains(&format!("\"{t}\" => PageMsg::")),
+                    "{t}: the shell does not read it"
+                );
             } else {
                 assert!(actions.iter().any(|a| a == t), "{t}: no UiAction has that name");
             }
@@ -1475,13 +2018,17 @@ mod tests {
         // sends itself.
         for a in &actions {
             assert!(
-                sent.contains(a.as_str()) || ["confirm_shown", "open_panel", "quit", "update_notice_shown"].contains(&a.as_str()),
+                sent.contains(a.as_str())
+                    || ["confirm_shown", "open_panel", "quit", "update_notice_shown"].contains(&a.as_str()),
                 "{a}: nothing sends it"
             );
         }
         // The wake header's reason, how a task was done.
         let state = lf(include_str!("../controller/state.rs"));
-        assert!(contracts.contains("    pub off: Option<String>,") && state.contains("self.view.wake.off = self.wake_off_reason();"));
+        assert!(
+            contracts.contains("    pub off: Option<String>,")
+                && state.contains("self.view.wake.off = self.wake_off_reason();")
+        );
         assert!(JS.contains("} else if (wk.off && (!ready || word === 'Ready')) {"));
         assert!(contracts.contains("    pub how: Option<String>,") && JS.contains("setText(lastHow, r.how || '');"));
         // Each fix the controller names has its button on the card.
@@ -1489,7 +2036,10 @@ mod tests {
         let ct = &ct[..ct.find("\n    }\n").unwrap()];
         let mut fixes = 0;
         for fix in ["connect", "retry", "brain"] {
-            if ct.contains(&format!("\"{fix}\"),")) || ct.contains(&format!("\"{fix}\")")) || ct.contains(&format!("\"{fix}\",\n")) {
+            if ct.contains(&format!("\"{fix}\"),"))
+                || ct.contains(&format!("\"{fix}\")"))
+                || ct.contains(&format!("\"{fix}\",\n"))
+            {
                 fixes += 1;
                 assert!(JS.contains(&format!("ct.fix === '{fix}'")), "{fix}");
             }
@@ -1505,11 +2055,22 @@ mod tests {
     /// once and no group is duplicated or hidden.
     #[test]
     fn the_alt_wave_settings_do_not_collide_and_every_new_field_is_shown() {
-        let tabs = js_part("    const TABS = [\n      { id: 'general'", "    ];\n    let tab = 'general';");
-        let ids: Vec<&str> = tabs.split("{ id: '").skip(1).filter_map(|r| r.split('\'').next()).collect();
+        let tabs = js_part(
+            "    const TABS = [\n      { id: 'general'",
+            "    ];\n    let tab = 'general';",
+        );
+        let ids: Vec<&str> = tabs
+            .split("{ id: '")
+            .skip(1)
+            .filter_map(|r| r.split('\'').next())
+            .collect();
         let unique: std::collections::BTreeSet<&&str> = ids.iter().collect();
         assert_eq!(ids.len(), unique.len(), "a Settings tab id twice: {ids:?}");
-        assert_eq!(ids, ["general", "models", "voice", "companion", "system"], "five Settings tabs");
+        assert_eq!(
+            ids,
+            ["general", "models", "voice", "companion", "system"],
+            "five Settings tabs"
+        );
         let tempty = tabs;
         for label in ["General", "Models & keys", "Voice", "Companion", "System"] {
             assert!(tempty.contains(&format!("t: '{label}'")), "{label} tab label");
@@ -1535,8 +2096,15 @@ mod tests {
         let mk = js_part("  function ModelsAndKeys() {", "\n  }\n");
         assert!(mk.contains("Models()") && mk.contains("Keys()"));
         assert!(mk.contains("keys.dataset.anchor = 'keys'"), "the keys anchor stays");
-        assert!(JS.contains("const ALIAS = { keys: 'models', about: 'system', appearance: 'system', shortcuts: 'system' };"));
-        assert!(JS.contains("if ((tab === 'models' || tab === 'keys') && env)"), "old keys links still open the key");
+        assert!(
+            JS.contains(
+                "const ALIAS = { keys: 'models', about: 'system', appearance: 'system', shortcuts: 'system' };"
+            )
+        );
+        assert!(
+            JS.contains("if ((tab === 'models' || tab === 'keys') && env)"),
+            "old keys links still open the key"
+        );
         // The update card asks for a decision: its text follows the person's text size.
         for rule in [".p-upd .u-title {", ".p-upd .u-text {", ".p-upd-line {"] {
             let at = CSS.find(rule).unwrap_or_else(|| panic!("{rule} is in the style"));
@@ -1544,10 +2112,19 @@ mod tests {
             assert!(line.contains("var(--p-body)"), "{rule} ignores the text size");
         }
         // A model this PC cannot run has no button: replaceChildren(null) would print the word "null".
-        let pc = js_part("  function PcGroup() {", "\n  // A card whose first row opens the rest.");
-        assert!(pc.contains("ctl.replaceChildren(...(control ? [control] : []))"), "no control, no child");
+        let pc = js_part(
+            "  function PcGroup() {",
+            "\n  // A card whose first row opens the rest.",
+        );
+        assert!(
+            pc.contains("ctl.replaceChildren(...(control ? [control] : []))"),
+            "no control, no child"
+        );
         let about = js_part("  function About() {", "\n  }\n");
-        assert!(!about.contains("UpdatesGroup()"), "Updates moved to System, not duplicated in About");
+        assert!(
+            !about.contains("UpdatesGroup()"),
+            "Updates moved to System, not duplicated in About"
+        );
         let models = js_part("  function Models() {", "\n  // A card whose first row opens the rest.");
         assert!(models.contains("PcGroup("), "Keep it on this PC is in Models");
         assert!(!models.contains("UpdatesGroup(") && !about.contains("PcGroup("));
@@ -1565,7 +2142,10 @@ mod tests {
                 .map(String::from)
                 .collect::<Vec<String>>()
         };
-        for (view, fs) in [("OnThisPcView", fields("OnThisPcView")), ("UpdateView", fields("UpdateView"))] {
+        for (view, fs) in [
+            ("OnThisPcView", fields("OnThisPcView")),
+            ("UpdateView", fields("UpdateView")),
+        ] {
             assert!(fs.len() >= 12, "{view}: {fs:?}");
             for f in fs {
                 assert!(
@@ -1596,16 +2176,28 @@ mod tests {
         assert!(dd.contains("const OTHER = '__other__'"));
         assert!(dd.contains("const otherText = o.otherText || 'Other…'"));
         assert!(dd.contains("const recommendedText = o.recommendedText || 'Recommended'"));
-        assert!(dd.contains("opts.push(h('option', { value: OTHER }, otherText));"), "Other is the last option");
+        assert!(
+            dd.contains("opts.push(h('option', { value: OTHER }, otherText));"),
+            "Other is the last option"
+        );
         assert!(dd.contains("show(other, otherMode)"), "Other opens the text field");
-        assert!(dd.contains("rows.find((m) => m.recommended)"), "the recommended model is picked first");
+        assert!(
+            dd.contains("rows.find((m) => m.recommended)"),
+            "the recommended model is picked first"
+        );
         let models = js_part("  function Models() {", "\n  // A card whose first row opens the rest.");
         assert!(models.contains("row('Model'") && models.contains("brainModelSel"));
         let sub = js_part("      sub: (() => {", "      provider: (() => {");
         assert!(sub.contains("ModelDropdown(") && sub.contains("vendor: 'chatgpt'"));
-        assert!(!sub.contains("placeholder: 'Codex’s default model'"), "no bare text field as the Model control");
+        assert!(
+            !sub.contains("placeholder: 'Codex’s default model'"),
+            "no bare text field as the Model control"
+        );
         let key = js_part("      key: (() => {", "      model: (() => {");
-        assert!(key.contains("ModelDropdown("), "a key provider gets the same model list");
+        assert!(
+            key.contains("ModelDropdown("),
+            "a key provider gets the same model list"
+        );
         let custom = js_part("  function CustomCard(url) {", "  // The three models to offer first:");
         assert!(custom.contains("ModelDropdown(") && !custom.contains("aria-label': 'Model'"));
         assert!(!JS.contains("placeholder: 'Codex’s default model'"));
@@ -1660,34 +2252,66 @@ mod tests {
         let mut rest: &str = key_line;
         while let Some(p) = rest.find("_API_KEY") {
             let line = &rest[..p];
-            let name = line.rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or_default();
+            let name = line
+                .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .unwrap_or_default();
             if !name.is_empty() {
                 anchors.push(format!("{name}_API_KEY"));
             }
             rest = &rest[p + "_API_KEY".len()..];
         }
-        assert!(anchors.iter().any(|a| a == "brain"), "anchors app.js builds: {anchors:?}");
+        assert!(
+            anchors.iter().any(|a| a == "brain"),
+            "anchors app.js builds: {anchors:?}"
+        );
         // Every row says what the person reads in one plain sentence ending
         // in a period, and gives a specific action id or none.
         for row in &rows {
-            let re = row.get("re").and_then(|v| v.as_str()).unwrap_or_else(|| panic!("re: {row}"));
-            let text = row.get("text").and_then(|v| v.as_str()).unwrap_or_else(|| panic!("text: {row}"));
+            let re = row
+                .get("re")
+                .and_then(|v| v.as_str())
+                .unwrap_or_else(|| panic!("re: {row}"));
+            let text = row
+                .get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or_else(|| panic!("text: {row}"));
             assert!(!re.is_empty(), "empty matcher: {row}");
-            assert!(text.ends_with('.') || text.ends_with("$1") || text.ends_with("$2"), "text must end in a period: {row}");
+            assert!(
+                text.ends_with('.') || text.ends_with("$1") || text.ends_with("$2"),
+                "text must end in a period: {row}"
+            );
             let action = row.get("action").unwrap_or_else(|| panic!("action: {row}"));
             if let Some(a) = action.as_str() {
                 assert!(!a.is_empty() && !a.contains(' '), "action id: {row}");
                 let known = a.starts_with("settings:")
-                    || matches!(a, "open_connect" | "retry_brain" | "repair_home_access" | "stop" | "wake_setup" | "open_onboarding" | "open_history" | "mic_privacy" | "mic_sound");
+                    || matches!(
+                        a,
+                        "open_connect"
+                            | "retry_brain"
+                            | "repair_home_access"
+                            | "stop"
+                            | "wake_setup"
+                            | "open_onboarding"
+                            | "open_history"
+                            | "mic_privacy"
+                            | "mic_sound"
+                    );
                 assert!(known, "a specific action id, not a generic page: {row}");
-                let label = row.get("label").and_then(|v| v.as_str()).unwrap_or_else(|| panic!("label for an action: {row}"));
+                let label = row
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_else(|| panic!("label for an action: {row}"));
                 assert!(!label.trim().is_empty(), "button words: {row}");
                 if let Some(rest) = a.strip_prefix("settings:") {
                     let mut parts = rest.split(':');
                     let tab = parts.next().unwrap_or("");
                     assert!(tabs.iter().any(|t| **t == *tab), "no Settings tab {tab:?}: {row}");
                     if let Some(anchor) = parts.next() {
-                        assert!(anchors.iter().any(|x| x == anchor), "no Settings anchor {anchor:?}: {row}");
+                        assert!(
+                            anchors.iter().any(|x| x == anchor),
+                            "no Settings anchor {anchor:?}: {row}"
+                        );
                     }
                 }
             } else {
@@ -1700,8 +2324,20 @@ mod tests {
     #[test]
     fn no_notice_text_has_internal_words() {
         let raw = format!("{}\n  ]", js_part("  const NOTICE_TABLE = ", "\n  ];"));
-        let rows: Vec<serde_json::Value> = serde_json::from_str(raw.trim_start_matches("  const NOTICE_TABLE = ")).unwrap();
-        let bad = ["error audio", "characters", "dry-run", "None", "panicked", "Traceback", "Exception", " at ", "\n", "stack"];
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(raw.trim_start_matches("  const NOTICE_TABLE = ")).unwrap();
+        let bad = [
+            "error audio",
+            "characters",
+            "dry-run",
+            "None",
+            "panicked",
+            "Traceback",
+            "Exception",
+            " at ",
+            "\n",
+            "stack",
+        ];
         for row in &rows {
             for key in ["text", "label"] {
                 let s = row.get(key).and_then(|v| v.as_str()).unwrap_or("");
@@ -1712,7 +2348,10 @@ mod tests {
         }
         // The panel renders notices through the table and never adds the old
         // generic "Change" link.
-        let panel = js_part("    /* 026-B1-messages start */\n      const ns = [];", "/* 026-B1-messages end */");
+        let panel = js_part(
+            "    /* 026-B1-messages start */\n      const ns = [];",
+            "/* 026-B1-messages end */",
+        );
         assert!(panel.contains("noticeView(") && panel.contains("runNoticeAction(nv.action)"));
         assert!(!panel.contains("'Change'") && !JS.contains("ns.push([n, 'Change'])"));
         assert!(!JS.contains("p-live-need"));
@@ -1787,7 +2426,9 @@ mod tests {
     #[test]
     fn repair_installation_needs_a_native_click_in_settings_and_is_the_one_recovery_button() {
         let win = include_str!("win.rs");
-        let arm = &win[win.find("if let UiAction::RepairInstallation { injected } = &mut a {").unwrap()..];
+        let arm = &win[win
+            .find("if let UiAction::RepairInstallation { injected } = &mut a {")
+            .unwrap()..];
         let arm = &arm[..arm.find("if let UiAction::Quit").unwrap()];
         assert!(arm.contains("kind != PageKind::Settings"), "{arm}");
         assert!(arm.contains("self.view.update.repair"), "{arm}");

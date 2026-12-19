@@ -412,7 +412,10 @@ mod tests {
             assert!(!is_own_image(other, exe), "{other}");
         }
         // A dev build (no install layout) is still its own file.
-        assert!(is_own_image(r"C:\ft-fix\debug\heffy-app.exe", r"C:\ft-fix\debug\heffy-app.exe"));
+        assert!(is_own_image(
+            r"C:\ft-fix\debug\heffy-app.exe",
+            r"C:\ft-fix\debug\heffy-app.exe"
+        ));
         assert!(!is_own_image(r"C:\x.exe", "heffy-app.exe"));
     }
 

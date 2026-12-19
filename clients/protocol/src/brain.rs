@@ -590,9 +590,9 @@ impl Incoming {
 // The brain-to-client payloads live in the crate root, where the clients
 // decode them; they are re-exported here for the brain.
 pub use crate::{
-    ClockReport, ConfirmDone, InkDraw, InkShape, LiveActivity, LiveState, LiveTranscript, SafetyEvent, SafetyOutcome, SafetyTarget,
-    Sound, Speaker, WakeDetected, WakeEnded, WakeSensitivity, WakeSound, WakeStart, WakeState, WakeTestLevel,
-    WakeTestResult, WakeTestStart, WakeTestState,
+    ClockReport, ConfirmDone, InkDraw, InkShape, LiveActivity, LiveState, LiveTranscript, SafetyEvent, SafetyOutcome,
+    SafetyTarget, Sound, Speaker, WakeDetected, WakeEnded, WakeSensitivity, WakeSound, WakeStart, WakeState,
+    WakeTestLevel, WakeTestResult, WakeTestStart, WakeTestState,
 };
 
 /// One brain envelope as JSON text: brain frames always carry id, session and ts.

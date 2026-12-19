@@ -51,7 +51,9 @@ def test_a_two_letter_name_is_refused(word):
         wake.check_word(word)
 
 
-@pytest.mark.parametrize("word", ["Okay", "hey", "Hello", "STOP", "Hey-you", "привет", "Слушай", "окей", "ещё", "вот это"])
+@pytest.mark.parametrize(
+    "word", ["Okay", "hey", "Hello", "STOP", "Hey-you", "привет", "Слушай", "окей", "ещё", "вот это"]
+)
 def test_an_everyday_word_is_refused_as_the_name(word):
     """S24 (GLM W3): a word said all the time would wake Heffy all the time."""
     with pytest.raises(ValueError, match="everyday"):
@@ -529,7 +531,9 @@ def fake_models(monkeypatch, tmp_path, files):
     monkeypatch.setenv("HEFFY_MODELS_DIR", str(tmp_path / "models"))
     pins = {k: (k, len(v), hashlib.sha256(v).hexdigest()) for k, v in files.items()}
     models = {
-        key: wake.WakeModel(f"fake-{key}", dict(pins), "encoder.onnx", "decoder.onnx", "joiner.onnx", repo="r/x", revision="a")
+        key: wake.WakeModel(
+            f"fake-{key}", dict(pins), "encoder.onnx", "decoder.onnx", "joiner.onnx", repo="r/x", revision="a"
+        )
         for key in ("en", "ru")
     }
     monkeypatch.setattr(wake, "MODELS", models)
@@ -722,7 +726,10 @@ def test_a_new_start_while_a_request_is_said_ends_it(monkeypatch):
         await s.receive(json.dumps({"type": "wake.start", "data": {"words": ["Heffy"], "sensitivity": "high"}}))
         await settle()
         kinds = ws.kinds()
-        assert kinds[-2:] == [("wake.ended", {"heard": False}), ("wake.state", {"on": True, "word": "Heffy", "heard_as": ["HEH-fee", "хеффи"]})]
+        assert kinds[-2:] == [
+            ("wake.ended", {"heard": False}),
+            ("wake.state", {"on": True, "word": "Heffy", "heard_as": ["HEH-fee", "хеффи"]}),
+        ]
         assert s.wake_request is None and not s.audio and s.transcription is None
 
     asyncio.run(run())

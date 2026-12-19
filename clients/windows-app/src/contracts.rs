@@ -81,9 +81,27 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
-    pub const CTRL_SPACE: Shortcut = Shortcut { ctrl: true, shift: false, alt: false, win: false, vk: 0x20 };
-    pub const CTRL_SHIFT_SPACE: Shortcut = Shortcut { ctrl: true, shift: true, alt: false, win: false, vk: 0x20 };
-    pub const ALT_SHIFT_SPACE: Shortcut = Shortcut { ctrl: false, shift: true, alt: true, win: false, vk: 0x20 };
+    pub const CTRL_SPACE: Shortcut = Shortcut {
+        ctrl: true,
+        shift: false,
+        alt: false,
+        win: false,
+        vk: 0x20,
+    };
+    pub const CTRL_SHIFT_SPACE: Shortcut = Shortcut {
+        ctrl: true,
+        shift: true,
+        alt: false,
+        win: false,
+        vk: 0x20,
+    };
+    pub const ALT_SHIFT_SPACE: Shortcut = Shortcut {
+        ctrl: false,
+        shift: true,
+        alt: true,
+        win: false,
+        vk: 0x20,
+    };
 }
 
 /// Everything the user can set. Stored as JSON at
@@ -326,7 +344,102 @@ pub const WAKE_MODEL: &str = "wake";
 /// Everyday words a name may not be made of alone (S24, GLM W3): said all the
 /// time, they would wake Heffy all the time. The brain's `wake.COMMON_WORDS`,
 /// word for word; tests/test_wake.py keeps the copies equal.
-const WAKE_COMMON: &[&str] = &["hey", "hello", "hiya", "yes", "yeah", "yep", "yup", "nope", "okay", "alright", "sure", "fine", "good", "great", "cool", "right", "well", "stop", "wait", "cancel", "please", "thanks", "sorry", "what", "why", "who", "how", "where", "when", "the", "and", "you", "your", "this", "that", "then", "there", "here", "now", "just", "like", "really", "maybe", "not", "but", "for", "all", "one", "two", "\u{043D}\u{0435}\u{0442}", "\u{0432}\u{043E}\u{0442}", "\u{0442}\u{0430}\u{043A}", "\u{044D}\u{0442}\u{043E}", "\u{043A}\u{0430}\u{043A}", "\u{0447}\u{0442}\u{043E}", "\u{0433}\u{0434}\u{0435}", "\u{043A}\u{0442}\u{043E}", "\u{0442}\u{0430}\u{043C}", "\u{0442}\u{0443}\u{0442}", "\u{0443}\u{0436}\u{0435}", "\u{0435}\u{0449}\u{0435}", "\u{0435}\u{0449}\u{0451}", "\u{043F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}", "\u{043F}\u{043E}\u{043A}\u{0430}", "\u{043E}\u{043A}\u{0435}\u{0439}", "\u{0430}\u{0433}\u{0430}", "\u{0443}\u{0433}\u{0443}", "\u{0441}\u{0442}\u{043E}\u{043F}", "\u{0430}\u{043B}\u{043B}\u{043E}", "\u{0441}\u{043B}\u{0443}\u{0448}\u{0430}\u{0439}", "\u{0441}\u{043F}\u{0430}\u{0441}\u{0438}\u{0431}\u{043E}", "\u{043F}\u{043E}\u{0436}\u{0430}\u{043B}\u{0443}\u{0439}\u{0441}\u{0442}\u{0430}", "\u{0434}\u{0430}\u{0432}\u{0430}\u{0439}", "\u{043B}\u{0430}\u{0434}\u{043D}\u{043E}", "\u{0445}\u{043E}\u{0440}\u{043E}\u{0448}\u{043E}", "\u{043F}\u{043E}\u{043D}\u{044F}\u{0442}\u{043D}\u{043E}", "\u{043A}\u{043E}\u{0440}\u{043E}\u{0447}\u{0435}", "\u{0431}\u{043B}\u{0438}\u{043D}", "\u{043C}\u{043D}\u{0435}", "\u{043C}\u{0435}\u{043D}\u{044F}", "\u{0442}\u{0435}\u{0431}\u{044F}", "\u{0435}\u{0433}\u{043E}", "\u{043E}\u{043D}\u{0430}", "\u{043E}\u{043D}\u{0438}", "\u{043D}\u{0430}\u{0434}\u{043E}", "\u{043C}\u{043E}\u{0436}\u{043D}\u{043E}", "\u{043D}\u{0443}\u{0436}\u{043D}\u{043E}", "\u{0441}\u{0435}\u{0439}\u{0447}\u{0430}\u{0441}", "\u{043F}\u{043E}\u{0442}\u{043E}\u{043C}", "\u{0442}\u{043E}\u{0436}\u{0435}", "\u{043F}\u{0440}\u{043E}\u{0441}\u{0442}\u{043E}", "\u{043E}\u{0447}\u{0435}\u{043D}\u{044C}", "\u{0437}\u{0434}\u{0435}\u{0441}\u{044C}", "\u{0438}\u{0437}\u{0432}\u{0438}\u{043D}\u{0438}"];
+const WAKE_COMMON: &[&str] = &[
+    "hey",
+    "hello",
+    "hiya",
+    "yes",
+    "yeah",
+    "yep",
+    "yup",
+    "nope",
+    "okay",
+    "alright",
+    "sure",
+    "fine",
+    "good",
+    "great",
+    "cool",
+    "right",
+    "well",
+    "stop",
+    "wait",
+    "cancel",
+    "please",
+    "thanks",
+    "sorry",
+    "what",
+    "why",
+    "who",
+    "how",
+    "where",
+    "when",
+    "the",
+    "and",
+    "you",
+    "your",
+    "this",
+    "that",
+    "then",
+    "there",
+    "here",
+    "now",
+    "just",
+    "like",
+    "really",
+    "maybe",
+    "not",
+    "but",
+    "for",
+    "all",
+    "one",
+    "two",
+    "\u{043D}\u{0435}\u{0442}",
+    "\u{0432}\u{043E}\u{0442}",
+    "\u{0442}\u{0430}\u{043A}",
+    "\u{044D}\u{0442}\u{043E}",
+    "\u{043A}\u{0430}\u{043A}",
+    "\u{0447}\u{0442}\u{043E}",
+    "\u{0433}\u{0434}\u{0435}",
+    "\u{043A}\u{0442}\u{043E}",
+    "\u{0442}\u{0430}\u{043C}",
+    "\u{0442}\u{0443}\u{0442}",
+    "\u{0443}\u{0436}\u{0435}",
+    "\u{0435}\u{0449}\u{0435}",
+    "\u{0435}\u{0449}\u{0451}",
+    "\u{043F}\u{0440}\u{0438}\u{0432}\u{0435}\u{0442}",
+    "\u{043F}\u{043E}\u{043A}\u{0430}",
+    "\u{043E}\u{043A}\u{0435}\u{0439}",
+    "\u{0430}\u{0433}\u{0430}",
+    "\u{0443}\u{0433}\u{0443}",
+    "\u{0441}\u{0442}\u{043E}\u{043F}",
+    "\u{0430}\u{043B}\u{043B}\u{043E}",
+    "\u{0441}\u{043B}\u{0443}\u{0448}\u{0430}\u{0439}",
+    "\u{0441}\u{043F}\u{0430}\u{0441}\u{0438}\u{0431}\u{043E}",
+    "\u{043F}\u{043E}\u{0436}\u{0430}\u{043B}\u{0443}\u{0439}\u{0441}\u{0442}\u{0430}",
+    "\u{0434}\u{0430}\u{0432}\u{0430}\u{0439}",
+    "\u{043B}\u{0430}\u{0434}\u{043D}\u{043E}",
+    "\u{0445}\u{043E}\u{0440}\u{043E}\u{0448}\u{043E}",
+    "\u{043F}\u{043E}\u{043D}\u{044F}\u{0442}\u{043D}\u{043E}",
+    "\u{043A}\u{043E}\u{0440}\u{043E}\u{0447}\u{0435}",
+    "\u{0431}\u{043B}\u{0438}\u{043D}",
+    "\u{043C}\u{043D}\u{0435}",
+    "\u{043C}\u{0435}\u{043D}\u{044F}",
+    "\u{0442}\u{0435}\u{0431}\u{044F}",
+    "\u{0435}\u{0433}\u{043E}",
+    "\u{043E}\u{043D}\u{0430}",
+    "\u{043E}\u{043D}\u{0438}",
+    "\u{043D}\u{0430}\u{0434}\u{043E}",
+    "\u{043C}\u{043E}\u{0436}\u{043D}\u{043E}",
+    "\u{043D}\u{0443}\u{0436}\u{043D}\u{043E}",
+    "\u{0441}\u{0435}\u{0439}\u{0447}\u{0430}\u{0441}",
+    "\u{043F}\u{043E}\u{0442}\u{043E}\u{043C}",
+    "\u{0442}\u{043E}\u{0436}\u{0435}",
+    "\u{043F}\u{0440}\u{043E}\u{0441}\u{0442}\u{043E}",
+    "\u{043E}\u{0447}\u{0435}\u{043D}\u{044C}",
+    "\u{0437}\u{0434}\u{0435}\u{0441}\u{044C}",
+    "\u{0438}\u{0437}\u{0432}\u{0438}\u{043D}\u{0438}",
+];
 
 /// The name as the brain accepts it (3 to 20 Latin or Cyrillic letters,
 /// words split by one space or hyphen, not only everyday words), tidied;
@@ -339,20 +452,23 @@ pub fn check_wake_word(word: &str) -> Result<String, String> {
     }
     let latin = |c: char| c.is_ascii_alphabetic();
     let cyr = |c: char| matches!(c, '\u{0410}'..='\u{044F}' | '\u{0401}' | '\u{0451}');
-    let ok = |is: &dyn Fn(char) -> bool| {
-        w.split([' ', '-']).all(|part| !part.is_empty() && part.chars().all(is))
-    };
+    let ok = |is: &dyn Fn(char) -> bool| w.split([' ', '-']).all(|part| !part.is_empty() && part.chars().all(is));
     if !(ok(&latin) || ok(&cyr)) {
         return Err("Use only Latin or only Cyrillic letters, with a space or hyphen between words.".into());
     }
     // S24: "Ъъ" or "Hmm" give the models nothing to listen for (wake.py NO_VOWEL).
-    let vowel = |c: char| "AEIOUYaeiouy\u{0410}\u{0415}\u{0401}\u{0418}\u{041E}\u{0423}\u{042B}\u{042D}\u{042E}\u{042F}\u{0430}\u{0435}\u{0451}\u{0438}\u{043E}\u{0443}\u{044B}\u{044D}\u{044E}\u{044F}".contains(c);
+    let vowel = |c: char| {
+        "AEIOUYaeiouy\u{0410}\u{0415}\u{0401}\u{0418}\u{041E}\u{0423}\u{042B}\u{042D}\u{042E}\u{042F}\u{0430}\u{0435}\u{0451}\u{0438}\u{043E}\u{0443}\u{044B}\u{044D}\u{044E}\u{044F}".contains(c)
+    };
     if !w.chars().any(vowel) {
         return Err("The name needs a vowel, or Heffy cannot hear it.".into());
     }
-    if w.split([' ', '-']).all(|part| WAKE_COMMON.contains(&part.to_lowercase().as_str())) {
+    if w.split([' ', '-'])
+        .all(|part| WAKE_COMMON.contains(&part.to_lowercase().as_str()))
+    {
         return Err(
-            "That word comes up in everyday speech, so Heffy would wake all the time. Pick a name people rarely say.".into(),
+            "That word comes up in everyday speech, so Heffy would wake all the time. Pick a name people rarely say."
+                .into(),
         );
     }
     Ok(w)
@@ -503,28 +619,45 @@ impl From<String> for Secret {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiAction {
     /// Typed request from the panel's ask field.
-    Ask { text: String },
+    Ask {
+        text: String,
+    },
     /// Hold-to-talk key pressed / released.
     TalkDown,
     TalkUp,
-    Live { on: bool },
+    Live {
+        on: bool,
+    },
     /// Stop the current task (the panel's Stop, the tray, the stop key, or
     /// the compact overlay status pill's Stop).
     Stop,
     /// Answer to a `confirm.request`. `injected` is true when the click was
     /// synthetic (`SendInput`): the controller ignores those.
-    ConfirmReply { id: String, ok: bool, injected: bool },
+    ConfirmReply {
+        id: String,
+        ok: bool,
+        injected: bool,
+    },
     /// The panel's card of question `id` became visible: its settle starts
     /// again (U3-10). Can only make an answer wait longer.
-    ConfirmShown { id: String },
+    ConfirmShown {
+        id: String,
+    },
     /// The answer to [`SettingsAsk`]: keep the file's values or the safer
     /// ones. `injected` as for `ConfirmReply`.
-    SettingsAnswer { keep: bool, injected: bool },
-    SetMode { mode: String },
+    SettingsAnswer {
+        keep: bool,
+        injected: bool,
+    },
+    SetMode {
+        mode: String,
+    },
     /// Setup's answer to "do things for me, or only show me?": `background`
     /// or `dry-run`, saved as the mode the panel starts in. Leaves
     /// `confirm_risky` as it is.
-    ChooseStartMode { mode: String },
+    ChooseStartMode {
+        mode: String,
+    },
     /// A choice on the panel's suggestion to switch to Background.
     BackgroundHint {
         id: String,
@@ -553,25 +686,41 @@ pub enum UiAction {
         #[serde(default = "synthetic")]
         injected: bool,
     },
-    SaveSettings { settings: Settings },
-    SaveKey { env: String, value: Secret },
-    DeleteKey { env: String },
+    SaveSettings {
+        settings: Settings,
+    },
+    SaveKey {
+        env: String,
+        value: Secret,
+    },
+    DeleteKey {
+        env: String,
+    },
     CopyAnswer,
     InsertAnswer,
     DismissAnswer,
-    Replay { task_id: String },
+    Replay {
+        task_id: String,
+    },
     RetryBrain,
     RepairHomeAccess {
         #[serde(default = "synthetic")]
         injected: bool,
     },
-    InstallSpeechModel { spec: String },
-    RemoveSpeechModel { spec: String },
+    InstallSpeechModel {
+        spec: String,
+    },
+    RemoveSpeechModel {
+        spec: String,
+    },
     /// Stop the running download.
     CancelSpeechModel,
     /// Check that a speech-to-text choice works: its saved key, with one
     /// request that sends no audio.
-    CheckStt { spec: String, base_url: String },
+    CheckStt {
+        spec: String,
+        base_url: String,
+    },
     /// The onboarding's voice step is done with the wake word checked (or
     /// its Retry): listening may start now, the detector is fetched if
     /// missing, and an earlier refusal is tried again.
@@ -596,7 +745,9 @@ pub enum UiAction {
     /// Settings on one tab, and maybe a part of it: `models:GEMINI_API_KEY`
     /// (the panel's Live switch when Live has no key), `general` (the app
     /// Background acts in). The page ignores a tab it does not have.
-    OpenSettingsAt { tab: String },
+    OpenSettingsAt {
+        tab: String,
+    },
     OpenHistory,
     OpenOnboarding,
     /// The model step on its own ("Connect a model" in the panel, or the
@@ -634,7 +785,9 @@ pub enum UiAction {
         model: String,
     },
     /// Forget a custom endpoint and its key.
-    RemoveCustom { base_url: String },
+    RemoveCustom {
+        base_url: String,
+    },
     /// "Keep it on this PC": what it would download (for the panel's size line).
     OnThisPcPlan,
     /// Download the vision and speech models (or continue a stopped
@@ -1274,41 +1427,75 @@ pub enum OverlayCmd {
     /// Status pill near the buddy cursor, and the compact top status pill
     /// (Listening, Working, Waiting, Paused) with its Stop button. `text`
     /// overrides the state word.
-    State { state: BuddyState, text: Option<String> },
-    MicLevel { level: f32 },
+    State {
+        state: BuddyState,
+        text: Option<String>,
+    },
+    MicLevel {
+        level: f32,
+    },
     /// Reply bubble (`say`), fades after a few seconds.
-    Say { text: String },
+    Say {
+        text: String,
+    },
     /// Live transcript bubble.
-    Transcript { text: String },
+    Transcript {
+        text: String,
+    },
     /// Fly the buddy cursor to a point (the agent is about to act there).
-    Point { x: f64, y: f64 },
+    Point {
+        x: f64,
+        y: f64,
+    },
     /// Follow the user's pointer (idle) instead of a fixed point.
     Follow,
     /// `ink.draw` event, as received.
-    Ink { event: serde_json::Value },
+    Ink {
+        event: serde_json::Value,
+    },
     /// An `x-draw` line (box, arrow, label, answer...), as received.
-    Draw { command: serde_json::Value },
+    Draw {
+        command: serde_json::Value,
+    },
     Clear,
     /// Show the confirmation pill; the user's answer comes back as
     /// `UiAction::ConfirmReply`. Denies by itself when `seconds` run out.
     /// `more`: the question has more text than its summary
     /// (`confirm.request.detail`), which only the panel shows: the pill then
     /// offers the panel, never Yes.
-    Confirm { id: String, summary: String, seconds: f64, more: bool },
+    Confirm {
+        id: String,
+        summary: String,
+        seconds: f64,
+        more: bool,
+    },
     /// The brain withdrew or answered the request; hide the pill.
-    ConfirmDone { id: String },
+    ConfirmDone {
+        id: String,
+    },
     /// Let the model see the overlay in frames (`see_heffy`).
-    VisibleToCapture { visible: bool },
-    Show { visible: bool },
+    VisibleToCapture {
+        visible: bool,
+    },
+    Show {
+        visible: bool,
+    },
     /// Wake word listening is on: a small mark by the companion while idle.
-    Wake { on: bool },
+    Wake {
+        on: bool,
+    },
     /// Draw this companion (an id from `companion::all()`; an unknown one
     /// draws the default).
-    Companion { id: String },
+    Companion {
+        id: String,
+    },
     /// Settings > Appearance changed (or at start): the question pill's
     /// text size and font (`Settings::text_size`, `Settings::font`; an
     /// unknown value draws the default).
-    Appearance { text_size: String, font: String },
+    Appearance {
+        text_size: String,
+        font: String,
+    },
 }
 
 /// The microphone. Implemented with WASAPI in `audio/`.
@@ -1354,25 +1541,56 @@ mod notice_text_tests {
     /// never a traceback or an exception name.
     #[test]
     fn the_pill_says_what_the_panel_says() {
-        assert_eq!(person_text("Task failed: ValueError: boom at line 3"), "The task failed before it finished.");
-        assert_eq!(person_text("Model call failed (gpt-4o-mini): HTTP 503"), "The model could not answer, so the task stopped.");
-        assert_eq!(person_text("Task exceeded its time limit"), "The task took too long and stopped.");
-        assert_eq!(person_text("Stopped after 12 turns without finishing"), "Heffy stopped after many steps without finishing.");
-        assert_eq!(person_text("Stopped: the same actions kept repeating without progress"), "Heffy stopped because the same steps kept repeating.");
-        assert_eq!(person_text("Task ended without verification: no check ran"), "Heffy could not confirm the task finished, so it stopped.");
-        assert_eq!(person_text("Stop the task first: Heffy does not change the app while the agent acts"), "Stop the running task first, then try again.");
         assert_eq!(
-            person_text("Heffy is not taking screenshots: the desktop is switched to another user. Until it can see the screen safely it refuses every click"),
+            person_text("Task failed: ValueError: boom at line 3"),
+            "The task failed before it finished."
+        );
+        assert_eq!(
+            person_text("Model call failed (gpt-4o-mini): HTTP 503"),
+            "The model could not answer, so the task stopped."
+        );
+        assert_eq!(
+            person_text("Task exceeded its time limit"),
+            "The task took too long and stopped."
+        );
+        assert_eq!(
+            person_text("Stopped after 12 turns without finishing"),
+            "Heffy stopped after many steps without finishing."
+        );
+        assert_eq!(
+            person_text("Stopped: the same actions kept repeating without progress"),
+            "Heffy stopped because the same steps kept repeating."
+        );
+        assert_eq!(
+            person_text("Task ended without verification: no check ran"),
+            "Heffy could not confirm the task finished, so it stopped."
+        );
+        assert_eq!(
+            person_text("Stop the task first: Heffy does not change the app while the agent acts"),
+            "Stop the running task first, then try again."
+        );
+        assert_eq!(
+            person_text(
+                "Heffy is not taking screenshots: the desktop is switched to another user. Until it can see the screen safely it refuses every click"
+            ),
             "Heffy stopped clicking and typing because it cannot see the screen safely."
         );
-        assert_eq!(person_text("Heffy has no Anthropic key yet. Add it in Settings > Models."), "Heffy needs an Anthropic key to use this model.");
-        assert_eq!(person_text("Heffy has no OpenAI key yet. Add it in Settings > Models."), "Heffy needs an OpenAI key to use this model.");
+        assert_eq!(
+            person_text("Heffy has no Anthropic key yet. Add it in Settings > Models."),
+            "Heffy needs an Anthropic key to use this model."
+        );
+        assert_eq!(
+            person_text("Heffy has no OpenAI key yet. Add it in Settings > Models."),
+            "Heffy needs an OpenAI key to use this model."
+        );
         assert_eq!(
             person_text("Live could not start: httpx.ConnectError: refused by the proxy"),
             "Live could not start because its connection did not work. Check the network or the Live key in Settings."
         );
         assert_eq!(
-            person_text("Live could not start: live provider 'openai-realtime:gpt-realtime' is not allowed while Heffy runs its model on this PC"),
+            person_text(
+                "Live could not start: live provider 'openai-realtime:gpt-realtime' is not allowed while Heffy runs its model on this PC"
+            ),
             "Live is not allowed with this brain's settings."
         );
         assert_eq!(
@@ -1380,9 +1598,18 @@ mod notice_text_tests {
             "Live could not start. Check the Live model and its key in Settings."
         );
         assert_eq!(person_text("Invalid event or busy session"), "Something went wrong.");
-        assert_eq!(person_text("Microphone stopped: no sound"), "Your microphone stopped, so Heffy cannot hear you.");
-        assert_eq!(person_text("Microphone unavailable"), "Heffy could not open your microphone.");
-        assert_eq!(person_text("Voice stays on this computer: Live is off"), "Live is off while your voice stays on this PC.");
+        assert_eq!(
+            person_text("Microphone stopped: no sound"),
+            "Your microphone stopped, so Heffy cannot hear you."
+        );
+        assert_eq!(
+            person_text("Microphone unavailable"),
+            "Heffy could not open your microphone."
+        );
+        assert_eq!(
+            person_text("Voice stays on this computer: Live is off"),
+            "Live is off while your voice stays on this PC."
+        );
         // What is already a sentence for the person passes through as it came.
         for plain in [
             "Stopped: \u{201c}stop\u{201d} was heard after the name. This computer was playing sound at the time, so it may have come from a video or a call. That is 3 spoken stops in the last 10 minutes.",
@@ -1416,11 +1643,17 @@ mod secret_tests {
     /// S7h: a key typed in Settings never shows in a debug print or a log.
     #[test]
     fn a_saved_key_never_prints() {
-        let a = UiAction::SaveKey { env: "OPENAI_API_KEY".into(), value: "sk-abc123secret".into() };
+        let a = UiAction::SaveKey {
+            env: "OPENAI_API_KEY".into(),
+            value: "sk-abc123secret".into(),
+        };
         let d = format!("{a:?}");
         assert!(!d.contains("sk-abc123secret") && d.contains("OPENAI_API_KEY"), "{d}");
         let json = serde_json::to_string(&a).unwrap();
-        assert_eq!(json, r#"{"type":"save_key","env":"OPENAI_API_KEY","value":"sk-abc123secret"}"#);
+        assert_eq!(
+            json,
+            r#"{"type":"save_key","env":"OPENAI_API_KEY","value":"sk-abc123secret"}"#
+        );
         assert_eq!(serde_json::from_str::<UiAction>(&json).unwrap(), a);
     }
 
@@ -1428,25 +1661,69 @@ mod secret_tests {
     #[test]
     fn the_model_step_messages_parse() {
         let parse = |s: &str| serde_json::from_str::<UiAction>(s).unwrap();
-        let a = parse(r#"{"type":"connect_check","vendor":"openai","model":"gpt-6-luna","key":"sk-typed123","ping":true}"#);
+        let a =
+            parse(r#"{"type":"connect_check","vendor":"openai","model":"gpt-6-luna","key":"sk-typed123","ping":true}"#);
         assert!(!format!("{a:?}").contains("sk-typed123"), "a typed key never prints");
         match a {
-            UiAction::ConnectCheck { vendor, model, key, base_url, name, ping } => {
-                assert_eq!((vendor.as_str(), model.as_str(), base_url.as_str(), name.as_str(), ping), ("openai", "gpt-6-luna", "", "", true));
+            UiAction::ConnectCheck {
+                vendor,
+                model,
+                key,
+                base_url,
+                name,
+                ping,
+            } => {
+                assert_eq!(
+                    (vendor.as_str(), model.as_str(), base_url.as_str(), name.as_str(), ping),
+                    ("openai", "gpt-6-luna", "", "", true)
+                );
                 assert_eq!(key.map(|k| k.0), Some("sk-typed123".to_string()));
             }
             other => panic!("{other:?}"),
         }
         // Listing with the saved key: no key, no request to a model.
         let a = parse(r#"{"type":"connect_check","vendor":"openrouter","model":"","key":null,"ping":false}"#);
-        assert!(matches!(a, UiAction::ConnectCheck { key: None, ping: false, .. }), "{a:?}");
+        assert!(
+            matches!(
+                a,
+                UiAction::ConnectCheck {
+                    key: None,
+                    ping: false,
+                    ..
+                }
+            ),
+            "{a:?}"
+        );
         // A pick from the list: ping is on unless the page says otherwise.
         let a = parse(r#"{"type":"connect_check","vendor":"lmstudio","model":"qwen2.5-vl-7b-instruct"}"#);
-        assert!(matches!(a, UiAction::ConnectCheck { key: None, ping: true, .. }), "{a:?}");
-        let a = parse(r#"{"type":"connect_check","vendor":"openai-compatible","base_url":"https://llm.example.com/v1","name":"Work","model":"m","key":null,"ping":true}"#);
-        assert!(matches!(a, UiAction::ConnectCheck { ref base_url, ref name, .. } if base_url == "https://llm.example.com/v1" && name == "Work"), "{a:?}");
-        assert_eq!(parse(r#"{"type":"use_subscription","model":""}"#), UiAction::UseSubscription { model: String::new() });
-        assert_eq!(parse(r#"{"type":"remove_custom","base_url":"https://x.example/v1"}"#), UiAction::RemoveCustom { base_url: "https://x.example/v1".into() });
+        assert!(
+            matches!(
+                a,
+                UiAction::ConnectCheck {
+                    key: None,
+                    ping: true,
+                    ..
+                }
+            ),
+            "{a:?}"
+        );
+        let a = parse(
+            r#"{"type":"connect_check","vendor":"openai-compatible","base_url":"https://llm.example.com/v1","name":"Work","model":"m","key":null,"ping":true}"#,
+        );
+        assert!(
+            matches!(a, UiAction::ConnectCheck { ref base_url, ref name, .. } if base_url == "https://llm.example.com/v1" && name == "Work"),
+            "{a:?}"
+        );
+        assert_eq!(
+            parse(r#"{"type":"use_subscription","model":""}"#),
+            UiAction::UseSubscription { model: String::new() }
+        );
+        assert_eq!(
+            parse(r#"{"type":"remove_custom","base_url":"https://x.example/v1"}"#),
+            UiAction::RemoveCustom {
+                base_url: "https://x.example/v1".into()
+            }
+        );
         assert_eq!(parse(r#"{"type":"open_connect"}"#), UiAction::OpenConnect);
         assert_eq!(parse(r#"{"type":"connect_login"}"#), UiAction::ConnectLogin);
         assert_eq!(parse(r#"{"type":"connect_local"}"#), UiAction::ConnectLocal);
@@ -1457,14 +1734,14 @@ mod secret_tests {
     /// recommended mark, and a check result without the mark still parses.
     #[test]
     fn the_ready_model_lists_parse() {
-        let m: ModelEntry = serde_json::from_str(
-            r#"{"id":"gpt-6-luna","name":"GPT-6 Luna","vision":true,"recommended":true}"#,
-        )
-        .unwrap();
+        let m: ModelEntry =
+            serde_json::from_str(r#"{"id":"gpt-6-luna","name":"GPT-6 Luna","vision":true,"recommended":true}"#)
+                .unwrap();
         assert!(m.recommended && m.vision == Some(true) && m.name == "GPT-6 Luna");
         let plain: ModelEntry = serde_json::from_str(r#"{"id":"a/b"}"#).unwrap();
         assert!(!plain.recommended && plain.vision.is_none());
-        let view: ConnectView = serde_json::from_str(r#"{"provider_models":{"openai":[{"id":"gpt-6-luna","recommended":true}]}}"#).unwrap();
+        let view: ConnectView =
+            serde_json::from_str(r#"{"provider_models":{"openai":[{"id":"gpt-6-luna","recommended":true}]}}"#).unwrap();
         assert!(view.provider_models["openai"][0].recommended);
     }
 }

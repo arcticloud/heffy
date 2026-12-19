@@ -40,7 +40,6 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "deepgram": ["DEEPGRAM_API_KEY"],
     # Speech-to-text only: Groq's and AssemblyAI's transcription, and the
     # user's own OpenAI-compatible speech server (its key is optional).
-    "groq": ["GROQ_API_KEY"],
     "assemblyai": ["ASSEMBLYAI_API_KEY"],
     "custom-stt": ["CUSTOM_STT_API_KEY"],
     "typesafe": ["TYPESAFE_API_KEY"],
@@ -730,13 +729,10 @@ def load_config(
         raise ConfigError("runs_dir cannot be blank (check --runs-dir, HEFFY_RUNS_DIR or the config file)")
     # A zero-length deque silently drops every frame. A turn needs at least one.
     if not 1 <= cfg.ring_size <= sys.maxsize:
-        raise ConfigError(
-            f"ring_size must be between 1 and {sys.maxsize} (check HEFFY_RING_SIZE or the config file)"
-        )
+        raise ConfigError(f"ring_size must be between 1 and {sys.maxsize} (check HEFFY_RING_SIZE or the config file)")
     if cfg.max_turns < 0:
         raise ConfigError(
-            "max_turns must be 0 (the mode's default) or more "
-            "(check --max-turns, HEFFY_MAX_TURNS or the config file)"
+            "max_turns must be 0 (the mode's default) or more (check --max-turns, HEFFY_MAX_TURNS or the config file)"
         )
     if cfg.frames_per_turn < 1:
         raise ConfigError("frames_per_turn must be at least 1 (check HEFFY_FRAMES_PER_TURN or the config file)")

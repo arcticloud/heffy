@@ -617,11 +617,7 @@ fn session_create_carries_the_platform() {
         let (client_end, brain_end) = mem_pair();
         let mut b = Brain(brain_end);
         b.say("session.created", json!({"session": "s_2", "brain": "heffy/0.2"}));
-        let mut c = Client::new(
-            ClientConfig::new("heffy-test/0.1"),
-            client_end,
-            fakes::backends(None).0,
-        );
+        let mut c = Client::new(ClientConfig::new("heffy-test/0.1"), client_end, fakes::backends(None).0);
         c.start(Duration::from_secs(1)).unwrap();
         (c, b)
     };
@@ -1360,11 +1356,7 @@ fn a_backend_that_cannot_name_points_does_not_say_ax_at() {
     let (client_end, brain_end) = mem_pair();
     let mut brain = Brain(brain_end);
     brain.say("session.created", json!({"session": "s_1", "brain": "heffy/0.2"}));
-    let mut c = Client::new(
-        ClientConfig::new("heffy-test/0.1"),
-        client_end,
-        fakes::backends(None).0,
-    );
+    let mut c = Client::new(ClientConfig::new("heffy-test/0.1"), client_end, fakes::backends(None).0);
     c.start(Duration::from_secs(1)).unwrap();
     let caps = brain.expect("session.create")["capabilities"].clone();
     assert!(!caps.as_array().unwrap().contains(&json!("ax.at")), "{caps}");
@@ -1378,7 +1370,10 @@ fn launch_session(open_launch: bool) -> (Client<MemTransport>, Brain, FakeHandle
     launch_session_with_owner(open_launch, true)
 }
 
-fn launch_session_with_owner(open_launch: bool, verified: bool) -> (Client<MemTransport>, Brain, FakeHandles, Value, Seen) {
+fn launch_session_with_owner(
+    open_launch: bool,
+    verified: bool,
+) -> (Client<MemTransport>, Brain, FakeHandles, Value, Seen) {
     use heffy_client_core::open::{OpenKind, OpenOutcome};
     let (client_end, brain_end) = mem_pair();
     let (backends, h) = fakes::backends(None);
@@ -1401,10 +1396,15 @@ fn launch_session_with_owner(open_launch: bool, verified: bool) -> (Client<MemTr
     cfg.extra_capabilities.push(ev::VOICE_ACT_NOW.into());
     cfg.confirm = ConfirmPolicy::Ask;
     cfg.owner = verified.then(|| heffy_client_core::session::OwnerAuth {
-        nonce: "a".repeat(32), app_proof: "1".repeat(64), expected_brain_proof: "2".repeat(64),
+        nonce: "a".repeat(32),
+        app_proof: "1".repeat(64),
+        expected_brain_proof: "2".repeat(64),
     });
     let mut brain = Brain(brain_end);
-    brain.say("session.created", json!({"session": "s_1", "brain": "heffy/0.2", "owner_proof": "2".repeat(64), "wake": true}));
+    brain.say(
+        "session.created",
+        json!({"session": "s_1", "brain": "heffy/0.2", "owner_proof": "2".repeat(64), "wake": true}),
+    );
     let mut c = Client::new(cfg, client_end, backends);
     let seen = Rc::new(RefCell::new(Vec::new()));
     let sink = seen.clone();
@@ -1418,7 +1418,15 @@ fn task(brain: &mut Brain, c: &mut Client<MemTransport>, id: &str, state: &str, 
     open_task(brain, c, id, state, origin, planned_by, "open Microsoft Edge");
 }
 
-fn open_task(brain: &mut Brain, c: &mut Client<MemTransport>, id: &str, state: &str, origin: &str, planned_by: &str, title: &str) {
+fn open_task(
+    brain: &mut Brain,
+    c: &mut Client<MemTransport>,
+    id: &str,
+    state: &str,
+    origin: &str,
+    planned_by: &str,
+    title: &str,
+) {
     brain.say(
         "task.updated",
         json!({"task_id": id, "state": state, "title": title, "origin": origin, "planned_by": planned_by, "local": "command"}),
@@ -1434,14 +1442,20 @@ fn launch_cmd(text: &str) -> Value {
 fn launch_metadata_cannot_authorize_an_unsolicited_or_different_open() {
     let (mut c, mut brain, h, _, _) = launch_session(true);
     task(&mut brain, &mut c, "t1", "active", "user", "builtin");
-    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], false);
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
     task(&mut brain, &mut c, "t1", "done", "user", "builtin");
     c.send_text("open Microsoft Edge").unwrap();
     brain.expect(ev::INPUT_TEXT_APPEND);
     task(&mut brain, &mut c, "t2", "active", "user", "builtin");
     assert_eq!(command(&mut brain, &mut c, launch_cmd("Notepad"))[0]["ok"], false);
     assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], true);
-    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], false);
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
     assert_eq!(h.opened.borrow().len(), 1);
 }
 
@@ -1457,13 +1471,24 @@ fn the_launch_step_opens_the_persons_own_open_for_real_and_says_what() {
     brain.expect(ev::INPUT_TEXT_APPEND);
     task(&mut brain, &mut c, "t1", "active", "user", "builtin");
     let r = command(&mut brain, &mut c, launch_cmd("Microsoft Edge"));
-    assert_eq!(r[0]["observed"], json!({"via": "shell", "open": "app", "launched": true}));
+    assert_eq!(
+        r[0]["observed"],
+        json!({"via": "shell", "open": "app", "launched": true})
+    );
     assert!(seen.borrow().iter().any(|e| matches!(e,
         SessionEvent::Opened { kind: OpenKind::App, name, exe } if name == "Microsoft Edge" && exe.as_deref() == Some("msedge"))));
     task(&mut brain, &mut c, "t1", "done", "user", "builtin");
     c.send_text("open example.com").unwrap();
     brain.expect(ev::INPUT_TEXT_APPEND);
-    open_task(&mut brain, &mut c, "t2", "active", "user", "builtin", "open example.com");
+    open_task(
+        &mut brain,
+        &mut c,
+        "t2",
+        "active",
+        "user",
+        "builtin",
+        "open example.com",
+    );
     let r = command(&mut brain, &mut c, launch_cmd("https://example.com"));
     assert_eq!(r[0]["observed"]["open"], json!("url"));
     task(&mut brain, &mut c, "t2", "done", "user", "builtin");
@@ -1493,7 +1518,11 @@ fn the_launch_step_opens_the_persons_own_open_for_real_and_says_what() {
             {"cmd_id": "k4", "line": "scroll 10 10 0 120", "frame_seq": 1, "mode": "dry-run"}
         ]),
     );
-    assert!(r.iter().all(|x| x["ok"] == json!(true) && x["observed"]["via"] == json!("dry-run")), "{r:?}");
+    assert!(
+        r.iter()
+            .all(|x| x["ok"] == json!(true) && x["observed"]["via"] == json!("dry-run")),
+        "{r:?}"
+    );
     assert!(h.posted.borrow().is_empty(), "nothing is posted in the launch step");
 }
 
@@ -1511,7 +1540,10 @@ fn a_talk_key_open_needs_actual_audio() {
     c.end_audio(None).unwrap();
     brain.expect(ev::INPUT_AUDIO_END);
     task(&mut brain, &mut c, "t2", "active", "user", "builtin");
-    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], false);
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
     assert_eq!(h.opened.borrow().len(), 1);
 }
 
@@ -1519,7 +1551,11 @@ fn a_talk_key_open_needs_actual_audio() {
 fn a_wake_launch_during_playback_still_needs_a_physical_yes() {
     use heffy_client_core::protocol::WakeStart;
     let (mut c, mut brain, h, _, _) = launch_session(true);
-    c.start_wake(&WakeStart { words: vec!["Heffy".into()], sensitivity: None }).unwrap();
+    c.start_wake(&WakeStart {
+        words: vec!["Heffy".into()],
+        sensitivity: None,
+    })
+    .unwrap();
     brain.expect(ev::WAKE_START);
     brain.say("wake.state", json!({"on":true,"word":"Heffy"}));
     c.pump(T).unwrap();
@@ -1531,8 +1567,14 @@ fn a_wake_launch_during_playback_still_needs_a_physical_yes() {
     c.send_wake_sound(heffy_client_core::protocol::Sound::Playing).unwrap();
     brain.expect(ev::WAKE_SOUND);
     task(&mut brain, &mut c, "t1", "active", "wake", "builtin");
-    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], false);
-    brain.say("confirm.request", json!({"confirm_id":"heard", "summary":"Heard: open Microsoft Edge", "wake":true, "countdown_s":30}));
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
+    brain.say(
+        "confirm.request",
+        json!({"confirm_id":"heard", "summary":"Heard: open Microsoft Edge", "wake":true, "countdown_s":30}),
+    );
     c.pump(T).unwrap();
     assert!(c.answer_confirm("heard", true).unwrap());
     assert_eq!(brain.expect(ev::CONFIRM_REPLY)["approved"], true);
@@ -1546,7 +1588,11 @@ fn a_wake_launch_during_playback_still_needs_a_physical_yes() {
 fn a_spoken_yes_to_a_wake_launch_grants_the_same_one_use_launch() {
     use heffy_client_core::protocol::{Sound, WakeStart};
     let (mut c, mut brain, h, _, _) = launch_session(true);
-    c.start_wake(&WakeStart { words: vec!["Хеффи".into()], sensitivity: None }).unwrap();
+    c.start_wake(&WakeStart {
+        words: vec!["Хеффи".into()],
+        sensitivity: None,
+    })
+    .unwrap();
     brain.expect(ev::WAKE_START);
     brain.say("wake.state", json!({"on":true,"word":"Хеффи"}));
     c.pump(T).unwrap();
@@ -1584,7 +1630,11 @@ fn a_spoken_yes_to_a_wake_launch_grants_the_same_one_use_launch() {
 fn a_wake_launch_on_a_silent_pc_consumes_its_authority_once() {
     use heffy_client_core::protocol::{Sound, WakeStart};
     let (mut c, mut brain, h, _, _) = launch_session(true);
-    c.start_wake(&WakeStart { words: vec!["Heffy".into()], sensitivity: None }).unwrap();
+    c.start_wake(&WakeStart {
+        words: vec!["Heffy".into()],
+        sensitivity: None,
+    })
+    .unwrap();
     brain.expect(ev::WAKE_START);
     brain.say("wake.state", json!({"on":true,"word":"Heffy"}));
     c.pump(T).unwrap();
@@ -1599,7 +1649,10 @@ fn a_wake_launch_on_a_silent_pc_consumes_its_authority_once() {
     c.pump(T).unwrap();
     assert_eq!(command(&mut brain, &mut c, launch_cmd("Notepad"))[0]["ok"], false);
     assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], true);
-    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], false);
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
     assert_eq!(h.opened.borrow().len(), 1);
 }
 
@@ -1618,17 +1671,31 @@ fn only_a_current_voice_request_can_switch_to_background() {
         brain.say(ev::VOICE_ACT_NOW, request.clone());
         c.pump(T).unwrap();
     }
-    assert_eq!(seen.borrow().iter().filter(|e| matches!(e, SessionEvent::VoiceActNow)).count(), 1);
+    assert_eq!(
+        seen.borrow()
+            .iter()
+            .filter(|e| matches!(e, SessionEvent::VoiceActNow))
+            .count(),
+        1
+    );
 }
 
 #[test]
 fn an_unverified_brain_never_gets_launch() {
     let (mut c, mut brain, h, create, _) = launch_session_with_owner(true, false);
-    assert!(!create["capabilities"].as_array().unwrap().contains(&json!("open.launch")));
+    assert!(
+        !create["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("open.launch"))
+    );
     c.send_text("open Microsoft Edge").unwrap();
     brain.expect(ev::INPUT_TEXT_APPEND);
     task(&mut brain, &mut c, "t1", "active", "user", "builtin");
-    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], false);
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
     assert!(h.opened.borrow().is_empty());
 }
 
@@ -1660,9 +1727,17 @@ fn only_the_persons_own_instant_open_may_launch() {
         let r = command(&mut brain, &mut c, launch_cmd(bad));
         assert_eq!(r[0]["ok"], json!(false), "{bad}");
     }
-    for scheme in ["file:///C:/Windows/System32/calc.exe", "ms-settings:", "shell:startup", "javascript:alert(1)"] {
+    for scheme in [
+        "file:///C:/Windows/System32/calc.exe",
+        "ms-settings:",
+        "shell:startup",
+        "javascript:alert(1)",
+    ] {
         let r = command(&mut brain, &mut c, launch_cmd(scheme));
-        assert!(r[0]["error"].as_str().unwrap().starts_with("open_scheme_refused"), "{scheme}");
+        assert!(
+            r[0]["error"].as_str().unwrap().starts_with("open_scheme_refused"),
+            "{scheme}"
+        );
     }
     assert!(h.opened.borrow().is_empty(), "nothing refused reaches the launcher");
     assert!(!seen.borrow().iter().any(|e| matches!(e, SessionEvent::Opened { .. })));
@@ -1676,13 +1751,23 @@ fn launch_needs_the_launch_step() {
     let refused = json!(heffy_client_core::open::LAUNCH_REFUSED);
     // Not offered: the flag from the brain changes nothing.
     let (mut c, mut brain, h, create, _) = launch_session(false);
-    assert!(!create["capabilities"].as_array().unwrap().contains(&json!("open.launch")));
+    assert!(
+        !create["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("open.launch"))
+    );
     task(&mut brain, &mut c, "t1", "active", "user", "builtin");
     assert_eq!(command(&mut brain, &mut c, launch_cmd("Notepad"))[0]["error"], refused);
     assert!(h.opened.borrow().is_empty());
     // A private-mode session never offers it, and launch there is refused.
     let (mut c, mut brain, _, create) = opening_session(Mode::DryRun, true);
-    assert!(!create["capabilities"].as_array().unwrap().contains(&json!("open.launch")));
+    assert!(
+        !create["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("open.launch"))
+    );
     task(&mut brain, &mut c, "t1", "active", "user", "builtin");
     let r = command(&mut brain, &mut c, launch_cmd("FixtureApp"));
     assert_eq!(r[0]["error"], refused);

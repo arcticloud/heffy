@@ -20,10 +20,22 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn now() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
 }
 
-fn item(id: &str, title: &str, status: &str, mode: &str, ago: f64, seconds: f64, steps: &[&str], answer: Option<&str>) -> HistoryItem {
+fn item(
+    id: &str,
+    title: &str,
+    status: &str,
+    mode: &str,
+    ago: f64,
+    seconds: f64,
+    steps: &[&str],
+    answer: Option<&str>,
+) -> HistoryItem {
     HistoryItem {
         id: id.into(),
         title: title.into(),
@@ -48,10 +60,16 @@ pub fn base_view() -> AppView {
     settings.wake_on = true;
     let keys = KEY_ENVS
         .iter()
-        .map(|e| KeyStatus { env: e.to_string(), set: matches!(*e, "OPENROUTER_API_KEY" | "OPENAI_API_KEY") })
+        .map(|e| KeyStatus {
+            env: e.to_string(),
+            set: matches!(*e, "OPENROUTER_API_KEY" | "OPENAI_API_KEY"),
+        })
         .collect();
     AppView {
-        brain: BrainView { state: BrainState::Ready, detail: None },
+        brain: BrainView {
+            state: BrainState::Ready,
+            detail: None,
+        },
         brain_unverified: false,
         cant_think: None,
         dry_run: None,
@@ -76,20 +94,82 @@ pub fn base_view() -> AppView {
         answer_local: false,
         transcript: None,
         recent: vec![
-            item("t1", "Rename the March invoices to the new pattern", "done", "background", 540.0, 38.2,
-                 &["Opened File Explorer", "Selected 14 files in Invoices", "Renamed 14 files", "Checked the names"], None),
-            item("t2", "What does this error in the terminal mean?", "done", "guide", 2400.0, 4.1,
-                 &["Read the terminal", "Pointed at line 42"],
-                 Some("The build cannot find OpenSSL. Install it with winget install ShiningLight.OpenSSL, then open a new terminal.")),
-            item("t3", "Send the weekly report to Dana", "failed", "drive", 7600.0, 12.9,
-                 &["Opened Outlook", "Started a new message", "Stopped: you said no to Send"], None),
-            item("t4", "Turn on dark mode in Notepad", "done", "background", 90_000.0, 6.4,
-                 &["Opened Notepad settings", "Chose Dark"], None),
-            item("t5", "Find the cheapest flight to Lisbon next Friday", "done", "dry-run", 95_000.0, 52.0,
-                 &["Opened the browser", "Searched flights", "Compared 6 results", "Would click the cheapest"],
-                 Some("TAP at 07:05 for 142 EUR is the cheapest direct flight.")),
-            item("t6", "Mute the Slack channel #random", "stopped", "background", 400_000.0, 3.3,
-                 &["Opened Slack", "Stopped: Esc twice"], None),
+            item(
+                "t1",
+                "Rename the March invoices to the new pattern",
+                "done",
+                "background",
+                540.0,
+                38.2,
+                &[
+                    "Opened File Explorer",
+                    "Selected 14 files in Invoices",
+                    "Renamed 14 files",
+                    "Checked the names",
+                ],
+                None,
+            ),
+            item(
+                "t2",
+                "What does this error in the terminal mean?",
+                "done",
+                "guide",
+                2400.0,
+                4.1,
+                &["Read the terminal", "Pointed at line 42"],
+                Some(
+                    "The build cannot find OpenSSL. Install it with winget install ShiningLight.OpenSSL, then open a new terminal.",
+                ),
+            ),
+            item(
+                "t3",
+                "Send the weekly report to Dana",
+                "failed",
+                "drive",
+                7600.0,
+                12.9,
+                &[
+                    "Opened Outlook",
+                    "Started a new message",
+                    "Stopped: you said no to Send",
+                ],
+                None,
+            ),
+            item(
+                "t4",
+                "Turn on dark mode in Notepad",
+                "done",
+                "background",
+                90_000.0,
+                6.4,
+                &["Opened Notepad settings", "Chose Dark"],
+                None,
+            ),
+            item(
+                "t5",
+                "Find the cheapest flight to Lisbon next Friday",
+                "done",
+                "dry-run",
+                95_000.0,
+                52.0,
+                &[
+                    "Opened the browser",
+                    "Searched flights",
+                    "Compared 6 results",
+                    "Would click the cheapest",
+                ],
+                Some("TAP at 07:05 for 142 EUR is the cheapest direct flight."),
+            ),
+            item(
+                "t6",
+                "Mute the Slack channel #random",
+                "stopped",
+                "background",
+                400_000.0,
+                3.3,
+                &["Opened Slack", "Stopped: Esc twice"],
+                None,
+            ),
         ],
         keys,
         speech_models: crate::controller::speech::CATALOG
@@ -104,7 +184,8 @@ pub fn base_view() -> AppView {
                 installed: m.spec == "parakeet:v3",
                 size_mb: Some(m.size_mb),
                 progress: (m.spec == "whisper:small").then_some(0.42),
-                error: (m.spec == "whisper:turbo").then(|| "Download failed (ConnectError). Check your connection and try again.".into()),
+                error: (m.spec == "whisper:turbo")
+                    .then(|| "Download failed (ConnectError). Check your connection and try again.".into()),
                 ..SpeechModelView::default()
             })
             .collect(),
@@ -185,14 +266,19 @@ pub fn phase_view(base: &AppView, phase: usize, started: f64) -> AppView {
             v.label = String::new();
             v.brain = BrainView {
                 state: BrainState::Failed,
-                detail: Some("Heffy stopped: another program uses port 8765. Close it, or change the address in Settings.".into()),
+                detail: Some(
+                    "Heffy stopped: another program uses port 8765. Close it, or change the address in Settings."
+                        .into(),
+                ),
             };
         }
         _ => {
             v.task = None;
             v.buddy = BuddyState::Done;
             v.label = "Done".into();
-            v.answer = Some("Found one result: Jev Lindqvist, Product Design, Stockholm office. Their extension is 4417.".into());
+            v.answer = Some(
+                "Found one result: Jev Lindqvist, Product Design, Stockholm office. Their extension is 4417.".into(),
+            );
         }
     }
     v
@@ -228,9 +314,17 @@ fn apply(v: &mut AppView, a: &UiAction) {
         UiAction::Live { on } => v.live_on = *on,
         UiAction::SaveKey { env, .. } => v.keys.iter_mut().filter(|k| &k.env == env).for_each(|k| k.set = true),
         UiAction::DeleteKey { env } => v.keys.iter_mut().filter(|k| &k.env == env).for_each(|k| k.set = false),
-        UiAction::RetryBrain => v.brain = BrainView { state: BrainState::Starting, detail: Some("Starting the brain".into()) },
+        UiAction::RetryBrain => {
+            v.brain = BrainView {
+                state: BrainState::Starting,
+                detail: Some("Starting the brain".into()),
+            }
+        }
         UiAction::InstallSpeechModel { spec } => {
-            v.speech_models.iter_mut().filter(|m| &m.spec == spec).for_each(|m| m.progress = Some(0.0));
+            v.speech_models
+                .iter_mut()
+                .filter(|m| &m.spec == spec)
+                .for_each(|m| m.progress = Some(0.0));
         }
         UiAction::RemoveSpeechModel { spec } => {
             v.speech_models.iter_mut().filter(|m| &m.spec == spec).for_each(|m| {
@@ -247,7 +341,10 @@ fn apply(v: &mut AppView, a: &UiAction) {
 
 pub fn demo() -> Result<(), String> {
     attach_console();
-    let seconds: u64 = std::env::var("HEFFY_UI_DEMO_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
+    let seconds: u64 = std::env::var("HEFFY_UI_DEMO_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(60);
     let fixed: Option<usize> = std::env::var("HEFFY_UI_DEMO_PHASE").ok().and_then(|s| s.parse().ok());
     let open = std::env::var("HEFFY_UI_DEMO_OPEN").unwrap_or_else(|_| "panel".into());
 
@@ -263,7 +360,10 @@ pub fn demo() -> Result<(), String> {
     if let Err(e) = shell.set_shortcuts(talk, base.settings.open_shortcut) {
         log(&format!("shortcuts: {e}"));
     }
-    log(&format!("heffy --ui-demo: {seconds} s, open {open}, phase {}", fixed.map(|p| p.to_string()).unwrap_or("cycling".into())));
+    log(&format!(
+        "heffy --ui-demo: {seconds} s, open {open}, phase {}",
+        fixed.map(|p| p.to_string()).unwrap_or("cycling".into())
+    ));
 
     let start = Instant::now();
     let task_started = now() - 3.0;
@@ -271,7 +371,10 @@ pub fn demo() -> Result<(), String> {
     let mut last_phase_at = Instant::now();
     shell.render(&phase_view(&base, phase, task_started));
     for target in open.split(',') {
-        let (page, nav) = target.split_once(':').map(|(a, b)| (a, Some(b))).unwrap_or((target, None));
+        let (page, nav) = target
+            .split_once(':')
+            .map(|(a, b)| (a, Some(b)))
+            .unwrap_or((target, None));
         let kind = match page.trim() {
             "settings" => PageKind::Settings,
             "history" => PageKind::History,

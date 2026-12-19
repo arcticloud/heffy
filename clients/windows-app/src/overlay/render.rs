@@ -70,7 +70,12 @@ fn col(c: Rgba) -> D2D1_COLOR_F {
     }
 }
 fn col_of(c: companion::Colour) -> Rgba {
-    Rgba { r: c[0], g: c[1], b: c[2], a: c[3] }
+    Rgba {
+        r: c[0],
+        g: c[1],
+        b: c[2],
+        a: c[3],
+    }
 }
 
 /// Asset units to points around the hotspot, then to pixels at `s` px per
@@ -79,10 +84,17 @@ fn col_of(c: companion::Colour) -> Rgba {
 pub fn figure_place(m: &Model, s: f64) -> Mat {
     let c = m.companion;
     let k = c.pt_per_unit() * m.pose_scale;
-    let flip = if m.flip.abs() < 0.02 { 0.02f64.copysign(m.flip) } else { m.flip };
+    let flip = if m.flip.abs() < 0.02 {
+        0.02f64.copysign(m.flip)
+    } else {
+        m.flip
+    };
     mat_mul(
         mat_mul(
-            mat_mul(translate(-c.hotspot.0, -c.hotspot.1), [(k * flip) as f32, 0.0, 0.0, k as f32, 0.0, 0.0]),
+            mat_mul(
+                translate(-c.hotspot.0, -c.hotspot.1),
+                [(k * flip) as f32, 0.0, 0.0, k as f32, 0.0, 0.0],
+            ),
             rotate(m.tilt),
         ),
         mat_mul(translate(m.shake, 0.0), scale(s)),
@@ -226,7 +238,11 @@ impl Text {
         } else {
             text
         };
-        let max_w = if max_w.is_finite() { max_w.clamp(1.0, 100_000.0) } else { 1.0 };
+        let max_w = if max_w.is_finite() {
+            max_w.clamp(1.0, 100_000.0)
+        } else {
+            1.0
+        };
         let key = (text.to_string(), font, (max_w * 4.0) as u32, max_lines);
         if let Some(c) = self.cache.borrow().get(&key) {
             return Ok((c.layout.clone(), c.w, c.h));
@@ -282,7 +298,12 @@ fn own_fonts(dwrite: &IDWriteFactory) -> Result<(IDWriteFontCollection, IDWriteI
             let builder: IDWriteFontSetBuilder1 = f5.CreateFontSetBuilder()?.cast()?;
             for f in &super::fonts::FILES {
                 // No owner object: DirectWrite keeps its own copy.
-                let file = loader.CreateInMemoryFontFileReference(&f5, f.bytes.as_ptr() as *const _, f.bytes.len() as u32, None)?;
+                let file = loader.CreateInMemoryFontFileReference(
+                    &f5,
+                    f.bytes.as_ptr() as *const _,
+                    f.bytes.len() as u32,
+                    None,
+                )?;
                 builder.AddFontFile(&file)?;
             }
             let set = builder.CreateFontSet()?;
@@ -565,7 +586,9 @@ impl Gfx {
                 colorContext: ManuallyDrop::new(None),
             };
             let size = D2D_SIZE_U { width: w, height: h };
-            let bmp = self.dc.CreateBitmap(size, None, 0, &props(D2D1_BITMAP_OPTIONS_TARGET))?;
+            let bmp = self
+                .dc
+                .CreateBitmap(size, None, 0, &props(D2D1_BITMAP_OPTIONS_TARGET))?;
             let read = self.dc.CreateBitmap(
                 size,
                 None,
@@ -838,7 +861,10 @@ impl Gfx {
         for w in m.trail.windows(2) {
             let ((p, d, a), (q, _, _)) = (w[0], w[1]);
             if let Ok(g) = self.path(&[p, q], false) {
-                unsafe { self.dc.DrawGeometry(&g, self.color(trail.alpha(a as f32)), (d * 0.7 * s) as f32, &self.round) };
+                unsafe {
+                    self.dc
+                        .DrawGeometry(&g, self.color(trail.alpha(a as f32)), (d * 0.7 * s) as f32, &self.round)
+                };
             }
         }
         if let Some((p, t0)) = m.ripple {
@@ -851,7 +877,15 @@ impl Gfx {
             );
         }
         let place = mat_mul(figure_place(m, s), mat_mul(translate(m.tip.x, m.tip.y), base));
-        self.figure(m.companion, m.art_key(), m.state_age(sc.time), m.mic_level, s, place, true);
+        self.figure(
+            m.companion,
+            m.art_key(),
+            m.state_age(sc.time),
+            m.mic_level,
+            s,
+            place,
+            true,
+        );
         // Bubble, pill and confirmation in points around the body centre.
         let group = mat_mul(scale(s), mat_mul(translate(sc.center.x, sc.center.y), base));
         self.set_xf(group);
@@ -867,7 +901,16 @@ impl Gfx {
     /// into it. `place` maps asset units to device pixels (the figure's
     /// placement); `px_per_pt` picks the cursor-size or the full drawing.
     /// `keyline` draws the light rim layers (for unknown or dark surroundings).
-    pub fn figure(&mut self, c: &'static Companion, key: &str, age: f64, mic: f64, px_per_pt: f64, place: Mat, keyline: bool) {
+    pub fn figure(
+        &mut self,
+        c: &'static Companion,
+        key: &str,
+        age: f64,
+        mic: f64,
+        px_per_pt: f64,
+        place: Mat,
+        keyline: bool,
+    ) {
         let small = c.small_at(px_per_pt);
         let art = c.art(key);
         let poses = companion::pose(c, art, small, age, mic);
@@ -875,7 +918,14 @@ impl Gfx {
             if (layer.keyline && !keyline) || op <= 0.001 {
                 continue;
             }
-            let m: Mat = [aff[0] as f32, aff[1] as f32, aff[2] as f32, aff[3] as f32, aff[4] as f32, aff[5] as f32];
+            let m: Mat = [
+                aff[0] as f32,
+                aff[1] as f32,
+                aff[2] as f32,
+                aff[3] as f32,
+                aff[4] as f32,
+                aff[5] as f32,
+            ];
             self.set_xf(mat_mul(m, place));
             for shape in &layer.shapes {
                 let Some(g) = self.shape_geometry(shape) else { continue };
@@ -884,7 +934,10 @@ impl Gfx {
                 }
                 if let Some((sc, w, cap, join)) = shape.stroke {
                     let style = self.stroke_style(cap, join);
-                    unsafe { self.dc.DrawGeometry(&g, self.color(col_of(sc).alpha(op as f32)), w as f32, style.as_ref()) };
+                    unsafe {
+                        self.dc
+                            .DrawGeometry(&g, self.color(col_of(sc).alpha(op as f32)), w as f32, style.as_ref())
+                    };
                 }
             }
         }
@@ -927,10 +980,21 @@ impl Gfx {
                     }),
                     Seg::Arc(rx, ry, rot, large, sweep, x, y) => sink.AddArc(&D2D1_ARC_SEGMENT {
                         point: v2!(x, y),
-                        size: D2D_SIZE_F { width: rx as f32, height: ry as f32 },
+                        size: D2D_SIZE_F {
+                            width: rx as f32,
+                            height: ry as f32,
+                        },
                         rotationAngle: rot as f32,
-                        sweepDirection: if sweep { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
-                        arcSize: if large { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+                        sweepDirection: if sweep {
+                            D2D1_SWEEP_DIRECTION_CLOCKWISE
+                        } else {
+                            D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
+                        },
+                        arcSize: if large {
+                            D2D1_ARC_SIZE_LARGE
+                        } else {
+                            D2D1_ARC_SIZE_SMALL
+                        },
                     }),
                     Seg::Close => {
                         if open {
@@ -1018,8 +1082,12 @@ impl Gfx {
         }
         let r = p.rect.h / 2.0;
         if p.wave {
-            self.shadow(12.0, pal.rec.alpha(0.28 * a), 4.0, |g| g.fill_rrect(p.rect, r, Rgba::BLACK));
-            self.shadow(2.0, Rgba::BLACK.alpha(0.12 * a), 1.0, |g| g.fill_rrect(p.rect, r, Rgba::BLACK));
+            self.shadow(12.0, pal.rec.alpha(0.28 * a), 4.0, |g| {
+                g.fill_rrect(p.rect, r, Rgba::BLACK)
+            });
+            self.shadow(2.0, Rgba::BLACK.alpha(0.12 * a), 1.0, |g| {
+                g.fill_rrect(p.rect, r, Rgba::BLACK)
+            });
             self.fill_rrect(p.rect, r, pal.rec.alpha(a));
             let lvl = m.mic_level.clamp(0.0, 1.0);
             for i in 0..5 {
@@ -1043,7 +1111,11 @@ impl Gfx {
             Vec2::new(p.text.x, p.text.y),
             ink.alpha(a),
         );
-        let face = if sc.top_hover == Some(TopButton::Stop) { pal.button_hover } else { pal.button };
+        let face = if sc.top_hover == Some(TopButton::Stop) {
+            pal.button_hover
+        } else {
+            pal.button
+        };
         self.fill_rrect(p.stop, p.stop.h / 2.0, face.alpha(a));
         let low = if pal.dark { pal.button_edge } else { pal.button_edge_low };
         let top = if pal.dark { pal.button_edge_low } else { pal.button_edge };
@@ -1068,7 +1140,9 @@ impl Gfx {
         let listening = p.wave;
         if listening {
             self.shadow(12.0, pal.rec.alpha(0.28), 4.0, |g| g.fill_rrect(p.rect, r, Rgba::BLACK));
-            self.shadow(2.0, Rgba::BLACK.alpha(0.12), 1.0, |g| g.fill_rrect(p.rect, r, Rgba::BLACK));
+            self.shadow(2.0, Rgba::BLACK.alpha(0.12), 1.0, |g| {
+                g.fill_rrect(p.rect, r, Rgba::BLACK)
+            });
             self.fill_rrect(p.rect, r, pal.rec);
             // Five bars, 3 pt wide, 2 pt apart, up to 16 pt high.
             let lvl = m.mic_level.clamp(0.0, 1.0);
@@ -1109,13 +1183,23 @@ impl Gfx {
     /// status pill, the bubbles.
     fn surface(&mut self, r: Rect, radius: f64, pal: &Palette, a: f32, big: bool) {
         if big {
-            self.shadow(40.0, Rgba::BLACK.alpha(0.12 * a), 20.0, |g| g.fill_rrect(r, radius, Rgba::BLACK));
-            self.shadow(14.0, Rgba::BLACK.alpha(0.12 * a), 6.0, |g| g.fill_rrect(r, radius, Rgba::BLACK));
+            self.shadow(40.0, Rgba::BLACK.alpha(0.12 * a), 20.0, |g| {
+                g.fill_rrect(r, radius, Rgba::BLACK)
+            });
+            self.shadow(14.0, Rgba::BLACK.alpha(0.12 * a), 6.0, |g| {
+                g.fill_rrect(r, radius, Rgba::BLACK)
+            });
         } else {
-            self.shadow(10.0, Rgba::BLACK.alpha(0.08 * a), 4.0, |g| g.fill_rrect(r, radius, Rgba::BLACK));
+            self.shadow(10.0, Rgba::BLACK.alpha(0.08 * a), 4.0, |g| {
+                g.fill_rrect(r, radius, Rgba::BLACK)
+            });
         }
         self.fill_rrect(r, radius, pal.pill.alpha(a));
-        let ring = if pal.dark { pal.hairline } else { Rgba::BLACK.alpha(if big { 0.09 } else { 0.08 }) };
+        let ring = if pal.dark {
+            pal.hairline
+        } else {
+            Rgba::BLACK.alpha(if big { 0.09 } else { 0.08 })
+        };
         self.stroke_rrect(r.inset(0.5, 0.5), (radius - 0.5).max(0.0), ring.alpha(a), 1.0);
     }
 
@@ -1123,8 +1207,16 @@ impl Gfx {
     /// (the prototype's darker bottom border).
     fn button_edge(&self, r: Rect, top: Rgba, bottom: Rgba) {
         let e = r.inset(0.5, 0.5);
-        if let Ok(g) = self.linear(Vec2::new(e.x, e.y), Vec2::new(e.x, e.bottom()), &[(0.0, top), (0.6, top), (1.0, bottom)]) {
-            let rr = D2D1_ROUNDED_RECT { rect: rf(e), radiusX: (e.h / 2.0) as f32, radiusY: (e.h / 2.0) as f32 };
+        if let Ok(g) = self.linear(
+            Vec2::new(e.x, e.y),
+            Vec2::new(e.x, e.bottom()),
+            &[(0.0, top), (0.6, top), (1.0, bottom)],
+        ) {
+            let rr = D2D1_ROUNDED_RECT {
+                rect: rf(e),
+                radiusX: (e.h / 2.0) as f32,
+                radiusY: (e.h / 2.0) as f32,
+            };
             unsafe { self.dc.DrawRoundedRectangle(&rr, &g, 1.0, None) };
         }
     }
@@ -1155,22 +1247,47 @@ impl Gfx {
                 })
                 .collect();
             if let Ok(p) = self.path(&pts, false) {
-                unsafe { self.dc.DrawGeometry(&p, self.color(pal.ring.alpha(a)), 2.5, &self.round) };
+                unsafe {
+                    self.dc
+                        .DrawGeometry(&p, self.color(pal.ring.alpha(a)), 2.5, &self.round)
+                };
             }
         }
         let num = secs.to_string();
         let (nw, nh) = self.text.measure(&num, Font::Mono, 40.0, 1);
-        self.text(&num, Font::Mono, 40.0, 1, Vec2::new(rc.x - nw / 2.0, rc.y - nh / 2.0), pal.ink.alpha(a));
+        self.text(
+            &num,
+            Font::Mono,
+            40.0,
+            1,
+            Vec2::new(rc.x - nw / 2.0, rc.y - nh / 2.0),
+            pal.ink.alpha(a),
+        );
         let font = Font::Pill(l.look);
         // The question whole, or the handover line; never cut (its box is
         // its measured width, rounded up to the monitor's pixels).
-        let line = if l.fits { layout::question_text(&c.summary) } else { layout::HANDOVER };
-        self.text(line, font, l.text.w, l.lines, Vec2::new(l.text.x, l.text.y), pal.ink.alpha(a));
+        let line = if l.fits {
+            layout::question_text(&c.summary)
+        } else {
+            layout::HANDOVER
+        };
+        self.text(
+            line,
+            font,
+            l.text.w,
+            l.lines,
+            Vec2::new(l.text.x, l.text.y),
+            pal.ink.alpha(a),
+        );
         if let Some(d) = l.divider {
             unsafe { self.dc.FillRectangle(&rf(d), self.color(pal.divider.alpha(a))) };
         }
         if let (Some(no), Some(nt)) = (l.no, l.no_text) {
-            let face = if sc.hover == Some(ConfirmButton::No) { pal.button_hover } else { pal.button };
+            let face = if sc.hover == Some(ConfirmButton::No) {
+                pal.button_hover
+            } else {
+                pal.button
+            };
             self.fill_rrect(no, no.h / 2.0, face.alpha(a));
             let low = if pal.dark { pal.button_edge } else { pal.button_edge_low };
             let top = if pal.dark { pal.button_edge_low } else { pal.button_edge };
@@ -1181,7 +1298,11 @@ impl Gfx {
         // takes its hover shade once it is armed (the pointer came from
         // away and rested on it). "Open the panel" can always be pressed.
         let ready = !l.fits || sc.time >= c.settled_at();
-        let hot = if l.fits { c.yes_armed(sc.time) } else { sc.hover == Some(ConfirmButton::Panel) };
+        let hot = if l.fits {
+            c.yes_armed(sc.time)
+        } else {
+            sc.hover == Some(ConfirmButton::Panel)
+        };
         let (face, ink) = if !ready {
             (pal.fill_off, pal.on_fill_off)
         } else if hot {
@@ -1189,7 +1310,11 @@ impl Gfx {
         } else {
             (pal.fill, pal.on_fill)
         };
-        let radius = if l.stacked { 8.0_f64.min(l.yes.h / 2.0) } else { l.yes.h / 2.0 };
+        let radius = if l.stacked {
+            8.0_f64.min(l.yes.h / 2.0)
+        } else {
+            l.yes.h / 2.0
+        };
         self.fill_rrect(l.yes, radius, face.alpha(a));
         if ready {
             let (t, b) = if pal.dark { (0.1, 0.35) } else { (0.08, 0.32) };
@@ -1198,7 +1323,14 @@ impl Gfx {
             }
         }
         let label = if l.fits { layout::YES } else { layout::PANEL };
-        self.text(label, font, l.yes_text.w + 2.0, 1, Vec2::new(l.yes_text.x, l.yes_text.y), ink.alpha(a));
+        self.text(
+            label,
+            font,
+            l.yes_text.w + 2.0,
+            1,
+            Vec2::new(l.yes_text.x, l.yes_text.y),
+            ink.alpha(a),
+        );
     }
 
     fn bubble(&mut self, sc: &Scene, b: &super::model::Bubble, l: &BubbleLayout) {
@@ -1211,7 +1343,13 @@ impl Gfx {
         self.set_xf(mat_mul(translate(0.0, -4.0 * (1.0 - op as f64)), keep));
         // The prototype's bubble: a rounded card, no tail.
         let body = l.body;
-        self.surface(body, super::theme::size::BUBBLE_RADIUS.min(body.h / 2.0), &pal, op, false);
+        self.surface(
+            body,
+            super::theme::size::BUBBLE_RADIUS.min(body.h / 2.0),
+            &pal,
+            op,
+            false,
+        );
         if b.say {
             // The model's words, marked as the model's (S14d).
             self.text(
@@ -1712,7 +1850,11 @@ pub fn build_scene<'a>(
     // The compact top status pill: on the companion's monitor (or the
     // pointer's when the companion is hidden), hidden while a question waits.
     if model.top_visible(model.time) {
-        let (top_mon, top_s) = if model.visible { (mon, s) } else { sc.monitor_of(pointer) };
+        let (top_mon, top_s) = if model.visible {
+            (mon, s)
+        } else {
+            sc.monitor_of(pointer)
+        };
         let bounds = Rect::new(0.0, 0.0, top_mon.w / top_s, top_mon.h / top_s);
         let wave = model.top_shown_state() == BuddyState::Listening;
         sc.top = Some(layout::top_pill(text, model.top_shown_label(), wave, &bounds, top_s));
@@ -1787,7 +1929,10 @@ mod tests {
     fn a_hidden_companion_still_shows_the_question() {
         use crate::contracts::OverlayCmd;
         let text = Text::new().expect("DirectWrite");
-        let mons = vec![(Rect::new(0.0, 0.0, 1920.0, 1080.0), 1.0), (Rect::new(1920.0, 0.0, 1920.0, 1080.0), 1.0)];
+        let mons = vec![
+            (Rect::new(0.0, 0.0, 1920.0, 1080.0), 1.0),
+            (Rect::new(1920.0, 0.0, 1920.0, 1080.0), 1.0),
+        ];
         let p = Vec2::new(300.0, 300.0);
         let mut m = Model::new();
         m.fixed_place = Some((0.5, 0.4));
@@ -1822,7 +1967,10 @@ mod tests {
         let p = Vec2::new(300.0, 300.0);
         let mut m = Model::new();
         m.apply(
-            OverlayCmd::State { state: BuddyState::Working, text: Some("Opening Mail".into()) },
+            OverlayCmd::State {
+                state: BuddyState::Working,
+                text: Some("Opening Mail".into()),
+            },
             0.0,
             p,
             1.0,
@@ -1833,13 +1981,24 @@ mod tests {
         assert!(rect.w >= 240.0 && rect.w <= 320.0, "{rect:?}");
         assert!((rect.center().x - 960.0).abs() < 0.5 && rect.y <= 24.0, "{rect:?}");
         assert!(surface_draws(&sc, mons[0].0, p));
-        assert!(stop.x >= rect.x && stop.right() <= rect.right(), "stop inside: {stop:?}");
+        assert!(
+            stop.x >= rect.x && stop.right() <= rect.right(),
+            "stop inside: {stop:?}"
+        );
         assert!(sc.pill.is_some(), "the companion capsule stays");
         m.apply(OverlayCmd::Show { visible: false }, 0.6, p, 1.0);
         let sc = build_scene(&m, &text, Palette::new(true), mons.clone(), p, None);
-        assert!(sc.top_px().is_some() && surface_draws(&sc, mons[0].0, p), "shown with companion hidden");
+        assert!(
+            sc.top_px().is_some() && surface_draws(&sc, mons[0].0, p),
+            "shown with companion hidden"
+        );
         m.apply(
-            OverlayCmd::Confirm { id: "c1".into(), summary: "Send it?".into(), seconds: 8.0, more: false },
+            OverlayCmd::Confirm {
+                id: "c1".into(),
+                summary: "Send it?".into(),
+                seconds: 8.0,
+                more: false,
+            },
             0.7,
             p,
             1.0,
@@ -1858,9 +2017,31 @@ mod tests {
         let mons = vec![(Rect::new(0.0, 0.0, 1920.0, 1080.0), 1.0)];
         let p = Vec2::new(300.0, 300.0);
         let mut m = Model::new();
-        m.apply(OverlayCmd::State { state: BuddyState::Working, text: Some("Yes is safe".into()) }, 0.0, p, 1.0);
-        assert!(build_scene(&m, &text, Palette::new(false), mons.clone(), p, None).pill.is_some());
-        m.apply(OverlayCmd::Confirm { id: "c1".into(), summary: "Send it?".into(), seconds: 8.0, more: false }, 0.1, p, 1.0);
+        m.apply(
+            OverlayCmd::State {
+                state: BuddyState::Working,
+                text: Some("Yes is safe".into()),
+            },
+            0.0,
+            p,
+            1.0,
+        );
+        assert!(
+            build_scene(&m, &text, Palette::new(false), mons.clone(), p, None)
+                .pill
+                .is_some()
+        );
+        m.apply(
+            OverlayCmd::Confirm {
+                id: "c1".into(),
+                summary: "Send it?".into(),
+                seconds: 8.0,
+                more: false,
+            },
+            0.1,
+            p,
+            1.0,
+        );
         let sc = build_scene(&m, &text, Palette::new(false), mons.clone(), p, None);
         assert!(sc.pill.is_none() && sc.confirm.is_some());
     }
@@ -1884,16 +2065,47 @@ mod tests {
                 // The companion at the middle, at the pill's default spot,
                 // over the random region's corners and near an edge.
                 for (cx, cy) in [(0.5, 0.42), (0.5, 0.3), (0.32, 0.55), (0.68, 0.3), (0.05, 0.9)] {
-                    for (i, (fx, fy)) in [(0.5, 0.42), (0.3, 0.3), (0.7, 0.55), (0.45, 0.5)].into_iter().enumerate() {
+                    for (i, (fx, fy)) in [(0.5, 0.42), (0.3, 0.3), (0.7, 0.55), (0.45, 0.5)]
+                        .into_iter()
+                        .enumerate()
+                    {
                         let q = if i % 2 == 0 { QUESTIONS[0] } else { QUESTIONS[5] };
                         let p = Vec2::new(cx * mon.w, cy * mon.h);
                         let mut m = Model::new();
                         m.fixed_place = Some((fx, fy));
-                        let set = OverlayCmd::Appearance { text_size: look.size.key().into(), font: look.font.key().into() };
+                        let set = OverlayCmd::Appearance {
+                            text_size: look.size.key().into(),
+                            font: look.font.key().into(),
+                        };
                         m.apply(set, 0.0, p, s);
-                        m.apply(OverlayCmd::State { state: BuddyState::Working, text: Some("Clicking Send".into()) }, 0.0, p, s);
-                        m.apply(OverlayCmd::Say { text: "Sending it now.".into() }, 0.0, p, s);
-                        m.apply(OverlayCmd::Confirm { id: "c1".into(), summary: q.into(), seconds: 30.0, more: false }, 0.1, p, s);
+                        m.apply(
+                            OverlayCmd::State {
+                                state: BuddyState::Working,
+                                text: Some("Clicking Send".into()),
+                            },
+                            0.0,
+                            p,
+                            s,
+                        );
+                        m.apply(
+                            OverlayCmd::Say {
+                                text: "Sending it now.".into(),
+                            },
+                            0.0,
+                            p,
+                            s,
+                        );
+                        m.apply(
+                            OverlayCmd::Confirm {
+                                id: "c1".into(),
+                                summary: q.into(),
+                                seconds: 30.0,
+                                more: false,
+                            },
+                            0.1,
+                            p,
+                            s,
+                        );
                         let tip = m.tip;
                         let sc = build_scene(&m, &text, Palette::new(true), mons.clone(), p, None);
                         let (pill, _, yes) = sc.confirm_px().expect("the pill");
@@ -1903,7 +2115,15 @@ mod tests {
                             t += 1.0 / 60.0;
                             m.advance(yes.center(), s, t);
                         }
-                        m.apply(OverlayCmd::Point { x: pill.center().x, y: pill.center().y }, t, yes.center(), s);
+                        m.apply(
+                            OverlayCmd::Point {
+                                x: pill.center().x,
+                                y: pill.center().y,
+                            },
+                            t,
+                            yes.center(),
+                            s,
+                        );
                         m.advance(yes.center(), s, t + 1.0);
                         assert_eq!(m.tip, tip, "the companion stays where it was");
                         let sc = build_scene(&m, &text, Palette::new(true), mons.clone(), yes.center(), None);
@@ -1948,7 +2168,10 @@ mod tests {
     const SCALES: [f64; 4] = [1.0, 1.25, 1.5, 2.0];
 
     fn within(inner: Rect, outer: Rect) -> bool {
-        inner.x >= outer.x - 1e-6 && inner.y >= outer.y - 1e-6 && inner.right() <= outer.right() + 1e-6 && inner.bottom() <= outer.bottom() + 1e-6
+        inner.x >= outer.x - 1e-6
+            && inner.y >= outer.y - 1e-6
+            && inner.right() <= outer.right() + 1e-6
+            && inner.bottom() <= outer.bottom() + 1e-6
     }
 
     /// The app's three open-licence faces load from the bytes in the exe as
@@ -1967,16 +2190,38 @@ mod tests {
             assert!(ok.as_bool(), "{name} is in the collection");
             let fam = unsafe { coll.GetFontFamily(i).unwrap() };
             for w in [400, 600] {
-                let f = unsafe { fam.GetFirstMatchingFont(DWRITE_FONT_WEIGHT(w), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).unwrap() };
+                let f = unsafe {
+                    fam.GetFirstMatchingFont(
+                        DWRITE_FONT_WEIGHT(w),
+                        DWRITE_FONT_STRETCH_NORMAL,
+                        DWRITE_FONT_STYLE_NORMAL,
+                    )
+                    .unwrap()
+                };
                 assert_eq!(unsafe { f.GetWeight() }.0, w, "{name} {w}");
-                assert_eq!(unsafe { f.GetSimulations() }, DWRITE_FONT_SIMULATIONS_NONE, "{name} {w} is a real face, not a synthetic bold");
+                assert_eq!(
+                    unsafe { f.GetSimulations() },
+                    DWRITE_FONT_SIMULATIONS_NONE,
+                    "{name} {w} is a real face, not a synthetic bold"
+                );
             }
         }
         // Each face sets the same words to its own width.
         let words = "Send this email to Anna Petrova?";
         let widths: Vec<f64> = FontChoice::ALL
             .iter()
-            .map(|&font| text.measure(words, Font::Pill(Appearance { size: TextSize::Default, font }), UNBOUNDED, 1).0)
+            .map(|&font| {
+                text.measure(
+                    words,
+                    Font::Pill(Appearance {
+                        size: TextSize::Default,
+                        font,
+                    }),
+                    UNBOUNDED,
+                    1,
+                )
+                .0
+            })
             .collect();
         for (i, a) in widths.iter().enumerate() {
             for b in &widths[i + 1..] {
@@ -1985,7 +2230,13 @@ mod tests {
         }
         // Larger sizes measure wider, in every face.
         for font in FontChoice::ALL {
-            let w: Vec<f64> = TextSize::ALL.iter().map(|&size| text.measure(words, Font::Pill(Appearance { size, font }), UNBOUNDED, 1).0).collect();
+            let w: Vec<f64> = TextSize::ALL
+                .iter()
+                .map(|&size| {
+                    text.measure(words, Font::Pill(Appearance { size, font }), UNBOUNDED, 1)
+                        .0
+                })
+                .collect();
             assert!(w.windows(2).all(|p| p[1] > p[0]), "{font:?}: {w:?}");
         }
     }
@@ -2010,7 +2261,10 @@ mod tests {
                         for whole in [true, false] {
                             let c = confirm_pill(&text, q, whole, look, s, &bounds);
                             let at = format!("{look:?} at {s}x on {mw}, question {qi}, whole {whole}: {c:?}");
-                            assert!(within(c.rect, bounds.inset(PILL_EDGE - 1e-6, 0.0)), "on the monitor: {at}");
+                            assert!(
+                                within(c.rect, bounds.inset(PILL_EDGE - 1e-6, 0.0)),
+                                "on the monitor: {at}"
+                            );
                             assert!(c.rect.w <= PILL_MAX_W + 1e-6, "{at}");
                             for r in [c.ring, c.text, c.yes] {
                                 assert!(within(r, c.rect), "{r:?} inside the pill: {at}");
@@ -2023,7 +2277,10 @@ mod tests {
                             if c.fits {
                                 seen.0 += 1;
                                 assert!(whole, "a question with more text never fits: {at}");
-                                assert!(!q.contains('\n') && qh <= c.text.h + 1e-6, "one line, its box as tall: {at}");
+                                assert!(
+                                    !q.contains('\n') && qh <= c.text.h + 1e-6,
+                                    "one line, its box as tall: {at}"
+                                );
                                 // Its box holds the whole measured line, in device pixels.
                                 assert!(c.text.w * s >= (qw * s).ceil(), "the whole question: {at}");
                                 let (no, nt) = (c.no.expect("No"), c.no_text.expect("No label"));
@@ -2042,8 +2299,19 @@ mod tests {
                                     text.measure(YES, font, UNBOUNDED, 1).0 + 2.0 * pill::BUTTON_PAD,
                                     text.measure(NO, font, UNBOUNDED, 1).0 + 2.0 * pill::BUTTON_PAD,
                                 );
-                                let need = pill::PAD_L + pill::RING + 3.0 * pill::GAP + qw + pill::DIVIDER + pill::GAP + no_w + yes_w + pill::PAD_R;
-                                assert!(!whole || q.contains('\n') || need > avail - 4.0, "handed over a question that fits ({need} of {avail}): {at}");
+                                let need = pill::PAD_L
+                                    + pill::RING
+                                    + 3.0 * pill::GAP
+                                    + qw
+                                    + pill::DIVIDER
+                                    + pill::GAP
+                                    + no_w
+                                    + yes_w
+                                    + pill::PAD_R;
+                                assert!(
+                                    !whole || q.contains('\n') || need > avail - 4.0,
+                                    "handed over a question that fits ({need} of {avail}): {at}"
+                                );
                             }
                         }
                     }
@@ -2059,7 +2327,10 @@ mod tests {
             for s in SCALES {
                 let b = Rect::new(-683.0 / s, -300.0 / s, 1366.0 / s, 768.0 / s);
                 assert!(confirm_pill(&text, "Send it?", true, look, s, &b).fits, "{look:?} {s}");
-                assert!(!confirm_pill(&text, QUESTIONS[5], true, look, s, &b).fits, "{look:?} {s}");
+                assert!(
+                    !confirm_pill(&text, QUESTIONS[5], true, look, s, &b).fits,
+                    "{look:?} {s}"
+                );
             }
         }
     }
@@ -2132,7 +2403,10 @@ mod tests {
                     (PANEL, hand.yes_text),
                 ];
                 for (words, r) in runs {
-                    let (w, h) = (((r.w + 2.0 * pad) * s).ceil() as u32, ((r.h + 2.0 * pad) * s).ceil() as u32);
+                    let (w, h) = (
+                        ((r.w + 2.0 * pad) * s).ceil() as u32,
+                        ((r.h + 2.0 * pad) * s).ceil() as u32,
+                    );
                     let place = mat_mul(translate(pad - r.x, pad - r.y), scale(s));
                     let draw = |g: &mut Gfx, max_w: f64| {
                         g.offscreen(w, h, Rgba::WHITE, |g| {
@@ -2142,7 +2416,14 @@ mod tests {
                         .unwrap()
                     };
                     // As the pill draws it (`confirm`: the box width) ...
-                    let boxed = draw(&mut g, r.w + if words == short || words == cyr_q || words == HANDOVER { 0.0 } else { 2.0 });
+                    let boxed = draw(
+                        &mut g,
+                        r.w + if words == short || words == cyr_q || words == HANDOVER {
+                            0.0
+                        } else {
+                            2.0
+                        },
+                    );
                     // ... and with all the room in the world.
                     let free = draw(&mut g, UNBOUNDED);
                     assert!(boxed == free, "{words:?} drawn cut at {look:?} {s}x");

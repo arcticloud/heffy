@@ -200,7 +200,10 @@ fn a_dll_planted_beside_the_waiter_is_never_loaded() {
     std::fs::create_dir_all(&staged).unwrap();
     let staged_exe = staged.join("heffy.exe");
     std::fs::copy(exe, &staged_exe).unwrap();
-    assert!(staged_exe.starts_with(&dir), "the reopen target stays in this test's sandbox");
+    assert!(
+        staged_exe.starts_with(&dir),
+        "the reopen target stays in this test's sandbox"
+    );
     for d in &planted {
         std::fs::copy(system32.join(d), dir.join(d)).unwrap();
     }

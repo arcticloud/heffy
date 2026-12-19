@@ -43,16 +43,66 @@ CHUNK = 960  # samples, 40 ms: what the app sends
 PIPER = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/"
 VOICES = {
     # name: (path in the repo, sha256 of the .onnx, language, sex)
-    "ru_RU-irina-medium": ("ru/ru_RU/irina/medium/", "8ff38212d23da300bbe3705c645e6e5b9475f0bfde01558eb17813e22acaaaaa", "ru", "f"),
-    "ru_RU-denis-medium": ("ru/ru_RU/denis/medium/", "15fab56e11a097858ee115545d0f697fc2a316c41a291a5362349fb870411b0a", "ru", "m"),
-    "ru_RU-dmitri-medium": ("ru/ru_RU/dmitri/medium/", "f073356ebc4bd0f80c5af58df2953a5988bd5bdab1eb38635ce960b071fbefcb", "ru", "m"),
-    "ru_RU-ruslan-medium": ("ru/ru_RU/ruslan/medium/", "72a5f88e0b20928064eb45d88e1daa21f8af62d18613580d32cbb4aed48dcf7f", "ru", "m"),
-    "en_US-lessac-medium": ("en/en_US/lessac/medium/", "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f", "en", "f"),
-    "en_US-amy-medium": ("en/en_US/amy/medium/", "b3a6e47b57b8c7fbe6a0ce2518161a50f59a9cdd8a50835c02cb02bdd6206c18", "en", "f"),
-    "en_US-hfc_female-medium": ("en/en_US/hfc_female/medium/", "914c473788fc1fa8b63ace1cdcdb44588f4ae523d3ab37df1536616835a140b7", "en", "f"),
-    "en_GB-jenny_dioco-medium": ("en/en_GB/jenny_dioco/medium/", "469c630d209e139dd392a66bf4abde4ab86390a0269c1e47b4e5d7ce81526b01", "en", "f"),
-    "en_US-joe-medium": ("en/en_US/joe/medium/", "58afce0321b8d9c46d7cdf9c16500cc55a793b4220212dba6b70fb788b3baf06", "en", "m"),
-    "en_GB-alan-medium": ("en/en_GB/alan/medium/", "0a309668932205e762801f1efc2736cd4b0120329622adf62be09e56339d3330", "en", "m"),
+    "ru_RU-irina-medium": (
+        "ru/ru_RU/irina/medium/",
+        "8ff38212d23da300bbe3705c645e6e5b9475f0bfde01558eb17813e22acaaaaa",
+        "ru",
+        "f",
+    ),
+    "ru_RU-denis-medium": (
+        "ru/ru_RU/denis/medium/",
+        "15fab56e11a097858ee115545d0f697fc2a316c41a291a5362349fb870411b0a",
+        "ru",
+        "m",
+    ),
+    "ru_RU-dmitri-medium": (
+        "ru/ru_RU/dmitri/medium/",
+        "f073356ebc4bd0f80c5af58df2953a5988bd5bdab1eb38635ce960b071fbefcb",
+        "ru",
+        "m",
+    ),
+    "ru_RU-ruslan-medium": (
+        "ru/ru_RU/ruslan/medium/",
+        "72a5f88e0b20928064eb45d88e1daa21f8af62d18613580d32cbb4aed48dcf7f",
+        "ru",
+        "m",
+    ),
+    "en_US-lessac-medium": (
+        "en/en_US/lessac/medium/",
+        "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f",
+        "en",
+        "f",
+    ),
+    "en_US-amy-medium": (
+        "en/en_US/amy/medium/",
+        "b3a6e47b57b8c7fbe6a0ce2518161a50f59a9cdd8a50835c02cb02bdd6206c18",
+        "en",
+        "f",
+    ),
+    "en_US-hfc_female-medium": (
+        "en/en_US/hfc_female/medium/",
+        "914c473788fc1fa8b63ace1cdcdb44588f4ae523d3ab37df1536616835a140b7",
+        "en",
+        "f",
+    ),
+    "en_GB-jenny_dioco-medium": (
+        "en/en_GB/jenny_dioco/medium/",
+        "469c630d209e139dd392a66bf4abde4ab86390a0269c1e47b4e5d7ce81526b01",
+        "en",
+        "f",
+    ),
+    "en_US-joe-medium": (
+        "en/en_US/joe/medium/",
+        "58afce0321b8d9c46d7cdf9c16500cc55a793b4220212dba6b70fb788b3baf06",
+        "en",
+        "m",
+    ),
+    "en_GB-alan-medium": (
+        "en/en_GB/alan/medium/",
+        "0a309668932205e762801f1efc2736cd4b0120329622adf62be09e56339d3330",
+        "en",
+        "m",
+    ),
 }
 # Test-only English read speech (LibriSpeech dummy split, CC BY 4.0), pinned.
 LIBRI = (
@@ -68,12 +118,36 @@ EN_POS = ["Heffy.", "Heffy, open Notepad.", "Hey Heffy, what time is it?"]
 SPEEDS = (0.8, 1.0, 1.25)  # Piper length scale: fast, normal, slow
 SAPI_RATES = (2, 0, -2)
 RU_NEAR = [
-    "Кофе.", "Эфир.", "Хэппи.", "Хиппи.", "Кефир.", "Хеви-метал.", "Чашка кофе, пожалуйста.",
-    "Мы в прямом эфире.", "Хэппи бёздей!", "Хочу кефир.", "Хвост.", "Эффект.", "Хобби.", "Шеф.",
+    "Кофе.",
+    "Эфир.",
+    "Хэппи.",
+    "Хиппи.",
+    "Кефир.",
+    "Хеви-метал.",
+    "Чашка кофе, пожалуйста.",
+    "Мы в прямом эфире.",
+    "Хэппи бёздей!",
+    "Хочу кефир.",
+    "Хвост.",
+    "Эффект.",
+    "Хобби.",
+    "Шеф.",
 ]
 EN_NEAR = [
-    "Heavy.", "Happy.", "Hey.", "Hefty.", "Jeffy.", "Taffy.", "Heavy metal is loud.", "Happy birthday!",
-    "Hey there.", "A hefty fee.", "Coffee, please.", "Hi Fi.", "Hello, Effie.", "Have fun.",
+    "Heavy.",
+    "Happy.",
+    "Hey.",
+    "Hefty.",
+    "Jeffy.",
+    "Taffy.",
+    "Heavy metal is loud.",
+    "Happy birthday!",
+    "Hey there.",
+    "A hefty fee.",
+    "Coffee, please.",
+    "Hi Fi.",
+    "Hello, Effie.",
+    "Have fun.",
 ]
 CONDITIONS = {
     # name: (speech dBFS, noise kind, SNR dB, capture rate, cut ms)
@@ -129,14 +203,19 @@ def build(root: Path) -> None:
         _fetch(PIPER + sub + name + ".onnx", vdir / f"{name}.onnx", sha)
         _fetch(PIPER + sub + name + ".onnx.json", vdir / f"{name}.onnx.json")
         voice = PiperVoice.load(str(vdir / f"{name}.onnx"))
-        for kind, texts in (("pos", RU_POS if lang == "ru" else EN_POS), ("near", RU_NEAR if lang == "ru" else EN_NEAR)):
+        for kind, texts in (
+            ("pos", RU_POS if lang == "ru" else EN_POS),
+            ("near", RU_NEAR if lang == "ru" else EN_NEAR),
+        ):
             for ti, text in enumerate(texts):
                 for speed in SPEEDS if kind == "pos" else (1.0,):
                     out = cdir / f"{kind}-{name}-{ti}-{speed}.wav"
                     if not out.is_file():
                         with wave.open(str(out), "wb") as w:
                             voice.synthesize_wav(text, w, syn_config=SynthesisConfig(length_scale=speed))
-                    items.append({"file": out.name, "kind": kind, "lang": lang, "voice": name, "sex": sex, "text": text})
+                    items.append(
+                        {"file": out.name, "kind": kind, "lang": lang, "voice": name, "sex": sex, "text": text}
+                    )
     items += _sapi(cdir)
     items += _silero(root, cdir)
     (root / "clips.json").write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -147,13 +226,18 @@ def build(root: Path) -> None:
 # Silero v4 Russian (five speakers, CC BY-NC-SA 4.0: test audio only, never
 # shipped), pinned. Needs torch (bench only). "+" marks the stressed vowel:
 # Russian speakers stress the first syllable of the name.
-SILERO = ("https://models.silero.ai/models/tts/ru/v4_ru.pt", "896ab96347d5bd781ab97959d4fd6885620e5aab52405d3445626eb7c1414b00")
+SILERO = (
+    "https://models.silero.ai/models/tts/ru/v4_ru.pt",
+    "896ab96347d5bd781ab97959d4fd6885620e5aab52405d3445626eb7c1414b00",
+)
 SILERO_SPEAKERS = {"aidar": "m", "eugene": "m", "baya": "f", "kseniya": "f", "xenia": "f"}
 SILERO_RATES = ("fast", "medium", "slow")
 
 
 def _stressed(text: str) -> str:
-    return text.replace("Хэффи", "Х+эффи").replace("Хэфи", "Х+эфи").replace("Хеффи", "Х+еффи").replace("Хэппи", "Х+эппи")
+    return (
+        text.replace("Хэффи", "Х+эффи").replace("Хэфи", "Х+эфи").replace("Хеффи", "Х+еффи").replace("Хэппи", "Х+эппи")
+    )
 
 
 def _silero(root: Path, cdir: Path) -> list[dict]:
@@ -180,7 +264,16 @@ def _silero(root: Path, cdir: Path) -> list[dict]:
                             w.setsampwidth(2)
                             w.setframerate(24000)
                             w.writeframes(x.tobytes())
-                    items.append({"file": out.name, "kind": kind, "lang": "ru", "voice": "silero_" + speaker, "sex": sex, "text": text})
+                    items.append(
+                        {
+                            "file": out.name,
+                            "kind": kind,
+                            "lang": "ru",
+                            "voice": "silero_" + speaker,
+                            "sex": sex,
+                            "text": text,
+                        }
+                    )
     return items
 
 
@@ -201,22 +294,35 @@ def _sapi(cdir: Path) -> list[dict]:
     """Windows' own voices, written to files (nothing is played)."""
     if sys.platform != "win32":
         return []
-    want = {"Microsoft Irina Desktop": ("ru", "f"), "Microsoft David Desktop": ("en", "m"), "Microsoft Zira Desktop": ("en", "f")}
+    want = {
+        "Microsoft Irina Desktop": ("ru", "f"),
+        "Microsoft David Desktop": ("en", "m"),
+        "Microsoft Zira Desktop": ("en", "f"),
+    }
     jobs, items = [], []
     for voice, (lang, sex) in want.items():
         tag = voice.split()[1].lower()
-        for kind, texts in (("pos", RU_POS if lang == "ru" else EN_POS), ("near", RU_NEAR if lang == "ru" else EN_NEAR)):
+        for kind, texts in (
+            ("pos", RU_POS if lang == "ru" else EN_POS),
+            ("near", RU_NEAR if lang == "ru" else EN_NEAR),
+        ):
             for ti, text in enumerate(texts):
                 for rate in SAPI_RATES if kind == "pos" else (0,):
                     out = cdir / f"{kind}-sapi_{tag}-{ti}-{rate}.wav"
                     if not out.is_file():
                         jobs.append({"voice": voice, "rate": rate, "out": str(out), "text": text})
-                    items.append({"file": out.name, "kind": kind, "lang": lang, "voice": "sapi_" + tag, "sex": sex, "text": text})
+                    items.append(
+                        {"file": out.name, "kind": kind, "lang": lang, "voice": "sapi_" + tag, "sex": sex, "text": text}
+                    )
     if jobs:
         jf, ps = cdir.parent / "sapi_jobs.json", cdir.parent / "sapi.ps1"
         jf.write_text(json.dumps(jobs, ensure_ascii=False), encoding="utf-8")
         ps.write_text(SAPI_PS, encoding="utf-8")
-        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps), str(jf)], capture_output=True, text=True)
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps), str(jf)],
+            capture_output=True,
+            text=True,
+        )
         if r.returncode:
             print("SAPI voices skipped:", (r.stderr or "")[-300:])
             return [i for i in items if (cdir / i["file"]).is_file()]
@@ -358,8 +464,16 @@ def _job(args) -> dict:
                 break
         else:
             stray.append(at)
-    return {"name": name, "cond": cond, "files": files, "heard": heard, "stray": stray,
-            "seconds": len(pcm) / RATE, "speech_s": sum(b - a for a, b in spans), "stats": stats}
+    return {
+        "name": name,
+        "cond": cond,
+        "files": files,
+        "heard": heard,
+        "stray": stray,
+        "seconds": len(pcm) / RATE,
+        "speech_s": sum(b - a for a, b in spans),
+        "stats": stats,
+    }
 
 
 def _decode_any(b: bytes) -> tuple[np.ndarray, int]:
@@ -373,7 +487,9 @@ def _decode_any(b: bytes) -> tuple[np.ndarray, int]:
     return x, sr
 
 
-def load_negatives(root: Path, ru_dir: Path | None, extra_parquets: list[Path], max_extra_s: float) -> list[tuple[str, np.ndarray]]:
+def load_negatives(
+    root: Path, ru_dir: Path | None, extra_parquets: list[Path], max_extra_s: float
+) -> list[tuple[str, np.ndarray]]:
     import pyarrow.parquet as pq
 
     out: list[tuple[str, np.ndarray]] = []
@@ -412,7 +528,17 @@ def _neg_job(args) -> dict:
     return {"tag": tag, "seconds": len(pcm) / RATE, "false": len(hits), "at": hits, "stats": stats}
 
 
-def run(root: Path, out: Path, sens: str, jobs: int, word: str, ru_dir: Path | None, extra: list[Path], extra_s: float, conds: list[str]) -> None:
+def run(
+    root: Path,
+    out: Path,
+    sens: str,
+    jobs: int,
+    word: str,
+    ru_dir: Path | None,
+    extra: list[Path],
+    extra_s: float,
+    conds: list[str],
+) -> None:
     items = json.loads((root / "clips.json").read_text(encoding="utf-8"))
     tasks = []
     seed = 0
@@ -438,7 +564,9 @@ def run(root: Path, out: Path, sens: str, jobs: int, word: str, ru_dir: Path | N
     with ProcessPoolExecutor(jobs) as ex:
         pos = list(ex.map(_job, tasks))
         neg = list(ex.map(_neg_job, neg_tasks))
-    out.write_text(json.dumps({"sens": sens, "word": word, "pos": pos, "neg": neg}, ensure_ascii=False), encoding="utf-8")
+    out.write_text(
+        json.dumps({"sens": sens, "word": word, "pos": pos, "neg": neg}, ensure_ascii=False), encoding="utf-8"
+    )
     summary(out)
 
 

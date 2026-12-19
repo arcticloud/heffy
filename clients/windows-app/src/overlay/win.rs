@@ -22,8 +22,7 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegG
 use windows::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::{
-    GetCurrentInputMessageSource, IMDT_MOUSE, IMO_HARDWARE, INPUT_MESSAGE_ORIGIN_ID,
-    INPUT_MESSAGE_SOURCE,
+    GetCurrentInputMessageSource, IMDT_MOUSE, IMO_HARDWARE, INPUT_MESSAGE_ORIGIN_ID, INPUT_MESSAGE_SOURCE,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR, w};
@@ -403,8 +402,15 @@ impl Overlay {
     /// A slow frame must never make an early press count as armed.
     fn witnessed_yes(&self) -> bool {
         let Some((_, _, r)) = self.pill_px else { return false };
-        let Some(entered) = self.model.confirm.as_ref().and_then(|c| c.yes_entered) else { return false };
-        let area = [r.x.floor() as i32, r.y.floor() as i32, r.right().ceil() as i32, r.bottom().ceil() as i32];
+        let Some(entered) = self.model.confirm.as_ref().and_then(|c| c.yes_entered) else {
+            return false;
+        };
+        let area = [
+            r.x.floor() as i32,
+            r.y.floor() as i32,
+            r.right().ceil() as i32,
+            r.bottom().ceil() as i32,
+        ];
         self.pill_drawn && crate::ui::clicks::take_pill_click(area, self.now() - entered - super::model::DWELL)
     }
 
@@ -414,7 +420,11 @@ impl Overlay {
         if no.is_some_and(|no| no.inset(-2.0, -2.0).contains(p)) {
             Some(ConfirmButton::No)
         } else if yes.inset(-2.0, -2.0).contains(p) {
-            Some(if self.pill_fits { ConfirmButton::Yes } else { ConfirmButton::Panel })
+            Some(if self.pill_fits {
+                ConfirmButton::Yes
+            } else {
+                ConfirmButton::Panel
+            })
         } else {
             None
         }
@@ -488,7 +498,11 @@ impl Overlay {
                 Event::Move => self.update_click(p),
                 Event::Down { injected } => {
                     let at = self.now();
-                    let top = if self.model.confirm.is_none() { self.top_button_at(p) } else { None };
+                    let top = if self.model.confirm.is_none() {
+                        self.top_button_at(p)
+                    } else {
+                        None
+                    };
                     if let Some(b) = top {
                         self.top_press = Some((b, injected, at));
                         self.press = None;
@@ -516,7 +530,8 @@ impl Overlay {
                         if self.button_at(p) == Some(b) {
                             // The model restarts the settle on an unarmed
                             // press. Every armed Yes also needs both edges.
-                            let armed = b == ConfirmButton::Yes && self.model.confirm.as_ref().is_some_and(|c| c.yes_armed(at));
+                            let armed =
+                                b == ConfirmButton::Yes && self.model.confirm.as_ref().is_some_and(|c| c.yes_armed(at));
                             let unverified = inj || injected || (armed && !self.witnessed_yes());
                             if let Some(a) = self.model.click_confirm(b, unverified, at) {
                                 self.log(&format!("confirm click: {a:?}"));

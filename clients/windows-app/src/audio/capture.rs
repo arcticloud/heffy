@@ -22,9 +22,8 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_SHARED,
-    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioCaptureClient, IAudioClient, IMMDevice,
-    IMMDeviceEnumerator, WAVEFORMATEX, eCapture,
+    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+    IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator, WAVEFORMATEX, eCapture,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
@@ -210,7 +209,13 @@ impl Pipeline {
             return;
         }
         {
-            let Pipeline { chunker, samples, times, pending, .. } = self;
+            let Pipeline {
+                chunker,
+                samples,
+                times,
+                pending,
+                ..
+            } = self;
             pending.extend(times.drain(..));
             chunker.push(samples.as_slice(), |bytes| {
                 let chunk = timed_chunk(pending, bytes);
@@ -416,7 +421,10 @@ impl Session {
             let mut frames = 0u32;
             let mut flags = 0u32;
             let mut qpc = 0u64;
-            unsafe { self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut qpc))? };
+            unsafe {
+                self.capture
+                    .GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut qpc))?
+            };
             let frames_us = frames as usize;
             let before = out.len();
             let timestamp_ok = flags & (AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32) == 0;
@@ -454,7 +462,15 @@ impl Session {
         }
         let fmt = self.conv.format();
         let t0 = if timestamp_ok {
-            stamp_packet(&fmt, self.out_samples, self.in_samples, produced, times, clock, qpc_100ns)
+            stamp_packet(
+                &fmt,
+                self.out_samples,
+                self.in_samples,
+                produced,
+                times,
+                clock,
+                qpc_100ns,
+            )
         } else {
             None
         };
@@ -836,7 +852,12 @@ mod tests {
         assert_eq!(clock.instant_at_wasapi(0), None);
         // Two 960-sample (40 ms) chunks from an 80 ms packet whose first
         // frame is at qinst: output samples sit at 24 kHz on the same clock.
-        let fmt = Format { rate: 48_000, channels: 1, kind: super::super::convert::SampleKind::I16, block_align: 2 };
+        let fmt = Format {
+            rate: 48_000,
+            channels: 1,
+            kind: super::super::convert::SampleKind::I16,
+            block_align: 2,
+        };
         let mut times = VecDeque::new();
         stamp_packet(&fmt, 0, 0, 1920, &mut times, &clock, 22_000_000);
         let mut pending = times.clone();

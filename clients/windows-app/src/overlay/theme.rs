@@ -258,7 +258,12 @@ pub enum FontChoice {
 }
 
 impl FontChoice {
-    pub const ALL: [FontChoice; 4] = [FontChoice::System, FontChoice::Atkinson, FontChoice::Lexend, FontChoice::SourceSans];
+    pub const ALL: [FontChoice; 4] = [
+        FontChoice::System,
+        FontChoice::Atkinson,
+        FontChoice::Lexend,
+        FontChoice::SourceSans,
+    ];
     pub fn key(self) -> &'static str {
         match self {
             FontChoice::System => "system",
@@ -299,7 +304,9 @@ impl Appearance {
     }
     /// Every combination: four sizes by four fonts.
     pub fn all() -> impl Iterator<Item = Appearance> {
-        TextSize::ALL.into_iter().flat_map(|size| FontChoice::ALL.into_iter().map(move |font| Appearance { size, font }))
+        TextSize::ALL
+            .into_iter()
+            .flat_map(|size| FontChoice::ALL.into_iter().map(move |font| Appearance { size, font }))
     }
 }
 

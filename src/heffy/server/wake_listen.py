@@ -183,9 +183,7 @@ class WakeRequest:
     word: str
     prefix: bytes  # what the detector heard right after the name
     vad: EnergyVAD = field(
-        default_factory=lambda: EnergyVAD(
-            rate=RATE, hangover_ms=REQUEST_HANGOVER_MS, max_utterance_s=MAX_REQUEST_S
-        )
+        default_factory=lambda: EnergyVAD(rate=RATE, hangover_ms=REQUEST_HANGOVER_MS, max_utterance_s=MAX_REQUEST_S)
     )
     heard: int = 0  # bytes since the start of this try
     started_at: int | None = None  # bytes fed to this VAD when speech started
@@ -355,7 +353,9 @@ class WakeListening:
 
     def followup_cancel_all(self, why: str) -> None:
         """Close everything (Stop, a new task, a new question)."""
-        had = self.followup_window is not None or self.followup_recording is not None or self.followup_answer is not None
+        had = (
+            self.followup_window is not None or self.followup_recording is not None or self.followup_answer is not None
+        )
         self.followup_invalidate()
         if had:
             log_wake(f"followup: window closed ({why})")
@@ -370,15 +370,11 @@ class WakeListening:
         rec, ans, window = self.followup_recording, self.followup_answer, self.followup_window
         if rec is not None:
             matches = (
-                rec["task_id"] == task_id
-                and rec["question_id"] == question_id
-                and rec["recording_id"] == recording_id
+                rec["task_id"] == task_id and rec["question_id"] == question_id and rec["recording_id"] == recording_id
             )
         elif ans is not None:
             matches = (
-                ans["task_id"] == task_id
-                and ans["question_id"] == question_id
-                and ans["recording_id"] == recording_id
+                ans["task_id"] == task_id and ans["question_id"] == question_id and ans["recording_id"] == recording_id
             )
         elif window is not None:
             # A cancel before the microphone opened (timeout, Stop while the
@@ -429,11 +425,7 @@ class WakeListening:
         if rec is None:
             log_wake("followup: end ignored (no recording)")
             return
-        if (
-            rec["task_id"] != task_id
-            or rec["question_id"] != question_id
-            or rec["recording_id"] != recording_id
-        ):
+        if rec["task_id"] != task_id or rec["question_id"] != question_id or rec["recording_id"] != recording_id:
             log_wake("followup: end rejected (binding does not match the recording)")
             self.followup_cancel_all("binding mismatch")
             return
@@ -808,8 +800,10 @@ class WakeListening:
         # B4: the request window is shared, and every chunk of it (tailed or
         # recorded) is validated before anything keeps it. Chunks over the
         # bounds never reach the tail or the transcription.
-        if not payload or len(payload) > MAX_WAKE_CHUNK or (
-            self.wake_request is None and not self._wake_budget(len(payload))
+        if (
+            not payload
+            or len(payload) > MAX_WAKE_CHUNK
+            or (self.wake_request is None and not self._wake_budget(len(payload)))
         ):
             self._wake_dropped += 1
             if self._wake_dropped == 1:
@@ -1044,7 +1038,10 @@ class WakeListening:
                 q.phase = "ready"
             else:
                 q.phase = "waiting"
-            log_wake("answer: not counted, " + ("sound was lost while transcribing" if lost else "sound played or listening stopped"))
+            log_wake(
+                "answer: not counted, "
+                + ("sound was lost while transcribing" if lost else "sound played or listening stopped")
+            )
             return
         answer = voice_answer(text)
         if answer is None:
@@ -1431,9 +1428,7 @@ class WakeListening:
         finally:
             self._task_title = None
 
-    async def wake_heard_request(
-        self, text: str, *, title: str | None = None, origin: str = "wake"
-    ) -> None:
+    async def wake_heard_request(self, text: str, *, title: str | None = None, origin: str = "wake") -> None:
         """A request transcribed after the name (not a stop), or the answer
         to the model's question (origin "follow_up"): it is asked first when
         the request itself names something dangerous (the gate's own word
@@ -1487,8 +1482,15 @@ class WakeListening:
             # reading (detail), which needs a click.
             voice = detail is None
             approved = await self.request(
-                key, "confirm.request", WAKE_ASK_S, confirm_id=key, summary=f"Heard: {heard}",
-                countdown_s=WAKE_ASK_S, wake=origin == "wake", voice=voice, **extra,
+                key,
+                "confirm.request",
+                WAKE_ASK_S,
+                confirm_id=key,
+                summary=f"Heard: {heard}",
+                countdown_s=WAKE_ASK_S,
+                wake=origin == "wake",
+                voice=voice,
+                **extra,
             )
             self._wake_question_key = None
             if approved is True and not self.turn_busy() and not self.guard_tripped():

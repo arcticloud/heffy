@@ -1027,7 +1027,10 @@ pub fn hold_update(f: &Folder, s: &Staged) -> Result<Vec<std::fs::File>, String>
 pub fn hold_kept(f: &Folder) -> Result<Vec<std::fs::File>, String> {
     let mut held = Vec::new();
     for name in f.names() {
-        if name.eq_ignore_ascii_case(MANIFEST) || name.eq_ignore_ascii_case(SIGNATURE) || name.to_lowercase().ends_with(".msi") {
+        if name.eq_ignore_ascii_case(MANIFEST)
+            || name.eq_ignore_ascii_case(SIGNATURE)
+            || name.to_lowercase().ends_with(".msi")
+        {
             held.push(f.hold(&name)?);
         }
     }
@@ -1157,7 +1160,11 @@ pub fn finish(args: &[String]) -> Result<i32, String> {
         installed_version: msi::installed_version(),
         elevated: folder::elevated(),
         // Only a restart opens Heffy again; nothing reads the user's block otherwise.
-        reopen_env: if relaunch { win_env::user_env().unwrap_or_else(|| env.clone()) } else { env.clone() },
+        reopen_env: if relaunch {
+            win_env::user_env().unwrap_or_else(|| env.clone())
+        } else {
+            env.clone()
+        },
         env,
         verify: &verify,
         launch_elevated: &launch_elevated_real,
@@ -1703,7 +1710,11 @@ mod win_env {
     /// with `=`: the name is what lies before the next `=`.
     pub fn split_entry(entry: &[u16]) -> Option<(OsString, OsString)> {
         use std::os::windows::ffi::OsStringExt;
-        let i = entry.iter().skip(1).position(|&c| c == u16::from(b'=')).map(|i| i + 1)?;
+        let i = entry
+            .iter()
+            .skip(1)
+            .position(|&c| c == u16::from(b'='))
+            .map(|i| i + 1)?;
         Some((OsString::from_wide(&entry[..i]), OsString::from_wide(&entry[i + 1..])))
     }
 
@@ -1780,12 +1791,21 @@ mod page_tests {
     #[test]
     fn the_pages_update_messages_parse() {
         let p = |s: &str| serde_json::from_str::<UiAction>(s).unwrap();
-        assert_eq!(p(r#"{"type":"check_updates"}"#), UiAction::CheckUpdates { injected: true });
-        assert_eq!(p(r#"{"type":"restart_to_update"}"#), UiAction::RestartToUpdate { injected: true });
+        assert_eq!(
+            p(r#"{"type":"check_updates"}"#),
+            UiAction::CheckUpdates { injected: true }
+        );
+        assert_eq!(
+            p(r#"{"type":"restart_to_update"}"#),
+            UiAction::RestartToUpdate { injected: true }
+        );
         assert_eq!(p(r#"{"type":"quit"}"#), UiAction::Quit { injected: true });
         assert_eq!(
             p(r#"{"type":"update_notice","keep":false}"#),
-            UiAction::UpdateNotice { keep: false, injected: true }
+            UiAction::UpdateNotice {
+                keep: false,
+                injected: true
+            }
         );
         assert_eq!(p(r#"{"type":"update_notice_shown"}"#), UiAction::UpdateNoticeShown);
     }

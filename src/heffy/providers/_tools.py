@@ -176,7 +176,11 @@ def tool_call_line(name: str, arguments: str | dict, tools: Sequence[ToolSpec] =
     if spec is not None:
         # A required argument is missing (or an empty text): rejected. Zero is
         # a real value (a click on the very top-left).
-        required = [r for r in spec.parameters.get("required") or [] if args.get(r) is None or (isinstance(args[r], str) and not args[r].strip())]
+        required = [
+            r
+            for r in spec.parameters.get("required") or []
+            if args.get(r) is None or (isinstance(args[r], str) and not args[r].strip())
+        ]
         if required:
             return ""
     order = list((spec.parameters.get("properties") or {}) if spec else ())

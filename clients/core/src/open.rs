@@ -93,22 +93,57 @@ pub struct OpenOutcome {
 /// or anything with quotes, wildcards, `%` or control characters.
 pub fn launch_name(text: &str) -> bool {
     const SUFFIXES: [&str; 23] = [
-        "exe", "com", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "msi", "msc",
-        "msp", "scr", "pif", "cpl", "lnk", "url", "reg", "appref-ms",
+        "exe",
+        "com",
+        "bat",
+        "cmd",
+        "ps1",
+        "psm1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "wsh",
+        "hta",
+        "msi",
+        "msc",
+        "msp",
+        "scr",
+        "pif",
+        "cpl",
+        "lnk",
+        "url",
+        "reg",
+        "appref-ms",
     ];
     let t = text.trim();
-    if t.is_empty() || t.chars().count() > MAX_LAUNCH_NAME || t.starts_with(['-', '.']) || t.ends_with('.') || !printable(t) {
+    if t.is_empty()
+        || t.chars().count() > MAX_LAUNCH_NAME
+        || t.starts_with(['-', '.'])
+        || t.ends_with('.')
+        || !printable(t)
+    {
         return false;
     }
     if t.chars().any(|c| {
-        c.is_control() || matches!(c, '\\' | '/' | ':' | '~' | '"' | '<' | '>' | '|' | '*' | '?' | '%' | '^' | '`' | '$' | ';' | '=' | ',')
+        c.is_control()
+            || matches!(
+                c,
+                '\\' | '/' | ':' | '~' | '"' | '<' | '>' | '|' | '*' | '?' | '%' | '^' | '`' | '$' | ';' | '=' | ','
+            )
     }) {
         return false;
     }
     let lower = t.to_lowercase();
     let first = lower.split('.').next().unwrap_or_default().trim_end();
-    if matches!(first, "con" | "prn" | "aux" | "nul") ||
-        ["com", "lpt"].iter().any(|prefix| first.strip_prefix(prefix).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))) {
+    if matches!(first, "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|prefix| {
+            first
+                .strip_prefix(prefix)
+                .is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
+        })
+    {
         return false;
     }
     !SUFFIXES.iter().any(|s| lower.ends_with(&format!(".{s}")))
@@ -120,17 +155,30 @@ fn bare_web_name(name: &str) -> bool {
     let host = name.split(['/', '?', '#']).next().unwrap_or_default();
     let (domain, port) = host.split_once(':').unwrap_or((host, ""));
     let domain = domain.to_ascii_lowercase();
-    let Some((_, tld)) = domain.rsplit_once('.') else { return false };
+    let Some((_, tld)) = domain.rsplit_once('.') else {
+        return false;
+    };
     if ["com.", "org.", "net.", "io."].iter().any(|p| domain.starts_with(p)) && domain.matches('.').count() >= 2
-        || [".app", ".exe", ".txt", ".md", ".pdf", ".docx", ".xlsx"].iter().any(|s| domain.ends_with(s))
-        || !port.bytes().all(|b| b.is_ascii_digit()) {
+        || [".app", ".exe", ".txt", ".md", ".pdf", ".docx", ".xlsx"]
+            .iter()
+            .any(|s| domain.ends_with(s))
+        || !port.bytes().all(|b| b.is_ascii_digit())
+    {
         return false;
     }
-    let tlds = include_str!("../../../src/heffy/tlds.py").split("\"\"\"").nth(3).unwrap_or_default();
-    tld.bytes().all(|b| b.is_ascii_alphabetic()) && tlds.split_ascii_whitespace().any(|t| t == tld)
-        && domain.split('.').all(|label| !label.is_empty() && label.len() <= 63
-            && !label.starts_with('-') && !label.ends_with('-')
-            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    let tlds = include_str!("../../../src/heffy/tlds.py")
+        .split("\"\"\"")
+        .nth(3)
+        .unwrap_or_default();
+    tld.bytes().all(|b| b.is_ascii_alphabetic())
+        && tlds.split_ascii_whitespace().any(|t| t == tld)
+        && domain.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 /// Check the actual words the client sent (or showed for a spoken request)
@@ -140,38 +188,66 @@ pub fn launch_matches(request: &str, target: &str) -> bool {
     let mut request = request.trim();
     loop {
         let lower = request.to_lowercase();
-        let prefix = ["please ", "can you ", "could you ", "hey heffy ", "heffy ",
-            "hey heffy,", "heffy,", "пожалуйста ", "пожалуйста, ",
-            "хеффи ", "хэффи ", "хеффи,", "хэффи,"]
-            .iter().find(|p| lower.starts_with(**p));
+        let prefix = [
+            "please ",
+            "can you ",
+            "could you ",
+            "hey heffy ",
+            "heffy ",
+            "hey heffy,",
+            "heffy,",
+            "пожалуйста ",
+            "пожалуйста, ",
+            "хеффи ",
+            "хэффи ",
+            "хеффи,",
+            "хэффи,",
+        ]
+        .iter()
+        .find(|p| lower.starts_with(**p));
         match prefix {
             Some(p) => request = request[p.len()..].trim_start(),
             None => break,
         }
     }
-    let Some((verb, words)) = request.split_once(char::is_whitespace) else { return false };
-    let russian = matches!(verb.to_lowercase().as_str(), "открой" | "открыть" | "запусти" | "запустить");
+    let Some((verb, words)) = request.split_once(char::is_whitespace) else {
+        return false;
+    };
+    let russian = matches!(
+        verb.to_lowercase().as_str(),
+        "открой" | "открыть" | "запусти" | "запустить"
+    );
     if !verb.eq_ignore_ascii_case("open") && !russian {
         return false;
     }
     let mut words = words.trim();
     let polite = words.trim_end_matches(['.', '!']);
     if polite.to_ascii_lowercase().ends_with(" please") {
-        words = polite[..polite.len() - " please".len()].trim_end_matches(',').trim_end();
+        words = polite[..polite.len() - " please".len()]
+            .trim_end_matches(',')
+            .trim_end();
     }
     if russian && polite.to_lowercase().ends_with(" пожалуйста") {
-        words = polite[..polite.len() - " пожалуйста".len()].trim_end_matches(',').trim_end();
+        words = polite[..polite.len() - " пожалуйста".len()]
+            .trim_end_matches(',')
+            .trim_end();
     }
     if let Ok(Some(link)) = link(target) {
         if link.mailto {
             return false;
         }
-        let quoted = [("\"", "\""), ("'", "'"), ("“", "”")].iter()
+        let quoted = [("\"", "\""), ("'", "'"), ("“", "”")]
+            .iter()
             .find_map(|(a, b)| words.strip_prefix(a)?.strip_suffix(b));
         let name = quoted.unwrap_or(words);
-        return target == name || target.strip_prefix("https://").is_some_and(|host| {
-            bare_web_name(host) && (host == name || (quoted.is_none() && !name.contains(['/', '?', '#']) && name.strip_suffix('.') == Some(host)))
-        });
+        return target == name
+            || target.strip_prefix("https://").is_some_and(|host| {
+                bare_web_name(host)
+                    && (host == name
+                        || (quoted.is_none()
+                            && !name.contains(['/', '?', '#'])
+                            && name.strip_suffix('.') == Some(host)))
+            });
     }
     let mut name = words.trim_end_matches(['.', '!']).trim_end();
     if russian {
@@ -200,10 +276,18 @@ fn russian_open_name(name: &str, target: &str) -> bool {
         serde_json::from_str(include_str!("../../../src/heffy/instant_phrases/ru.json"))
             .expect("bundled Russian instant phrases")
     });
-    let mut name = name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().replace('ё', "е");
+    let mut name = name
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .replace('ё', "е");
     if let Some(prefixes) = phrases["strip"]["lead"].as_array() {
         for prefix in prefixes.iter().filter_map(|p| p.as_str()) {
-            if let Some(rest) = name.strip_prefix(&prefix.replace('ё', "е")).and_then(|s| s.strip_prefix(' ')) {
+            if let Some(rest) = name
+                .strip_prefix(&prefix.replace('ё', "е"))
+                .and_then(|s| s.strip_prefix(' '))
+            {
                 name = rest.to_string();
             }
         }
@@ -451,7 +535,14 @@ mod tests {
 
     #[test]
     fn the_launch_step_looks_up_plain_names_only() {
-        for ok in ["Microsoft Edge", "Notepad", "Notepad++", "Paint.NET", "Visual Studio Code", "Downloads"] {
+        for ok in [
+            "Microsoft Edge",
+            "Notepad",
+            "Notepad++",
+            "Paint.NET",
+            "Visual Studio Code",
+            "Downloads",
+        ] {
             assert!(launch_name(ok), "{ok}");
         }
         for bad in [

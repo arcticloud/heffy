@@ -25,7 +25,9 @@ def test_an_instant_command_says_no_model_and_a_planned_task_names_its_planner(m
             mine = [d for d in seen if d["title"] == "summarize this page for me"]
             assert {d.get("planned_by") for d in mine} == {s.cfg.provider}
             # Only words: no token count, no price.
-            assert all(set(d) <= {"task_id", "state", "title", "notes", "routine", "origin", "planned_by"} for d in mine)
+            assert all(
+                set(d) <= {"task_id", "state", "title", "notes", "routine", "origin", "planned_by"} for d in mine
+            )
 
     asyncio.run(run())
 

@@ -22,7 +22,7 @@ from heffy.server import session as session_mod
 from heffy.server import wake_listen
 from heffy.server.session import history_hint
 from test_wake import QUIET, SPEECH, ScriptedDetector, mic, new_session, settle
-from test_server import ack, client, send, until
+from test_server import ack, client, until
 from test_background_recovery import planner
 from brain_host import as_brain_host
 
@@ -175,7 +175,9 @@ def test_silent_starts_hands_free_with_origin_wake(monkeypatch):
 
 def test_a_paired_wake_launch_with_a_silent_pc_starts_hands_free(monkeypatch):
     events, started, _ = say_after_name(
-        monkeypatch, "Открой Эдж", "silent",
+        monkeypatch,
+        "Открой Эдж",
+        "silent",
         capabilities=["wake", "open", "open.launch", "open.launch.direct"],
     )
     assert not asked(events)
@@ -186,7 +188,10 @@ def test_an_older_open_launch_client_asks_even_on_a_silent_pc(monkeypatch):
     """A client offering only `open.launch` needs a confirmed transcript;
     silence alone must not skip its question."""
     events, started, _ = say_after_name(
-        monkeypatch, "Открой Эдж", "silent", answer=True,
+        monkeypatch,
+        "Открой Эдж",
+        "silent",
+        answer=True,
         capabilities=["wake", "open", "open.launch"],
     )
     (question,) = asked(events)
@@ -198,7 +203,9 @@ def test_an_older_open_launch_client_asks_even_on_a_silent_pc(monkeypatch):
 def test_a_wake_launch_starts_at_once_whatever_the_sound(monkeypatch, sound):
     """0.2.5: a normal request is not asked about, playing sound or not."""
     events, started, _ = say_after_name(
-        monkeypatch, "open Notepad", sound,
+        monkeypatch,
+        "open Notepad",
+        sound,
         capabilities=["wake", "open", "open.launch", "open.launch.direct"],
     )
     assert not asked(events)
@@ -339,7 +346,10 @@ def test_a_wake_task_keeps_the_name_as_heard_in_its_title(monkeypatch):
         capabilities=["wake", "open", "open.launch", "open.launch.direct"],
     )
     assert recorded and planned
-    assert recorded[0].tasks.list()[-1].title == "\u0425\u044d\u0444\u0444\u0438 \u044d\u0442\u043e \u0442\u0443\u0442. \u041e\u0442\u043a\u0440\u043e\u0439 \u042d\u0434\u0436, \u041c\u0430\u0439\u043a\u0440\u043e\u0441\u043e\u0444\u0442."
+    assert (
+        recorded[0].tasks.list()[-1].title
+        == "\u0425\u044d\u0444\u0444\u0438 \u044d\u0442\u043e \u0442\u0443\u0442. \u041e\u0442\u043a\u0440\u043e\u0439 \u042d\u0434\u0436, \u041c\u0430\u0439\u043a\u0440\u043e\u0441\u043e\u0444\u0442."
+    )
 
 
 def test_a_typed_task_has_origin_user_at_the_gate(monkeypatch):

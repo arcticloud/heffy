@@ -65,7 +65,11 @@ impl Witness {
         let l = self.last(b);
         let e = Some(Edge { at, pt, injected });
         if down {
-            *l = Last { down: e, up: None, used: false };
+            *l = Last {
+                down: e,
+                up: None,
+                used: false,
+            };
         } else if l.up.is_none() && l.down.is_some() {
             l.up = e;
         } else {
@@ -83,7 +87,9 @@ impl Witness {
     /// one is given, pressed at most `max_age` seconds before `now`.
     pub fn take(&mut self, b: Button, area: Option<&Area>, now: f64, max_age: f64) -> bool {
         let l = self.last(b);
-        let (Some(d), Some(u)) = (l.down, l.up) else { return false };
+        let (Some(d), Some(u)) = (l.down, l.up) else {
+            return false;
+        };
         let ok = !l.used
             && !d.injected
             && !u.injected
@@ -107,10 +113,12 @@ impl Witness {
         }
         let [left, top, right, bottom] = area;
         let matches = |edge: Option<Edge>, x: f64, y: f64| {
-            (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y) && edge.is_some_and(|e| {
-                (f64::from(e.pt.0 - left) - x * f64::from(right - left)).abs() <= 3.0
-                    && (f64::from(e.pt.1 - top) - y * f64::from(bottom - top)).abs() <= 3.0
-            })
+            (0.0..1.0).contains(&x)
+                && (0.0..1.0).contains(&y)
+                && edge.is_some_and(|e| {
+                    (f64::from(e.pt.0 - left) - x * f64::from(right - left)).abs() <= 3.0
+                        && (f64::from(e.pt.1 - top) - y * f64::from(bottom - top)).abs() <= 3.0
+                })
         };
         let [x, y, u, v] = points;
         matches(click.down, x, y) && matches(click.up, u, v)
@@ -118,8 +126,16 @@ impl Witness {
 }
 
 static WITNESS: Mutex<Witness> = Mutex::new(Witness {
-    left: Last { down: None, up: None, used: false },
-    right: Last { down: None, up: None, used: false },
+    left: Last {
+        down: None,
+        up: None,
+        used: false,
+    },
+    right: Last {
+        down: None,
+        up: None,
+        used: false,
+    },
 });
 
 fn witness() -> std::sync::MutexGuard<'static, Witness> {
@@ -188,9 +204,10 @@ pub fn take_real_click(b: Button, area: Option<&Area>) -> bool {
 
 pub fn take_panel_click(area: Area, json: &str) -> bool {
     #[derive(serde::Deserialize)]
-    struct Answer { points: [f64; 4] }
-    imp::running() && serde_json::from_str::<Answer>(json)
-        .is_ok_and(|a| witness().panel(area, a.points, imp::now()))
+    struct Answer {
+        points: [f64; 4],
+    }
+    imp::running() && serde_json::from_str::<Answer>(json).is_ok_and(|a| witness().panel(area, a.points, imp::now()))
 }
 
 pub fn take_pill_click(area: Area, armed_for: f64) -> bool {
@@ -216,9 +233,9 @@ mod imp {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetMessageW, LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED, MSG, MSLLHOOKSTRUCT,
-        PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+        CallNextHookEx, GetMessageW, LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED, MSG, MSLLHOOKSTRUCT, PostThreadMessageW,
+        SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_QUIT,
+        WM_RBUTTONDOWN, WM_RBUTTONUP,
     };
 
     static CLOCK: OnceLock<Instant> = OnceLock::new();
@@ -238,7 +255,10 @@ mod imp {
         if code >= 0 && wp.0 as u32 == WM_MOUSEMOVE {
             // SAFETY: for WH_MOUSE_LL, lParam points at an MSLLHOOKSTRUCT.
             let info = unsafe { &*(lp.0 as *const MSLLHOOKSTRUCT) };
-            super::on_move(info.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED) != 0, (info.pt.x, info.pt.y));
+            super::on_move(
+                info.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED) != 0,
+                (info.pt.x, info.pt.y),
+            );
         }
         if code >= 0 {
             let edge = match wp.0 as u32 {
@@ -268,26 +288,28 @@ mod imp {
             return;
         }
         now();
-        let spawned = std::thread::Builder::new().name("heffy-click-witness".into()).spawn(|| {
-            // SAFETY: the hook is set and removed on this thread, which runs
-            // the message loop it needs.
-            unsafe {
-                let module = GetModuleHandleW(None).ok();
-                let hook = match SetWindowsHookExW(WH_MOUSE_LL, Some(proc_), module.map(Into::into), 0) {
-                    Ok(h) => h,
-                    Err(e) => {
-                        eprintln!("heffy: mouse hook: {e}");
-                        return;
-                    }
-                };
-                THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
-                RUNNING.store(true, Ordering::SeqCst);
-                let mut msg = MSG::default();
-                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {}
-                RUNNING.store(false, Ordering::SeqCst);
-                let _ = UnhookWindowsHookEx(hook);
-            }
-        });
+        let spawned = std::thread::Builder::new()
+            .name("heffy-click-witness".into())
+            .spawn(|| {
+                // SAFETY: the hook is set and removed on this thread, which runs
+                // the message loop it needs.
+                unsafe {
+                    let module = GetModuleHandleW(None).ok();
+                    let hook = match SetWindowsHookExW(WH_MOUSE_LL, Some(proc_), module.map(Into::into), 0) {
+                        Ok(h) => h,
+                        Err(e) => {
+                            eprintln!("heffy: mouse hook: {e}");
+                            return;
+                        }
+                    };
+                    THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
+                    RUNNING.store(true, Ordering::SeqCst);
+                    let mut msg = MSG::default();
+                    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {}
+                    RUNNING.store(false, Ordering::SeqCst);
+                    let _ = UnhookWindowsHookEx(hook);
+                }
+            });
         if let Err(e) = spawned {
             eprintln!("heffy: mouse hook thread: {e}");
         }
@@ -367,7 +389,9 @@ mod tests {
     fn a_real_restart_click_passes_and_a_synthetic_one_does_not() {
         use crate::contracts::UiAction;
         #[derive(serde::Deserialize)]
-        struct Answer { points: [f64; 4] }
+        struct Answer {
+            points: [f64; 4],
+        }
         let area = [1000, 800, 1400, 1000];
         // The page's points are fractions of the client area.
         let real = r#"{"type":"restart_to_update","injected":false,"points":[0.5,0.5,0.5,0.5]}"#;
@@ -386,8 +410,12 @@ mod tests {
         // A bare message has no points at all, and counts as synthetic.
         let bare = r#"{"type":"quit"}"#;
         assert!(serde_json::from_str::<Answer>(bare).is_err());
-        assert_eq!(serde_json::from_str::<UiAction>(bare).unwrap(), UiAction::Quit { injected: true });
-        let q: UiAction = serde_json::from_str(r#"{"type":"quit","injected":false,"points":[0.5,0.5,0.5,0.5]}"#).unwrap();
+        assert_eq!(
+            serde_json::from_str::<UiAction>(bare).unwrap(),
+            UiAction::Quit { injected: true }
+        );
+        let q: UiAction =
+            serde_json::from_str(r#"{"type":"quit","injected":false,"points":[0.5,0.5,0.5,0.5]}"#).unwrap();
         assert_eq!(q, UiAction::Quit { injected: false });
     }
 
@@ -421,7 +449,10 @@ mod tests {
         let mut w = Witness::default();
         click(&mut w, Button::Left, (false, false), (1200, 900), 10.0);
         assert!(w.take(Button::Left, Some(&PANEL), 10.2, MAX_AGE));
-        assert!(!w.take(Button::Left, Some(&PANEL), 10.3, MAX_AGE), "one click, one answer");
+        assert!(
+            !w.take(Button::Left, Some(&PANEL), 10.3, MAX_AGE),
+            "one click, one answer"
+        );
     }
 
     /// U3-4: the mouse's last point and a program's moves.
@@ -433,7 +464,10 @@ mod tests {
         on_move(true, (5, 5));
         assert_eq!(injected_moves(), before + 1, "a program moved the pointer");
         on_move(false, (300, -20));
-        assert_eq!(unpack(REAL_POINT.load(std::sync::atomic::Ordering::SeqCst)), Some((300, -20)));
+        assert_eq!(
+            unpack(REAL_POINT.load(std::sync::atomic::Ordering::SeqCst)),
+            Some((300, -20))
+        );
     }
 
     #[test]

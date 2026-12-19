@@ -194,10 +194,7 @@ mod tests {
         assert_eq!(bind_error(bind.clone(), DEFAULT_APP_ID, &Ok(())), bind);
         let e = bind_error(bind, "dev.heffy.app", &Err("App info not found".into()));
         assert!(e.starts_with("An app id is required; registering"), "{e}");
-        assert!(
-            e.contains("dev.heffy.app.desktop") && e.contains("HEFFY_APP_ID"),
-            "{e}"
-        );
+        assert!(e.contains("dev.heffy.app.desktop") && e.contains("HEFFY_APP_ID"), "{e}");
     }
     use heffy_client_core::safety::{Decision, InputArbiter};
 

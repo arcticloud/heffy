@@ -3,6 +3,7 @@
 A facet: dict(pts=[(x,y,z)...], top="lilac", under="paper", hint=(nx,ny,nz), folds=[0/1 per edge], deep=False)
 `top` colours the side the hint normal points to; `under` the other side (two-sided paper).
 """
+
 import math
 from plane import view_matrix, mv, norm, cross, sub, dot, poly_d, INK, LXY, SH_HI, SH_LO
 from heffy import eyes_svg, mouth_svg, EXPR
@@ -21,8 +22,10 @@ PALS = {
 
 def shade(n, pal, n0):
     d = dot(sub(n, n0), LXY)
-    if d > SH_HI: return pal[0]
-    if d > SH_LO: return pal[1]
+    if d > SH_HI:
+        return pal[0]
+    if d > SH_LO:
+        return pal[1]
     return pal[2]
 
 
@@ -35,7 +38,8 @@ def clip_lin(pts, flags, axis, thr, keep_less):
         ina = (f[i] <= thr) == keep_less
         inb = (f[(i + 1) % n] <= thr) == keep_less
         if ina:
-            out.append(a); of.append(flags[i])
+            out.append(a)
+            of.append(flags[i])
         if ina != inb:
             t = (thr - f[i]) / (f[(i + 1) % n] - f[i])
             out.append(tuple(a[k] + t * (b[k] - a[k]) for k in range(3)))
@@ -43,8 +47,26 @@ def clip_lin(pts, flags, axis, thr, keep_less):
     return out, of
 
 
-def render(facets, view, scale, tip3, cap_axis=None, cap_len=0.0, line=None, small=False, keyline=None,
-           eyes=None, expr="calm", uid="p", eye_r=0.08, eye_gap=1.0, eye_tilt=-8, ref_up=(0, 0, 1), flat_ref=None, split=False):
+def render(
+    facets,
+    view,
+    scale,
+    tip3,
+    cap_axis=None,
+    cap_len=0.0,
+    line=None,
+    small=False,
+    keyline=None,
+    eyes=None,
+    expr="calm",
+    uid="p",
+    eye_r=0.08,
+    eye_gap=1.0,
+    eye_tilt=-8,
+    ref_up=(0, 0, 1),
+    flat_ref=None,
+    split=False,
+):
     """Returns (svg, tip_xy). tip3 = 3D hotspot. cap_axis: unit vector from tip into the body; the yellow cap is
     everything within cap_len of the tip along that axis. eyes: 3D point for the eye pair centre (screen-upright)."""
     m = view_matrix(**view)
@@ -55,7 +77,8 @@ def render(facets, view, scale, tip3, cap_axis=None, cap_len=0.0, line=None, sma
         a, b, c = [mv(m, q) for q in pts[:3]]
         n = norm(cross(sub(b, a), sub(c, a)))
         hint = mv(m, fc.get("hint", (0, 0, 1)))
-        if dot(n, hint) < 0: n = tuple(-x for x in n)
+        if dot(n, hint) < 0:
+            n = tuple(-x for x in n)
         facing = n[2] > 0
         sn = n if facing else tuple(-x for x in n)
         pk = fc.get("top", "cobalt") if facing else fc.get("under", "paper")
@@ -65,8 +88,10 @@ def render(facets, view, scale, tip3, cap_axis=None, cap_len=0.0, line=None, sma
             base = dot(tip3, cap_axis)
             cap, cf = clip_lin(pts, folds, cap_axis, base + cap_len, True)
             rest, rf = clip_lin(pts, folds, cap_axis, base + cap_len, False)
-            if len(cap) >= 3: parts.append((cap, "pollen", [0] * len(cap)))
-            if len(rest) >= 3: parts.append((rest, pk, rf))
+            if len(cap) >= 3:
+                parts.append((cap, "pollen", [0] * len(cap)))
+            if len(rest) >= 3:
+                parts.append((rest, pk, rf))
         else:
             parts.append((pts, pk, folds))
         ref = n_ref if facing else tuple(-x for x in n_ref)
@@ -74,26 +99,36 @@ def render(facets, view, scale, tip3, cap_axis=None, cap_len=0.0, line=None, sma
             pr = [(mv(m, q)[0] * scale, -mv(m, q)[1] * scale, mv(m, q)[2]) for q in pp]
             z = sum(q[2] for q in pr) / len(pr) + fc.get("zbias", 0)
             pal = PALS[kk]
-            if kk == "pollen": fill = pal[1]
-            elif fc.get("deep"): fill = pal[2]
-            elif fc.get("fill_idx") is not None: fill = pal[fc["fill_idx"]]
-            else: fill = shade(sn, pal, ref)
+            if kk == "pollen":
+                fill = pal[1]
+            elif fc.get("deep"):
+                fill = pal[2]
+            elif fc.get("fill_idx") is not None:
+                fill = pal[fc["fill_idx"]]
+            else:
+                fill = shade(sn, pal, ref)
             polys.append(dict(pts=pr, fill=fill, pk=kk, folds=ff, z=z))
     polys.sort(key=lambda d: d["z"])
-    if line is None: line = scale * (0.030 if not small else 0.055)
+    if line is None:
+        line = scale * (0.030 if not small else 0.055)
     thin = line * (0.42 if not small else 0.5)
     g = []
     LAY = dict(keyline=[], body=[], eyes=[], mouth=[])
     if keyline:
-        g.append(f'<g fill="{keyline[0]}" stroke="{keyline[0]}" stroke-width="{line * 2 + keyline[1] * 2:.2f}" stroke-linejoin="round">')
+        g.append(
+            f'<g fill="{keyline[0]}" stroke="{keyline[0]}" stroke-width="{line * 2 + keyline[1] * 2:.2f}" stroke-linejoin="round">'
+        )
         g += [f'<path d="{poly_d(d["pts"])}"/>' for d in polys]
-        g.append('</g>')
-    LAY["keyline"] = g; g = []
+        g.append("</g>")
+    LAY["keyline"] = g
+    g = []
     g.append(f'<g fill="{INK}" stroke="{INK}" stroke-width="{line * 2:.2f}" stroke-linejoin="round">')
     g += [f'<path d="{poly_d(d["pts"])}"/>' for d in polys]
-    g.append('</g>')
+    g.append("</g>")
     for d in polys:
-        g.append(f'<path d="{poly_d(d["pts"])}" fill="{d["fill"]}" stroke="{d["fill"]}" stroke-width="0.8" stroke-linejoin="round"/>')
+        g.append(
+            f'<path d="{poly_d(d["pts"])}" fill="{d["fill"]}" stroke="{d["fill"]}" stroke-width="0.8" stroke-linejoin="round"/>'
+        )
         if small or d["pk"] == "pollen":
             continue
         cr = PALS[d["pk"]][3]
@@ -101,7 +136,9 @@ def render(facets, view, scale, tip3, cap_axis=None, cap_len=0.0, line=None, sma
         for i, fl in enumerate(d["folds"]):
             if fl:
                 a, b = P[i], P[(i + 1) % len(P)]
-                g.append(f'<path d="M{a[0]:.2f},{a[1]:.2f} L{b[0]:.2f},{b[1]:.2f}" stroke="{cr}" stroke-width="{thin:.2f}" stroke-linecap="butt"/>')
+                g.append(
+                    f'<path d="M{a[0]:.2f},{a[1]:.2f} L{b[0]:.2f},{b[1]:.2f}" stroke="{cr}" stroke-width="{thin:.2f}" stroke-linecap="butt"/>'
+                )
     if eyes is not None and expr is not None:
         e = EXPR[expr] if isinstance(expr, str) else expr
         v = mv(m, eyes)
@@ -111,14 +148,19 @@ def render(facets, view, scale, tip3, cap_axis=None, cap_len=0.0, line=None, sma
         a = math.radians(eye_tilt)
         hx, hy = math.cos(a) * gap / 2, math.sin(a) * gap / 2
         pts = [(cx - hx, cy - hy), (cx + hx, cy + hy)]
-        LAY["body"] = g; g = []
+        LAY["body"] = g
+        g = []
         g.append(eyes_svg(e, pts, r, PALS["paper"][0], uid, thin * (1.0 if not small else 1.2)))
-        LAY["eyes"] = g; g = []
-        mcx = cx + r * 0.45; mcy = max(p[1] for p in pts) + r * 1.35
+        LAY["eyes"] = g
+        g = []
+        mcx = cx + r * 0.45
+        mcy = max(p[1] for p in pts) + r * 1.35
         g.append(mouth_svg(e.get("mouth"), mcx, mcy, r * 1.35, thin * 1.5))
-        LAY["mouth"] = g; g = []
+        LAY["mouth"] = g
+        g = []
     else:
-        LAY["body"] = g; g = []
+        LAY["body"] = g
+        g = []
     t = mv(m, tip3)
     if split:
         return {k: "\n".join(v) for k, v in LAY.items()}, (t[0] * scale, -t[1] * scale), polys

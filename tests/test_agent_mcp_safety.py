@@ -266,7 +266,9 @@ def test_doctor_says_not_ready_while_the_app_holds_the_screen(monkeypatch):
             monkeypatch.setattr(server, "socket_path", mcp.socket_path)
             ready = (await raw(endpoint, {"op": "health"}))["value"]["screen"]
             assert ready == {"frames": True, "held": None, "stale": False}
-            await send(ws, "client.state", held=[], frontmost_app=None, pointer={"x": 1, "y": 1}, frames_held="private window")
+            await send(
+                ws, "client.state", held=[], frontmost_app=None, pointer={"x": 1, "y": 1}, frames_held="private window"
+            )
             await asyncio.sleep(0.05)
             assert (await raw(endpoint, {"op": "health"}))["value"]["screen"]["held"] == "private window"
             report = await asyncio.to_thread(
@@ -343,7 +345,9 @@ def test_check_model_asks_the_provider_for_its_free_list_and_keeps_the_answer(mo
             assert kept["listed"] is False and kept["spec"] == s.cfg.provider
             assert secret not in json.dumps(kept)
             # A failed check is asked again, so a fix is seen at once (G3).
-            await asyncio.to_thread(doctor_report.report, s.cfg, 8765, microphone=lambda: "allowed", elevated=lambda: False)
+            await asyncio.to_thread(
+                doctor_report.report, s.cfg, 8765, microphone=lambda: "allowed", elevated=lambda: False
+            )
             assert len(calls) == 2
             unchanged(s, asyncio.get_running_loop().create_future())
 

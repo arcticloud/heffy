@@ -34,7 +34,11 @@ fn assert_refused(out: &Output) {
         "{}",
         stderr(out)
     );
-    assert!(!stderr(out).contains("heffy-brain.cmd"), "nothing was dispatched: {}", stderr(out));
+    assert!(
+        !stderr(out).contains("heffy-brain.cmd"),
+        "nothing was dispatched: {}",
+        stderr(out)
+    );
     assert!(!stderr(out).contains("handshake failed:"), "{}", stderr(out));
 }
 
@@ -45,7 +49,13 @@ fn this_process_is_elevated() -> bool {
     #[link(name = "advapi32")]
     unsafe extern "system" {
         fn OpenProcessToken(process: *mut std::ffi::c_void, access: u32, token: *mut *mut std::ffi::c_void) -> i32;
-        fn GetTokenInformation(token: *mut std::ffi::c_void, kind: u32, info: *mut std::ffi::c_void, len: u32, returned: *mut u32) -> i32;
+        fn GetTokenInformation(
+            token: *mut std::ffi::c_void,
+            kind: u32,
+            info: *mut std::ffi::c_void,
+            len: u32,
+            returned: *mut u32,
+        ) -> i32;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -61,7 +71,13 @@ fn this_process_is_elevated() -> bool {
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
             return false;
         }
-        GetTokenInformation(token, TOKEN_ELEVATION, (&mut elevated as *mut u32).cast(), 4, &mut returned);
+        GetTokenInformation(
+            token,
+            TOKEN_ELEVATION,
+            (&mut elevated as *mut u32).cast(),
+            4,
+            &mut returned,
+        );
     }
     elevated != 0
 }
@@ -131,9 +147,7 @@ fn a_failed_handshake_keeps_its_own_error() {
         a_peer(&listener, Duration::from_secs(30)).map(|mut c| c.shutdown(std::net::Shutdown::Both).unwrap())
     });
     let out = run(&url);
-    peer.join()
-        .unwrap()
-        .expect("the child connected to the peer");
+    peer.join().unwrap().expect("the child connected to the peer");
     let error = stderr(&out);
     assert_eq!(out.status.code(), Some(1), "{error}");
     assert!(error.contains("handshake failed:"), "{error}");

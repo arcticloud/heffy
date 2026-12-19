@@ -87,9 +87,7 @@ pub fn load_start(dir: &Path, keep_malformed: bool) -> (Settings, Option<serde_j
     };
     let settings = match serde_json::from_value::<Settings>(raw.clone()) {
         Ok(s) => s,
-        Err(_) if crate::settings_migrate::version_of(&raw) > crate::settings_migrate::CURRENT => {
-            Settings::default()
-        }
+        Err(_) if crate::settings_migrate::version_of(&raw) > crate::settings_migrate::CURRENT => Settings::default(),
         Err(_) => {
             if !keep_malformed {
                 set_aside(&path);
@@ -240,15 +238,36 @@ mod tests {
         let s = load_from(&dir);
         assert_eq!((s.text_size.as_str(), s.font.as_str()), ("default", "system"));
         assert_eq!(s.companion, "paper-arrow");
-        for (size, font) in [("xlarge", "lexend"), ("small", "atkinson"), ("large", "source-sans"), ("default", "system")] {
-            std::fs::write(dir.join(FILE), format!("{{\"mode\": \"guide\", \"text_size\": \"{size}\", \"font\": \"{font}\"}}")).unwrap();
+        for (size, font) in [
+            ("xlarge", "lexend"),
+            ("small", "atkinson"),
+            ("large", "source-sans"),
+            ("default", "system"),
+        ] {
+            std::fs::write(
+                dir.join(FILE),
+                format!("{{\"mode\": \"guide\", \"text_size\": \"{size}\", \"font\": \"{font}\"}}"),
+            )
+            .unwrap();
             let s = load_from(&dir);
             assert_eq!((s.text_size.as_str(), s.font.as_str()), (size, font));
             save_to(&dir, &s).unwrap();
             assert_eq!(load_from(&dir), s, "round trip");
         }
-        for bad in ["\"huge\"", "\"Lexend\"", "3", "null", "[1]", "{\"a\": 1}", "\"../x.ttf\""] {
-            std::fs::write(dir.join(FILE), format!("{{\"mode\": \"guide\", \"text_size\": {bad}, \"font\": {bad}}}")).unwrap();
+        for bad in [
+            "\"huge\"",
+            "\"Lexend\"",
+            "3",
+            "null",
+            "[1]",
+            "{\"a\": 1}",
+            "\"../x.ttf\"",
+        ] {
+            std::fs::write(
+                dir.join(FILE),
+                format!("{{\"mode\": \"guide\", \"text_size\": {bad}, \"font\": {bad}}}"),
+            )
+            .unwrap();
             let s = load_from(&dir);
             assert_eq!((s.text_size.as_str(), s.font.as_str()), ("default", "system"), "{bad}");
             assert_eq!(s.mode, "guide", "{bad}: the rest of the file is kept");

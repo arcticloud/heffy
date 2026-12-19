@@ -78,7 +78,9 @@ pub fn harden_process() -> Result<(), String> {
     use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
     // SAFETY: a process-wide loader setting, made before other threads start.
     let restricted = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }.is_ok();
-    check_startup(restricted, &system_dirs().system32, |dir| std::env::set_current_dir(dir))
+    check_startup(restricted, &system_dirs().system32, |dir| {
+        std::env::set_current_dir(dir)
+    })
 }
 
 fn check_startup(
@@ -143,10 +145,13 @@ mod tests {
         assert!(super::check_startup(false, dir, |_| panic!("loader failed")).is_err());
         assert!(super::check_startup(true, "", |_| panic!("missing System32")).is_err());
         assert!(super::check_startup(true, dir, |_| Err(std::io::ErrorKind::PermissionDenied.into())).is_err());
-        assert!(super::check_startup(true, dir, |path| {
-            assert_eq!(path, dir);
-            Ok(())
-        }).is_ok());
+        assert!(
+            super::check_startup(true, dir, |path| {
+                assert_eq!(path, dir);
+                Ok(())
+            })
+            .is_ok()
+        );
     }
 
     #[test]

@@ -1594,7 +1594,10 @@ mod tests {
             PlannedEvent::Unicode { text: "sk-or-".into() },
             PlannedEvent::KeyDown { key: "tab".into() },
         ] {
-            assert_eq!(require_not_own(std::slice::from_ref(&e), (0.0, 0.0), &own, true), own_err);
+            assert_eq!(
+                require_not_own(std::slice::from_ref(&e), (0.0, 0.0), &own, true),
+                own_err
+            );
             assert!(require_not_own(&[e], (0.0, 0.0), &own, false).is_ok());
         }
         assert!(

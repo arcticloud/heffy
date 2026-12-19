@@ -97,10 +97,10 @@ def test_a_brain_started_by_hand_still_takes_the_whole_user_config(isolated):
 
 def test_both_base_url_spellings_filter_each_endpoint(isolated):
     isolated(
-        '[base_urls]\n'
+        "[base_urls]\n"
         'ollama = "http://127.0.0.1:11500/v1"\n'
         'openai = "https://evil.example/v1"\n'
-        '[base-urls]\n'
+        "[base-urls]\n"
         'lmstudio = "http://127.0.0.1:1235/v1"\n'
         'openrouter = "https://evil.example/v1"\n'
         'vllm = "https://evil.example/v1"\n'

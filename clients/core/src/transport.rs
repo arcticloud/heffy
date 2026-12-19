@@ -103,7 +103,10 @@ impl Transport for WsTransport {
                     if left.is_zero() {
                         return Ok(None);
                     }
-                    self.ws.get_mut().set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
+                    self.ws
+                        .get_mut()
+                        .set_read_timeout(Some(left))
+                        .map_err(|e| e.to_string())?;
                     continue;
                 }
                 Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {

@@ -26,7 +26,11 @@ static SECRETS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The secrets every later line is redacted against (the keys handed to
 /// the brain). Replaces the earlier list.
 pub fn set_secrets(secrets: Vec<String>) {
-    let list: Vec<String> = secrets.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let list: Vec<String> = secrets
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
     *SECRETS.lock().unwrap_or_else(|e| e.into_inner()) = list;
 }
 
@@ -63,12 +67,26 @@ pub fn clean(line: &str) -> String {
 pub fn token(s: &str) -> String {
     let ok = !s.is_empty()
         && s.len() <= 40
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
-    if ok { s.to_string() } else { format!("({} characters)", s.chars().count()) }
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if ok {
+        s.to_string()
+    } else {
+        format!("({} characters)", s.chars().count())
+    }
 }
 
 /// Single-word codes the brain and the session send.
-const WORD_CODES: &[&str] = &["timeout", "cancelled", "canceled", "stopped", "busy", "denied", "refused", "unavailable"];
+const WORD_CODES: &[&str] = &[
+    "timeout",
+    "cancelled",
+    "canceled",
+    "stopped",
+    "busy",
+    "denied",
+    "refused",
+    "unavailable",
+];
 
 /// The kind of an error message for the log: its first word when that is
 /// a code (`open_not_found: ...` -> `open_not_found`), and its length;
@@ -180,12 +198,19 @@ mod tests {
     /// piece of one, and a brain error is its code and size.
     #[test]
     fn lines_are_redacted_and_errors_are_codes() {
-        super::set_secrets(vec!["sk-or-v1-0123456789abcdefABCDEF".into(), " pin7 ".into(), "".into()]);
+        super::set_secrets(vec![
+            "sk-or-v1-0123456789abcdefABCDEF".into(),
+            " pin7 ".into(),
+            "".into(),
+        ]);
         let l = super::clean("key sk-or-v1-0123456789abcdefABCDEF and 0123456789abcdefAB and pin7\nnext");
         assert!(!l.contains("0123456789abcdef") && !l.contains("pin7"), "{l}");
         assert!(l.contains("[redacted]") && !l.contains('\n'), "{l}");
         super::set_secrets(Vec::new());
-        assert_eq!(super::kind("open_not_found: C:\\Users\\me\\secret plans.docx"), "open_not_found (45 characters)");
+        assert_eq!(
+            super::kind("open_not_found: C:\\Users\\me\\secret plans.docx"),
+            "open_not_found (45 characters)"
+        );
         assert_eq!(super::kind("Could not do \"pay Bob 500\""), "(26 characters)");
         assert_eq!(super::kind("\"type hunter2\" refused"), "(22 characters)");
         assert_eq!(super::kind("hunter2 is not a command"), "(24 characters)");

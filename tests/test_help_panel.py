@@ -42,7 +42,9 @@ def parsed(tmp_path_factory):
     d = tmp_path_factory.mktemp("help-panel")
     (d / "run.js").write_text(RUNNER, encoding="utf-8")
     (d / "in.json").write_text(json.dumps({c: instant_lang.help_text(c) for c in LANGS}), encoding="utf-8")
-    subprocess.run(["node", str(d / "run.js"), str(APP_JS), str(d / "in.json"), str(d / "out.json")], check=True, timeout=30)
+    subprocess.run(
+        ["node", str(d / "run.js"), str(APP_JS), str(d / "in.json"), str(d / "out.json")], check=True, timeout=30
+    )
     return json.loads((d / "out.json").read_text(encoding="utf-8"))
 
 
