@@ -58,6 +58,51 @@ _COMPANY = {
     "typesafe": "TypeSafe",
 }
 
+# Vendors whose spec name differs from the key their base URL is kept under.
+_CONFIG_VENDOR = {
+    "openai-responses": "openai",
+    "openai-realtime": "openai",
+    "realtime": "openai",
+    "openai-decisions": "openai",
+    "decisions": "openai",
+    "claude": "anthropic",
+    "google": "gemini",
+    "gemini-live": "gemini",
+    "gemini-computer-use": "gemini",
+    "qwen": "dashscope",
+    "qwen-omni": "dashscope",
+    "jev": "typesafe",
+}
+
+# Each hosted vendor's own official API host, from the providers' default
+# base URLs and config.DEFAULT_BASE_URLS. A configured URL on another host
+# (or one for a vendor with no known default) is a different server.
+_OFFICIAL_HOST = {
+    "openai": "api.openai.com",
+    "openai-responses": "api.openai.com",
+    "openai-realtime": "api.openai.com",
+    "realtime": "api.openai.com",
+    "openai-decisions": "api.openai.com",
+    "decisions": "api.openai.com",
+    "chatgpt": "api.openai.com",
+    "codex": "api.openai.com",
+    "anthropic": "api.anthropic.com",
+    "claude": "api.anthropic.com",
+    "gemini": "generativelanguage.googleapis.com",
+    "google": "generativelanguage.googleapis.com",
+    "gemini-live": "generativelanguage.googleapis.com",
+    "gemini-computer-use": "generativelanguage.googleapis.com",
+    "openrouter": "openrouter.ai",
+    "deepseek": "api.deepseek.com",
+    "dashscope": "dashscope-intl.aliyuncs.com",
+    "qwen": "dashscope-intl.aliyuncs.com",
+    "qwen-omni": "dashscope-intl.aliyuncs.com",
+    "vercel": "ai-gateway.vercel.sh",
+    "groq": "api.groq.com",
+    "jev": "api.typesafe.ai",
+    "typesafe": "api.typesafe.ai",
+}
+
 _MODEL_COMPANY = {
     "google": "Google",
     "openai": "OpenAI",
@@ -121,6 +166,13 @@ def recipient(spec: str, cfg: Config) -> str | None:
     company = _COMPANY.get(vendor)
     if company is None:
         return vendor
+    url = cfg.base_url_unchecked(_CONFIG_VENDOR.get(vendor, vendor))
+    if url:
+        host = _host(url)
+        if _local_host(host):
+            return None
+        if host.lower() != _OFFICIAL_HOST.get(vendor):
+            return f"the {company}-compatible server at {host}"
     routed = _model_company(rest)
     if routed is not None and routed != company:
         return f"{company} ({routed} model)"
