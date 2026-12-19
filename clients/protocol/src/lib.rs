@@ -304,6 +304,16 @@ pub struct FrameMeta {
     /// showing it, even when the frame arrives before the acknowledgement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub captured: Option<f64>,
+    /// The task id of the highest ledger step this client had RECEIVED
+    /// before the capture started (issue #11). Recovery after an uncertain
+    /// step unlocks only on a frame of the same task whose `after_step` is
+    /// at least that step: causal ordering, never a clock comparison.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_task: Option<String>,
+    /// The highest ledger step id this client had RECEIVED (not only
+    /// applied) before the capture started, for `after_task`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_step: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

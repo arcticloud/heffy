@@ -5794,6 +5794,14 @@ mod ledger_e2e {
         brain.expect("ax.elements")["table"].as_str().unwrap().to_string()
     }
 
+    fn capture_meta(brain: &mut Brain, c: &mut Client<MemTransport>) -> Value {
+        assert!(c.capture_once().unwrap());
+        brain.expect("media");
+        let meta = brain.expect("media.frame.meta");
+        brain.expect("ax.elements");
+        meta
+    }
+
     fn click(step_id: &str, cmd_id: &str, retry: bool) -> Value {
         json!({
             "cmd_id": cmd_id, "line": "click 10 10", "frame_seq": 1, "mode": "background",
@@ -6134,6 +6142,48 @@ mod ledger_e2e {
         let r = results(&mut brain, &mut c, json!([launch("s1", "k2")]));
         assert_eq!(r[0]["ok"], json!(false), "{:?}", r[0]);
         assert_eq!(*launched.borrow(), 1, "the real launch ran once");
+    }
+
+    #[test]
+    fn frames_carry_the_highest_step_received_before_capture_not_only_applied_ones() {
+        // Issue #11, fix round 4: every frame is stamped with the highest
+        // ledger step the client had RECEIVED before the capture started,
+        // so recovery after an uncertain step is causal (no clocks compared).
+        let (mut c, mut brain, h) = session();
+        let before = capture_meta(&mut brain, &mut c);
+        assert_eq!(before.get("after_task"), None, "{before}");
+        assert_eq!(before.get("after_step"), None, "{before}");
+
+        // Step s1 runs and is applied.
+        let r = results(&mut brain, &mut c, json!([click("s1", "c1", false)]));
+        assert_eq!(r[0]["ok"], json!(true), "{:?}", r[0]);
+        let stamped = capture_meta(&mut brain, &mut c);
+        assert_eq!(stamped["after_task"], json!("7"));
+        assert_eq!(stamped["after_step"], json!("s1"));
+
+        // Step s2 is RECEIVED but fails (nothing posted): the stamp still
+        // moves to s2, because the client received it, not only applied it.
+        *h.fail_after.borrow_mut() = Some(0);
+        let r = results(&mut brain, &mut c, json!([click("s2", "c2", false)]));
+        assert_eq!(r[0]["ok"], json!(false), "{:?}", r[0]);
+        *h.fail_after.borrow_mut() = None;
+        let stamped = capture_meta(&mut brain, &mut c);
+        assert_eq!(stamped["after_task"], json!("7"));
+        assert_eq!(stamped["after_step"], json!("s2"));
+
+        // An older step re-sent (answered already_applied) and a command
+        // without ledger ids never lower or replace the highest stamp.
+        let r = results(&mut brain, &mut c, json!([click("s1", "c3", false)]));
+        assert_eq!(r[0]["observed"]["status"], json!("already_applied"), "{:?}", r[0]);
+        let r = results(
+            &mut brain,
+            &mut c,
+            json!([{"cmd_id": "c4", "line": "click 10 10", "frame_seq": 1, "mode": "background"}]),
+        );
+        assert_eq!(r[0]["ok"], json!(true), "{:?}", r[0]);
+        let stamped = capture_meta(&mut brain, &mut c);
+        assert_eq!(stamped["after_task"], json!("7"));
+        assert_eq!(stamped["after_step"], json!("s2"));
     }
 }
 

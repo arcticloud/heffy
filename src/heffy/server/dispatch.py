@@ -13,7 +13,7 @@ from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain, action_key
-from ..capture.ring import captured_after
+from ..capture.ring import frame_after_step
 from ..clock import ActionTiming
 from ..decide.local import _INVISIBLE, LocalDecider
 from ..commands import (
@@ -738,20 +738,21 @@ class WireSink(Executor):
         self.step_turns: dict[str, int] = {}
         self.held_step_id = None  # answered already_applied: keep its id for a continuation
         self.uncertain_after_seq = None  # the frame an uncertain step was sent on
-        self.uncertain_after_t = None  # brain session time recorded right before dispatch
+        self.uncertain_task = None  # task id of the uncertain step
+        self.uncertain_step = None  # step id whose outcome is uncertain
         self.lost_ack_steps = set()  # uncertain steps whose acknowledgement was lost
         self.current_turn = 0
         self.in_turn = False  # False: authored steps (routines, instant raw batches)
-        # The brain records the dispatch moment itself on its own monotonic
-        # session clock, right before the request leaves for the client.
-        # Recovery compares a frame's capture time with it; the client's ack
-        # timestamp (dispatch_client_t) is only for the settle clocks.
+        # Timestamps are kept for logs only, never to decide recovery: a
+        # frame unlocks recovery by the client's causal stamp (`after_step`
+        # of the same task), not by comparing clocks across machines.
         self.dispatch_t = None
         self.dispatch_client_t = None
 
-    def _mark_uncertain(self, frame):
+    def _mark_uncertain(self, frame, step_id=None):
         self.uncertain_after_seq = frame.seq
-        self.uncertain_after_t = self.dispatch_t if self.dispatch_t is not None else self.s.clock.now()
+        self.uncertain_task = self.ledger_task_id()
+        self.uncertain_step = step_id or self.step_id
 
     def ledger_task_id(self):
         """The durable, globally unique id of the task this step belongs to:
@@ -769,8 +770,9 @@ class WireSink(Executor):
         """A new planner turn: keep the current step identity across turns so
         a continuation after already_applied or an explicit retry of a failed
         step keeps its id; a distinct planned occurrence is allocated a fresh
-        id in begin_step. A repeat after an uncertain step needs a frame whose
-        own capture time is after the recorded dispatch."""
+        id in begin_step. A repeat after an uncertain step needs a frame the
+        client stamped as captured after it had received that step (causal
+        ordering, no clocks compared)."""
         self.current_turn += 1
         self.in_turn = True
         self.turn_frame_seq = frame_seq
@@ -779,14 +781,16 @@ class WireSink(Executor):
         """The step id this emission of an action gets (issue #11), stored on
         this one Command (`cmd.step_id`). None when there is no task (a direct
         call: no ids are sent). A repeat after an uncertain step is unresolved
-        until `frame` says when its pixels were captured after that dispatch:
-        a frame with no capture-time metadata or a buffered capture before the
-        dispatch never unlocks a repeat (fail closed). After a lost
-        acknowledgement the repeat keeps the SAME step id, so the client
-        ledger answers already_applied rather than running it again; after a
-        client-reported uncertain step a fresh capture makes it a new
-        deliberate occurrence. `frame_seq` is kept for callers but never
-        unlocks anything: arrival order is not capture time."""
+        until `frame` carries the client's causal stamp: captured after the
+        client had RECEIVED the uncertain step of the same task (`after_step`
+        >= that step). A frame without the stamp, from another task, or
+        captured before the step was received never unlocks a repeat (fail
+        closed), whatever its timestamps say. After a lost acknowledgement
+        the repeat keeps the SAME step id, so the client ledger answers
+        already_applied rather than running it again; after a client-reported
+        uncertain step a stamped capture makes it a new deliberate occurrence.
+        `frame_seq` is kept for callers but never unlocks anything: arrival
+        order is not capture order."""
         task_id = self.ledger_task_id()
         if task_id is None:
             cmd.step_id = None
@@ -799,35 +803,41 @@ class WireSink(Executor):
             self.step_turns = {}
             self.held_step_id = None
             self.uncertain_after_seq = None
-            self.uncertain_after_t = None
+            self.uncertain_task = None
+            self.uncertain_step = None
             self.lost_ack_steps = set()
         key = action_key(cmd)
         # A repeat after an uncertain step is unresolved on the old screen;
-        # only a frame that says when it was captured, after the recorded
-        # dispatch, unlocks it. A frame without capture-time metadata, or a
-        # buffered capture from before the dispatch, never does (fail closed).
+        # only the client's causal stamp (a frame captured after it had
+        # received this step of this task) unlocks it. A frame without the
+        # stamp, from another task, or captured before the step was received
+        # never does (fail closed); timestamps are not compared.
         if self.step_id is not None and self.step_key == key and self.steps.get(self.step_id) == "uncertain":
             fresh = (
                 frame is not None
-                and self.uncertain_after_t is not None
-                and captured_after(frame, self.uncertain_after_t)
+                and self.uncertain_task == task_id
+                and self.uncertain_step == self.step_id
+                and frame_after_step(frame, self.uncertain_task, self.uncertain_step)
             )
             if fresh and self.step_id in self.lost_ack_steps:
-                # The acknowledgement was lost: the client may already have
-                # run this step under its id. Recovery proceeds with the SAME
+                # The acknowledgement was lost: the client had received this
+                # step and captured the screen after it, so it may already
+                # have run it under this id. Recovery proceeds with the SAME
                 # step id; the client ledger answers already_applied if it
-                # ran, or runs it once if the command never reached it.
+                # ran, or runs it once if it was interrupted before acting.
                 self.steps[self.step_id] = "planned"
                 self.lost_ack_steps.discard(self.step_id)
                 self.uncertain_after_seq = None
-                self.uncertain_after_t = None
+                self.uncertain_task = None
+                self.uncertain_step = None
                 cmd.step_id = self.step_id
                 return self.step_id
             if fresh:
                 self.step_key = None
                 self.step_id = None
                 self.uncertain_after_seq = None
-                self.uncertain_after_t = None
+                self.uncertain_task = None
+                self.uncertain_step = None
         if self.step_id is not None and self.step_key == key:
             state = self.steps.get(self.step_id)
             if state in ("planned", "sent", "failed", "uncertain"):
@@ -955,9 +965,8 @@ class WireSink(Executor):
         if step_id is not None:
             self.steps[step_id] = "sent"  # on its way; only the client's answer moves it on
             self.lost_ack_steps.discard(step_id)
-        # The dispatch moment the brain records itself (its own monotonic
-        # session clock), right before the request leaves for the client;
-        # any frame captured after it may unlock recovery.
+        # Timestamps for logs and the settle clocks only; recovery after an
+        # uncertain step never compares clocks across machines.
         self.dispatch_t = s.clock.now()
         self.dispatch_client_t = None
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
@@ -972,7 +981,7 @@ class WireSink(Executor):
                     # it. Unknown, never retried without a fresh capture.
                     self.steps[step_id] = "uncertain"
                     self.lost_ack_steps.add(step_id)
-                    self._mark_uncertain(frame)
+                    self._mark_uncertain(frame, step_id)
                     return ExecResult(
                         cmd, error="ledger_uncertain: no acknowledgement for this step; its outcome is unknown"
                     )
@@ -982,7 +991,7 @@ class WireSink(Executor):
                 else:
                     # A partial or ambiguous client error may have acted.
                     self.steps[step_id] = "uncertain"
-                    self._mark_uncertain(frame)
+                    self._mark_uncertain(frame, step_id)
                     return ExecResult(cmd, error=f"ledger_uncertain: {error}")
             return ExecResult(cmd, error=error)
         observed = reply.get("observed")
@@ -996,7 +1005,7 @@ class WireSink(Executor):
                 self.held_step_id = step_id
             elif status == "uncertain":
                 self.steps[step_id] = "uncertain"
-                self._mark_uncertain(frame)
+                self._mark_uncertain(frame, step_id)
                 return ExecResult(
                     cmd,
                     error="ledger_uncertain: the client was interrupted with this step and cannot say whether it ran",
@@ -1286,19 +1295,25 @@ class SessionBrain(Brain):
                 self.killswitch.trigger(error.split(": ", 1)[1])
             elif error and error.startswith("ledger_uncertain"):
                 # The step may have run. A fresh capture is required before
-                # the planner may repeat it, in every mode (Drive included):
-                # the frame's own capture time must be after the dispatch
-                # time the brain recorded itself right before sending the
-                # step (monotonic, always set, not taken from the ack). A
-                # frame without capture-time metadata never unlocks it (fail
-                # closed); the wait runs to its deadline and the step stays
-                # uncertain.
+                # the planner may repeat it, in every mode (Drive included).
+                # It is causal ordering, never a clock comparison across
+                # machines: the client stamps every frame with the highest
+                # step id it had RECEIVED before the capture started
+                # (`after_step`, same task id). Only a frame whose stamp is
+                # at least this uncertain step unlocks recovery; a frame
+                # without the stamp, from another task, or captured before
+                # the step was received never does (fail closed), whatever
+                # its timestamps say. The wait runs to its deadline and the
+                # step stays uncertain.
                 wait = min(5.0, max(1.0, self.cfg.app_response_timeout_s))
                 ex = self.executor
-                dispatched_t = getattr(ex, "dispatch_t", None)
-                if dispatched_t is None:
-                    dispatched_t = self.clock.now()
-                fresh = await s.ring.wait_captured_after(dispatched_t, wait)
+                task_id = getattr(ex, "uncertain_task", None)
+                step_id = getattr(ex, "uncertain_step", None)
+                fresh = (
+                    await s.ring.wait_after_step(task_id, step_id, wait)
+                    if task_id and step_id
+                    else None
+                )
                 if fresh is None:
                     self.killswitch.trigger("no fresh frame after an uncertain step")
                 elif self._recoveries < MAX_RECOVERIES:

@@ -11,11 +11,12 @@
   replanning and keeps both ids;
 - an uncertain answer keeps the unresolved id, recovers in background and
   Drive alike, says the outcome is unknown (not "did not run"), and needs a
-  frame whose own capture time is after the brain-recorded dispatch before
-  the action may be repeated; a frame without capture time never unlocks a
-  repeat (fail closed), and after a lost acknowledgement the repeat keeps the
-  SAME step id so the client ledger answers already_applied instead of
-  running it twice;
+  frame the client stamped as captured after it had received that step
+  (after_task / after_step, causal ordering, no clocks compared); a frame
+  captured before the step was received or without the stamp never unlocks
+  a repeat (fail closed), whatever its timestamps say, and after a lost
+  acknowledgement the repeat keeps the SAME step id so the client ledger
+  answers already_applied instead of running it twice;
 - moves, releases and safety cleanup never carry a step id;
 - consecutive identical authored routine steps (and el_type with different
   text) each get their own id.
@@ -106,34 +107,54 @@ def test_uncertain_keeps_its_id_on_the_old_frame_and_needs_a_fresh_capture():
     sid = w.begin_step(click, 17)
     w.steps[sid] = "uncertain"
     w.uncertain_after_seq = 17
-    w.uncertain_after_t = 100.0
+    w.uncertain_task = w.step_task
+    w.uncertain_step = sid
     # Same/pre-action frame: the unresolved id stays, so the line is skipped.
     w.begin_turn(17)
     assert w.begin_step(click, 17) == sid
     assert w.steps[sid] == "uncertain"
-    # A buffered frame captured BEFORE the dispatch, even arriving after it
-    # with a newer seq (arrival 101, mapped capture 99 < 100), never unlocks.
-    buffered = Frame(b"\xff\xd8jpeg", 64, 40, 101.0, meta={"client_ts": 3.0, "captured": 1.0})
-    buffered.seq = 18
-    assert w.begin_step(click, 18, buffered) == sid
+    # The Sol case for the client-uncertain new-id path: a frame captured 20 ms
+    # BEFORE dispatch and delivered 50 ms late looks fresh to an old offset
+    # conversion (captured + delivery = 30 ms after dispatch), but it carries
+    # no causal stamp: the client had not received the step, so it never
+    # unlocks a new id.
+    stale = Frame(b"\xff\xd8jpeg", 64, 40, 100.05, meta={"client_ts": 100.0, "captured": 99.98})
+    stale.seq = 18
+    assert w.begin_step(click, 18, stale) == sid
     assert w.steps[sid] == "uncertain"
-    # A frame with no capture-time metadata never unlocks a repeat either,
+    # A stamp for another task, or an earlier step of this task, never unlocks.
+    other_task = Frame(
+        b"\xff\xd8jpeg", 64, 40, 100.1, meta={"after_task": "s_other:7", "after_step": sid}
+    )
+    other_task.seq = 19
+    assert w.begin_step(click, 19, other_task) == sid
+    earlier = Frame(
+        b"\xff\xd8jpeg", 64, 40, 100.2, meta={"after_task": w.step_task, "after_step": "s0"}
+    )
+    earlier.seq = 20
+    assert w.begin_step(click, 20, earlier) == sid
+    # A frame with no stamp and no capture metadata never unlocks either,
     # however late it arrives (fail closed).
     blind = Frame(b"\xff\xd8jpeg", 64, 40, 102.0)
-    blind.seq = 19
-    assert w.begin_step(click, 19, blind) == sid
+    blind.seq = 21
+    assert w.begin_step(click, 21, blind) == sid
     assert w.steps[sid] == "uncertain"
-    # A frame whose own capture time is after the dispatch makes a deliberate
-    # repeat a new step (client-reported uncertain, not a lost ack).
-    fresh = Frame(b"\xff\xd8jpeg", 64, 40, 100.5, meta={"client_ts": 20.0, "captured": 20.0})
-    fresh.seq = 20
+    # A frame the client stamped after it had received this step of this task
+    # (after_step >= the uncertain step) makes a deliberate repeat a new step
+    # (client-reported uncertain, not a lost ack).
+    fresh = Frame(
+        b"\xff\xd8jpeg", 64, 40, 100.5, meta={"after_task": w.step_task, "after_step": sid}
+    )
+    fresh.seq = 22
     w.begin_turn(18)
-    assert w.begin_step(click, 20, fresh) != sid
+    assert w.begin_step(click, 22, fresh) != sid
 
 
 def test_uncertain_recovery_waits_for_a_capture_after_dispatch_not_an_older_buffered_frame(monkeypatch):
-    # The ring holds an older frame captured before the dispatch, arriving
-    # with a newer sequence: it must not unlock recovery or a repeat.
+    # Recovery after a client-reported uncertain result uses the client's
+    # causal stamp only: a frame captured before the client received the
+    # step never unlocks it, even when it arrives late with timestamps an old
+    # clock-offset conversion would have placed after the dispatch.
     from heffy.clock import ActionTiming
 
     as_brain_host(monkeypatch, "macos")
@@ -145,10 +166,17 @@ def test_uncertain_recovery_waits_for_a_capture_after_dispatch_not_an_older_buff
             b.task = "do it"
             b.cfg.app_response_timeout_s = 1.0
             f = s.ring.newest()
+            sent = []
 
             async def fake_request(key, kind, timeout, **data):
                 if kind == "computer.commands":
-                    return {"ok": True, "at": 1.0, "observed": {"via": "ledger", "status": "uncertain"}}
+                    item = data["cmds"][0]
+                    sent.append(item)
+                    return {
+                        "ok": True,
+                        "at": 1.0,
+                        "observed": {"via": "ledger", "status": "uncertain", "step_id": item.get("step_id")},
+                    }
                 return None
 
             s.request = fake_request
@@ -156,24 +184,53 @@ def test_uncertain_recovery_waits_for_a_capture_after_dispatch_not_an_older_buff
             timing = ActionTiming(1, 1, "click 4 6", f.t, 0, 0, 0, 0)
             work = asyncio.create_task(b._dispatch(click, timing, f))
             await asyncio.sleep(0.05)
-            assert not work.done(), "recovery waits for a frame captured after the dispatch"
-            assert b.executor.dispatch_t is not None
-            # A buffered older frame (captured before the dispatch) arrives
-            # later with a newer sequence and capture metadata: its own offset
-            # maps the capture before the dispatch, so it cannot unlock.
+            assert not work.done(), "recovery waits for a stamp at or after the uncertain step"
+            task_id, step_id = sent[0]["task_id"], sent[0]["step_id"]
+            # Sol case: frame captured 20 ms BEFORE dispatch, delivered 50 ms
+            # late (the old conversion counted delivery delay as clock offset
+            # and placed it 30 ms after dispatch). It carries no stamp (the
+            # client had not received the step when the capture started), so
+            # it must not unlock recovery or a repeat.
+            now = s.clock.now()
             s.ring.push(
-                Frame(b"\xff\xd8jpeg", 64, 40, s.clock.now(), meta={"client_ts": 1000.0, "captured": 999.0})
+                Frame(b"\xff\xd8jpeg", 64, 40, now + 0.05, meta={"client_ts": now, "captured": now - 0.02})
             )
             await asyncio.sleep(0.1)
-            # A frame with no capture-time metadata never unlocks either.
+            # A frame stamped for another task never unlocks either.
+            s.ring.push(
+                Frame(
+                    b"\xff\xd8jpeg",
+                    64,
+                    40,
+                    s.clock.now(),
+                    meta={"after_task": "s_other:1", "after_step": step_id},
+                )
+            )
+            # An earlier step of the same task (< uncertain step) never unlocks.
+            s.ring.push(
+                Frame(
+                    b"\xff\xd8jpeg",
+                    64,
+                    40,
+                    s.clock.now(),
+                    meta={"after_task": task_id, "after_step": "s0"},
+                )
+            )
+            # A frame with no stamp never unlocks either.
             s.ring.push(Frame(b"\xff\xd8jpeg", 64, 40, s.clock.now()))
             await asyncio.sleep(0.05)
-            assert not work.done(), "an older buffered or metadata-less frame never unlocks a repeat"
+            assert not work.done(), "an unstamped, older or other-task frame never unlocks a repeat"
             assert "unknown outcome" not in "\n".join(b.feedback)
-            # Only a frame whose own capture time is after the dispatch unlocks.
+            # Only a frame stamped after receiving this step of this task unlocks.
             await asyncio.sleep(0.02)
             s.ring.push(
-                Frame(b"\xff\xd8jpeg", 64, 40, s.clock.now(), meta={"client_ts": 2000.0, "captured": 2000.0})
+                Frame(
+                    b"\xff\xd8jpeg",
+                    64,
+                    40,
+                    s.clock.now(),
+                    meta={"after_task": task_id, "after_step": step_id},
+                )
             )
             await asyncio.wait_for(work, 2)
             text = "\n".join(b.feedback)
@@ -183,9 +240,11 @@ def test_uncertain_recovery_waits_for_a_capture_after_dispatch_not_an_older_buff
 
 
 def test_lost_ack_with_a_buffered_pre_dispatch_frame_never_repeats(monkeypatch):
-    # A lost acknowledgement leaves the step uncertain. A buffered frame
-    # captured before the dispatch, even carrying capture metadata and
-    # arriving after the dispatch, must not unlock recovery or a repeat.
+    # A lost acknowledgement leaves the step uncertain. The Sol case on the
+    # lost-ack same-id path: a frame captured 20 ms BEFORE dispatch and
+    # delivered 50 ms late would look fresh to the old clock-offset
+    # conversion (delivery delay counted as offset). It has no causal stamp,
+    # so it must not unlock recovery or a same-id repeat.
     from heffy.clock import ActionTiming
 
     as_brain_host(monkeypatch, "macos")
@@ -212,21 +271,25 @@ def test_lost_ack_with_a_buffered_pre_dispatch_frame_never_repeats(monkeypatch):
             await asyncio.sleep(0.05)
             assert not work.done()
             assert b.executor.dispatch_t is not None
-            # Captured 1 s before it was sent, so its capture maps before the
-            # brain-recorded dispatch even though it is pushed after it.
-            buffered = Frame(
-                b"\xff\xd8jpeg", 64, 40, s.clock.now(), meta={"client_ts": 500.0, "captured": 499.0}
+            task_id, step_id = sent[0]["task_id"], sent[0]["step_id"]
+            dispatched = b.executor.dispatch_t
+            # Captured 20 ms before dispatch, delivered 50 ms late: old offset
+            # math put it 30 ms after dispatch, and it carries no stamp (the
+            # client had not received the step when its capture started).
+            stale = Frame(
+                b"\xff\xd8jpeg", 64, 40, dispatched + 0.05, meta={"client_ts": dispatched, "captured": dispatched - 0.02}
             )
-            s.ring.push(buffered)
+            s.ring.push(stale)
             await asyncio.sleep(0.15)
-            assert not work.done(), "a buffered pre-dispatch capture must not unlock recovery"
+            assert not work.done(), "a stamp-less pre-dispatch capture must not unlock recovery"
             assert "unknown outcome" not in "\n".join(b.feedback)
             assert len(sent) == 1
             assert b.executor.steps[click.step_id] == "uncertain"
             # No repeat under a new id either: the unresolved id stays.
             again = cmd("click 4 6")
-            assert b.executor.begin_step(again, buffered.seq, buffered) == click.step_id
+            assert b.executor.begin_step(again, stale.seq, stale) == click.step_id
             assert b.executor.steps[click.step_id] == "uncertain"
+            assert b.executor.uncertain_task == task_id and b.executor.uncertain_step == step_id
             work.cancel()
             await asyncio.gather(work, return_exceptions=True)
 
@@ -234,9 +297,10 @@ def test_lost_ack_with_a_buffered_pre_dispatch_frame_never_repeats(monkeypatch):
 
 
 def test_lost_ack_with_a_fresh_post_dispatch_frame_recovers_with_the_same_step_id(monkeypatch):
-    # Lost acknowledgement, then a frame captured after the brain-recorded
-    # dispatch: recovery proceeds and the repeat keeps the SAME step id, so
-    # the client ledger answers already_applied instead of clicking twice.
+    # Lost acknowledgement, then a frame the client stamped after receiving
+    # the step (after_task / after_step): recovery proceeds and the repeat
+    # keeps the SAME step id, so the client ledger answers already_applied
+    # instead of clicking twice.
     from heffy.clock import ActionTiming
 
     as_brain_host(monkeypatch, "macos")
@@ -268,19 +332,24 @@ def test_lost_ack_with_a_fresh_post_dispatch_frame_recovers_with_the_same_step_i
             timing = ActionTiming(1, 1, "click 4 6", f.t, 0, 0, 0, 0)
             work = asyncio.create_task(b._dispatch(click, timing, f))
             await asyncio.sleep(0.05)
-            assert not work.done(), "recovery waits for a frame captured after the dispatch"
-            # A frame captured at its send time after the dispatch unlocks it.
+            assert not work.done(), "recovery waits for a frame stamped at or after the uncertain step"
+            first_task, first_id = sent[0]["task_id"], sent[0]["step_id"]
+            assert first_id == "s1" and "retry" not in sent[0]
+            # A frame stamped after the client had received s1 of this task
+            # unlocks recovery (timestamps are irrelevant).
             fresh = Frame(
-                b"\xff\xd8jpeg", 64, 40, s.clock.now(), meta={"client_ts": 600.0, "captured": 600.0}
+                b"\xff\xd8jpeg",
+                64,
+                40,
+                s.clock.now(),
+                meta={"after_task": first_task, "after_step": first_id},
             )
             s.ring.push(fresh)
             await asyncio.wait_for(work, 2)
             text = "\n".join(b.feedback)
             assert "unknown outcome" in text and "did not run" not in text, text
-            first_id = sent[0]["step_id"]
-            assert first_id == "s1" and "retry" not in sent[0]
             assert b.executor.steps[first_id] == "uncertain"
-            # The next planner turn repeats the same click on the fresh capture.
+            # The next planner turn repeats the same click on the stamped capture.
             b.interrupted.clear()
             b._refused_turn = False
             again = cmd("click 4 6")
@@ -298,9 +367,11 @@ def test_lost_ack_with_a_fresh_post_dispatch_frame_recovers_with_the_same_step_i
 
 
 def test_a_frame_without_capture_time_never_unlocks_recovery_and_keeps_the_step_uncertain(monkeypatch):
-    # Fail closed: no capture-time metadata means no evidence the screen was
-    # seen after the action. The wait runs to its deadline, then the step
-    # stays uncertain and is never repeated under a new id.
+    # Fail closed: no causal stamp (after_step of the same task) means no
+    # evidence the screen was seen after the step was received. Timestamps,
+    # even fresh-looking ones, never substitute for the stamp. The wait runs
+    # to its deadline, then the step stays uncertain and is never repeated
+    # under a new id.
     from heffy.clock import ActionTiming
 
     as_brain_host(monkeypatch, "macos")
@@ -310,8 +381,9 @@ def test_a_frame_without_capture_time_never_unlocks_recovery_and_keeps_the_step_
     w.begin_turn(17)
     sid = w.begin_step(click, 17)
     w.steps[sid] = "uncertain"
-    w.uncertain_after_t = 100.0
-    blind = Frame(b"\xff\xd8jpeg", 64, 40, 200.0)
+    w.uncertain_task = w.step_task
+    w.uncertain_step = sid
+    blind = Frame(b"\xff\xd8jpeg", 64, 40, 200.0, meta={"client_ts": 100.0, "captured": 199.0})
     blind.seq = 99
     assert w.begin_step(click, 99, blind) == sid
     assert w.steps[sid] == "uncertain"
@@ -336,10 +408,13 @@ def test_a_frame_without_capture_time_never_unlocks_recovery_and_keeps_the_step_
             timing = ActionTiming(1, 1, "click 4 6", f.t, 0, 0, 0, 0)
             work = asyncio.create_task(b._dispatch(c, timing, f))
             await asyncio.sleep(0.05)
-            # A frame arrives after the dispatch with no capture metadata.
-            no_time = s.ring.push(Frame(b"\xff\xd8jpeg", 64, 40, s.clock.now()))
+            # Frames arrive after the dispatch with fresh capture timestamps
+            # but no causal stamp: they never unlock recovery.
+            no_stamp = s.ring.push(
+                Frame(b"\xff\xd8jpeg", 64, 40, s.clock.now(), meta={"client_ts": 1.0, "captured": 100.0})
+            )
             await asyncio.sleep(0.2)
-            assert not work.done(), "a frame without capture time must keep waiting"
+            assert not work.done(), "a frame without the causal stamp must keep waiting"
             # Wait until the deadline: still no repeat, step stays uncertain.
             await asyncio.wait_for(work, 3)
             assert b.killswitch.stopped
@@ -347,7 +422,7 @@ def test_a_frame_without_capture_time_never_unlocks_recovery_and_keeps_the_step_
             assert len(sent) == 1
             assert b.executor.steps[c.step_id] == "uncertain"
             again = cmd("click 4 6")
-            assert b.executor.begin_step(again, no_time.seq, no_time) == c.step_id
+            assert b.executor.begin_step(again, no_stamp.seq, no_stamp) == c.step_id
             assert b.executor.steps[c.step_id] == "uncertain"
 
     asyncio.run(run())
@@ -495,9 +570,18 @@ async def finish(ws, s, respond=None):
                 await asyncio.sleep(0.02)
                 seq = spec["fresh_frame"]
                 await ws.send(frame(seq))
-                # The frame says when its pixels were captured (client clock,
-                # header ts 0.5, never later than it): the client format.
-                await send(ws, "media.frame.meta", seq=seq, display=7, captured=0.5)
+                # The client stamps the frame with the highest step it had
+                # received before the capture started (same task id): causal
+                # ordering, never a clock comparison.
+                await send(
+                    ws,
+                    "media.frame.meta",
+                    seq=seq,
+                    display=7,
+                    captured=0.5,
+                    after_task=info["task_id"],
+                    after_step=info["step_id"],
+                )
         elif ev["type"] == "task.updated" and ev["data"].get("state") == "done":
             return lines
 
@@ -655,11 +739,25 @@ def test_uncertain_recovers_in_either_mode_and_needs_a_fresh_capture(monkeypatch
             # re-sending a new step on the pre-action frame.
             await asyncio.sleep(0.35)
             assert not s.job.done(), "the run waits for a fresh capture"
-            await asyncio.sleep(0.02)
+            # A frame captured before the client received the step (no causal
+            # stamp), even with fresh-looking timestamps, never unlocks it.
             await ws.send(frame(18))
-            # A fresh capture after the dispatch, with its capture time (the
-            # header ts is 0.5 on the client clock, captured never later).
             await send(ws, "media.frame.meta", seq=18, display=7, captured=0.5)
+            await asyncio.sleep(0.1)
+            assert not s.job.done(), "a frame without the after_step stamp never unlocks"
+            await asyncio.sleep(0.02)
+            await ws.send(frame(19))
+            # A capture the client stamped after receiving this step of this
+            # task unlocks recovery.
+            await send(
+                ws,
+                "media.frame.meta",
+                seq=19,
+                display=7,
+                captured=0.5,
+                after_task=first["task_id"],
+                after_step=first["step_id"],
+            )
             state = None
             while state is None:
                 ev = json.loads(await asyncio.wait_for(ws.recv(), 5))
@@ -705,16 +803,17 @@ def test_uncertain_feedback_does_not_say_the_action_did_not_run(monkeypatch):
 
             async def fake_request(key, kind, timeout, **data):
                 if kind == "computer.commands":
-                    sent.append(data["cmds"][0])
-                    # A fresh capture (after the dispatch) is waiting when the
-                    # uncertain answer returns; it says when it was captured.
+                    item = data["cmds"][0]
+                    sent.append(item)
+                    # A capture the client stamped after receiving this step
+                    # of this task is waiting when the uncertain answer returns.
                     s.ring.push(
                         Frame(
                             b"\xff\xd8jpeg",
                             64,
                             40,
                             s.clock.now() + 0.05,
-                            meta={"client_ts": 300.0, "captured": 300.0},
+                            meta={"after_task": item["task_id"], "after_step": item["step_id"]},
                         )
                     )
                     return {"ok": True, "at": 1.0, "observed": {"via": "ledger", "status": "uncertain"}}

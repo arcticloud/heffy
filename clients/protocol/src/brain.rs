@@ -239,6 +239,14 @@ pub struct FrameMeta {
     /// command result's `at` (never later than `ts`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub captured: Option<f64>,
+    /// The task id of the highest ledger step this client had received
+    /// before the capture started (issue #11).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_task: Option<String>,
+    /// The highest ledger step id this client had received (not only
+    /// applied) before the capture started, for `after_task`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_step: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

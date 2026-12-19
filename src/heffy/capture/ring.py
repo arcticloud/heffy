@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import threading
 from collections import deque
 
@@ -112,16 +111,14 @@ class FrameRing:
     async def wait_first(self, timeout: float = 5.0) -> Frame | None:
         return await self.wait_for(lambda f: True, timeout)
 
-    async def wait_captured_after(self, t: float, timeout: float) -> Frame | None:
-        """First kept frame captured after the brain-recorded dispatch at
-        session time `t`. The frame's own capture time is used (client
-        `captured` placed on the session clock by that frame's own offset,
-        see frame_capture_time); changed or not, because an uncertain action
-        may leave the screen still. A frame with no capture-time metadata
-        never matches (fail closed), and a buffered frame captured before the
-        dispatch never does, however late it arrives. The wait runs until
-        the timeout and returns None when no such capture arrives."""
-        return await self.wait_for(lambda f: captured_after(f, t), timeout)
+    async def wait_after_step(self, task_id: str, step_id: str, timeout: float) -> Frame | None:
+        """First kept frame the client stamped as captured after it had
+        received `step_id` of `task_id` (issue #11): causal ordering, no
+        clock comparison. Changed or not, because an uncertain action may
+        leave the screen still. A frame without the stamp never matches
+        (fail closed). The wait runs until the timeout and returns None when
+        no such capture arrives."""
+        return await self.wait_for(lambda f: frame_after_step(f, task_id, step_id), timeout)
 
     async def wait_change_after(self, t: float, timeout: float, client_t: float | None = None) -> Frame | None:
         """First frame marked changed that shows the screen after an action.
@@ -168,35 +165,33 @@ class FrameRing:
                 h.cancel()
 
 
-def frame_capture_time(f: Frame) -> float | None:
-    """When the frame's pixels were captured, on the brain's session clock,
-    or None when the frame says no capture time (fail closed: arrival is not
-    capture time). A client frame reports `captured` and its send time `ts`
-    (`client_ts`) on the client's own clock and reached the brain at `f.t`;
-    that frame's own offset places its capture on the session clock:
-    captured + (f.t - client_ts)."""
-    meta = f.meta if isinstance(f.meta, dict) else {}
-    cap, ts = meta.get("captured"), meta.get("client_ts")
-    if (
-        isinstance(cap, (int, float))
-        and not isinstance(cap, bool)
-        and math.isfinite(cap)
-        and isinstance(ts, (int, float))
-        and not isinstance(ts, bool)
-        and math.isfinite(ts)
-    ):
-        return cap + (f.t - ts)
+def step_serial(step_id) -> int | None:
+    """The serial number of a brain-generated step id (`s12` -> 12), or None
+    for anything else (fail closed: an unknown shape never unlocks)."""
+    if isinstance(step_id, str) and len(step_id) > 1 and step_id[0] == "s" and step_id[1:].isdigit():
+        return int(step_id[1:])
     return None
 
 
-def captured_after(f: Frame, t: float) -> bool:
-    """True only when the frame says when its pixels were captured and that
-    capture time is after the dispatch at brain session time `t`. A frame
-    without capture-time metadata never counts, whatever its arrival time
-    (fail closed); a buffered frame captured before the dispatch never does
-    either, however late it arrives."""
-    cap_t = frame_capture_time(f)
-    return cap_t is not None and cap_t > t
+def frame_after_step(f: Frame, task_id: str, step_id: str) -> bool:
+    """True only when the client stamped the frame, before its capture
+    started, with a received step of the same task whose id is at least
+    `step_id` (issue #11). This is causal ordering from the client's own
+    receive order: no clock on either machine is compared, so a frame
+    captured before the step left the brain never unlocks recovery, however
+    late it arrives or whatever its timestamps say. A frame without the
+    stamp, from another task, or with an unreadable id never matches (fail
+    closed)."""
+    meta = f.meta if isinstance(f.meta, dict) else {}
+    after_task, after_step = meta.get("after_task"), meta.get("after_step")
+    if not (isinstance(after_task, str) and after_task and isinstance(after_step, str) and after_step):
+        return False
+    if not (isinstance(task_id, str) and task_id and isinstance(step_id, str) and step_id):
+        return False
+    if after_task != task_id:
+        return False
+    want, got = step_serial(step_id), step_serial(after_step)
+    return want is not None and got is not None and got >= want
 
 
 def shows_after(f: Frame, t: float, client_t: float | None) -> bool:

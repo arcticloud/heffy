@@ -886,6 +886,22 @@ class Session(WakeListening):
                         ):
                             f.meta["captured"] = float(cap)
                             self._note_capture(f)
+                        # The client's causal stamp (issue #11): the highest
+                        # ledger step it had received before this capture
+                        # started, for the same task. Only a pair of clean
+                        # non-empty ids counts; a frame without the stamp
+                        # never unlocks recovery (fail closed).
+                        after_task, after_step = d.get("after_task"), d.get("after_step")
+                        if (
+                            isinstance(after_task, str)
+                            and 0 < len(after_task) <= 256
+                            and after_task.isprintable()
+                            and isinstance(after_step, str)
+                            and 0 < len(after_step) <= 256
+                            and after_step.isprintable()
+                        ):
+                            f.meta["after_task"] = after_task
+                            f.meta["after_step"] = after_step
                         # The JPEG comes first: until this arrives, _settle
                         # cannot tell whether the frame says when it was captured.
                         f.meta["meta_received"] = True

@@ -139,7 +139,13 @@ never re-sends a step whose observation says `already_applied`.
 `status` `uncertain` says the client cannot vouch for the step (it was
 interrupted with it, its effect was partial or ambiguous, or its
 acknowledgement was lost): nothing repeats blindly, the brain waits for a
-fresh capture and the planner reads the screen and decides. `status`
+fresh capture and the planner reads the screen and decides. Freshness is
+causal, never a clock comparison across two machines: the client stamps
+every `media.frame.meta` with `after_task` and `after_step`, the highest
+ledger step id it had received (applied or not) before the capture
+started. Recovery unlocks only on a frame of the same task whose
+`after_step` is at least the uncertain step; a frame without the stamp
+never unlocks it (fail closed), whatever its timestamps say. `status`
 `not_retried` says the step failed with a confirmed no effect earlier and
 the line carried no `retry`: such a step runs again only when the brain
 explicitly re-sends the same task and step ids with `retry: true`.
