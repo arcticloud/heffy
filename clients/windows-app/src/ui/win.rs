@@ -1286,11 +1286,7 @@ impl Shell {
     }
 
     fn start_environment(&mut self) {
-        let folder = std::env::var_os("LOCALAPPDATA")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Heffy")
-            .join("WebView2");
+        let folder = crate::settings::local_dir().join(crate::preflight::WEBVIEW2_PROFILE_DIR);
         let _ = std::fs::create_dir_all(&folder);
         let folder = HSTRING::from(folder.as_os_str());
         let options = CoreWebView2EnvironmentOptions::default();
