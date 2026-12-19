@@ -110,11 +110,12 @@ const SAY_TAIL: Duration = Duration::from_millis(400);
 const WAKE_ANSWER_WAIT: Duration = Duration::from_secs(20);
 /// A request after the name with no wake.ended this long after the name
 /// ends as heard nothing (GLM W5): the brain waits 6 s for speech and cuts a
-/// request at 15 s, so only a brain that lost it (an older one swapping its
-/// detector mid-request) or hangs gets here.
-const WAKE_HEARD_MAX: Duration = Duration::from_secs(30);
+/// request at 30 s, so only a brain that lost it (an older one swapping its
+/// detector mid-request) or hangs gets here. B4: after a filler ("Okay.")
+/// the brain opens the recording again, so an episode can take longer.
+const WAKE_HEARD_MAX: Duration = Duration::from_secs(90);
 /// The longest request after the name the brain records (wake_listen.py MAX_REQUEST_S).
-const WAKE_REQUEST_S: u32 = 15;
+const WAKE_REQUEST_S: u32 = 30;
 
 /// "OpenAI (gpt-4o-mini-transcribe)" for `openai:gpt-4o-mini-transcribe` (S22).
 fn stt_company(stt: &str) -> String {
@@ -1942,7 +1943,8 @@ impl Controller {
             | UiAction::RestartToUpdate { .. }
             | UiAction::UpdateNoticeShown
             | UiAction::UpdateNotice { .. }
-            | UiAction::DismissUpdateRefusal) => self.on_update_action(a),
+            | UiAction::DismissUpdateRefusal
+            | UiAction::RepairInstallation { .. }) => self.on_update_action(a),
             UiAction::ExportDiagnostics {} => self.on_diag_action(),
             UiAction::HidePanel => self.page(Effect::HidePanel),
             UiAction::Quit { injected } => {

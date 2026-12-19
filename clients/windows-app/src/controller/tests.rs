@@ -5687,6 +5687,31 @@ fn what_can_i_say_in_dry_run_is_not_a_dry_run_result() {
     assert!(h.ctl.view().dry_run.is_some());
 }
 
+// ------------------------------------------------------------------ B4: the request after the name
+
+/// B4 (fix round 1): the brain sends one terminal wake.ended per detection.
+/// When only a filler was said and nothing real followed, that one event is
+/// wake.ended {heard: false}: the companion waits again instead of thinking.
+#[test]
+fn a_filler_round_with_nothing_real_returns_the_buddy_to_listening() {
+    let mut h = Harness::listening_for_name(wake_on());
+    h.event(SessionEvent::WakeDetected(WakeDetected {
+        word: "Heffy".into(),
+        at: 1.0,
+    }));
+    assert_eq!(h.ctl.view().buddy, BuddyState::Listening);
+    assert!(h.ctl.view().wake.heard);
+    h.event(SessionEvent::WakeEnded(WakeEnded { heard: false }));
+    assert_eq!(h.ctl.view().buddy, BuddyState::Idle);
+    assert!(!h.ctl.view().wake.heard);
+    // And the name listens on: a new detection works as before.
+    h.event(SessionEvent::WakeDetected(WakeDetected {
+        word: "Heffy".into(),
+        at: 2.0,
+    }));
+    assert!(h.ctl.view().wake.heard);
+}
+
 // ------------------------------------------------------------------ 026-L6
 
 /// "Export diagnostics" (Settings > About): the click asks the port once,

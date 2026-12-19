@@ -42,6 +42,11 @@ pub const MIN_WINDOWS_BUILD: u32 = 15_063;
 /// Minimum free disk space in bytes: 2 GB on every volume Heffy uses.
 pub const MIN_FREE_DISK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
+/// The WebView2 user-data folder under the local data folder. `ui/win.rs`
+/// hands this exact child folder to WebView2, and the shell cannot start
+/// without writing in it, so the local-folder preflight probe checks it too.
+pub const WEBVIEW2_PROFILE_DIR: &str = "WebView2";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Code {
     UnsupportedWindows,
@@ -355,7 +360,7 @@ pub fn gather_facts(
         heffy_running: false,
         old_version_blocks_upgrade: false,
         can_write_data_dir: data_dir_writable_in(data_dir),
-        can_write_local_dir: data_dir_writable_in(local_dir),
+        can_write_local_dir: local_dir_writable_in(local_dir),
         uac_declined: false,
         first_run,
     })
@@ -551,6 +556,13 @@ fn data_dir_writable_in(dir: &Path) -> bool {
         }
     }
     false
+}
+
+/// The local data folder and the WebView2 child folder inside it: the shell
+/// cannot start without writing in both, so a denied child fails here with
+/// the same outcome as a denied parent.
+fn local_dir_writable_in(dir: &Path) -> bool {
+    data_dir_writable_in(dir) && data_dir_writable_in(&dir.join(WEBVIEW2_PROFILE_DIR))
 }
 
 #[cfg(test)]
@@ -915,5 +927,46 @@ mod tests {
         }
         assert_eq!(Code::from_name(""), None);
         assert_eq!(Code::from_name("hr"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_denied_webview2_child_folder_fails_the_local_data_probe() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("heffy-preflight-webview-{}-{stamp}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("roaming");
+        let local = root.join("local");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&local).unwrap();
+        let probe = |_: &Path| Some(8 * 1024 * 1024 * 1024);
+        // A fresh local folder gets its WebView2 child folder created and
+        // written in; the probe file is removed again.
+        let ok = gather_facts(&data, &local, Some(&root), &probe).unwrap();
+        assert!(ok.can_write_local_dir, "a writable local folder and child pass");
+        let child = local.join("WebView2");
+        assert!(child.is_dir(), "the WebView2 child folder is created for the probe");
+        assert_eq!(
+            std::fs::read_dir(&child).unwrap().count(),
+            0,
+            "the probe file is removed"
+        );
+        // A file in the child's place cannot be the WebView2 folder.
+        let blocked = root.join("blocked");
+        std::fs::create_dir_all(&blocked).unwrap();
+        std::fs::write(blocked.join("WebView2"), b"not a folder").unwrap();
+        let facts = gather_facts(&data, &blocked, Some(&root), &probe).unwrap();
+        assert!(facts.can_write_data_dir);
+        assert!(
+            !facts.can_write_local_dir,
+            "a denied WebView2 child folder fails the local data probe"
+        );
+        let mut supported = Facts::supported();
+        supported.can_write_local_dir = facts.can_write_local_dir;
+        assert_eq!(blocker(&supported), Some(Code::NoPermission));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

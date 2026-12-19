@@ -1756,4 +1756,57 @@ mod tests {
         );
         assert!(contracts.contains("    DismissUpdateRefusal,"));
     }
+
+    /// 026-L7-update-record: Settings shows the last update result in one
+    /// plain sentence and, after a failed result, one Repair installation
+    /// button, inside the marked blocks.
+    #[test]
+    fn the_last_update_result_and_repair_installation_are_shown_in_settings() {
+        let settings = js_part(
+            "  function UpdatesGroup() {",
+            "\n  // ---------------------------------------------------------------- History",
+        );
+        assert!(settings.contains("u.last_result") && settings.contains("u.last_result_ok"));
+        assert!(settings.contains("u.repair"));
+        assert!(settings.contains("'Repair installation'"));
+        assert!(settings.contains("() => ({ type: 'repair_installation' })"));
+        assert!(settings.contains("show(lastRow, hasLast)"));
+        assert!(settings.contains("const onlyRepair = hasLast && !!u.repair && !busy && !u.admin"));
+        assert!(settings.contains("show(repairBtn, onlyRepair)"));
+        assert!(settings.contains("if (onlyRepair && act !== 'open_releases') {"));
+        assert!(settings.contains("show(check, false)") && settings.contains("show(again, false)"));
+        assert!(JS.contains("/* 026-L7-update-record start */") && JS.contains("/* 026-L7-update-record end */"));
+        assert!(CSS.contains("/* 026-L7-update-record start */") && CSS.contains("/* 026-L7-update-record end */"));
+        let contracts = lf(include_str!("../contracts.rs"));
+        assert!(
+            contracts.contains("pub last_result: String")
+                && contracts.contains("pub last_result_ok: bool")
+                && contracts.contains("pub repair: bool")
+        );
+        assert!(contracts.contains("    RepairInstallation {"));
+    }
+
+    /// Fix round 1: Repair installation can start the installer, so the
+    /// Windows shell checks a native physical click in Settings while the
+    /// button is offered, like Restart and Check now; a failed result with
+    /// the kept update Ready offers Repair as the one recovery button.
+    #[test]
+    fn repair_installation_needs_a_native_click_in_settings_and_is_the_one_recovery_button() {
+        let win = include_str!("win.rs");
+        let arm = &win[win.find("if let UiAction::RepairInstallation { injected } = &mut a {").unwrap()..];
+        let arm = &arm[..arm.find("if let UiAction::Quit").unwrap()];
+        assert!(arm.contains("kind != PageKind::Settings"), "{arm}");
+        assert!(arm.contains("self.view.update.repair"), "{arm}");
+        assert!(arm.contains("panel_click(self.hosts[i].hwnd, json)"), "{arm}");
+        // The Repair button sends the proof of a real click.
+        assert!(JS.contains("answerButtons(() => 0, () => true)('Repair installation'"));
+        assert!(JS.contains("if (onlyRepair && act !== 'open_releases') show(restart, false);"));
+        // Controller: failed Ready records offer Repair and accept it.
+        let updates = lf(include_str!("../controller/updates.rs"));
+        assert!(updates.contains("matches!(u.phase, Phase::Idle | Phase::Ready)"));
+        assert!(updates.contains("if !matches!(self.upd.phase, Phase::Idle | Phase::Ready)"));
+        // A bare message (no click proof) is taken as made by a program.
+        let bare: crate::contracts::UiAction = serde_json::from_str(r#"{"type":"repair_installation"}"#).unwrap();
+        assert_eq!(bare, crate::contracts::UiAction::RepairInstallation { injected: true });
+    }
 }

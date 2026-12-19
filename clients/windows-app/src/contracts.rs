@@ -694,6 +694,14 @@ pub enum UiAction {
     /// "The update was not installed" card: the person dismissed the shared
     /// refusal sentence and action. Changes only what the page shows.
     DismissUpdateRefusal,
+    /// "Repair installation": verify the kept download again with the same
+    /// signature, SHA-256 and size checks and install it if it still passes,
+    /// otherwise check for the update again. It can start an installer, so
+    /// only the person's own click counts, as for CheckUpdates.
+    RepairInstallation {
+        #[serde(default = "synthetic")]
+        injected: bool,
+    },
     /// The panel lost focus / Esc in the panel.
     HidePanel,
     /// Quit Heffy. With a downloaded update this also installs it, so that
@@ -1261,6 +1269,17 @@ pub struct UpdateView {
     /// The one action for `refusal_code`, shown on the action button.
     #[serde(default)]
     pub refusal_action: String,
+    /// The last update result in one plain sentence (its install outcome,
+    /// latest download/check failure, or the kept install outcome beside a
+    /// startup verification); empty when nothing was recorded yet.
+    #[serde(default)]
+    pub last_result: String,
+    /// The last update result is a success rather than a failure.
+    #[serde(default)]
+    pub last_result_ok: bool,
+    /// The last attempt failed and this copy can install: show Repair installation.
+    #[serde(default)]
+    pub repair: bool,
 }
 
 /// What the overlay draws. The overlay owns one click-through, top-most,
