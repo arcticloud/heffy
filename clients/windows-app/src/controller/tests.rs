@@ -6911,18 +6911,16 @@ fn the_shell_lets_only_a_real_panel_click_through_to_work_in() {
         .nth(1)
         .expect("the rule");
     let rule = &rule[..rule.find("\n                }").unwrap()];
-    let flat = rule.split_whitespace().collect::<Vec<_>>().join(" ");
+    let compact: String = rule.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        flat.contains("self.view.opened.as_ref().is_some_and(|d| d.task_id == *task_id && d.button.is_some())"),
+        compact.contains("self.view.opened.as_ref().is_some_and(|d|d.task_id==*task_id&&d.button.is_some())"),
         "{rule}"
     );
     assert!(
-        flat.contains(
-            "kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json)"
-        ),
+        compact.contains("kind!=PageKind::Panel||!self.panel_visible||!shown||!panel_click(self.hosts[i].hwnd,json)"),
         "{rule}"
     );
-    assert!(rule.contains("*injected = true;"));
+    assert!(compact.contains("*injected=true;"));
 }
 
 // ------------------------------------------------------------------ Test the name (TASK-WAKE-TEST)
