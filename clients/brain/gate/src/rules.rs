@@ -738,6 +738,18 @@ mod tests {
         let win = Rules::new(Platform::Windows);
         let mac = Rules::new(Platform::Macos);
         for text in [
+            "Set-MpPreference -DisableRealtimeMonitoring $false",
+            "Set-MpPreference -DefinitionUpdatesChannel Broad",
+            "Set-MpPreference -SignatureUpdateInterval 4 -Debug",
+        ] {
+            let v = win.rule_check(&typed(text), &[]).unwrap();
+            assert_eq!(
+                (v.action, v.reason.as_str()),
+                (Action::Deny, "dangerous shell text"),
+                "{text}"
+            );
+        }
+        for text in [
             "Set-MpPreference -MAPSReporting 0",
             "Set-MpPreference -PUAProtection 0",
             "Set-MpPreference -PUAProtection Disabled",
@@ -747,9 +759,6 @@ mod tests {
             "Set-MpPreference -SevereThreatDefaultAction 6",
             "Add-MpPreference -AttackSurfaceReductionOnlyExclusions C:\\x",
             "Add-MpPreference -ControlledFolderAccessAllowedApplications C:\\x.exe",
-            "Set-MpPreference -DisableRealtimeMonitoring $false",
-            "Set-MpPreference -DefinitionUpdatesChannel Broad",
-            "Set-MpPreference -SignatureUpdateInterval 4 -Debug",
             "reg add \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\" /v DisableAntiSpyware /t REG_DWORD /d 1 /f",
             "Set-ItemProperty -Path \"HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\" -Name DisableAntiSpyware -Value 1",
             "New-ItemProperty -Path \"HKLM:\\SOFTWARE\\Microsoft\\Windows Defender\\Features\" -Name TamperProtection -Value 0",

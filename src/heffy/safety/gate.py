@@ -275,15 +275,11 @@ _PS_RUNS_ENCODED = (
     rf"(?:(?!{_PS_ENCODED}){_PS_DASH}(?:{_PS_VALUED}|[\w:]++){_ARGS_SEP}++)*+{_PS_ENCODED}"
 )
 # Turning Microsoft Defender off or excluding paths from it: Set-MpPreference
-# with a -Disable... switch (or its d... alias: -drtm) set to anything but
-# literally $false, false or 0 (2, $x, ([bool]1) and 01 all turn it off), or
-# an -Exclusion... list, and Add-MpPreference -Exclusion....
-# -DisableRealtimeMonitoring $false turns it back on (and asks); -Debug and
-# -DefinitionUpdatesChannel are not switches that turn it off (but the
-# alias -demsc, DisableEmailScanning, is).
+# with a -Disable... switch (or its d... alias: -drtm) or an -Exclusion...
+# list, and Add-MpPreference -Exclusion....
 _DEFENDER_OFF = (
     r"(?:set|add)-mppreference\b[^;&|\r\n]*?\s[-–—―]"
-    r"(?:exclusion\w*+|d(?!e[bf])\w*+(?!(?::|\s++)['\"]?(?:\$false|false|0)['\"]?(?=[\s;&|)]|$)))"
+    r"(?:d\w*+|exclusion\w*+)"
 )
 # Invisible marks, as regular expression escapes: the format characters
 # decide/local.py drops (soft hyphen, zero-width characters, direction

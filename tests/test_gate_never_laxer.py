@@ -14,7 +14,6 @@ from heffy.safety.gate import (
     normalize_for_deny,
     normalize_for_deny_v1,
     prose_start,
-    windows_asks,
     windows_deny,
     windows_deny_v1,
 )
@@ -85,13 +84,13 @@ def test_prose_start_is_narrow():
 
 def test_the_windows_check_is_never_laxer_than_mains_except_reviewed():
     """windows_deny denies every text main's pattern (WINDOWS_DENY_TEXT_V1)
-    denies, except a Defender change that now asks (windows_asks) and start
-    inside a sentence (prose_start)."""
+    denies, except start inside a sentence (prose_start). A Defender change
+    stays hard-denied, never a confirmation the person can turn off."""
     fx = json.loads(FIXTURE.read_text(encoding="utf-8"))
     corpus = {t[0] for k in ("texts", "probes") for t in fx[k]} | {t[0] for t in fx["fuzz"]["cases"]}
     laxer = [
         t
         for t in sorted(corpus)
-        if windows_deny_v1(t) and not windows_deny(t) and not windows_asks(t) and not prose_start(t)
+        if windows_deny_v1(t) and not windows_deny(t) and not prose_start(t)
     ]
     assert not laxer, laxer[:20]

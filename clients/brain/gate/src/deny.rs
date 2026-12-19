@@ -1332,9 +1332,8 @@ mod tests {
                 "main: {t}"
             );
         }
-        for t in ["Please start rm work on the branch", "Set-MpPreference -Debug"] {
-            assert!(!windows_deny_text(t), "{t}");
-        }
+        assert!(!windows_deny_text("Please start rm work on the branch"));
+        assert!(windows_deny_text("Set-MpPreference -Debug"));
         assert!(windows_asks("Set-Mp\u{200d}Preference -MAPSReporting 0"));
         // Inline code in prose is not an interpreter fetch.
         for t in [
@@ -1372,6 +1371,9 @@ mod tests {
             "Set-MpPreference \u{2013}DisableRealtimeMonitoring $true",
             "Add-MpPreference -ExclusionPath C:\\x",
             "Set-MpPreference -ExclusionProcess x.exe",
+            "Set-MpPreference -DisableRealtimeMonitoring $false",
+            "Set-MpPreference -DefinitionUpdatesChannel Broad",
+            "Set-MpPreference -SignatureUpdateInterval 4 -Debug",
             "start del C:\\x",
             "x; start rd /s /q C:\\x",
             // Invisible marks before the command.
@@ -1392,9 +1394,6 @@ mod tests {
             "Set-MpPreference -SevereThreatDefaultAction 6",
             "Add-MpPreference -AttackSurfaceReductionOnlyExclusions C:\\x",
             "Add-MpPreference -ControlledFolderAccessAllowedApplications C:\\x.exe",
-            "Set-MpPreference -DisableRealtimeMonitoring $false",
-            "Set-MpPreference -DefinitionUpdatesChannel Broad",
-            "Set-MpPreference -SignatureUpdateInterval 4 -Debug",
             "reg add \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\" /v DisableAntiSpyware /t REG_DWORD /d 1 /f",
             "Set-ItemProperty -Path \"HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\" -Name DisableAntiSpyware -Value 1",
             "New-ItemProperty -Path \"HKLM:\\SOFTWARE\\Microsoft\\Windows Defender\\Features\" -Name TamperProtection -Value 0",

@@ -1,22 +1,23 @@
 """Check the built Windows MSI and its client before anyone installs them. Stdlib only.
 
     python3 scripts/ci/check_msi.py tables <Heffy-x.y.z-x64.msi>
-    python3 scripts/ci/check_msi.py imports <heffy-windows.exe>
+    python3 scripts/ci/check_msi.py imports <heffy-cli.exe>
 
-The v0.2.0 MSI installed no launcher (no heffy.cmd, no bin\\heffy-brain.cmd),
-no Start menu entry, and showed no setup pages: a progress bar that closed
-with no last page, so to a new user the install looked like it had stopped
-(public #1440, #1462). Its client also needed the Visual C++ runtime, which a
-clean Windows does not have.
+The package is built from clients/windows/packaging/Heffy.wxs: the desktop app
+in bin\\heffy.exe, the command-line client in bin\\heffy-cli.exe, the brain's
+launchers and its python.exe, under InstallDir (Program Files\\Heffy). Its
+client is linked with the C runtime inside, so a clean Windows needs no
+Visual C++ redistributable.
 
 `tables` reads the MSI's own database, so it sees what the package ships, not
 what the sources say. It fails unless the package has:
-  - the launchers, the client, the brain's python.exe and LICENSE.txt, at
-    their paths under the install folder;
-  - the Start menu entry "Heffy" running heffy.cmd;
+  - the brain's cmd launchers, bin\\heffy.exe, bin\\heffy-cli.exe, the brain's
+    python.exe and the licence notices, at their paths under InstallDir;
+  - the Start menu entry "Heffy" running [BinDir]heffy.exe;
   - bin\\ added to PATH;
-  - the setup pages (license, progress, a last page naming the folder);
-  - the upgrade code of every earlier release, so it upgrades in place.
+  - Heffy's own setup pages (welcome, license, options, confirmation,
+    progress, a last page naming InstallDir);
+  - Heffy's own upgrade code, so it upgrades an earlier Heffy in place.
 On Windows it reads the MSI through msi.dll; elsewhere through msiinfo
 (msitools).
 
@@ -34,18 +35,21 @@ import subprocess
 import sys
 from pathlib import Path
 
-UPGRADE_CODE = "{8CE23E8A-4ACA-422D-93C7-FC73103F1D20}"
-# Paths under the install folder, compared without case.
+UPGRADE_CODE = "59AA94A3-7C72-4B4E-AF03-707EBF9E72F8"  # clients/windows/packaging/Heffy.wxs
+# Paths under InstallDir (Program Files\Heffy), compared without case.
 REQUIRED_FILES = (
-    "heffy.cmd",
     "heffy-brain.cmd",
     "bin\\heffy-brain.cmd",
-    "bin\\heffy-windows.exe",
+    "bin\\heffy.exe",
+    "bin\\heffy-cli.exe",
     "brain\\python\\python.exe",
     "LICENSE.txt",
+    "THIRD-PARTY-NOTICES.txt",
 )
-# WixUI_Minimal: the license page first, then progress, then the last page.
-REQUIRED_DIALOGS = ("WelcomeEulaDlg", "ProgressDlg", "ExitDialog")
+# Heffy's own WiX UI (Heffy.wxs): welcome, the license, the options page
+# (start with Windows, shortcuts, open after install), the confirmation,
+# progress, and the last page that names where Heffy went.
+REQUIRED_DIALOGS = ("WelcomeDlg", "LicenseAgreementDlg", "OptionsDlg", "VerifyReadyDlg", "ProgressDlg", "ExitDialog")
 # The tables the check reads. Only these are read: others, such as WixUI's
 # Binary table, hold streams, which msi.dll will not return as a string.
 TABLES = (
@@ -164,11 +168,11 @@ def _long(name: str) -> str:
 
 
 def install_paths(tables: dict[str, Table]) -> dict[str, str]:
-    """File key -> its path under INSTALLFOLDER (empty when not under it)."""
+    """File key -> its path under InstallDir (empty when not under it)."""
     dirs = {d["Directory"]: d for d in tables.get("Directory", [])}
 
     def path(key: str, seen: tuple[str, ...] = ()) -> str | None:
-        if key == "INSTALLFOLDER":
+        if key == "InstallDir":
             return ""
         d = dirs.get(key)
         if d is None or key in seen or not d.get("Directory_Parent"):
@@ -200,8 +204,10 @@ def problems(tables: dict[str, Table]) -> list[str]:
     if "Shortcut" not in tables:
         out.append("no Shortcut table: no Start menu entry")
     else:
-        launcher = shipped.get("heffy.cmd")
-        targets = {"[installfolder]heffy.cmd"} | ({f"[#{launcher}]".lower()} if launcher else set())
+        app = shipped.get("bin\\heffy.exe")
+        targets = {"[bindir]heffy.exe", "[installdir]bin\\heffy.exe"} | (
+            {f"[#{app}]".lower()} if app else set()
+        )
         entry = [
             s
             for s in tables["Shortcut"]
@@ -210,10 +216,10 @@ def problems(tables: dict[str, Table]) -> list[str]:
             and s.get("Target", "").lower() in targets
         ]
         if not entry:
-            out.append("Shortcut table: no Start menu entry Heffy running heffy.cmd")
+            out.append("Shortcut table: no Start menu entry Heffy running bin\\heffy.exe")
 
     if not any(
-        re.fullmatch(r"[=+!*-]*PATH", e.get("Name", ""), re.IGNORECASE) and "[INSTALLFOLDER]bin" in e.get("Value", "")
+        re.fullmatch(r"[=+!*-]*PATH", e.get("Name", ""), re.IGNORECASE) and "[installdir]bin" in e.get("Value", "").lower()
         for e in tables.get("Environment", [])
     ):
         out.append("Environment table: bin\\ is not added to PATH")
@@ -226,14 +232,15 @@ def problems(tables: dict[str, Table]) -> list[str]:
                 f"no setup page {name} (Dialog and InstallUISequence tables): the installer closes with no last page"
             )
     if not any(
-        c.get("Source") == "WIXUI_EXITDIALOGOPTIONALTEXT" and "[INSTALLFOLDER]" in c.get("Target", "")
+        c.get("Source") == "WIXUI_EXITDIALOGOPTIONALTEXT" and "[installdir]" in c.get("Target", "").lower()
         for c in tables.get("CustomAction", [])
     ):
         out.append("the last page does not say where Heffy went (WIXUI_EXITDIALOGOPTIONALTEXT)")
 
     props = {p["Property"]: p["Value"] for p in tables.get("Property", [])}
-    if props.get("UpgradeCode", "").upper() != UPGRADE_CODE:
-        out.append(f"UpgradeCode is {props.get('UpgradeCode')!r}, expected {UPGRADE_CODE}: it would not upgrade 0.2.0")
+    got = props.get("UpgradeCode", "").strip("{}").upper()
+    if got != UPGRADE_CODE:
+        out.append(f"UpgradeCode is {props.get('UpgradeCode')!r}, expected {{{UPGRADE_CODE}}}: it would not upgrade Heffy")
     return out
 
 

@@ -38,21 +38,31 @@ def good() -> dict:
             d("TARGETDIR", "", "SourceDir"),
             d("ProgramFiles64Folder", "TARGETDIR", "PFiles64"),
             d("ProgramMenuFolder", "TARGETDIR", "."),
-            d("INSTALLFOLDER", "ProgramFiles64Folder", "Heffy"),
-            d(BIN, "INSTALLFOLDER", "bin"),
-            d(BRAIN, "INSTALLFOLDER", "brain"),
+            d("DesktopFolder", "TARGETDIR", "."),
+            d("InstallDir", "ProgramFiles64Folder", "Heffy"),
+            d(BIN, "InstallDir", "bin"),
+            d(BRAIN, "InstallDir", "brain"),
             d(PY, BRAIN, "pyth~1|python"),
         ],
         "Component": [
-            c(k, v) for k, v in (("cLaunch", "INSTALLFOLDER"), ("cBrain", "INSTALLFOLDER"), ("cLic", "INSTALLFOLDER"))
-        ]
-        + [c("cBinBrain", BIN), c("cExe", BIN), c("cPy", PY)],
+            c(k, v)
+            for k, v in (
+                ("cLaunch", "InstallDir"),
+                ("cLic", "InstallDir"),
+                ("cNotices", "InstallDir"),
+                ("cBinBrain", BIN),
+                ("cExe", BIN),
+                ("cCli", BIN),
+                ("cPy", PY),
+            )
+        ],
         "File": [
-            f("fLaunch", "cLaunch", "abcd.cmd|heffy.cmd"),
-            f("fBrain", "cBrain", "efgh.cmd|heffy-brain.cmd"),
+            f("fLaunch", "cLaunch", "heffy-brain.cmd"),
             f("fLic", "cLic", "LICENSE.txt"),
-            f("fBinBrain", "cBinBrain", "ijkl.cmd|heffy-brain.cmd"),
-            f("fExe", "cExe", "mnop.exe|heffy-windows.exe"),
+            f("fNotices", "cNotices", "THIRD-PARTY-NOTICES.txt"),
+            f("fBinBrain", "cBinBrain", "heffy-brain.cmd"),
+            f("fExe", "cExe", "heffy.exe"),
+            f("fCli", "cCli", "heffy-cli.exe"),
             f("fPy", "cPy", "python.exe"),
         ],
         "Shortcut": [
@@ -60,26 +70,48 @@ def good() -> dict:
                 "Shortcut": "HeffyStart",
                 "Directory_": "ProgramMenuFolder",
                 "Name": "Heffy",
-                "Target": "[INSTALLFOLDER]heffy.cmd",
+                "Target": "[BinDir]heffy.exe",
             }
         ],
-        "Environment": [{"Environment": "HeffyPath", "Name": "=-*PATH", "Value": "[~];[INSTALLFOLDER]bin"}],
-        "Dialog": [{"Dialog": n} for n in ("WelcomeEulaDlg", "ProgressDlg", "ExitDialog", "FatalError")],
-        "InstallUISequence": [{"Action": n} for n in ("CostFinalize", "WelcomeEulaDlg", "ProgressDlg", "ExitDialog")],
+        "Environment": [{"Environment": "HeffyPath", "Name": "PATH", "Value": "[InstallDir]bin"}],
+        "Dialog": [
+            {"Dialog": n}
+            for n in (
+                "WelcomeDlg",
+                "LicenseAgreementDlg",
+                "OptionsDlg",
+                "VerifyReadyDlg",
+                "ProgressDlg",
+                "ExitDialog",
+                "FatalError",
+            )
+        ],
+        "InstallUISequence": [
+            {"Action": n}
+            for n in (
+                "CostFinalize",
+                "WelcomeDlg",
+                "LicenseAgreementDlg",
+                "OptionsDlg",
+                "VerifyReadyDlg",
+                "ProgressDlg",
+                "ExitDialog",
+            )
+        ],
         "CustomAction": [
             {
                 "Action": "SetWIXUI_EXITDIALOGOPTIONALTEXT",
                 "Type": "51",
                 "Source": "WIXUI_EXITDIALOGOPTIONALTEXT",
-                "Target": "Heffy is installed in [INSTALLFOLDER]. Start it from the Start menu: Heffy.",
+                "Target": "Heffy is installed in [InstallDir]. Open it from the Start menu: Heffy.",
             }
         ],
-        "Property": [{"Property": "UpgradeCode", "Value": "{8CE23E8A-4ACA-422D-93C7-FC73103F1D20}"}],
+        "Property": [{"Property": "UpgradeCode", "Value": "{59AA94A3-7C72-4B4E-AF03-707EBF9E72F8}"}],
     }
 
 
-def v020() -> dict:
-    """What the published v0.2.0 MSI holds: no launchers, Shortcut, Dialog or CustomAction table."""
+def broken() -> dict:
+    """An incomplete package: no brain launchers, Shortcut, Dialog or CustomAction table."""
     t = good()
     t["File"] = [r for r in t["File"] if r["File"] not in ("fLaunch", "fBinBrain")]
     for name in ("Shortcut", "Dialog", "CustomAction"):
@@ -91,34 +123,38 @@ def v020() -> dict:
 def test_a_complete_package_passes():
     assert check_msi.problems(good()) == []
     paths = check_msi.install_paths(good())
-    assert paths["fPy"] == "brain\\python\\python.exe" and paths["fLaunch"] == "heffy.cmd"
+    assert paths["fPy"] == "brain\\python\\python.exe"
+    assert paths["fLaunch"] == "heffy-brain.cmd"
+    assert paths["fExe"] == "bin\\heffy.exe"
 
 
-def test_the_v020_package_fails_on_every_missing_piece():
-    found = "\n".join(check_msi.problems(v020()))
+def test_the_incomplete_package_fails_on_every_missing_piece():
+    found = "\n".join(check_msi.problems(broken()))
     for needle in (
-        "no heffy.cmd",
+        "no heffy-brain.cmd",
         "no bin\\heffy-brain.cmd",
         "no Shortcut table",
         "ExitDialog",
-        "WelcomeEulaDlg",
+        "LicenseAgreementDlg",
     ):
         assert needle in found, needle
-    # What v0.2.0 did ship is not reported.
+    # What it did ship is not reported.
     assert "LICENSE.txt" not in found and "PATH" not in found and "UpgradeCode" not in found
 
 
 @pytest.mark.parametrize(
     ("change", "needle"),
     [
-        (lambda t: t["File"].pop(0), "no heffy.cmd"),
+        (lambda t: t["File"].pop(0), "no heffy-brain.cmd"),
         # The brain launcher in the top folder only: not found by name on PATH.
         (lambda t: t["File"].pop(3), "no bin\\heffy-brain.cmd"),
-        (lambda t: t["File"].pop(5), "brain\\python\\python.exe"),
-        (lambda t: t["Component"][0].update(Directory_=BIN), "no heffy.cmd"),
-        (lambda t: t["Shortcut"][0].update(Target="[INSTALLFOLDER]heffy-brain.cmd"), "no Start menu entry"),
+        (lambda t: t["File"].pop(4), "no bin\\heffy.exe"),
+        (lambda t: t["File"].pop(5), "no bin\\heffy-cli.exe"),
+        (lambda t: t["File"].pop(6), "brain\\python\\python.exe"),
+        (lambda t: t["Component"][0].update(Directory_=BIN), "no heffy-brain.cmd"),
+        (lambda t: t["Shortcut"][0].update(Target="[BinDir]heffy-brain.cmd"), "no Start menu entry"),
         (lambda t: t["Shortcut"][0].update(Directory_="DesktopFolder"), "no Start menu entry"),
-        (lambda t: t["Environment"][0].update(Value="[INSTALLFOLDER]"), "PATH"),
+        (lambda t: t["Environment"][0].update(Value="[InstallDir]"), "PATH"),
         (lambda t: t["InstallUISequence"].pop(), "ExitDialog"),
         (lambda t: t["CustomAction"].clear(), "WIXUI_EXITDIALOGOPTIONALTEXT"),
         (lambda t: t["Property"][0].update(Value="{00000000-0000-0000-0000-000000000000}"), "UpgradeCode"),
@@ -133,11 +169,32 @@ def test_each_missing_piece_fails(change, needle):
 
 def test_a_shortcut_to_the_file_key_and_a_dot_folder_pass():
     t = good()
-    t["Shortcut"][0]["Target"] = "[#fLaunch]"
+    t["Shortcut"][0]["Target"] = "[#fExe]"
     # "." adds no folder; "target:source" keeps the target.
-    t["Directory"].append({"Directory": "dSame", "Directory_Parent": "INSTALLFOLDER", "DefaultDir": ".:src"})
+    t["Directory"].append({"Directory": "dSame", "Directory_Parent": "InstallDir", "DefaultDir": ".:src"})
     t["Component"][0]["Directory_"] = "dSame"
     assert check_msi.problems(t) == []
+
+
+def test_our_wxs_holds_the_values_the_checker_expects():
+    """The package is built from clients/windows/packaging/Heffy.wxs: every
+    value check_msi.py requires comes from that file (upgrade code, directory
+    ids, launchers, dialogs, shortcut target and PATH entry)."""
+    wxs = (ROOT / "clients/windows/packaging/Heffy.wxs").read_text(encoding="utf-8")
+    build_script = (ROOT / "clients/windows/packaging/build-msi.ps1").read_text(encoding="utf-8")
+    assert f'UpgradeCode="{check_msi.UPGRADE_CODE}"' in wxs
+    assert '<Directory Id="InstallDir" Name="Heffy">' in wxs
+    assert '<Directory Id="BinDir" Name="bin" />' in wxs
+    assert '<ComponentGroup Id="Staged" Directory="InstallDir">' in wxs
+    assert '<Files Include="$(var.StageDir)\\**" />' in wxs
+    for name in ("heffy-brain.cmd", "heffy.exe", "heffy-cli.exe", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt"):
+        assert name in wxs, name
+    assert "brain\\python" in build_script and "python.exe" in build_script
+    assert '<Shortcut Id="HeffyStart"' in wxs and 'Target="[BinDir]heffy.exe"' in wxs
+    assert 'Name="PATH" Value="[InstallDir]bin"' in wxs
+    for dialog in check_msi.REQUIRED_DIALOGS:
+        assert f'<Dialog Id="{dialog}"' in wxs or f'DialogRef Id="{dialog}"' in wxs, dialog
+    assert "Heffy is installed in [InstallDir]" in wxs
 
 
 def pe(imports: list[str], delay: list[str] = (), *, pe32: bool = False) -> bytes:
