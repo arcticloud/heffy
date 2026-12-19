@@ -463,6 +463,7 @@ fn created() -> SessionCreated {
         wake_test: Some(true),
         stt: None,
         voice_local: None,
+        recipients: None,
         owner_proof: None,
         local_routines: None,
     }

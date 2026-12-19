@@ -44,6 +44,7 @@ from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from .wake_listen import WakeListening
+from .. import disclosure
 from ..audio.wake import is_filler, strip_name
 from . import local_routines, routines
 
@@ -601,6 +602,10 @@ class Session(WakeListening):
             # Speech-to-text runs on this Mac (whisper-local): the app says
             # "your voice stays on this Mac" only when its brain reports this.
             voice_local=voice_stays_local(self.cfg),
+            # The brain's resolved recipients: what its provider, decider and
+            # speech-to-text send to, including a server set only in its
+            # config file (the client asks consent for exactly these names).
+            recipients=disclosure.recipients(self.cfg),
             **({"routines": True} if "routines" in self.capabilities else {}),
             # The app may send its saved routines of instant commands.
             local_routines=True,

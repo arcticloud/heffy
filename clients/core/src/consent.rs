@@ -4,7 +4,7 @@
 //! per set of recipients in `~/.heffy/client-consent.json`: a run whose
 //! recipients were all accepted before goes ahead, a new one (another model,
 //! a hosted safety check) asks again. Everything staying on this computer
-//! still needs the first yes.
+//! sends nothing off it and asks nothing.
 //!
 //! `--fake` runs send the fixture frame, never this computer's screen, and do
 //! not ask.
@@ -81,6 +81,12 @@ impl Gate {
     /// earlier run); an error, and no frame, otherwise. `output` gets the
     /// line that says which way it went.
     pub fn check(&mut self, recipients: &[String], output: &mut dyn FnMut(String)) -> Result<(), String> {
+        // Nothing leaves this computer: there is nobody to disclose or ask
+        // about (rule zero: a fully local request runs with zero questions).
+        if recipients.is_empty() {
+            output_sharing(&self.sharing, output);
+            return Ok(());
+        }
         let before = self.accepted();
         let new: Vec<&String> = recipients
             .iter()
@@ -264,18 +270,17 @@ mod tests {
     }
 
     #[test]
-    fn everything_local_still_needs_the_first_yes() {
+    fn everything_local_asks_nothing() {
         let d = dir("local");
         let path = d.join(FILE);
+        let mut out = Vec::new();
         let (mut g, asked) = gate(&path, false, &[None]);
-        assert!(g.check(&[], &mut |_| {}).is_err());
-        assert!(asked.borrow()[0].contains("names no hosted service"));
-        let (mut g, _) = gate(&path, false, &[Some("y\n")]);
-        g.check(&[], &mut |_| {}).unwrap();
-        let (mut g, asked) = gate(&path, false, &[]);
-        g.check(&[], &mut |_| {}).unwrap();
-        assert!(asked.borrow().is_empty(), "accepted once");
-        std::fs::remove_dir_all(&d).unwrap();
+        g = g.sharing("Heffy is sharing".into());
+        g.check(&[], &mut |l| out.push(l)).unwrap();
+        assert!(asked.borrow().is_empty(), "no question for a local run");
+        assert_eq!(out, ["Heffy is sharing"]);
+        assert!(!path.exists(), "no consent file written");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

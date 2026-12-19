@@ -152,7 +152,12 @@ pub fn command(python: &Path, addr: SocketAddr, token: &str) -> Command {
         .env("HEFFY_EXIT_WITH_APP", "1")
         // A brain given an owner token serves only the app holding it.
         // The brain reads it once and removes it from its environment.
-        .env(owner::TOKEN_ENV, token);
+        .env(owner::TOKEN_ENV, token)
+        // The token is authentication only, not the desktop app's config
+        // trust mode: the user's configured planner, decider and speech
+        // service from their config file stay in force (HEFFY_APP_KEYS is
+        // set by the desktop app alone).
+        .env_remove("HEFFY_APP_KEYS");
     cmd
 }
 
@@ -1006,6 +1011,8 @@ mod tests {
         assert!(envs.contains(&("HEFFY_EXIT_WITH_APP".as_ref(), Some("1".as_ref()))));
         let token = "a".repeat(64);
         assert!(envs.contains(&("HEFFY_OWNER_TOKEN".as_ref(), Some(token.as_ref()))));
+        // Owner authentication only: never the desktop app's config trust mode.
+        assert!(envs.contains(&("HEFFY_APP_KEYS".as_ref(), None)));
     }
 
     #[test]

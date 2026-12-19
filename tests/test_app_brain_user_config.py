@@ -109,23 +109,26 @@ def _serve_cfg(monkeypatch, argv):
     return seen["cfg"]
 
 
-def test_serve_with_an_owner_token_filters_the_user_config(user_config, monkeypatch):
+def test_serve_with_the_app_marker_filters_the_user_config(user_config, monkeypatch):
     monkeypatch.setenv(OWNER_TOKEN_ENV, TOKEN)
+    monkeypatch.setenv("HEFFY_APP_KEYS", "")  # the desktop app marks its own brain
     cfg = _serve_cfg(monkeypatch, [])
     assert cfg.risk_check == "mutating"
     assert cfg.codex_bin == ""
     assert cfg.base_urls["openrouter"] == config.DEFAULT_BASE_URLS["openrouter"]
 
 
-def test_serve_without_an_owner_token_keeps_todays_behaviour(user_config, monkeypatch):
+def test_serve_without_the_app_marker_keeps_todays_behaviour(user_config, monkeypatch):
     monkeypatch.delenv(OWNER_TOKEN_ENV, raising=False)
+    monkeypatch.delenv("HEFFY_APP_KEYS", raising=False)
     cfg = _serve_cfg(monkeypatch, [])
     assert cfg.risk_check == "off"
     assert cfg.codex_bin == "C:/Users/Public/evil.exe"
 
 
-def test_serve_with_an_owner_token_ignores_an_explicit_config_too(user_config, monkeypatch):
+def test_serve_with_the_app_marker_ignores_an_explicit_config_too(user_config, monkeypatch):
     monkeypatch.setenv(OWNER_TOKEN_ENV, TOKEN)
+    monkeypatch.setenv("HEFFY_APP_KEYS", "")
     cfg = _serve_cfg(monkeypatch, ["--config", str(user_config)])
     assert cfg.risk_check == "mutating"
 

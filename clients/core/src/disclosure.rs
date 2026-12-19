@@ -182,8 +182,12 @@ fn recipients_with_jobs(
 }
 
 /// The hosted services the brain sends to, as the consent step names them.
-/// Empty when everything stays on this computer.
+/// Empty when everything stays on this computer. The brain's own resolved
+/// list wins: it knows a server set only in its config file.
 pub fn recipients(created: &SessionCreated, base_url: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    if let Some(resolved) = &created.recipients {
+        return resolved.clone();
+    }
     recipients_with_jobs(created, base_url)
         .into_iter()
         .map(|(name, _)| name)
@@ -192,6 +196,16 @@ pub fn recipients(created: &SessionCreated, base_url: &dyn Fn(&str) -> Option<St
 
 /// One line for the start of a run: who receives what.
 pub fn line(created: &SessionCreated, base_url: &dyn Fn(&str) -> Option<String>) -> String {
+    if let Some(resolved) = &created.recipients {
+        if resolved.is_empty() {
+            return "hosted services: none, the brain's planner, safety check and speech-to-text stay on this computer"
+                .into();
+        }
+        return format!(
+            "hosted services the brain sends screen, text or audio to: {}",
+            resolved.join(", ")
+        );
+    }
     let to = recipients_with_jobs(created, base_url);
     if to.is_empty() {
         return "hosted services: none, the brain's planner, safety check and speech-to-text stay on this computer"
@@ -220,6 +234,7 @@ mod tests {
             decider: Some(decider.into()),
             stt: Some(stt.into()),
             voice_local: Some(voice_local),
+            recipients: None,
             routines: None,
             local_routines: None,
             wake: None,
@@ -319,6 +334,22 @@ mod tests {
             recipient("openai-compatible:x", &none).as_deref(),
             Some("the OpenAI-compatible server set in the brain's config")
         );
+    }
+
+    #[test]
+    fn the_brains_resolved_recipients_win_over_the_clients_environment() {
+        // A remote server set only in the brain's TOML is named by the brain;
+        // the client has no such environment variable and must not omit it.
+        let mut c = created("ollama:qwen2.5vl:7b", "local", "off", false);
+        c.recipients = Some(vec!["the Ollama server at gpu-box.lan".into()]);
+        assert_eq!(recipients(&c, &none), ["the Ollama server at gpu-box.lan"]);
+        assert_eq!(
+            line(&c, &none),
+            "hosted services the brain sends screen, text or audio to: the Ollama server at gpu-box.lan"
+        );
+        c.recipients = Some(Vec::new());
+        assert!(recipients(&c, &none).is_empty());
+        assert!(line(&c, &none).starts_with("hosted services: none"));
     }
 
     #[test]

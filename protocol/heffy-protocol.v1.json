@@ -601,6 +601,7 @@
         "wake": {"type": "boolean", "description": "The brain listens for a name (wake.start) for this client: sent only when the client advertised the wake capability. A client never sends wake.start, nor a wake stream, to a brain without it (S20)."},
         "wake_test": {"type": "boolean", "description": "The brain can test the name (wake.test.start): sent with wake. An older brain without it gets no wake.test.start."},
         "voice_local": {"type": "boolean", "description": "speech-to-text runs on this Mac (whisper-local); Live is refused"},
+        "recipients": {"type": "array", "items": {"type": "string"}, "description": "The hosted services the brain's resolved config sends the screen, text or audio to, in order: planner, safety check, speech-to-text. Empty when all stay on this computer. Clients disclose and ask consent for these names."},
         "owner_proof": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Only to the session that proved the owner token: hex HMAC-SHA256(owner token, \"heffy owner brain\\n\" + owner_nonce). The app sends nothing else until it checks."}
       },
       "examples": [{"session": "s_1", "brain": "heffy/0.3", "provider": "fake:demo", "decider": "local", "stt": "off", "voice_local": false}]

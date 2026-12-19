@@ -668,6 +668,60 @@ mod tests {
     }
 
     #[test]
+    fn a_config_only_remote_endpoint_is_disclosed_and_needs_a_yes() {
+        // The brain's TOML sets an Ollama server on the LAN; the client's
+        // environment says nothing. The brain's resolved recipients name it,
+        // so the user accepts it before the first frame (not remembered local).
+        let path = consent_file("config-endpoint");
+        let args = |url: &str| parse_args(&s(&["--brain", url, "--text", "hi", "--seconds", "5"])).unwrap();
+        let mut remote = anthropic_brain();
+        remote["provider"] = "ollama:qwen2.5vl:7b".into();
+        remote["recipients"] = serde_json::json!(["the Ollama server at gpu-box.lan"]);
+        let (url, brain) = stub_brain(remote);
+        let (hooks, asked) = real_hooks(&path, &[None]);
+        let err = run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |_| {}).unwrap_err();
+        assert!(err.starts_with("no screen sent"), "{err}");
+        assert_eq!(brain.join().unwrap().frames, 0);
+        assert!(
+            asked.borrow()[0].contains("to the Ollama server at gpu-box.lan"),
+            "{:?}",
+            asked.borrow()
+        );
+        // Yes: this endpoint is accepted and kept for the next run.
+        let (url, brain) = stub_brain({
+            let mut r = anthropic_brain();
+            r["provider"] = "ollama:qwen2.5vl:7b".into();
+            r["recipients"] = serde_json::json!(["the Ollama server at gpu-box.lan"]);
+            r
+        });
+        let (hooks, _) = real_hooks(&path, &[Some("\n")]);
+        let mut out = Vec::new();
+        run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |l| out.push(l)).unwrap();
+        assert!(brain.join().unwrap().frames >= 1, "{out:?}");
+        assert!(
+            out.contains(&"consent: accepted for the Ollama server at gpu-box.lan".to_string()),
+            "{out:?}"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_fully_local_run_asks_nothing() {
+        let path = consent_file("local-no-question");
+        let mut local = anthropic_brain();
+        local["provider"] = "fake:demo".into();
+        local["recipients"] = serde_json::json!([]);
+        let (url, brain) = stub_brain(local);
+        let a = parse_args(&s(&["--brain", &url, "--text", "hi", "--seconds", "5"])).unwrap();
+        let (hooks, asked) = real_hooks(&path, &[None]);
+        let mut out = Vec::new();
+        run_with_output("test", &a, fakes::backends(None).0, hooks, |l| out.push(l)).unwrap();
+        assert!(asked.borrow().is_empty(), "{:?}", asked.borrow());
+        assert!(brain.join().unwrap().frames >= 1, "{out:?}");
+        assert!(!path.exists(), "no consent file for a local run");
+    }
+
+    #[test]
     fn yes_is_a_flag() {
         assert!(parse_args(&s(&["--yes"])).unwrap().yes);
         assert!(!parse_args(&s(&[])).unwrap().yes);

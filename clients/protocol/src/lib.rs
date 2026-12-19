@@ -514,6 +514,11 @@ pub struct SessionCreated {
     /// Speech-to-text runs on this computer; Live is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_local: Option<bool>,
+    /// The hosted services the brain's resolved config sends the screen,
+    /// text or audio to (planner, safety check, speech-to-text). Empty when
+    /// all stay on this computer; absent from older brains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipients: Option<Vec<String>>,
     /// The brain's half of the owner proof; the app compares it before it
     /// sends anything else.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -2097,10 +2097,14 @@ def cmd_serve(args):
     from . import home
     from .server import OWNER_TOKEN_ENV, OWNER_TOKEN_MIN, serve
 
-    # Started by the app (it put its owner token in our environment, which
-    # serve() takes later): the config files and HEFFY_* variables set only
-    # what config.APP_CONFIG_ALLOWED lists; the app chose the rest already.
+    # The app (and the Mac app) starts the brain with HEFFY_APP_KEYS present
+    # (names only, empty when it saved no key): that is config provenance.
+    # The user's config files and HEFFY_* variables then set only what
+    # config.APP_CONFIG_ALLOWED lists; the app chose the rest already. The
+    # owner token is only authentication (this brain serves the holder), so
+    # the command-line client's own auto-started brain keeps the user's config.
     token = os.environ.get(OWNER_TOKEN_ENV)
+    app_owned = os.environ.get(APP_KEYS_ENV) is not None
     if token and len(token) < OWNER_TOKEN_MIN:
         # The app's token is random and long. A short one is a mistake or a
         # guessable value: say so instead of starting a brain with no owner.
@@ -2113,7 +2117,7 @@ def cmd_serve(args):
         sys.exit(2)
     if sys.platform == "win32":
         home.check_writable()
-    cfg = _config_from_args(args, app_owned=bool(token))
+    cfg = _config_from_args(args, app_owned=app_owned)
     if getattr(args, "base_url", None):
         if (why := _serve_base_url(cfg, args.base_url)) is not None:
             print(f"error: {why}", file=sys.stderr, flush=True)
