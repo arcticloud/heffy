@@ -265,8 +265,10 @@ def test_acting_tools_cover_click_type_done_and_ask_user():
 def test_acting_tools_speak_the_session_coordinate_space():
     pixels = acting_tools("pixels")
     grid = acting_tools("norm1000")
+
     def by_name(tools):
         return {t.name: t for t in tools}
+
     click = by_name(grid)["click"]
     x = click.parameters["properties"]["x"]
     assert "0-1000 grid" in x["description"] and x["maximum"] == 1000 and x["minimum"] == 0
@@ -284,14 +286,14 @@ def test_acting_tools_speak_the_session_coordinate_space():
 def test_malformed_and_argumentless_tool_calls_are_rejected():
     tools = acting_tools()
     assert tool_call_line("done", '{"summary": "ok"}', tools) == 'done "ok"'
-    assert tool_call_line("done", '', tools) == ""
+    assert tool_call_line("done", "", tools) == ""
     assert tool_call_line("done", '{"summary": ', tools) == ""
     assert tool_call_line("done", '{"summary": "  "}', tools) == ""
-    assert tool_call_line("done", 'null', tools) == ""
+    assert tool_call_line("done", "null", tools) == ""
     assert tool_call_line("click", '{"x": 0, "y": 40}', tools) == "click 0 40"
     assert tool_call_line("click", '{"x": 40}', tools) == ""
-    assert tool_call_line("ask_user", '{}', tools) == ""
-    assert tool_call_line("act", '{}', tools) == ""
+    assert tool_call_line("ask_user", "{}", tools) == ""
+    assert tool_call_line("act", "{}", tools) == ""
     assert tool_call_line("act", '{"lines": ["click 1 2"]}', tools) == "click 1 2"
 
 
@@ -313,9 +315,7 @@ def test_legacy_line_argument_and_bare_done_are_rejected():
     assert tool_call_line("act", '{"lines": ["done"]}', []) == ""
     assert tool_call_line("act", '{"lines": ["click 1 2", "done"]}', tools) == ""
     assert tool_call_line("act", '{"lines": ["done \\"\\""]}', tools) == ""
-    assert tool_call_line("act", '{"lines": ["click 1 2", "done \\"saved\\""]}', tools) == (
-        'click 1 2\ndone "saved"'
-    )
+    assert tool_call_line("act", '{"lines": ["click 1 2", "done \\"saved\\""]}', tools) == ('click 1 2\ndone "saved"')
     assert tool_call_line("act", '{"lines": ["click 1 2"]}', tools) == "click 1 2"
 
 
@@ -518,9 +518,7 @@ def test_say_kind_is_tagged_by_the_brain_in_the_protocol(offline, server, monkey
 # 026-B5 fix round 3, finding 9: on a factual request an earlier say such as
 # "Let me check" is progress (never an answer card); only the final say right
 # before done is the answer.
-def test_factual_task_progress_say_is_progress_and_final_say_before_done_is_answer(
-    offline, server, monkeypatch
-):
+def test_factual_task_progress_say_is_progress_and_final_say_before_done_is_answer(offline, server, monkeypatch):
     configure(monkeypatch, server, "anthropic")
     as_brain_host(monkeypatch, "windows")
 
@@ -682,14 +680,53 @@ def test_long_ask_user_tool_stops_the_click_after_it(offline, server, monkeypatc
     ask = json.dumps({"question": question})
     sse = "".join(
         [
-            event("message_start", {"type": "message_start", "message": {"id": "msg_long_ask", "type": "message", "role": "assistant", "content": [], "usage": {"input_tokens": 1200, "output_tokens": 1}}}),
-            event("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_ask", "name": "ask_user", "input": {}}}),
-            event("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": ask}}),
+            event(
+                "message_start",
+                {
+                    "type": "message_start",
+                    "message": {
+                        "id": "msg_long_ask",
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [],
+                        "usage": {"input_tokens": 1200, "output_tokens": 1},
+                    },
+                },
+            ),
+            event(
+                "content_block_start",
+                {
+                    "type": "content_block_start",
+                    "index": 0,
+                    "content_block": {"type": "tool_use", "id": "toolu_ask", "name": "ask_user", "input": {}},
+                },
+            ),
+            event(
+                "content_block_delta",
+                {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": ask}},
+            ),
             event("content_block_stop", {"type": "content_block_stop", "index": 0}),
-            event("content_block_start", {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_click", "name": "click", "input": {}}}),
-            event("content_block_delta", {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": '{"x": 60, "y": 40}'}}),
+            event(
+                "content_block_start",
+                {
+                    "type": "content_block_start",
+                    "index": 1,
+                    "content_block": {"type": "tool_use", "id": "toolu_click", "name": "click", "input": {}},
+                },
+            ),
+            event(
+                "content_block_delta",
+                {
+                    "type": "content_block_delta",
+                    "index": 1,
+                    "delta": {"type": "input_json_delta", "partial_json": '{"x": 60, "y": 40}'},
+                },
+            ),
             event("content_block_stop", {"type": "content_block_stop", "index": 1}),
-            event("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 40}}),
+            event(
+                "message_delta",
+                {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 40}},
+            ),
             event("message_stop", {"type": "message_stop"}),
         ]
     ).encode()
@@ -784,9 +821,7 @@ async def _ack_continuation(ws, task_id, expect_commands=3):
 # through client, server and gate, keeps confirmations on like wake audio,
 # and wake.stop does not clear the window into push to talk.
 @pytest.mark.parametrize("name", ["anthropic"])
-def test_follow_up_audio_keeps_origin_follow_up_and_is_never_push_to_talk(
-    offline, server, monkeypatch, name
-):
+def test_follow_up_audio_keeps_origin_follow_up_and_is_never_push_to_talk(offline, server, monkeypatch, name):
     server.replies = [fixture("anthropic_question.sse"), fixture("anthropic_tool_use.sse")]
     _setup_drive(monkeypatch, server)
 
@@ -869,7 +904,9 @@ def test_stop_cancels_discards_the_recording_and_early_transcription(offline, se
             binding = _binding(task_id, question_id, "rec-stop")
             await send(ws, "input.followup.start", **binding)
             await ws.send(HEADER.pack(4, 0.5, 1) + SPEECH)
-            await _wait_until(lambda: s.followup_recording is not None and len(s.followup_recording["pcm"]) == len(SPEECH))
+            await _wait_until(
+                lambda: s.followup_recording is not None and len(s.followup_recording["pcm"]) == len(SPEECH)
+            )
             early = SimpleNamespace(cancelled=False)
             early.cancel = lambda: setattr(early, "cancelled", True)
             s.followup_recording["early"] = early
@@ -900,7 +937,9 @@ def test_follow_up_timeout_cancel_drops_buffered_pcm_and_early_transcription(off
             binding = _binding(task_id, question_id, "rec-timeout")
             await send(ws, "input.followup.start", **binding)
             await ws.send(HEADER.pack(4, 0.5, 1) + SPEECH)
-            await _wait_until(lambda: s.followup_recording is not None and len(s.followup_recording["pcm"]) == len(SPEECH))
+            await _wait_until(
+                lambda: s.followup_recording is not None and len(s.followup_recording["pcm"]) == len(SPEECH)
+            )
             early = SimpleNamespace(cancelled=False)
             early.cancel = lambda: setattr(early, "cancelled", True)
             s.followup_recording["early"] = early
@@ -942,10 +981,18 @@ def test_continuation_token_is_bound_single_use_and_invalidated(offline, server,
             assert len(s.followup_recording["pcm"]) == 0
             # Follow-up audio is kind 4 only.
             await ws.send(HEADER.pack(4, 0.5, 2) + SPEECH)
-            await _wait_until(lambda: s.followup_recording is not None and len(s.followup_recording["pcm"]) == len(SPEECH))
+            await _wait_until(
+                lambda: s.followup_recording is not None and len(s.followup_recording["pcm"]) == len(SPEECH)
+            )
             # A mismatched end binding is rejected and discards the recording.
-            await send(ws, "input.followup.end", origin="follow_up", task_id=task_id,
-                       question_id=question_id, recording_id="wrong")
+            await send(
+                ws,
+                "input.followup.end",
+                origin="follow_up",
+                task_id=task_id,
+                question_id=question_id,
+                recording_id="wrong",
+            )
             await _wait_until(lambda: s.followup_window is None and s.followup_recording is None)
             assert s.followup_task is None
             assert not s.followup_start(task_id, question_id, "r3")
@@ -962,7 +1009,9 @@ def test_continuation_token_is_bound_single_use_and_invalidated(offline, server,
 
             monkeypatch.setattr(s, "wake_heard_request", fake_heard)
             await ws.send(HEADER.pack(4, 0.5, 3) + SPEECH)
-            await _wait_until(lambda: s.followup_recording is not None and len(s.followup_recording["pcm"]) == len(SPEECH))
+            await _wait_until(
+                lambda: s.followup_recording is not None and len(s.followup_recording["pcm"]) == len(SPEECH)
+            )
             await send(ws, "input.followup.end", **_binding(task_id, q2, "r4"))
             await _wait_until(lambda: len(called) == 1)
             assert called == [("search", "follow_up", True)]
@@ -991,9 +1040,7 @@ def test_continuation_token_is_bound_single_use_and_invalidated(offline, server,
 # 026-B5 review round 2, finding 13: the answer continues the SAME task
 # without the task reaching done before the answer.
 @pytest.mark.parametrize("name", ["anthropic"])
-def test_follow_up_answer_continues_the_same_task_without_done_before_it(
-    offline, server, monkeypatch, name
-):
+def test_follow_up_answer_continues_the_same_task_without_done_before_it(offline, server, monkeypatch, name):
     server.replies = [fixture(f"{name}_question.sse"), fixture(f"{name}_tool_use.sse")]
     _setup_drive(monkeypatch, server)
 
