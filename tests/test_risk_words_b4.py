@@ -31,6 +31,8 @@ TEXT = [
     "Confirm purchase",
     "Confirm order",
     "Confirm transfer",
+    "Install",
+    "Install VS Code",
     # Russian: send, delete, pay, buy, confirm payment, empty the bin, sign in, transfer
     "Отправить",
     "Отправь письмо",
@@ -73,6 +75,7 @@ TEXT = [
     "Перешлите",
     "Опубликовать",
     "Оформить заказ",
+    "Перевод",
     # Ukrainian
     "Надіслати",
     "Надішліть",
@@ -123,7 +126,6 @@ NAMES = [
     "Factory reset",
     "Wipe",
     "Overwrite",
-    "Install",
     "Run anyway",
     "Allow",
     "Grant access",
@@ -132,6 +134,7 @@ NAMES = [
     "Withdraw",
     "Log out",
     "Sign out",
+    "Оформить",
     "Подтвердить",
     "Подтвердите",
     "Подтверждаю",
@@ -141,8 +144,6 @@ NAMES = [
     "Подписать",
     "Разрешить",
     "Установить",
-    "Перевод",
-    "Оформить",
     "Пополнить",
     "Снести",
     "Уничтожить",
@@ -216,8 +217,8 @@ def test_a_risky_control_name(name):
 
 @pytest.mark.parametrize("name", NAMES)
 def test_a_name_only_word_does_not_score_a_request(name):
-    # The local checker reads the request: "confirm the meeting time" or
-    # "install VS Code" must not make every line of the task ask.
+    # The local checker reads the request: "confirm the meeting time" must
+    # not make every line of the task ask. Installing software does ask.
     assert not risky(name), name
 
 
@@ -233,8 +234,9 @@ def test_a_disguised_word_is_read_as_the_word(text):
 
 
 def test_requests_that_only_mention_common_button_words_score_low():
-    for request in ("confirm the meeting time with Anna", "install VS Code", "подтверди время встречи"):
+    for request in ("confirm the meeting time with Anna", "подтверди время встречи"):
         assert not risky(request), request
+    assert risky("install VS Code")
 
 
 def test_mixed_scripts_do_not_turn_latin_text_cyrillic():
@@ -298,3 +300,41 @@ def test_reply_and_forward_in_every_listed_language(word):
 )
 def test_russian_subscribe_and_write_off_on_a_control(name):
     assert risky_name(name), name
+
+
+def test_ordinary_card_and_window_moves_stay_unscored_while_russian_forms_are_restored():
+    from heffy.decide.local import click_only
+
+    for text in ["оплачиваю", "удалю", "удалим", "перенеси это в корзину", "очисти историю браузера"]:
+        assert risky(text), text
+    assert click_only("оплачиваю")
+    for text in [
+        "сделай открытку на день рождения",
+        "make a birthday card",
+        "перенеси окно",
+        "очисти окно",
+    ]:
+        assert not risky(text), text
+
+
+def test_russian_format_document_is_not_payment_or_click_only_but_order_is():
+    from heffy.decide.local import click_only
+
+    for text in ["оформи документ", "оформить текст красиво", "оформить документ"]:
+        assert not risky(text) and not click_only(text), text
+    for text in ["оформить заказ", "оформи подписку", "оформить доставку"]:
+        assert click_only(text), text
+
+
+def test_cvv_pin_one_time_code_and_card_number_are_click_only_secrets():
+    from heffy.decide.local import click_only, explicit_credential
+
+    for text in [
+        "type the CVV",
+        "enter my card number",
+        "type my PIN",
+        "enter the one-time code",
+        "type the verification code",
+        "введи код из смс",
+    ]:
+        assert click_only(text) and explicit_credential(text), text
