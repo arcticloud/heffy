@@ -23,10 +23,6 @@ fn stderr(out: &Output) -> String {
 
 /// In an elevated shell the command line refuses by design, with its own
 /// code and one line, before anything is dispatched.
-fn refused_elevated(out: &Output) -> bool {
-    out.status.code() == Some(77) && stderr(out).contains("administrator rights")
-}
-
 fn assert_refused(out: &Output) {
     assert_eq!(out.status.code(), Some(77), "{}", stderr(out));
     assert!(
@@ -144,7 +140,7 @@ fn a_failed_handshake_keeps_its_own_error() {
     // handshake would ever need, and the child connects within seconds of
     // starting, so a child that never connects cannot hang this test.
     let peer = std::thread::spawn(move || {
-        a_peer(&listener, Duration::from_secs(30)).map(|mut c| c.shutdown(std::net::Shutdown::Both).unwrap())
+        a_peer(&listener, Duration::from_secs(30)).map(|c| c.shutdown(std::net::Shutdown::Both).unwrap())
     });
     let out = run(&url);
     peer.join().unwrap().expect("the child connected to the peer");

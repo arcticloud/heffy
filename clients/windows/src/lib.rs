@@ -34,6 +34,26 @@ pub mod trust;
 pub mod uia;
 pub mod winlist;
 
+#[cfg(not(windows))]
+pub mod win {
+    //! The pure-crate stand-in for the Windows backends: enough for the
+    //! shared decision logic to compile and its tests to run elsewhere.
+
+    /// No system folders outside Windows: the shared environment rules fall
+    /// back to their empty PATH.
+    pub fn system_dirs() -> crate::open::SystemDirs {
+        crate::open::SystemDirs {
+            system32: String::new(),
+            windows: String::new(),
+        }
+    }
+
+    pub mod probe {
+        /// No Windows windows to protect outside Windows.
+        pub fn protect(_pid: u32) {}
+    }
+}
+
 #[cfg(windows)]
 pub mod win;
 

@@ -193,7 +193,8 @@ fn a_line_hook_answers_the_lines_the_client_handles_itself() {
     use heffy_client_core::session::LineContext;
     use std::sync::{Arc, Mutex};
     let (mut c, mut brain, h) = session(Mode::DryRun, false);
-    let seen: Arc<Mutex<Vec<(String, Option<LineContext>)>>> = Arc::default();
+    type SeenLines = Arc<Mutex<Vec<(String, Option<LineContext>)>>>;
+    let seen: SeenLines = Arc::default();
     let s2 = seen.clone();
     c.set_line_hook(Box::new(move |cmd: &WireCommand, ctx: &LineContext| {
         s2.lock().unwrap().push((cmd.line.clone(), Some(*ctx)));

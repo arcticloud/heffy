@@ -53,15 +53,17 @@ fn question_say(text: &str, task_id: i64, question_id: &str) -> SessionEvent {
 }
 
 /// Voice reports sent by the controller, without the timestamp values.
-fn voice_reports(
-    sent: &[Inbound],
-) -> Vec<(
+type VoiceReport = (
     String,
     bool,
     heffy_client_core::protocol::Sound,
     Option<std::time::Instant>,
     Option<std::time::Instant>,
-)> {
+);
+
+type SettingChange = Box<dyn Fn(&mut Settings)>;
+
+fn voice_reports(sent: &[Inbound]) -> Vec<VoiceReport> {
     sent.iter()
         .filter_map(|m| match m {
             Inbound::ConfirmVoice {
@@ -2419,7 +2421,7 @@ fn keys_and_safety_settings_wait_until_the_task_ends() {
     });
     assert!(h.rec.borrow().keys.is_empty(), "no key changes while a task runs");
 
-    let weaker: Vec<Box<dyn Fn(&mut Settings)>> = vec![
+    let weaker: Vec<SettingChange> = vec![
         Box::new(|s| s.confirm_risky = false),
         Box::new(|s| s.mode = "drive".into()),
         Box::new(|s| s.provider = "openai-compatible:evil".into()),
@@ -2530,7 +2532,7 @@ fn speech_and_memory_settings_wait_until_the_task_ends() {
     let mut h = Harness::connected(s);
     h.event(task(1, "active", "read the page"));
     let before = h.ctl.settings().clone();
-    let weaker: Vec<Box<dyn Fn(&mut Settings)>> = vec![
+    let weaker: Vec<SettingChange> = vec![
         Box::new(|s| s.stt = "openai-compatible:evil".into()),
         Box::new(|s| s.voice_local = false),
         Box::new(|s| s.speech_model = Some("whisper:small".into())),
@@ -2570,7 +2572,7 @@ fn the_wake_word_waits_until_the_task_ends() {
     let mut h = Harness::connected(accepted());
     h.event(task(1, "active", "read the page"));
     let before = h.ctl.settings().clone();
-    let weaker: Vec<Box<dyn Fn(&mut Settings)>> = vec![
+    let weaker: Vec<SettingChange> = vec![
         Box::new(|s| s.wake_on = true),
         Box::new(|s| s.wake_word = "Jarvis".into()),
         Box::new(|s| s.wake_sensitivity = "high".into()),
@@ -8916,10 +8918,7 @@ fn mismatched_future_versions_are_read_only_even_with_a_pending_installer_transf
         "future file untouched"
     );
     assert_eq!(boot.settings.schema_version, 99);
-    assert_eq!(
-        boot.settings.launch_at_login, true,
-        "the installer transfer is not applied"
-    );
+    assert!(boot.settings.launch_at_login, "the installer transfer is not applied");
     assert_eq!(boot.settings.mode, "background", "the protected copy's values");
 
     // (2) Future protected copy with an extra field, older settings file,
@@ -8968,10 +8967,7 @@ fn mismatched_future_versions_are_read_only_even_with_a_pending_installer_transf
         "older file untouched"
     );
     assert_eq!(boot.settings.schema_version, 99);
-    assert_eq!(
-        boot.settings.launch_at_login, false,
-        "the installer transfer is not applied"
-    );
+    assert!(!boot.settings.launch_at_login, "the installer transfer is not applied");
     assert!(
         boot.settings.mode == "background" && boot.settings.countdown == 15.0,
         "known protected fields used"

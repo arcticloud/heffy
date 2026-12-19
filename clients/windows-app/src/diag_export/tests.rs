@@ -14,8 +14,11 @@ const FAKE_OPENAI: &str = concat!("s", "k-", "Ab1Cd2Ef3Gh4Ij5Kl6Mn7");
 const FAKE_ANTHROPIC: &str = concat!("s", "k-", "ant-api03-", "Zx9Yw8Vu7Ts6Rq5Po4Nm3");
 const FAKE_GOOGLE: &str = concat!("AIza", "Sy0123456789abcdefghijklmnopqrstu");
 const FAKE_BEARER: &str = concat!("tok", "en1234567890abcdefABCDEF");
+#[allow(clippy::useless_concat)] // written in pieces so no secret-looking literal sits in the source
 const FAKE_PASSWORD: &str = concat!("S3cr3tPassw0rd");
+#[allow(clippy::useless_concat)]
 const FAKE_CARD: &str = concat!("4111111111111111");
+#[allow(clippy::useless_concat)]
 const FAKE_CARD_GROUPED: &str = concat!("4111 1111 1111 1111");
 const FAKE_GROQ: &str = concat!("g", "sk_", "AbCdEfGhIjKlMnOpQrStUvWxYz012345");
 const FAKE_OPENROUTER: &str = concat!("s", "k-or-v1-", "QrStUvWxYz0123456789AbCd");
@@ -226,7 +229,7 @@ fn no_fake_secret_survives_in_the_finished_zip() {
     std::fs::write(logs.join("app.log"), &fixture).unwrap();
     std::fs::write(
         local.join("update-result.json"),
-        br#"{"status":"up_to_date","checked_at":1766000000}"#.to_vec(),
+        br#"{"status":"up_to_date","checked_at":1766000000}"#,
     )
     .unwrap();
     let appdata = tmp.join("appdata");

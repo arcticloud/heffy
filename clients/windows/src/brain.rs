@@ -332,6 +332,14 @@ pub struct Job {
     handle: usize,
 }
 
+#[cfg(not(windows))]
+impl Job {
+    /// Off Windows no job object is made (see `spawn_contained`), so no process is in one.
+    pub fn contains(&self, _pid: u32) -> bool {
+        false
+    }
+}
+
 /// Spawn `cmd` inside a new kill-on-close [`Job`]. `creation_flags` are the
 /// Windows process creation flags (`CREATE_NO_WINDOW`, ...); ignored
 /// elsewhere. The process starts suspended and runs only once it is in the

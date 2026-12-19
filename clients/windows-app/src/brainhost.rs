@@ -770,7 +770,7 @@ impl BrainHost {
         }
         let _ = r.child.kill();
         let _ = r.child.wait();
-        drop(r._job); // ends anything the brain started
+        r._job = None; // drops the job: ends anything the brain started
         for h in r.readers.drain(..) {
             let _ = h.join();
         }
@@ -1694,12 +1694,14 @@ mod tests {
 
     #[test]
     fn on_this_pc_sends_no_key_and_no_voice_off_the_computer() {
-        let mut s = Settings::default();
-        s.provider = "local:qwen3-vl-2b".into();
-        s.decider = "openai:gpt-4.1-mini".into();
-        s.stt = "openai:gpt-4o-mini-transcribe".into();
-        s.live_provider = "gemini-live:gemini-4-live".into();
-        s.voice_local = false;
+        let mut s = Settings {
+            provider: "local:qwen3-vl-2b".into(),
+            decider: "openai:gpt-4.1-mini".into(),
+            stt: "openai:gpt-4o-mini-transcribe".into(),
+            live_provider: "gemini-live:gemini-4-live".into(),
+            voice_local: false,
+            ..Settings::default()
+        };
         let a = serve_args(&s, addr()).unwrap();
         let after = |flag: &str| a.iter().position(|x| x == flag).map(|i| a[i + 1].clone());
         assert_eq!(after("--provider").as_deref(), Some("local:qwen3-vl-2b"));
@@ -1720,9 +1722,11 @@ mod tests {
     /// Heffy runs itself, whatever the settings file says.
     #[test]
     fn on_this_pc_a_speech_server_on_loopback_never_hears_the_voice() {
-        let mut s = Settings::default();
-        s.provider = "local:qwen3-vl-2b".into();
-        s.voice_local = true;
+        let mut s = Settings {
+            provider: "local:qwen3-vl-2b".into(),
+            voice_local: true,
+            ..Settings::default()
+        };
         for m in [
             "custom-stt:whisper-1",
             "whisper-local:base",

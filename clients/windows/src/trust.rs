@@ -170,6 +170,24 @@ pub fn local_path(path: &Path) -> bool {
         && parts.all(|p| matches!(p, Component::Normal(_)))
 }
 
+/// The same Windows drive-path rule on hosts that are not Windows, for the
+/// shared updater logic and its tests: `X:\` or `X:/` followed by plain names,
+/// never a relative path, a UNC path or a `..` segment.
+#[cfg(not(windows))]
+pub fn local_path(path: &Path) -> bool {
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    let bytes = text.as_bytes();
+    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' || !matches!(bytes[2], b'\\' | b'/') {
+        return false;
+    }
+    text[3..]
+        .split(['\\', '/'])
+        .filter(|part| !part.is_empty())
+        .all(|part| part != "." && part != "..")
+}
+
 /// Keep the checked objects open through process creation. Walk from the
 /// drive towards the file without following reparse points. The install
 /// root (or PATH folder) and everything below it must pass the ACL rule.

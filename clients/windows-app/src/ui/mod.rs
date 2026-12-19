@@ -73,4 +73,4 @@ mod other {
 }
 
 #[cfg(not(windows))]
-pub use other::{Shell, demo, fatal};
+pub use other::{demo, fatal};

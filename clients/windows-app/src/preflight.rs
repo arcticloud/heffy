@@ -604,7 +604,8 @@ mod tests {
 
     #[test]
     fn every_code_comes_from_a_fake_environment() {
-        let cases: [(Code, fn(&mut Facts)); 9] = [
+        type Case = (Code, fn(&mut Facts));
+        let cases: [Case; 9] = [
             (Code::UnsupportedWindows, |f| {
                 f.windows_major = 6;
                 f.windows_build = 7601;

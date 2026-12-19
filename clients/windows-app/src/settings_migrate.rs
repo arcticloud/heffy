@@ -436,8 +436,10 @@ mod tests {
         // this very file): the step must not run again, and the documents
         // still get their schema stamp.
         let v1 = json!({"schema_version": 0});
-        let mut s = Settings::default();
-        s.acting_default = true;
+        let s = Settings {
+            acting_default: true,
+            ..Settings::default()
+        };
         let first = at_start(&s, Some(&v1), Some(&v1));
         assert!(first.ran.is_empty(), "the already-applied behavior is skipped");
         let after = first.settings.expect("stamped");

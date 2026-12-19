@@ -4,12 +4,14 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod audio;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod autostart;
 mod brainhost;
 mod companion;
 mod contracts;
 mod controller;
 mod desk;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod diag_export;
 mod history;
 mod home_acl;
@@ -23,6 +25,7 @@ mod seal;
 mod settings;
 mod settings_migrate;
 mod ui;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod update;
 
 /// Before anything else runs: DLLs load only from System32 (never the
@@ -267,6 +270,7 @@ fn trusted_line(line: &str) -> bool {
 /// group or TrustedInstaller. The folders are made by the elevated helper
 /// and inherit that owner; a folder or file owned by anyone else was
 /// planted.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn admin_owner(sd: &heffy_windows::trust::Security) -> bool {
     // A NULL DACL grants everyone everything, so the owner alone proves
     // nothing about who may change the folder or file: such a chain is
@@ -1394,7 +1398,7 @@ mod start_tests {
         assert_eq!(main.matches(dialog_call).count(), 1, "one guarded call");
         // (`format!`, not a literal: the pattern's closing brace cannot sit
         // in an `assert!`'s expression.)
-        let leak = format!("Box::leak(Box::new(|l: &str, d: Option<&str>| {{");
+        let leak = "Box::leak(Box::new(|l: &str, d: Option<&str>| {".to_string();
         assert!(main.contains(&leak));
         // The dialog path exists exactly once, in `finish`'s Dialog arm.
         // (The pattern is split so this source line cannot match itself.)

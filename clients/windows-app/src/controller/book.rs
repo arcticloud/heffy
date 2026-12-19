@@ -357,7 +357,7 @@ impl Memory {
     /// `MEMORY_RETENTION_DAYS` before `now`; an older file without a time
     /// starts the clock. True when something changed.
     pub fn prune(&mut self, now: f64) -> bool {
-        if !(self.updated_at > 0.0) {
+        if self.updated_at.is_nan() || self.updated_at <= 0.0 {
             self.updated_at = now;
             return !self.tasks.is_empty();
         }

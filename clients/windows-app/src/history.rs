@@ -289,8 +289,8 @@ fn item(v: Value) -> Option<HistoryItem> {
         // `origin`, `local` and `how` are left out of the defaults when absent;
         // only "wake" (S17) and the three local kinds mean anything.
         let known = obj.contains_key(&k)
-            || (k == "origin" && v == Value::from("wake"))
-            || (k == "local" && ["command", "routine", "answer"].iter().any(|l| v == Value::from(*l)))
+            || (k == "origin" && v == "wake")
+            || (k == "local" && ["command", "routine", "answer"].iter().any(|l| v == *l))
             || (k == "how" && v.is_string());
         if known && !v.is_null() {
             obj.insert(k, v);
