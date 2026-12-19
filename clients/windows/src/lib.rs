@@ -76,8 +76,10 @@ pub const EXIT_ELEVATED: i32 = 77;
 /// The binary: `--fake` runs the fake backends on any OS; otherwise the real
 /// Windows backends (Windows only).
 pub fn main() -> i32 {
-    // Save the folder the person started in before hardening moves us to System32 (S2).
-    let started_in = std::env::current_dir().ok();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Parse agent commands and resolve relative `diagnostics export --out`
+    // paths before hardening moves the current folder to System32 (S2).
+    let agent_command = agent::parse(&args);
     #[cfg(windows)]
     if let Err(e) = win::harden_process() {
         eprintln!("{e}");
@@ -98,9 +100,8 @@ pub fn main() -> i32 {
             return EXIT_ELEVATED;
         }
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
     // `mcp`, `doctor` and `diagnostics export`: Heffy for coding agents (agent.rs).
-    if let Some(command) = agent::parse_with_cwd(&args, started_in.as_deref()) {
+    if let Some(command) = agent_command {
         return match command {
             Ok(command) => agent::run(command, &std::env::current_exe().unwrap_or_default()),
             Err(e) => {

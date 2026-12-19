@@ -41,8 +41,10 @@ pub enum ErrorClass {
     SizeMismatch,
     /// The manifest is not signed by Heffy's update key.
     BadSignature,
-    /// Windows' permission prompt was declined (the installer's 1602).
+    /// Windows' permission prompt was declined (ERROR_CANCELLED).
     UacDeclined,
+    /// The installer was cancelled by the person (msiexec exit 1602).
+    MsiCancelled,
     /// The installer itself failed to run.
     MsiFailed,
     /// Anything else: not a known failure, never retried.
@@ -62,6 +64,7 @@ impl ErrorClass {
             ErrorClass::SizeMismatch => "size_mismatch",
             ErrorClass::BadSignature => "bad_signature",
             ErrorClass::UacDeclined => "uac_declined",
+            ErrorClass::MsiCancelled => "msi_cancelled",
             ErrorClass::MsiFailed => "msi_failed",
             ErrorClass::Other => "other",
         }
@@ -80,6 +83,7 @@ impl ErrorClass {
             "size_mismatch" => Self::SizeMismatch,
             "bad_signature" => Self::BadSignature,
             "uac_declined" => Self::UacDeclined,
+            "msi_cancelled" => Self::MsiCancelled,
             "msi_failed" => Self::MsiFailed,
             "other" => Self::Other,
             _ => return None,
@@ -192,8 +196,11 @@ pub fn classify(message: &str) -> ErrorClass {
     if m.contains("github answered") || m.contains("not readable") {
         return ErrorClass::HttpServer;
     }
-    if m.contains("uac") || m.contains("1602") {
+    if m.contains("uac") {
         return ErrorClass::UacDeclined;
+    }
+    if m.contains("1602") || m.contains("cancelled the installer") || m.contains("cancelled in the installer") {
+        return ErrorClass::MsiCancelled;
     }
     if m.contains("msiexec") || m.contains("installer") {
         return ErrorClass::MsiFailed;
@@ -279,6 +286,11 @@ pub struct AttemptRecord {
     pub version: String,
     /// When the attempt ended (Unix seconds).
     pub at: f64,
+    /// Which checks completed on this attempt (set from the real outcome,
+    /// never guessed from an error class).
+    pub verified_signature: bool,
+    pub verified_sha256: bool,
+    pub verified_size: bool,
 }
 
 /// The result file, `%LOCALAPPDATA%\Heffy\update-result.json`.
@@ -299,6 +311,274 @@ pub struct Attempt<'a> {
     pub at: f64,
 }
 
+/// What a record says beyond the attempt itself: its reason code, which
+/// checks passed, and whether a restart is due or the person declined.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordMeta {
+    pub reason: String,
+    pub verified_signature: bool,
+    pub verified_sha256: bool,
+    pub verified_size: bool,
+    pub reboot: bool,
+    pub declined: bool,
+}
+
+impl RecordMeta {
+    /// The honest best reading of an attempt that carries no explicit meta.
+    /// An install failure before the checks passed claims nothing verified.
+    pub fn derived(a: &Attempt<'_>) -> RecordMeta {
+        let class = a.error_class;
+        let declared = matches!(class, "declined" | "uac_declined" | "msi_cancelled");
+        let install_passed = a.stage == "install"
+            && (a.ok || matches!(class, "msi_failed" | "uac_declined" | "declined" | "msi_cancelled"));
+        let file_ok = a.ok && matches!(a.stage, "download" | "verify");
+        // A check answer verified the manifest's signature only when it
+        // actually checked one: an "available" or "no build" answer names a
+        // checked manifest. "Up to date" and "no key" return before any
+        // signature check, so they never claim one.
+        let m = a.message.trim();
+        let checked_manifest = a.ok
+            && a.stage == "check"
+            && ((m.starts_with("Heffy ") && m.ends_with(" is available."))
+                || m.contains(" has no build for this computer ("));
+        let sig = install_passed || file_ok || checked_manifest;
+        let sha = install_passed || file_ok;
+        let size = install_passed || file_ok;
+        let declined = declared
+            || (a.stage == "install"
+                && !a.ok
+                && (a.message.to_lowercase().contains("declined")
+                    || a.message.to_lowercase().contains("cancelled the installer")));
+        let reboot = a.message.contains("3010") || class == "reboot_required";
+        let reason = if !a.ok {
+            if class == "msi_cancelled" {
+                "msi_cancelled".to_string()
+            } else if declined {
+                "declined".to_string()
+            } else if class.is_empty() {
+                "failed".to_string()
+            } else {
+                class.to_string()
+            }
+        } else if a.stage == "install" || class == "updated" {
+            "updated".to_string()
+        } else {
+            "ok".to_string()
+        };
+        RecordMeta {
+            reason,
+            verified_signature: sig,
+            verified_sha256: sha,
+            verified_size: size,
+            reboot,
+            declined,
+        }
+    }
+}
+
+/// One record read back from `update-result.json`, only the known fields.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpdateRecord {
+    pub stage: String,
+    pub attempt: usize,
+    pub ok: bool,
+    pub reason: String,
+    pub error_class: String,
+    pub message: String,
+    pub from: String,
+    pub to: String,
+    pub started: f64,
+    pub at: f64,
+    pub verified_signature: bool,
+    pub verified_sha256: bool,
+    pub verified_size: bool,
+    pub reboot: bool,
+    pub declined: bool,
+    pub previous: Option<Box<UpdateRecord>>,
+}
+
+impl UpdateRecord {
+    /// The record that is the last update outcome: a startup verification
+    /// shows the install outcome it kept beside it, when there is one.
+    pub fn effective(&self) -> &UpdateRecord {
+        if self.stage == "verify"
+            && let Some(p) = &self.previous
+            && p.stage == "install"
+        {
+            return p;
+        }
+        self
+    }
+
+    /// The one plain sentence Settings shows for this result.
+    pub fn sentence(&self) -> String {
+        let r = self.effective();
+        let to = r.to.trim();
+        let from = r.from.trim();
+        if r.ok {
+            if r.stage == "install" || r.reason == "updated" {
+                let on = short_date(r.at);
+                let date = if on.is_empty() { String::new() } else { format!(" on {on}") };
+                let base = if !from.is_empty() && from != to && !to.is_empty() {
+                    format!("Updated from {from} to {to}{date}")
+                } else if !to.is_empty() {
+                    format!("Updated Heffy to {to}{date}")
+                } else {
+                    format!("Updated{date}")
+                };
+                return if r.reboot {
+                    format!("{base}, and Windows needs a restart.")
+                } else {
+                    ensure_period(&base)
+                };
+            }
+            let m = r.message.trim();
+            if !m.is_empty() {
+                return ensure_period(m);
+            }
+            return "The update finished.".into();
+        }
+        let about = if to.is_empty() {
+            "The update".to_string()
+        } else {
+            format!("The update to {to}")
+        };
+        let code = if !r.reason.is_empty() {
+            r.reason.as_str()
+        } else {
+            r.error_class.as_str()
+        };
+        match code {
+            "declined" | "uac_declined" => format!(
+                "{about} was not installed because the Windows permission prompt was declined."
+            ),
+            "msi_cancelled" => format!("{about} was cancelled in the installer."),
+            "hash_mismatch" => format!("{about} failed because the download did not match its signature."),
+            "size_mismatch" => {
+                format!("{about} failed because the download was not the size its signature says.")
+            }
+            "bad_signature" => format!("{about} failed because it was not signed by Heffy's update key."),
+            "msi_failed" => format!("{about} failed because the installer stopped with an error."),
+            "bad_manifest" => format!("{about} failed because its release information was not valid."),
+            _ => {
+                let m = r.message.trim();
+                if !m.is_empty() {
+                    ensure_period(m)
+                } else if !r.error_class.is_empty() {
+                    format!("{about} failed because of {}.", r.error_class.replace('_', " "))
+                } else {
+                    format!("{about} failed.")
+                }
+            }
+        }
+    }
+}
+
+fn ensure_period(text: &str) -> String {
+    let t = text.trim();
+    if t.ends_with('.') || t.ends_with('!') || t.ends_with('?') {
+        t.to_string()
+    } else {
+        format!("{t}.")
+    }
+}
+
+/// `19 Dec`, the date part of the result sentence (UTC, like all app times).
+fn short_date(at: f64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    if !at.is_finite() || at <= 0.0 {
+        return String::new();
+    }
+    let secs = at.trunc() as i64;
+    let days = secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    if year <= 0 || !(1..=12).contains(&month) {
+        return String::new();
+    }
+    format!("{day} {}.", MONTHS[(month - 1) as usize])
+}
+
+fn parse_record(v: &serde_json::Value) -> Option<UpdateRecord> {
+    let obj = v.as_object()?;
+    let stage = obj.get("stage")?.as_str()?.to_string();
+    let ok = obj.get("ok")?.as_bool()?;
+    let attempt = obj.get("attempt").and_then(|x| x.as_u64()).unwrap_or(1) as usize;
+    let error_class = obj
+        .get("error_class")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let message = obj.get("message").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let from = obj
+        .get("from")
+        .or_else(|| obj.get("current"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let to = obj
+        .get("to")
+        .or_else(|| obj.get("version"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let started = obj.get("started").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let at = obj.get("at").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    // Older records have no reason or verified flags: read them the same
+    // honest way an attempt without explicit meta is read.
+    let legacy = Attempt {
+        stage: &stage,
+        attempt,
+        error_class: &error_class,
+        ok,
+        message: message.clone(),
+        current: from.clone(),
+        version: to.clone(),
+        started,
+        at,
+    };
+    let fallback = RecordMeta::derived(&legacy);
+    let reason = obj
+        .get("reason")
+        .and_then(|x| x.as_str())
+        .map(String::from)
+        .unwrap_or(fallback.reason);
+    let verified = obj.get("verified").and_then(|x| x.as_object());
+    let flag = |name: &str, or: bool| verified.and_then(|o| o.get(name)).and_then(|b| b.as_bool()).unwrap_or(or);
+    let previous = obj.get("previous").and_then(parse_record).map(Box::new);
+    Some(UpdateRecord {
+        stage,
+        attempt,
+        ok,
+        reason,
+        error_class,
+        message,
+        from,
+        to,
+        started,
+        at,
+        verified_signature: flag("signature", fallback.verified_signature),
+        verified_sha256: flag("sha256", fallback.verified_sha256),
+        verified_size: flag("size", fallback.verified_size),
+        reboot: obj.get("reboot").and_then(|x| x.as_bool()).unwrap_or(fallback.reboot),
+        declined: obj.get("declined").and_then(|x| x.as_bool()).unwrap_or(fallback.declined),
+        previous,
+    })
+}
+
+/// Read the last update result from `local_dir\update-result.json`, only if
+/// it is a real file of a sane size holding a known record. Never a link.
+pub fn read_update_result(local_dir: &Path) -> Option<UpdateRecord> {
+    parse_record(&result_json(local_dir)?)
+}
+
 /// Seconds since the Unix epoch, for the result file's `at` field.
 pub fn now_unix() -> f64 {
     std::time::SystemTime::now()
@@ -309,12 +589,18 @@ pub fn now_unix() -> f64 {
 
 /// The fields of a result record that are copied when an install outcome is
 /// kept beside a later startup verification.
-const RESULT_FIELDS: [&str; 10] = [
+const RESULT_FIELDS: [&str; 16] = [
     "schema",
+    "from",
+    "to",
     "stage",
     "attempt",
     "ok",
     "error_class",
+    "reason",
+    "verified",
+    "reboot",
+    "declined",
     "message",
     "current",
     "version",
@@ -336,17 +622,44 @@ fn only_install_record(v: &serde_json::Value) -> Option<serde_json::Value> {
     Some(serde_json::Value::Object(kept))
 }
 
+/// The most the result file may be; larger is not a record of ours.
+pub const RESULT_MAX_BYTES: u64 = 64 * 1024;
+
+/// The known JSON object in the existing result file, if it is a real file
+/// of a sane size. Never a link.
+///
+/// On Windows the validated folder chain from the drive down to `Heffy` and
+/// `updates` is held while the file beside it is read through one no-reparse
+/// handle, and the byte cap is enforced on that same handle.
+#[cfg(windows)]
+fn result_json(local_dir: &Path) -> Option<serde_json::Value> {
+    let _held = super::Folder::open(local_dir, false).ok().flatten()?;
+    let data = super::folder::read_plain_capped(&local_dir.join(RESULT_FILE), RESULT_MAX_BYTES)?;
+    serde_json::from_slice(&data).ok()
+}
+
+#[cfg(not(windows))]
+fn result_json(local_dir: &Path) -> Option<serde_json::Value> {
+    use std::io::Read;
+    let path = local_dir.join(RESULT_FILE);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > RESULT_MAX_BYTES {
+        return None;
+    }
+    let f = std::fs::File::open(&path).ok()?;
+    let mut data = Vec::new();
+    f.take(RESULT_MAX_BYTES + 1).read_to_end(&mut data).ok()?;
+    if data.len() as u64 > RESULT_MAX_BYTES {
+        return None;
+    }
+    serde_json::from_slice(&data).ok()
+}
+
 /// The install outcome in the existing result file, if it has one: a top-level
 /// install record, or one already carried under `previous` by a verification.
 /// Only the known result fields are kept, never arbitrary JSON from the file.
 fn recorded_install(local_dir: &Path) -> Option<serde_json::Value> {
-    let path = local_dir.join(RESULT_FILE);
-    let meta = std::fs::symlink_metadata(&path).ok()?;
-    if !meta.file_type().is_file() || meta.len() > 64 * 1024 {
-        return None;
-    }
-    let data = std::fs::read(&path).ok()?;
-    let v: serde_json::Value = serde_json::from_slice(&data).ok()?;
+    let v = result_json(local_dir)?;
     match v.get("stage").and_then(|s| s.as_str()) {
         Some("install") => only_install_record(&v),
         Some("verify") => v.get("previous").and_then(only_install_record),
@@ -360,15 +673,37 @@ fn recorded_install(local_dir: &Path) -> Option<serde_json::Value> {
 /// file is for the diagnostics export and the next task; a failure to write
 /// is reported to the caller, never fatal to the update itself. `error_class`
 /// is omitted from the file when `ok` is true.
+#[allow(dead_code)]
 pub fn record_update_result(local_dir: &Path, a: &Attempt<'_>) -> Result<(), String> {
+    let meta = RecordMeta::derived(a);
+    record_update_result_with(local_dir, a, &meta)
+}
+
+/// The same write with the record's extra facts given explicitly (reason
+/// code, verified flags, restart and decline), so they stay honest on the
+/// install path where the caller knows exactly which checks passed.
+pub fn record_update_result_with(local_dir: &Path, a: &Attempt<'_>, meta: &RecordMeta) -> Result<(), String> {
     let mut map = serde_json::Map::new();
     map.insert("schema".into(), 1.into());
+    map.insert("from".into(), a.current.clone().into());
+    map.insert("to".into(), a.version.clone().into());
     map.insert("stage".into(), a.stage.into());
     map.insert("attempt".into(), a.attempt.into());
     map.insert("ok".into(), a.ok.into());
     if !a.ok {
         map.insert("error_class".into(), a.error_class.into());
     }
+    map.insert("reason".into(), meta.reason.clone().into());
+    map.insert(
+        "verified".into(),
+        serde_json::json!({
+            "signature": meta.verified_signature,
+            "sha256": meta.verified_sha256,
+            "size": meta.verified_size,
+        }),
+    );
+    map.insert("reboot".into(), meta.reboot.into());
+    map.insert("declined".into(), meta.declined.into());
     map.insert("message".into(), a.message.clone().into());
     map.insert("current".into(), a.current.clone().into());
     map.insert("version".into(), a.version.clone().into());

@@ -2830,6 +2830,16 @@
     const releasesBtn = button('Open releases', 'primary', () => openUrl(releasesUrl));
     const status = h('div', { class: 'r' }, h('div', { class: 'lbl' }, title, state, bar, said), h('div', { class: 'ctl' }, restart, notes, check, again, releasesBtn));
     /* 026-L5-update-retry end */
+    /* 026-L7-update-record start */
+    // The last update result in one plain sentence, and Repair installation
+    // after a failed attempt: it verifies the kept download again and only
+    // installs it when the same checks pass, otherwise it checks again.
+    const lastText = h('div', { class: 'd last-result-sentence', role: 'status' });
+    const repairBtn = answerButtons(() => 0, () => true)('Repair installation', 'small primary', () => ({ type: 'repair_installation' }));
+    const lastRow = h('div', { class: 'r last-result' },
+      h('div', { class: 'lbl' }, h('div', { class: 't' }, 'Last update result'), lastText),
+      h('div', { class: 'ctl' }, repairBtn));
+    /* 026-L7-update-record end */
     /* 026-L4-preflight start */
     // A refused update from the waiter: its sentence on a status line and
     // the one action on the button.
@@ -2888,7 +2898,27 @@
       // One Open releases action, not two.
       show(releasesRow, act !== 'open_releases');
       /* 026-L5-update-retry end */
+      /* 026-L7-update-record start */
+      const hasLast = !!u.last_result;
+      const onlyRepair = hasLast && !!u.repair && !busy && !u.admin;
+      setText(lastText, u.last_result || '');
+      lastText.classList.toggle('bad', hasLast && !u.last_result_ok);
+      show(lastRow, hasLast);
+      show(repairBtn, onlyRepair);
+      // After a failed result the one action is Repair installation; it
+      // checks for the update again itself when the kept file no longer
+      // passes its checks.
+      if (onlyRepair && act !== 'open_releases') {
+        show(check, false);
+        show(again, false);
+      }
+      /* 026-L7-update-record end */
       show(restart, u.phase === 'ready' && !u.admin);
+      /* 026-L7-update-record start */
+      // A failed result with the kept update ready offers Repair as the one
+      // recovery button, never Restart beside it.
+      if (onlyRepair && act !== 'open_releases') show(restart, false);
+      /* 026-L7-update-record end */
       notesUrl = u.phase === 'ready' || u.phase === 'downloading' ? u.notes_url || '' : '';
       releasesUrl = u.releases_url || releasesUrl;
       show(notes, !!notesUrl && !u.admin);
@@ -2898,6 +2928,7 @@
       show(admin, !!u.admin);
     });
     return group('Updates', status,
+      /* 026-L7-update-record start */ lastRow, /* 026-L7-update-record end */
       /* 026-L4-preflight start */ pfRow, /* 026-L4-preflight end */
       auto, undecided, admin, manual,
       h('div', { class: 'r note' }, 'Heffy installs an update only when it is signed with Heffy’s own key and every byte matches what that key signed.'),
