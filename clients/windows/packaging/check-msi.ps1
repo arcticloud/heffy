@@ -37,6 +37,58 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
+# Start the installed heffy.exe with the desktop shell's own (non-elevated)
+# token: the command line's --self-test refuses administrator rights by
+# design (exit 77), while the CI runner runs this checker elevated.
+$HeffyLauncherSource = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class HeffySelfTestLauncher {
+    [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct STARTUPINFO {
+        public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError=true)] static extern bool DuplicateTokenEx(IntPtr token, uint access, IntPtr attrs, int impLevel, int tokenType, out IntPtr newToken);
+    [DllImport("advapi32.dll", SetLastError=true)] static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int length, out int retLength);
+    [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    public static int Start(string exe, string args) {
+        IntPtr shell = GetShellWindow(); if (shell == IntPtr.Zero) return 0;
+        uint pid; GetWindowThreadProcessId(shell, out pid); if (pid == 0) return 0;
+        IntPtr proc = OpenProcess(0x1000, false, pid); if (proc == IntPtr.Zero) return 0;
+        IntPtr tok = IntPtr.Zero;
+        if (!OpenProcessToken(proc, 0x0008 | 0x0002, out tok)) { CloseHandle(proc); return 0; }
+        CloseHandle(proc);
+        IntPtr primary = IntPtr.Zero;
+        if (!DuplicateTokenEx(tok, 0x02000000, IntPtr.Zero, 2, 1, out primary)) { CloseHandle(tok); return 0; }
+        CloseHandle(tok);
+        IntPtr buf = Marshal.AllocHGlobal(4);
+        int len; bool got = GetTokenInformation(primary, 20, buf, 4, out len);
+        int elevated = got ? Marshal.ReadInt32(buf) : 1;
+        Marshal.FreeHGlobal(buf);
+        if (elevated != 0) { CloseHandle(primary); return 0; }
+        var si = new STARTUPINFO();
+        si.cb = Marshal.SizeOf(typeof(STARTUPINFO)); si.dwFlags = 1; si.wShowWindow = 0;
+        var cmd = new StringBuilder("\"" + exe + "\" " + args);
+        PROCESS_INFORMATION pi;
+        bool ok = CreateProcessWithTokenW(primary, 0, exe, cmd, 0x08000000, IntPtr.Zero, null, ref si, out pi);
+        CloseHandle(primary);
+        if (!ok) return 0;
+        int started = pi.dwProcessId;
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        return started;
+    }
+}
+'@
+Add-Type -TypeDefinition $HeffyLauncherSource
+
 $Msi = (Resolve-Path -LiteralPath $Msi).Path
 if (-not $Version) {
   if ((Split-Path -Leaf $Msi) -notmatch '^Heffy-(\d+\.\d+\.\d+)-x64\.msi$') { throw "pass -Version: no version in the file name $Msi" }
@@ -68,6 +120,42 @@ function Invoke-Msiexec([string[]] $Arguments) {
 function Get-Installed {
   @(Get-CimInstance Win32_Process -Filter "Name = 'heffy.exe' OR Name = 'python.exe'" |
     Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($InstallDir + "\", [StringComparison]::OrdinalIgnoreCase) })
+}
+
+$script:SelfTestTask = $null
+
+function Stop-SelfTestTask {
+  if ($script:SelfTestTask) {
+    & schtasks.exe /Delete /TN $script:SelfTestTask /F 2>$null | Out-Null
+    $script:SelfTestTask = $null
+  }
+}
+
+function Start-HeffySelfTest([string] $Exe, [string] $Out) {
+  $arguments = "--self-test --out `"$Out`" --timeout 900"
+  $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+  if (-not $elevated) {
+    Start-Process -FilePath $Exe -WindowStyle Hidden `
+      -ArgumentList @("--self-test", "--out", "`"$Out`"", "--timeout", "900") | Out-Null
+    return
+  }
+  $started = [HeffySelfTestLauncher]::Start($Exe, $arguments)
+  if ($started -ne 0) { return }
+  # No medium-integrity shell token is available here (UAC off or no desktop
+  # shell): a limited scheduled task runs the command as this same user.
+  $name = "HeffySelfTest-" + [Guid]::NewGuid().ToString("N")
+  $wrapper = Join-Path (Split-Path -Parent $Out) "self-test.cmd"
+  $line = '@"' + $Exe + '" ' + $arguments + ' > "' + $Out + '.log" 2>&1'
+  [IO.File]::WriteAllText($wrapper, "@echo off`r`n" + $line + "`r`n", [Text.Encoding]::ASCII)
+  & schtasks.exe /Create /TN $name /TR $wrapper /SC ONCE /ST 23:59 /RU "$env:USERDOMAIN\$env:USERNAME" /RL LIMITED /IT /F | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "could not create the limited self-test task (exit $LASTEXITCODE)" }
+  $script:SelfTestTask = $name
+  & schtasks.exe /Run /TN $name | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    Stop-SelfTestTask
+    throw "could not start the limited self-test task (exit $LASTEXITCODE)"
+  }
 }
 
 if (Get-AppsEntry) { throw "Heffy is already installed on this machine; this check needs a clean one" }
@@ -188,12 +276,13 @@ if ($LASTEXITCODE -ne 0) { throw "on-device speech does not load from the instal
 $AppHome = Join-Path ([IO.Path]::GetTempPath()) ("heffy-check-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $AppHome | Out-Null
 $Trace = Join-Path $AppHome "self-test.jsonl"
-$App = Start-Process -FilePath (Join-Path $InstallDir "bin\heffy.exe") -PassThru -WindowStyle Hidden `
-  -ArgumentList @("--self-test", "--out", "`"$Trace`"", "--timeout", "900")
-$Deadline = (Get-Date).AddSeconds(150)
+Start-HeffySelfTest -Exe (Join-Path $InstallDir "bin\heffy.exe") -Out $Trace
+$Started = Get-Date
+$Deadline = $Started.AddSeconds(150)
 $Connected = $false
-while ((Get-Date) -lt $Deadline -and -not $App.HasExited) {
+while ((Get-Date) -lt $Deadline) {
   if ((Test-Path -LiteralPath $Trace) -and (Select-String -LiteralPath $Trace -SimpleMatch '"n":4' -Quiet)) { $Connected = $true; break }
+  if ((Get-Date) -gt $Started.AddSeconds(8) -and @(Get-Installed | Where-Object { $_.Name -eq "heffy.exe" }).Count -eq 0) { break }
   Start-Sleep -Milliseconds 500
 }
 $SelfTestHome = $null
@@ -211,10 +300,12 @@ if (-not $Connected) {
     $BrainLog = Join-Path $SelfTestHome "Local\logs\brain.log"
     if (Test-Path -LiteralPath $BrainLog) { Get-Content -LiteralPath $BrainLog -Tail 20 | ForEach-Object { Write-Host "  brain: $_" } }
   }
-  if (-not $App.HasExited) { Stop-Process -Id $App.Id -Force }
+  foreach ($p in @(Get-Installed)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+  Stop-SelfTestTask
   throw "the installed heffy.exe did not start and connect to the bundled brain"
 }
 if (-not $SelfTestHome -or -not $SelfTestHome.StartsWith([IO.Path]::GetTempPath(), [StringComparison]::OrdinalIgnoreCase)) {
+  Stop-SelfTestTask
   throw "the self-test did not keep its files in a folder of its own under TEMP ('$SelfTestHome')"
 }
 $Running = @(Get-Installed)
@@ -228,7 +319,11 @@ New-ItemProperty -LiteralPath $RunKey -Name "Heffy" -PropertyType String -Value 
 Write-Host "uninstall, with the app and its brain running"
 $Code = Invoke-Msiexec @("/x", "`"$Msi`"", "/qn", "/norestart", "/l*v", "`"$(Join-Path $Logs 'uninstall.log')`"")
 if ($Code -ne 0) { throw "the uninstall needs a restart (exit $Code): something still held the installed files" }
-if (-not $App.WaitForExit(10000)) { throw "the uninstall did not end heffy.exe" }
+$ExitDeadline = (Get-Date).AddSeconds(10)
+while ((Get-Date) -lt $ExitDeadline -and @(Get-Installed | Where-Object { $_.Name -eq "heffy.exe" }).Count -gt 0) {
+  Start-Sleep -Milliseconds 200
+}
+if (@(Get-Installed | Where-Object { $_.Name -eq "heffy.exe" }).Count -gt 0) { throw "the uninstall did not end heffy.exe" }
 $Left = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.ProcessId -in @($Brain | ForEach-Object { $_.ProcessId }) })
 if ($Left) { throw "the brain (python.exe $($Left[0].ProcessId)) still runs after the uninstall" }
 Write-Host "the uninstall ended the app and its brain"
@@ -242,6 +337,7 @@ if (Get-ItemProperty -LiteralPath $RunKey -Name "Heffy" -ErrorAction SilentlyCon
   Remove-ItemProperty -LiteralPath $RunKey -Name "Heffy"
   throw "the Open Heffy when I sign in value is still there after uninstall"
 }
+Stop-SelfTestTask
 Remove-Item -LiteralPath $AppHome -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $SelfTestHome -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host "install check: PASS"
