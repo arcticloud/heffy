@@ -6775,7 +6775,7 @@ fn crash_reports_cannot_be_turned_on_while_the_agent_acts_and_are_sealed_when_tu
     assert!(h.ctl.busy());
     let mut on = h.ctl.settings().clone();
     on.crash_reports = true;
-    assert_eq!(super::state::weakens_safety(&h.ctl.settings(), &on), Some("crash reports"));
+    assert_eq!(super::state::weakens_safety(h.ctl.settings(), &on), Some("crash reports"));
     h.act(UiAction::SaveSettings { settings: on });
     assert!(!h.ctl.settings().crash_reports, "the agent's run cannot turn it on");
     // Once the task ends, the person's own switch turns it on and the
