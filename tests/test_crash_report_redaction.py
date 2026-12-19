@@ -13,7 +13,12 @@ privacy URL allowlist and the onboarding/settings controls.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import subprocess
+import sys
+import zipfile
 from pathlib import Path
 
 from heffy.redact import redact as py_redact
@@ -204,3 +209,42 @@ def test_onboarding_checkbox_is_unchecked_and_adds_no_step() -> None:
     assert 'return path == "/src/privacy.html";' in allowed
     css = STYLE_CSS.read_text(encoding="utf-8")
     assert "/* 026-L8-crash-client start */" in css and ".ob-crash-check" in css
+
+
+def _build_wheel(out: Path) -> Path:
+    """Build the heffy wheel into `out` and return the newest wheel file."""
+    out.mkdir(parents=True, exist_ok=True)
+    uv = shutil.which("uv")
+    if uv:
+        cmd = [uv, "build", "--wheel", "--out-dir", str(out)]
+    else:
+        cmd = [sys.executable, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(out), str(ROOT)]
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=300)
+    assert proc.returncode == 0, f"{cmd} failed:\n{proc.stdout}\n{proc.stderr}"
+    wheels = sorted(out.glob("heffy-*.whl"), key=lambda p: p.stat().st_mtime)
+    assert wheels, "the wheel build produced a wheel"
+    return wheels[-1]
+
+
+def test_egress_hosts_json_ships_in_the_wheel_and_a_missing_file_falls_back(monkeypatch, tmp_path) -> None:
+    configured = os.environ.get("HEFFY_WHEEL_DIR")
+    out = Path(configured) if configured else tmp_path
+    wheel = _build_wheel(out)
+    with zipfile.ZipFile(wheel) as archive:
+        names = archive.namelist()
+        assert "heffy/safety/egress_hosts.json" in names, "the MSI wheel ships the shared allowlist"
+        installed = json.loads(archive.read("heffy/safety/egress_hosts.json").decode("utf-8"))
+    disk = json.loads(HOSTS_JSON.read_text(encoding="utf-8"))
+    assert installed == disk, "the wheel carries the same allowlist as the repository"
+    assert disk == {"crash_reports": list(egress.FALLBACK_CRASH_HOSTS)}, "compiled-in fallback matches the JSON"
+    # A missing file is not an import crash: the path is monkeypatched to a
+    # file that does not exist and the loader returns the same compiled list.
+    missing = tmp_path / "missing-egress_hosts.json"
+    assert not missing.exists()
+    monkeypatch.setattr(egress, "EGRESS_HOSTS_FILE", missing)
+    assert egress.load_egress_hosts() == disk == {"crash_reports": [egress.CRASH_HOST]}
+    # Unreadable JSON falls back too instead of raising at import time.
+    broken = tmp_path / "broken-egress_hosts.json"
+    broken.write_text("{not json", encoding="utf-8")
+    assert egress.load_egress_hosts(broken) == disk
+    assert egress.load_egress_hosts(missing) == disk

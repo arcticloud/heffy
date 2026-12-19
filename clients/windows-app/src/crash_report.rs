@@ -41,6 +41,10 @@ pub const CRASH_PATH: &str = "/v1/crash";
 /// Unsealed marker in the data dir making the next start stay off after a
 /// revocation, even when the protected copy still says on.
 pub const REVOKED_MARKER: &str = "crash-reports.revoked";
+/// Unsealed record in the data dir that only a successful opt-in creates.
+/// Startup turns uploads on only when the protected copy says on AND this
+/// file exists (and no revocation marker is present).
+pub const OPTIN_FILE: &str = "crash-reports.optin";
 /// Tries in all (the send on the crash plus retries at the next starts).
 pub const MAX_ATTEMPTS: u32 = 3;
 /// The server refuses bodies over 64 KB; the serialized body stays under it.
@@ -75,6 +79,42 @@ struct Pending {
     attempts: u32,
 }
 
+/// The send-start gate: a mutex-like lock held by the worker from its final
+/// consent check through WinHTTP's `WinHttpSendRequest` returning. Revocation
+/// takes the same gate before flipping the switch, so a send either has fully
+/// started before the click or never starts. Unlike a `MutexGuard` it can be
+/// released from inside the transport, right after `WinHttpSendRequest`
+/// returns, while the response is still pending.
+struct SendGate {
+    busy: Mutex<bool>,
+    free: Condvar,
+}
+
+impl SendGate {
+    fn new() -> Self {
+        Self {
+            busy: Mutex::new(false),
+            free: Condvar::new(),
+        }
+    }
+
+    /// Waits until no other send-start or revocation holds the gate, then takes it.
+    fn enter(&self) {
+        let mut busy = lock(&self.busy);
+        while *busy {
+            busy = self.free.wait(busy).unwrap_or_else(|e| e.into_inner());
+        }
+        *busy = true;
+    }
+
+    /// Gives the gate up; the next waiter may proceed.
+    fn leave(&self) {
+        let mut busy = lock(&self.busy);
+        *busy = false;
+        self.free.notify_all();
+    }
+}
+
 /// One HTTP attempt's cancellation token. Revocation cancels it: an injected
 /// transport sees the flag through [`wait_cancelled`](Cancel::wait_cancelled)
 /// and the Windows transport closes the attached in-flight WinHTTP request
@@ -82,6 +122,10 @@ struct Pending {
 pub(crate) struct Cancel {
     state: Mutex<CancelState>,
     signal: Condvar,
+    /// The send-start gate held by the worker during this attempt, released
+    /// once (after `WinHttpSendRequest` returns, or when the transport returns).
+    gate: Option<Arc<SendGate>>,
+    gate_released: AtomicBool,
 }
 
 struct CancelState {
@@ -92,6 +136,7 @@ struct CancelState {
 }
 
 impl Cancel {
+    #[cfg(test)]
     fn new() -> Self {
         Self {
             state: Mutex::new(CancelState {
@@ -100,6 +145,32 @@ impl Cancel {
                 handle: None,
             }),
             signal: Condvar::new(),
+            gate: None,
+            gate_released: AtomicBool::new(true),
+        }
+    }
+
+    fn with_gate(gate: Arc<SendGate>) -> Self {
+        Self {
+            state: Mutex::new(CancelState {
+                cancelled: false,
+                #[cfg(windows)]
+                handle: None,
+            }),
+            signal: Condvar::new(),
+            gate: Some(gate),
+            gate_released: AtomicBool::new(false),
+        }
+    }
+
+    /// Releases the send-start gate once, right after `WinHttpSendRequest`
+    /// returns. A transport that never calls it releases the gate when it
+    /// returns (the worker calls this again; the second call is a no-op).
+    fn release_send_gate(&self) {
+        if let Some(gate) = &self.gate
+            && !self.gate_released.swap(true, Ordering::SeqCst)
+        {
+            gate.leave();
         }
     }
 
@@ -191,9 +262,10 @@ pub fn allowed_host(host: &str) -> bool {
 struct SwitchState {
     opted_in: AtomicBool,
     keep_on_pc: AtomicBool,
-    /// Serializes the final consent check and in-flight registration against
-    /// revocation (which clears the switch and cancels the registered try).
-    gate: Mutex<()>,
+    /// Serializes the final consent check and send start against revocation,
+    /// which clears the switch and cancels the registered try before closing
+    /// any open request handle.
+    gate: Arc<SendGate>,
     current: Mutex<Option<Arc<Cancel>>>,
     /// Report ids already owned by a send in this session.
     claimed: Mutex<Vec<String>>,
@@ -204,7 +276,7 @@ impl SwitchState {
         Self {
             opted_in: AtomicBool::new(opted_in),
             keep_on_pc: AtomicBool::new(keep_on_pc),
-            gate: Mutex::new(()),
+            gate: Arc::new(SendGate::new()),
             current: Mutex::new(None),
             claimed: Mutex::new(Vec::new()),
         }
@@ -272,34 +344,42 @@ pub fn set_offline(on_this_pc: bool) {
 }
 
 /// The controller calls this only after a successful protected opt-in write
-/// in this session: the revocation marker goes and the switch turns on.
+/// in this session: the unsealed opt-in file is written, the revocation
+/// marker goes and the switch turns on. If the opt-in file cannot be written
+/// the switch stays off and the next start needs a fresh successful opt-in.
 pub fn arm(local_dir: &Path, data_dir: &Path) {
-    let _ = std::fs::remove_file(revoked_marker(data_dir));
-    let state = controller_state();
-    {
-        let _gate = lock(&state.gate);
-        state.opted_in.store(true, Ordering::SeqCst);
+    let _ = std::fs::create_dir_all(data_dir);
+    let recorded = crate::settings::write_atomic(&optin_file(data_dir), b"optin\n").is_ok();
+    if recorded {
+        let _ = std::fs::remove_file(revoked_marker(data_dir));
     }
-    wake_flush(local_dir);
+    let state = controller_state();
+    state.gate.enter();
+    state.opted_in.store(recorded, Ordering::SeqCst);
+    state.gate.leave();
+    if recorded {
+        wake_flush(local_dir);
+    }
 }
 
 /// The controller calls this the moment the person revokes, before any
-/// protected write is attempted. The unsealed marker is written in the data
-/// dir first, the switch turns off and any in-flight request is cancelled.
-/// Even when the protected write fails or is skipped, the next start finds
-/// the marker and stays off.
+/// protected write is attempted. The unsealed opt-in file is deleted first,
+/// then the revocation marker is written in the data dir, then (in the
+/// controller) the protected copy changes; any one of the three succeeding
+/// keeps the next start off. The switch turns off under the send-start gate
+/// and any registered request is cancelled, closing its open handle.
 pub fn revoke(local_dir: &Path, data_dir: &Path) {
     let _ = std::fs::create_dir_all(data_dir);
+    let _ = std::fs::remove_file(optin_file(data_dir));
     let _ = std::fs::write(revoked_marker(data_dir), b"revoked\n");
     let state = controller_state();
-    {
-        let _gate = lock(&state.gate);
-        state.opted_in.store(false, Ordering::SeqCst);
-        let current = lock(&state.current).take();
-        if let Some(cancel) = current {
-            cancel.cancel();
-        }
+    state.gate.enter();
+    state.opted_in.store(false, Ordering::SeqCst);
+    let current = lock(&state.current).take();
+    if let Some(cancel) = current {
+        cancel.cancel();
     }
+    state.gate.leave();
     clear_pending(local_dir);
 }
 
@@ -308,9 +388,25 @@ pub fn revoked_marker(data_dir: &Path) -> PathBuf {
     data_dir.join(REVOKED_MARKER)
 }
 
-/// True when the data dir carries the revocation marker.
+/// True when the data dir carries the revocation marker file.
 pub fn revocation_marked(data_dir: &Path) -> bool {
-    revoked_marker(data_dir).exists()
+    revoked_marker(data_dir).is_file()
+}
+
+/// The unsealed file only a successful opt-in creates.
+pub fn optin_file(data_dir: &Path) -> PathBuf {
+    data_dir.join(OPTIN_FILE)
+}
+
+/// True when a successful opt-in left its unsealed record in the data dir.
+pub fn optin_recorded(data_dir: &Path) -> bool {
+    optin_file(data_dir).is_file()
+}
+
+/// Whether a start may turn crash reports on: the protected copy says on,
+/// there is no revocation marker, and the unsealed opt-in record exists.
+pub fn startup_allowed(data_dir: &Path, protected_on: bool) -> bool {
+    protected_on && !revocation_marked(data_dir) && optin_recorded(data_dir)
 }
 
 /// Installs Heffy's panic hook: the frame-only report is recorded before the
@@ -390,21 +486,21 @@ fn valid_frame_line(line: &str) -> bool {
 }
 
 /// The controller's start call: sets the session switch on only when the
-/// protected copy says on and no revocation marker is in the data dir.
+/// protected copy says on, no revocation marker is in the data dir, and the
+/// unsealed opt-in file only a successful opt-in creates is present.
 /// Off clears any waiting report; on wakes the queue thread to retry them.
 pub fn start(local_dir: &Path, data_dir: &Path, opted_in: bool) {
     let state = controller_state();
-    let armed = opted_in && !revocation_marked(data_dir);
-    {
-        let _gate = lock(&state.gate);
-        // A new start begins a fresh session for the per-report-id claims.
-        lock(&state.claimed).clear();
-        state.opted_in.store(armed, Ordering::SeqCst);
-        let current = lock(&state.current).take();
-        if let Some(cancel) = current {
-            cancel.cancel();
-        }
+    let armed = startup_allowed(data_dir, opted_in);
+    state.gate.enter();
+    // A new start begins a fresh session for the per-report-id claims.
+    lock(&state.claimed).clear();
+    state.opted_in.store(armed, Ordering::SeqCst);
+    let current = lock(&state.current).take();
+    if let Some(cancel) = current {
+        cancel.cancel();
     }
+    state.gate.leave();
     if state.allowed() {
         wake_flush(local_dir);
     } else {
@@ -890,30 +986,34 @@ fn deliver_file(path: &Path) -> bool {
         }
         body = serialized;
     }
-    let cancel = Arc::new(Cancel::new());
-    {
-        // The final switch check and the registration of this attempt are
-        // one step with revocation: either the switch is still on here, or
-        // this POST never starts; a later revocation cancels it by handle.
-        let _gate = lock(&state.gate);
-        if !state.allowed() {
-            drop(_gate);
-            let _q = lock(&QUEUE_LOCK);
-            let _ = std::fs::remove_file(path);
-            return false;
-        }
-        *lock(&state.current) = Some(cancel.clone());
+    let cancel = Arc::new(Cancel::with_gate(state.gate.clone()));
+    // The final switch check and the start of the request are one step with
+    // revocation: the worker holds the send-start gate from the check through
+    // WinHttpSendRequest returning, and revocation takes the same gate before
+    // flipping the switch and cancelling (closing) any open handle. So a send
+    // either fully started before the click or never starts at all.
+    state.gate.enter();
+    if !state.allowed() {
+        state.gate.leave();
+        let _q = lock(&QUEUE_LOCK);
+        let _ = std::fs::remove_file(path);
+        return false;
     }
+    *lock(&state.current) = Some(cancel.clone());
     let transport = current_transport();
     let status = transport(&body, &cancel);
+    // The real transport releases the gate right after WinHttpSendRequest
+    // returns; for a transport that did not, the gate is given up here.
+    cancel.release_send_gate();
     let ok = !cancel.is_cancelled() && state.allowed() && delivered(status);
+    state.gate.enter();
     {
-        let _gate = lock(&state.gate);
         let mut current = lock(&state.current);
         if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &cancel)) {
             *current = None;
         }
     }
+    state.gate.leave();
     if ok {
         let _q = lock(&QUEUE_LOCK);
         let _ = std::fs::remove_file(path);
@@ -1205,6 +1305,12 @@ fn send_request(
             0,
         )
     };
+    // WinHttpSendRequest has returned: the request has fully started (or
+    // failed to). Revocation may now proceed, flip the switch and close the
+    // open handle below to abort a pending response.
+    if let Some(cancel) = cancel {
+        cancel.release_send_gate();
+    }
     if sent == 0 {
         return Err("send failed".into());
     }
@@ -1839,6 +1945,12 @@ mod tests {
         dir.join("data")
     }
 
+    /// The unsealed record a successful opt-in leaves in the data dir.
+    fn record_optin(data: &Path) {
+        std::fs::create_dir_all(data).unwrap();
+        std::fs::write(optin_file(data), b"optin\n").unwrap();
+    }
+
     /// A local fake of the crash Worker on 127.0.0.1: reads one HTTP request
     /// and answers with `status`. Returns the request body and the listener.
     fn fake_server(
@@ -1977,6 +2089,7 @@ mod tests {
         );
         assert!(pending_files(&dir).is_empty(), "the delivered report is gone");
         // A start pass sends nothing again: exactly one request in all.
+        record_optin(&data);
         start(&dir, &data, true);
         test_support::wait_idle();
         assert_eq!(calls.load(Ordering::SeqCst), 1, "exactly one request in all");
@@ -2046,6 +2159,7 @@ mod tests {
                 .attempts
         };
         assert_eq!(attempts_on_disk(&dir), 1, "attempt persisted");
+        record_optin(&data);
         start(&dir, &data, true);
         test_support::wait_idle();
         assert_eq!(
@@ -2096,6 +2210,7 @@ mod tests {
             true,
             false,
         );
+        record_optin(&data);
         start(&dir, &data, true);
         start(&dir, &data, true);
         test_support::wait_idle();
@@ -2114,9 +2229,12 @@ mod tests {
         let gate = Arc::new((Mutex::new((false, false)), std::sync::Condvar::new()));
         let g = gate.clone();
         let _rt = test_support::install(
-            move |_body: &str, _cancel: &Cancel| {
+            move |_body: &str, cancel: &Cancel| {
                 // Hold the one worker busy while the startup flush and the
-                // crash job queue up behind an earlier failed send.
+                // crash job queue up behind an earlier failed send. The send
+                // phase is over (the response is pending), so the send-start
+                // gate is free for the startup pass.
+                cancel.release_send_gate();
                 if c.fetch_add(1, Ordering::SeqCst) == 0 {
                     let mut state = g.0.lock().unwrap();
                     state.0 = true;
@@ -2141,6 +2259,7 @@ mod tests {
         }
         // The startup flush is queued first, then a crash writes its report
         // and queues its crash job. The worker reaches the flush first.
+        record_optin(&data);
         start(&dir, &data, true);
         let dir2 = dir.clone();
         let crash_job = std::thread::spawn(move || record_crash_at(&dir2, "rust_panic", &sample_frames()));
@@ -2188,57 +2307,126 @@ mod tests {
     }
 
     #[test]
-    fn opt_out_clears_waiting_and_aborts_an_in_flight_post_and_never_recreates_the_queue() {
+    fn opt_out_waits_for_a_blocked_send_start_and_aborts_the_waiting_response_without_recreating_the_queue() {
         let dir = dir("crash-revoke-race");
         let data = data_dir(&dir);
-        let entered = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
-        let ent = entered.clone();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
         let calls = Arc::new(AtomicUsize::new(0));
         let c = calls.clone();
         let _rt = test_support::install(
             move |_body: &str, cancel: &Cancel| {
                 c.fetch_add(1, Ordering::SeqCst);
-                {
-                    let mut e = ent.0.lock().unwrap();
-                    *e = true;
-                    ent.1.notify_all();
-                }
-                // The injected transport blocks until revocation cancels it,
-                // like an aborted WinHTTP POST with no response.
+                entered_tx.send(()).unwrap();
+                // Blocked inside the send phase (WinHttpSendRequest has not
+                // returned yet): the send-start gate is still held.
+                release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("the test releases the blocked send");
+                // WinHttpSendRequest has returned; the response is now pending.
+                cancel.release_send_gate();
                 assert!(
                     cancel.wait_cancelled(Duration::from_secs(5)),
-                    "revocation cancelled the send"
+                    "revocation cancelled the waiting response"
                 );
                 Err("aborted".into())
             },
             true,
             false,
         );
-        let dir2 = dir.clone();
-        let worker = std::thread::spawn(move || record_crash_at(&dir2, "rust_panic", &sample_frames()));
-        {
-            let mut e = entered.0.lock().unwrap();
-            while !*e {
-                e = entered.1.wait(e).unwrap();
+        record_optin(&data);
+        let report = build_report("rust_panic", &sample_frames());
+        let path = write_pending(&dir, &report, 0).unwrap();
+        let deliver_path = path.clone();
+        let worker = std::thread::spawn(move || deliver_file(&deliver_path));
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the worker reached the transport");
+        // While the send phase is blocked, a revoke writes the durable marker
+        // but waits for the gate before flipping the switch.
+        let probe_data = data.clone();
+        let probe = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !revocation_marked(&probe_data) {
+                assert!(std::time::Instant::now() < deadline, "revocation wrote its marker");
+                std::thread::sleep(Duration::from_millis(1));
             }
-        }
-        // Opt-out while the POST is in flight: the switch goes off and the
-        // in-flight attempt is cancelled before any protected write.
+            // An ungated revoke would have flipped the switch by now; with the
+            // gate held by the blocked send it must still be on.
+            std::thread::sleep(Duration::from_millis(120));
+            assert!(test_support::allowed(), "revocation waits for the send-start gate");
+            release_tx.send(()).unwrap();
+        });
         revoke(&dir, &data);
-        assert!(!test_support::allowed(), "off immediately");
-        assert!(revocation_marked(&data), "durable revocation marker written");
-        assert!(pending_files(&dir).is_empty(), "opt-out cleared the queue");
+        probe.join().unwrap();
         worker.join().unwrap();
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "only the request already in flight");
         assert!(
-            pending_files(&dir).is_empty(),
-            "the failing worker did not recreate the queue file"
+            !test_support::allowed(),
+            "off once the started send is past WinHttpSendRequest"
         );
+        assert!(revocation_marked(&data), "durable revocation marker written");
+        assert!(!optin_recorded(&data), "the unsealed opt-in file was deleted first");
+        assert!(pending_files(&dir).is_empty(), "opt-out cleared the queue");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "only the request already in the send phase"
+        );
+        // The failing worker did not recreate the queue file.
+        assert!(pending_files(&dir).is_empty());
         // A new crash after opt-out writes only the local report.
         record_crash_at(&dir, "rust_panic", &sample_frames());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert!(pending_files(&dir).is_empty());
         assert!(reports_dir(&dir).join(LOCAL_REPORT).exists());
+        // A report queued after revocation never starts a send at all.
+        let late = write_pending(&dir, &build_report("rust_panic", &sample_frames()), 0).unwrap();
+        assert!(!deliver_file(&late), "the late report is not sent");
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "no send starts while off");
+        assert!(!late.exists(), "the late report file is removed");
+    }
+
+    #[test]
+    fn startup_needs_both_the_protected_yes_and_the_unsealed_opt_in_file() {
+        let dir = dir("crash-optin-file");
+        let data = data_dir(&dir);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let _rt = test_support::install(
+            move |_body: &str, _cancel: &Cancel| {
+                c.fetch_add(1, Ordering::SeqCst);
+                Ok(202)
+            },
+            true,
+            false,
+        );
+        // Protected copy says on, but no opt-in file exists: stays off.
+        start(&dir, &data, true);
+        test_support::wait_idle();
+        assert!(!test_support::allowed(), "sealed on alone does not arm");
+        assert!(pending_files(&dir).is_empty());
+        // Opt-in file exists, but the protected copy says off: stays off.
+        record_optin(&data);
+        start(&dir, &data, false);
+        test_support::wait_idle();
+        assert!(!test_support::allowed(), "the opt-in file alone does not arm");
+        // Both present and no revocation marker: on.
+        start(&dir, &data, true);
+        test_support::wait_idle();
+        assert!(test_support::allowed(), "both together arm the session");
+        record_crash_at(&dir, "rust_panic", &sample_frames());
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "armed session sends");
+        // Revocation deletes the opt-in file first; even with the protected
+        // copy still on, the next start is off.
+        revoke(&dir, &data);
+        assert!(!optin_recorded(&data), "revoke deleted the opt-in file");
+        assert!(revocation_marked(&data));
+        start(&dir, &data, true);
+        test_support::wait_idle();
+        assert!(!test_support::allowed(), "revoked profile stays off at the next start");
     }
 
     #[test]
@@ -2321,6 +2509,7 @@ mod tests {
         for p in [&p1, &p2, &p3, &p4, &p5, &p6] {
             assert!(p.exists());
         }
+        record_optin(&data);
         start(&dir, &data, true);
         test_support::wait_idle();
         assert_eq!(
@@ -2511,6 +2700,7 @@ mod tests {
             false,
         );
         let path = write_pending(&dir, &r, 0).unwrap();
+        record_optin(&data);
         start(&dir, &data, true);
         test_support::wait_idle();
         assert_eq!(calls.load(Ordering::SeqCst), 1, "capped report was sent");
@@ -2534,6 +2724,7 @@ mod tests {
         let stale = build_report("rust_panic", &sample_frames());
         let path = write_pending(&dir, &stale, 0).unwrap();
         record_crash_at(&dir, "rust_panic", &sample_frames());
+        record_optin(&data);
         start(&dir, &data, true);
         test_support::wait_idle();
         assert_eq!(calls.load(Ordering::SeqCst), 0, "strict offline blocks every upload");

@@ -71,9 +71,27 @@ OFFLINE_STT = frozenset({"fake", "off"})
 # The one authoritative host allowlist: `egress_hosts.json` next to this
 # module, shared with the Windows app, which embeds the same file with
 # include_str! (`EGRESS_HOSTS_JSON` in clients/windows-app/src/crash_report.rs).
-# Nothing else may add a host here.
+# Nothing else may add a host here. The wheel ships the JSON as package data
+# (pyproject.toml [tool.setuptools.package-data]); the same list is compiled in
+# below so an install without the data file still starts instead of failing.
 EGRESS_HOSTS_FILE = Path(__file__).with_name("egress_hosts.json")
-_EGRESS_HOSTS = json.loads(EGRESS_HOSTS_FILE.read_text(encoding="utf-8"))
+FALLBACK_CRASH_HOSTS = ("REPLACE_WITH_WORKER_HOSTNAME",)
+
+
+def load_egress_hosts(path: Path | None = None) -> dict:
+    """Read the shared allowlist from `path` (default `EGRESS_HOSTS_FILE`);
+    a missing or unreadable file falls back to the list compiled into this module."""
+    target = EGRESS_HOSTS_FILE if path is None else path
+    try:
+        loaded = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        loaded = None
+    if not isinstance(loaded, dict):
+        return {"crash_reports": list(FALLBACK_CRASH_HOSTS)}
+    return loaded
+
+
+_EGRESS_HOSTS = load_egress_hosts()
 CRASH_ALLOWED_HOSTS = frozenset(
     host.strip()
     for host in _EGRESS_HOSTS.get("crash_reports", [])

@@ -769,10 +769,11 @@ impl Controller {
             &mut |s: &Settings| ports.keys.safety_write(s),
         );
         let mut settings = boot.settings;
-        // 026-L8-crash-client: a revocation marker in the data dir forces
-        // crash reports off at this start, whatever the protected copy still
-        // says, until the next successful protected opt-in removes it.
-        if crate::crash_report::revocation_marked(&ports.data_dir) {
+        // 026-L8-crash-client: crash reports start on only when the protected
+        // copy says on AND a previous successful opt-in left its unsealed
+        // `crash-reports.optin` file AND no revocation marker exists. A
+        // revoked or never-opted-in profile shows off and stays off.
+        if !crate::crash_report::startup_allowed(&ports.data_dir, settings.crash_reports) {
             settings.crash_reports = false;
         }
         // The sender reads only the in-process switch and the in-memory
