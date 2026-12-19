@@ -483,11 +483,12 @@ pub struct Client<T: Transport> {
     line_hook: Option<LineHook>,
     /// The app's exactly-once ledger (see [`LedgerHook`]).
     ledger: Option<LedgerHook>,
-    /// Highest ledger step received from the brain so far (issue #11):
-    /// (task id, step id, its serial number). Every frame is stamped with it
-    /// as `after_task` / `after_step` before its capture starts, so recovery
-    /// after an uncertain step uses causal ordering instead of clocks.
-    last_step: Option<(String, String, u64)>,
+    /// Highest ledger (task id, step id, its serial number, delivery
+    /// attempt) received from the brain so far (issue #11). Every frame is
+    /// stamped with it as `after_task` / `after_step` / `after_attempt`
+    /// before its capture starts, so recovery after an uncertain step uses
+    /// causal ordering and the latest delivery attempt instead of clocks.
+    last_step: Option<(String, String, u64, Option<u64>)>,
     /// Asked confirmations not answered yet, with when each one denies.
     confirms: Vec<(String, Instant)>,
     /// Microphone frames have their own sequence (media kind 2).
@@ -1418,9 +1419,13 @@ impl<T: Transport> Client<T> {
         self.seq
     }
 
-    /// Remember the highest ledger step id received from the brain (issue
-    /// #11), whether or not it was applied: the brain's step ids are `sN`
-    /// with a serial that only grows in the session. A command without both
+    /// Remember the highest ledger (step, attempt) received from the brain
+    /// (issue #11), whether or not it was applied: the brain's step ids are
+    /// `sN` with a serial that only grows in the session, and every delivery
+    /// of a step carries an attempt number (1 for the first, going up on a
+    /// retry or same-id recovery). A later attempt of the same step raises
+    /// the stamp; a missing or invalid attempt is kept absent so the frame
+    /// stamp never unlocks recovery (fail closed). A command without both
     /// ids (moves, releases, direct calls) leaves the stamp unchanged.
     fn note_received_steps(&mut self, cmds: &[WireCommand]) {
         for c in cmds {
@@ -1437,8 +1442,16 @@ impl<T: Transport> Client<T> {
             else {
                 continue;
             };
-            if self.last_step.as_ref().map_or(true, |(_, _, old)| serial > *old) {
-                self.last_step = Some((task.to_string(), step.to_string(), serial));
+            let attempt = c.attempt.filter(|a| *a >= 1);
+            let rank = (serial, attempt.unwrap_or(0));
+            let higher = self
+                .last_step
+                .as_ref()
+                .map_or(true, |(_, _, old_serial, old_attempt)| {
+                    rank > (*old_serial, old_attempt.unwrap_or(0))
+                });
+            if higher {
+                self.last_step = Some((task.to_string(), step.to_string(), serial, attempt));
             }
         }
     }
@@ -1472,8 +1485,11 @@ impl<T: Transport> Client<T> {
         // was posted before this instant and none during the grab.
         let captured = self.now();
         // Snapshot the ledger stamp when the capture starts: the highest
-        // step id received so far, whether applied or not (issue #11).
-        let after = self.last_step.as_ref().map(|(t, s, _)| (t.clone(), s.clone()));
+        // (step, attempt) received so far, whether applied or not (issue #11).
+        let after = self
+            .last_step
+            .as_ref()
+            .map(|(t, s, _, a)| (t.clone(), s.clone(), *a));
         let frame = self.b.capture.grab(display, &plan);
         if let Some(note) = self.b.capture.take_note() {
             self.note(note);
@@ -1499,8 +1515,9 @@ impl<T: Transport> Client<T> {
             region: private.then_some(plan.region),
             windows: plan.windows,
             captured: Some(captured),
-            after_task: after.as_ref().map(|(t, _)| t.clone()),
-            after_step: after.as_ref().map(|(_, s)| s.clone()),
+            after_task: after.as_ref().map(|(t, _, _)| t.clone()),
+            after_step: after.as_ref().map(|(_, s, _)| s.clone()),
+            after_attempt: after.as_ref().and_then(|(_, _, a)| *a),
         };
         self.send(ev::FRAME_META, &meta)?;
         self.frames.push_back((

@@ -136,16 +136,22 @@ step is already applied with `ok: true` and an `observed`
 `{"via": "ledger", "status": "already_applied", "step_id": ...}`. The brain
 never re-sends a step whose observation says `already_applied`.
 
+Every delivery of a ledgered action carries an `attempt` number chosen by
+the brain: the first delivery of a step is 1, each later delivery of the
+same step (an explicit retry or a same-id recovery after a lost
+acknowledgement) goes up by one, and a new step starts again at 1.
+
 `status` `uncertain` says the client cannot vouch for the step (it was
 interrupted with it, its effect was partial or ambiguous, or its
 acknowledgement was lost): nothing repeats blindly, the brain waits for a
 fresh capture and the planner reads the screen and decides. Freshness is
 causal, never a clock comparison across two machines: the client stamps
-every `media.frame.meta` with `after_task` and `after_step`, the highest
-ledger step id it had received (applied or not) before the capture
-started. Recovery unlocks only on a frame of the same task whose
-`after_step` is at least the uncertain step; a frame without the stamp
-never unlocks it (fail closed), whatever its timestamps say. `status`
+every `media.frame.meta` with `after_task`, `after_step` and
+`after_attempt`, the highest ledger `(step, attempt)` it had received
+(applied or not) before the capture started. Recovery unlocks only on a
+frame of the same task whose `(after_step, after_attempt)` is at least
+the uncertain step and its latest dispatched attempt; a stamp without an
+attempt never unlocks it (fail closed), whatever its timestamps say. `status`
 `not_retried` says the step failed with a confirmed no effect earlier and
 the line carried no `retry`: such a step runs again only when the brain
 explicitly re-sends the same task and step ids with `retry: true`.

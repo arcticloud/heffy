@@ -421,10 +421,11 @@
         "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
         "windows": {"type": "integer", "minimum": 0},
         "captured": {"type": "number", "description": "When the frame's pixels were captured, on the same client clock as the frame's ts and a command result's at (never later than ts). The brain counts a frame captured after an input's at as showing that input, even when it arrives before the acknowledgement, and never one captured before. Without it the brain counts frames that arrive after the acknowledgement."},
-        "after_task": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional (the exactly-once action ledger, issue #11): the task id of the highest ledger step this client had RECEIVED before the frame's capture started. Sent together with after_step. Recovery after an uncertain step compares this stamp with the uncertain step's task: clocks on two machines are never compared."},
-        "after_step": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional (issue #11): the highest ledger step id this client had RECEIVED (not only applied) before the frame's capture started, for after_task. The client stamps every frame with it. Recovery after a lost acknowledgement or an uncertain result unlocks only on a frame of the same task whose after_step is at least the uncertain step; a frame without the stamp never unlocks (fail closed), whatever its timestamps say."}
+        "after_task": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional (the exactly-once action ledger, issue #11): the task id of the highest ledger (step, attempt) this client had RECEIVED before the frame's capture started. Sent together with after_step and after_attempt. Recovery after an uncertain step compares this stamp with the uncertain step's task: clocks on two machines are never compared."},
+        "after_step": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional (issue #11): the highest ledger step id this client had RECEIVED (not only applied) before the frame's capture started, for after_task. The client stamps every frame with it. Recovery after a lost acknowledgement or an uncertain result unlocks only on a frame of the same task whose (after_step, after_attempt) is at least the uncertain step and its LATEST dispatched attempt; a frame without the stamp or without its attempt never unlocks (fail closed), whatever its timestamps say."},
+        "after_attempt": {"type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Optional (issue #11): the delivery attempt number of after_step this client had RECEIVED before the capture started (1 for a step's first delivery, going up on a retry or same-id recovery). Missing in a stamp never unlocks recovery (fail closed)."}
       },
-      "examples": [{"seq": 17, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": []}, {"seq": 18, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.483}, {"seq": 19, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.5, "after_task": "s_a1b2c3d4:7", "after_step": "s3"}]
+      "examples": [{"seq": 17, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": []}, {"seq": 18, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.483}, {"seq": 19, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.5, "after_task": "s_a1b2c3d4:7", "after_step": "s3", "after_attempt": 2}]
     },
     "WakeStart": {
       "x-events": ["wake.start"], "x-direction": "client-to-brain",
@@ -652,10 +653,13 @@
         "step_id": {"description": "Optional (issue #11): a step id bound to this one command, unique within `task_id` and never reused for a different action of the same task. The client records each step once in its ledger and answers a line whose step is already applied with an `observed` `StepObservation` of `already_applied` instead of acting again. Both `task_id` and `step_id` are required for ledgering.",
                     "type": "string"},
         "retry": {"description": "Optional (issue #11): true only when the brain explicitly re-sends a step it knows the client reported failed with no effect. A failed step runs again only with this flag; without it the client answers `not_retried`. A partial or ambiguous outcome is `uncertain`, never retried without a fresh capture.",
-                   "type": "boolean"}
+                   "type": "boolean"},
+        "attempt": {"description": "Optional (issue #11): every delivery of a ledgered action carries an attempt number chosen by the brain. The first delivery of a step is 1; each later delivery of the same step (an explicit retry, a same-id recovery after a lost acknowledgement) goes up by one; a new step starts again at 1. The client stamps every frame with the highest (step, attempt) it had received before capture, so recovery after an uncertain step needs a capture taken after the latest dispatched attempt.",
+                    "type": "integer", "minimum": 1, "maximum": 9007199254740991}
       },
       "examples": [{"cmd_id": "0003", "line": "press #2", "seq": 18, "frame_seq": 18, "mode": "background", "element": {"table": "t1", "n": 2}},
-                   {"cmd_id": "0004", "line": "type #2 \"Heffy\"", "seq": 19, "frame_seq": 19, "mode": "background", "element": {"table": "t1", "n": 2}, "task_id": "s_a1b2c3d4:7", "step_id": "s3", "retry": false}]
+                   {"cmd_id": "0004", "line": "type #2 \"Heffy\"", "seq": 19, "frame_seq": 19, "mode": "background", "element": {"table": "t1", "n": 2}, "task_id": "s_a1b2c3d4:7", "step_id": "s3", "retry": false, "attempt": 1},
+                   {"cmd_id": "0005", "line": "type #2 \"Heffy\"", "seq": 20, "frame_seq": 20, "mode": "background", "element": {"table": "t1", "n": 2}, "task_id": "s_a1b2c3d4:7", "step_id": "s3", "retry": true, "attempt": 2}]
     },
     "StepObservation": {
       "x-direction": "client-to-brain",

@@ -275,6 +275,7 @@ mod tests {
             task_id: None,
             step_id: None,
             retry: None,
+            attempt: None,
         }
     }
 

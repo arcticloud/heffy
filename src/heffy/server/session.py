@@ -905,11 +905,14 @@ class Session(WakeListening):
                             f.meta["captured"] = float(cap)
                             self._note_capture(f)
                         # The client's causal stamp (issue #11): the highest
-                        # ledger step it had received before this capture
+                        # (step, attempt) it had received before this capture
                         # started, for the same task. Only a pair of clean
-                        # non-empty ids counts; a frame without the stamp
-                        # never unlocks recovery (fail closed).
+                        # non-empty ids counts, and the attempt is kept only
+                        # when it is a positive integer; a frame without the
+                        # stamp or its attempt never unlocks recovery (fail
+                        # closed).
                         after_task, after_step = d.get("after_task"), d.get("after_step")
+                        after_attempt = d.get("after_attempt")
                         if (
                             isinstance(after_task, str)
                             and 0 < len(after_task) <= 256
@@ -920,6 +923,11 @@ class Session(WakeListening):
                         ):
                             f.meta["after_task"] = after_task
                             f.meta["after_step"] = after_step
+                            # The attempt of that step the client had
+                            # received; a stamp without it never unlocks
+                            # recovery (fail closed).
+                            if type(after_attempt) is int and after_attempt >= 1:
+                                f.meta["after_attempt"] = after_attempt
                         # The JPEG comes first: until this arrives, _settle
                         # cannot tell whether the frame says when it was captured.
                         f.meta["meta_received"] = True

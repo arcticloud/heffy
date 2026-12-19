@@ -1502,6 +1502,7 @@ fn a_task_lands_in_history_with_its_steps_and_timings() {
             task_id: None,
             step_id: None,
             retry: None,
+            attempt: None,
         },
         at: Some([100.0, 200.0]),
         mapping: None,
@@ -1559,6 +1560,7 @@ fn history_keeps_how_much_was_typed_never_the_text() {
             task_id: None,
             step_id: None,
             retry: None,
+            attempt: None,
         },
         at: None,
         mapping: None,
@@ -2201,6 +2203,7 @@ fn command(id: &str, line: &str) -> SessionEvent {
             task_id: None,
             step_id: None,
             retry: None,
+            attempt: None,
         },
         at: None,
         mapping: None,
@@ -4960,6 +4963,7 @@ fn launched(h: &mut Harness, id: i64, title: &str, line: &str, opened: Option<Se
             task_id: None,
             step_id: None,
             retry: None,
+            attempt: None,
         },
         at: None,
         mapping: None,
@@ -5838,11 +5842,15 @@ mod ledger_e2e {
         meta
     }
 
-    fn click(step_id: &str, cmd_id: &str, retry: bool) -> Value {
+    fn click_attempt(step_id: &str, cmd_id: &str, retry: bool, attempt: u32) -> Value {
         json!({
             "cmd_id": cmd_id, "line": "click 10 10", "frame_seq": 1, "mode": "background",
-            "task_id": "7", "step_id": step_id, "retry": retry,
+            "task_id": "7", "step_id": step_id, "retry": retry, "attempt": attempt,
         })
+    }
+
+    fn click(step_id: &str, cmd_id: &str, retry: bool) -> Value {
+        click_attempt(step_id, cmd_id, retry, 1)
     }
 
     fn results(brain: &mut Brain, c: &mut Client<MemTransport>, cmds: Value) -> Vec<Value> {
@@ -6181,45 +6189,85 @@ mod ledger_e2e {
     }
 
     #[test]
-    fn frames_carry_the_highest_step_received_before_capture_not_only_applied_ones() {
-        // Issue #11, fix round 4: every frame is stamped with the highest
-        // ledger step the client had RECEIVED before the capture started,
-        // so recovery after an uncertain step is causal (no clocks compared).
+    fn frames_carry_the_highest_step_and_attempt_received_before_capture_not_only_applied_ones() {
+        // Issue #11, fix rounds 4 and 5: every frame is stamped with the
+        // highest ledger (step, attempt) the client had RECEIVED before the
+        // capture started, so recovery after an uncertain step is causal and
+        // needs the latest delivery attempt (no clocks compared).
         let (mut c, mut brain, h) = session();
         let before = capture_meta(&mut brain, &mut c);
         assert_eq!(before.get("after_task"), None, "{before}");
         assert_eq!(before.get("after_step"), None, "{before}");
+        assert_eq!(before.get("after_attempt"), None, "{before}");
 
-        // Step s1 runs and is applied.
+        // Step s1 runs and is applied (attempt 1).
         let r = results(&mut brain, &mut c, json!([click("s1", "c1", false)]));
         assert_eq!(r[0]["ok"], json!(true), "{:?}", r[0]);
         let stamped = capture_meta(&mut brain, &mut c);
         assert_eq!(stamped["after_task"], json!("7"));
         assert_eq!(stamped["after_step"], json!("s1"));
+        assert_eq!(stamped["after_attempt"], json!(1));
+
+        // A later delivery attempt of the same step (attempt 2) raises the
+        // stamp, even when the line is answered already_applied and runs
+        // nothing.
+        let r = results(&mut brain, &mut c, json!([click_attempt("s1", "c2", false, 2)]));
+        assert_eq!(r[0]["observed"]["status"], json!("already_applied"), "{:?}", r[0]);
+        let stamped = capture_meta(&mut brain, &mut c);
+        assert_eq!(stamped["after_step"], json!("s1"));
+        assert_eq!(stamped["after_attempt"], json!(2), "{stamped}");
+        // A stale attempt 1 arriving late never lowers the stamp.
+        let r = results(&mut brain, &mut c, json!([click_attempt("s1", "c3", false, 1)]));
+        assert_eq!(r[0]["observed"]["status"], json!("already_applied"), "{:?}", r[0]);
+        let stamped = capture_meta(&mut brain, &mut c);
+        assert_eq!(stamped["after_attempt"], json!(2), "{stamped}");
 
         // Step s2 is RECEIVED but fails (nothing posted): the stamp still
-        // moves to s2, because the client received it, not only applied it.
+        // moves to s2 attempt 1, because the client received it, not only
+        // applied it.
         *h.fail_after.borrow_mut() = Some(0);
-        let r = results(&mut brain, &mut c, json!([click("s2", "c2", false)]));
+        let r = results(&mut brain, &mut c, json!([click("s2", "c4", false)]));
         assert_eq!(r[0]["ok"], json!(false), "{:?}", r[0]);
         *h.fail_after.borrow_mut() = None;
         let stamped = capture_meta(&mut brain, &mut c);
         assert_eq!(stamped["after_task"], json!("7"));
         assert_eq!(stamped["after_step"], json!("s2"));
+        assert_eq!(stamped["after_attempt"], json!(1));
 
         // An older step re-sent (answered already_applied) and a command
         // without ledger ids never lower or replace the highest stamp.
-        let r = results(&mut brain, &mut c, json!([click("s1", "c3", false)]));
+        let r = results(&mut brain, &mut c, json!([click("s1", "c5", false)]));
         assert_eq!(r[0]["observed"]["status"], json!("already_applied"), "{:?}", r[0]);
         let r = results(
             &mut brain,
             &mut c,
-            json!([{"cmd_id": "c4", "line": "click 10 10", "frame_seq": 1, "mode": "background"}]),
+            json!([{"cmd_id": "c6", "line": "click 10 10", "frame_seq": 1, "mode": "background"}]),
         );
         assert_eq!(r[0]["ok"], json!(true), "{:?}", r[0]);
         let stamped = capture_meta(&mut brain, &mut c);
         assert_eq!(stamped["after_task"], json!("7"));
         assert_eq!(stamped["after_step"], json!("s2"));
+        assert_eq!(stamped["after_attempt"], json!(1));
+    }
+
+    #[test]
+    fn a_step_command_without_an_attempt_leaves_the_frame_stamp_without_an_attempt() {
+        // Fail closed: a command with the ids but no attempt (an older brain)
+        // may still move the step stamp, but the frame carries no
+        // after_attempt, so the brain never unlocks recovery on it.
+        let (mut c, mut brain, _h) = session();
+        capture(&mut brain, &mut c);
+        let r = results(
+            &mut brain,
+            &mut c,
+            json!([{"cmd_id": "c1", "line": "click 10 10", "frame_seq": 1, "mode": "background",
+                    "task_id": "7", "step_id": "s1", "retry": false}]),
+        );
+        assert_eq!(r[0]["ok"], json!(true), "{:?}", r[0]);
+        let stamped = capture_meta(&mut brain, &mut c);
+        assert_eq!(stamped["after_task"], json!("7"));
+        assert_eq!(stamped["after_step"], json!("s1"));
+        assert_eq!(stamped.get("after_attempt"), None, "{stamped}");
     }
 }
 

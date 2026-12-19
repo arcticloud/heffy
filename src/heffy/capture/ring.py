@@ -111,14 +111,17 @@ class FrameRing:
     async def wait_first(self, timeout: float = 5.0) -> Frame | None:
         return await self.wait_for(lambda f: True, timeout)
 
-    async def wait_after_step(self, task_id: str, step_id: str, timeout: float) -> Frame | None:
+    async def wait_after_step(self, task_id: str, step_id: str, attempt, timeout: float) -> Frame | None:
         """First kept frame the client stamped as captured after it had
-        received `step_id` of `task_id` (issue #11): causal ordering, no
-        clock comparison. Changed or not, because an uncertain action may
-        leave the screen still. A frame without the stamp never matches
-        (fail closed). The wait runs until the timeout and returns None when
-        no such capture arrives."""
-        return await self.wait_for(lambda f: frame_after_step(f, task_id, step_id), timeout)
+        received the latest delivery attempt of `step_id` of `task_id`
+        (issue #11): causal ordering, no clock comparison. Changed or not,
+        because an uncertain action may leave the screen still. A frame
+        without the stamp or without its attempt, or a missing expected
+        attempt, never matches (fail closed). The wait runs until the
+        timeout and returns None when no such capture arrives."""
+        if not (type(attempt) is int and attempt >= 1):
+            return None
+        return await self.wait_for(lambda f: frame_after_step(f, task_id, step_id, attempt), timeout)
 
     async def wait_change_after(self, t: float, timeout: float, client_t: float | None = None) -> Frame | None:
         """First frame marked changed that shows the screen after an action.
@@ -173,25 +176,33 @@ def step_serial(step_id) -> int | None:
     return None
 
 
-def frame_after_step(f: Frame, task_id: str, step_id: str) -> bool:
+def frame_after_step(f: Frame, task_id: str, step_id: str, attempt) -> bool:
     """True only when the client stamped the frame, before its capture
-    started, with a received step of the same task whose id is at least
-    `step_id` (issue #11). This is causal ordering from the client's own
-    receive order: no clock on either machine is compared, so a frame
-    captured before the step left the brain never unlocks recovery, however
-    late it arrives or whatever its timestamps say. A frame without the
-    stamp, from another task, or with an unreadable id never matches (fail
-    closed)."""
+    started, with a received (task, step, attempt) at least `(step_id,
+    attempt)` of `task_id` (issue #11). This is causal ordering from the
+    client's own receive order: no clock on either machine is compared, so
+    a frame captured before the step (or before its latest delivery attempt)
+    left the brain never unlocks recovery, however late it arrives or
+    whatever its timestamps say. A frame without the stamp, a stamp missing
+    its attempt, an invalid expected attempt, a frame from another task, or
+    an unreadable step id never matches (fail closed)."""
+    if not (type(attempt) is int and attempt >= 1):
+        return False
     meta = f.meta if isinstance(f.meta, dict) else {}
     after_task, after_step = meta.get("after_task"), meta.get("after_step")
+    after_attempt = meta.get("after_attempt")
     if not (isinstance(after_task, str) and after_task and isinstance(after_step, str) and after_step):
+        return False
+    if not (type(after_attempt) is int and after_attempt >= 1):
         return False
     if not (isinstance(task_id, str) and task_id and isinstance(step_id, str) and step_id):
         return False
     if after_task != task_id:
         return False
     want, got = step_serial(step_id), step_serial(after_step)
-    return want is not None and got is not None and got >= want
+    if want is None or got is None:
+        return False
+    return (got, after_attempt) >= (want, attempt)
 
 
 def shows_after(f: Frame, t: float, client_t: float | None) -> bool:

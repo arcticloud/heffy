@@ -744,12 +744,14 @@ class WireSink(Executor):
         self.uncertain_after_seq = None  # the frame an uncertain step was sent on
         self.uncertain_task = None  # task id of the uncertain step
         self.uncertain_step = None  # step id whose outcome is uncertain
+        self.uncertain_attempt = None  # latest dispatched attempt of that step
+        self.step_attempts: dict[str, int] = {}  # step id -> deliveries sent so far
         self.lost_ack_steps = set()  # uncertain steps whose acknowledgement was lost
         self.current_turn = 0
         self.in_turn = False  # False: authored steps (routines, instant raw batches)
         # Timestamps are kept for logs only, never to decide recovery: a
         # frame unlocks recovery by the client's causal stamp (`after_step`
-        # of the same task), not by comparing clocks across machines.
+        # and `after_attempt` of the same task), not by clocks.
         self.dispatch_t = None
         self.dispatch_client_t = None
 
@@ -757,6 +759,7 @@ class WireSink(Executor):
         self.uncertain_after_seq = frame.seq
         self.uncertain_task = self.ledger_task_id()
         self.uncertain_step = step_id or self.step_id
+        self.uncertain_attempt = self.step_attempts.get(self.uncertain_step)
 
     def ledger_task_id(self):
         """The durable, globally unique id of the task this step belongs to:
@@ -775,8 +778,8 @@ class WireSink(Executor):
         a continuation after already_applied or an explicit retry of a failed
         step keeps its id; a distinct planned occurrence is allocated a fresh
         id in begin_step. A repeat after an uncertain step needs a frame the
-        client stamped as captured after it had received that step (causal
-        ordering, no clocks compared)."""
+        client stamped as captured after it had received the LATEST delivery
+        attempt of that step (causal ordering, no clocks compared)."""
         self.current_turn += 1
         self.in_turn = True
         self.turn_frame_seq = frame_seq
@@ -786,10 +789,12 @@ class WireSink(Executor):
         this one Command (`cmd.step_id`). None when there is no task (a direct
         call: no ids are sent). A repeat after an uncertain step is unresolved
         until `frame` carries the client's causal stamp: captured after the
-        client had RECEIVED the uncertain step of the same task (`after_step`
-        >= that step). A frame without the stamp, from another task, or
-        captured before the step was received never unlocks a repeat (fail
-        closed), whatever its timestamps say. After a lost acknowledgement
+        client had RECEIVED the latest dispatched attempt of the uncertain
+        step of the same task (`(after_step, after_attempt)` >= that step's
+        latest attempt). A frame without the stamp or without its attempt,
+        from another task, or captured before that attempt was received never
+        unlocks a repeat (fail closed), whatever its timestamps say. After a
+        lost acknowledgement
         the repeat keeps the SAME step id, so the client ledger answers
         already_applied rather than running it again; after a client-reported
         uncertain step a stamped capture makes it a new deliberate occurrence.
@@ -805,23 +810,27 @@ class WireSink(Executor):
             self.step_id = None
             self.steps = {}
             self.step_turns = {}
+            self.step_attempts = {}
             self.held_step_id = None
             self.uncertain_after_seq = None
             self.uncertain_task = None
             self.uncertain_step = None
+            self.uncertain_attempt = None
             self.lost_ack_steps = set()
         key = action_key(cmd)
         # A repeat after an uncertain step is unresolved on the old screen;
         # only the client's causal stamp (a frame captured after it had
-        # received this step of this task) unlocks it. A frame without the
-        # stamp, from another task, or captured before the step was received
-        # never does (fail closed); timestamps are not compared.
+        # received the latest delivery attempt of this step of this task)
+        # unlocks it. A frame without the stamp or without its attempt, from
+        # another task, or captured before that attempt was received never
+        # does (fail closed); timestamps are not compared.
         if self.step_id is not None and self.step_key == key and self.steps.get(self.step_id) == "uncertain":
             fresh = (
                 frame is not None
                 and self.uncertain_task == task_id
                 and self.uncertain_step == self.step_id
-                and frame_after_step(frame, self.uncertain_task, self.uncertain_step)
+                and self.uncertain_attempt is not None
+                and frame_after_step(frame, self.uncertain_task, self.uncertain_step, self.uncertain_attempt)
             )
             if fresh and self.step_id in self.lost_ack_steps:
                 # The acknowledgement was lost: the client had received this
@@ -834,6 +843,7 @@ class WireSink(Executor):
                 self.uncertain_after_seq = None
                 self.uncertain_task = None
                 self.uncertain_step = None
+                self.uncertain_attempt = None
                 cmd.step_id = self.step_id
                 return self.step_id
             if fresh:
@@ -842,6 +852,7 @@ class WireSink(Executor):
                 self.uncertain_after_seq = None
                 self.uncertain_task = None
                 self.uncertain_step = None
+                self.uncertain_attempt = None
         if self.step_id is not None and self.step_key == key:
             state = self.steps.get(self.step_id)
             if state in ("planned", "sent", "failed", "uncertain"):
@@ -981,6 +992,13 @@ class WireSink(Executor):
             return ExecResult(cmd, error=s.held_message())
         s.sent_cmd_id = s.cmd_id
         if step_id is not None:
+            # Every delivery of a ledgered step is numbered: the first
+            # delivery of a step is 1, each later delivery of the same step
+            # (explicit retry, same-id recovery) goes up by one. A new step
+            # starts again at 1.
+            attempt = self.step_attempts.get(step_id, 0) + 1
+            self.step_attempts[step_id] = attempt
+            item["attempt"] = attempt
             self.steps[step_id] = "sent"  # on its way; only the client's answer moves it on
             self.lost_ack_steps.discard(step_id)
         # Timestamps for logs and the settle clocks only; recovery after an
@@ -1321,20 +1339,22 @@ class SessionBrain(Brain):
                 # the planner may repeat it, in every mode (Drive included).
                 # It is causal ordering, never a clock comparison across
                 # machines: the client stamps every frame with the highest
-                # step id it had RECEIVED before the capture started
-                # (`after_step`, same task id). Only a frame whose stamp is
-                # at least this uncertain step unlocks recovery; a frame
-                # without the stamp, from another task, or captured before
-                # the step was received never does (fail closed), whatever
-                # its timestamps say. The wait runs to its deadline and the
-                # step stays uncertain.
+                # (step, attempt) it had RECEIVED before the capture started
+                # (`after_step`, `after_attempt`, same task id). Only a frame
+                # whose stamp is at least this uncertain step and its latest
+                # dispatched attempt unlocks recovery; a frame without the
+                # stamp or without its attempt, from another task, or
+                # captured before that attempt was received never does (fail
+                # closed), whatever its timestamps say. The wait runs to its
+                # deadline and the step stays uncertain.
                 wait = min(5.0, max(1.0, self.cfg.app_response_timeout_s))
                 ex = self.executor
                 task_id = getattr(ex, "uncertain_task", None)
                 step_id = getattr(ex, "uncertain_step", None)
+                attempt = getattr(ex, "uncertain_attempt", None)
                 fresh = (
-                    await s.ring.wait_after_step(task_id, step_id, wait)
-                    if task_id and step_id
+                    await s.ring.wait_after_step(task_id, step_id, attempt, wait)
+                    if task_id and step_id and attempt is not None
                     else None
                 )
                 if fresh is None:

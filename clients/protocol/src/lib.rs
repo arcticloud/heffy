@@ -356,6 +356,10 @@ pub struct FrameMeta {
     /// applied) before the capture started, for `after_task`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after_step: Option<String>,
+    /// The delivery attempt of `after_step` this client had RECEIVED before
+    /// the capture started. Missing in a stamp never unlocks recovery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_attempt: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -575,6 +579,12 @@ pub struct WireCommand {
     /// runs again only with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<bool>,
+    /// Every delivery of a ledgered step is numbered by the brain: the first
+    /// delivery of a step is 1, each later delivery of the same step goes up
+    /// by one; a new step starts again at 1. The client stamps its frames
+    /// with the highest (step, attempt) it had received before capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u64>,
 }
 
 /// `computer.commands` `image`: a region of the frame the brain cut, as PNG.

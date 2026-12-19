@@ -11,12 +11,15 @@
   replanning and keeps both ids;
 - an uncertain answer keeps the unresolved id, recovers in background and
   Drive alike, says the outcome is unknown (not "did not run"), and needs a
-  frame the client stamped as captured after it had received that step
-  (after_task / after_step, causal ordering, no clocks compared); a frame
-  captured before the step was received or without the stamp never unlocks
-  a repeat (fail closed), whatever its timestamps say, and after a lost
+  frame the client stamped as captured after it had received the latest
+  delivery attempt of that step (after_task / after_step / after_attempt,
+  causal ordering, no clocks compared); a frame captured before the step (or
+  before its latest attempt) or without the stamp never unlocks a repeat
+  (fail closed), whatever its timestamps say, and after a lost
   acknowledgement the repeat keeps the SAME step id so the client ledger
   answers already_applied instead of running it twice;
+- every delivery of a ledgered action carries an attempt number chosen by
+  the brain (s1 attempt 1, s1 attempt 2, ...; a new step starts at 1);
 - moves, releases and safety cleanup never carry a step id;
 - consecutive identical authored routine steps (and el_type with different
   text) each get their own id.
@@ -30,6 +33,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from heffy.capture.ring import FrameRing
 from heffy.clock import SessionClock
 from heffy.brain.loop import action_key
 from heffy.commands import MUTATING, parse_line
@@ -109,6 +113,8 @@ def test_uncertain_keeps_its_id_on_the_old_frame_and_needs_a_fresh_capture():
     w.uncertain_after_seq = 17
     w.uncertain_task = w.step_task
     w.uncertain_step = sid
+    w.step_attempts[sid] = 1
+    w.uncertain_attempt = 1
     # Same/pre-action frame: the unresolved id stays, so the line is skipped.
     w.begin_turn(17)
     assert w.begin_step(click, 17) == sid
@@ -124,26 +130,32 @@ def test_uncertain_keeps_its_id_on_the_old_frame_and_needs_a_fresh_capture():
     assert w.steps[sid] == "uncertain"
     # A stamp for another task, or an earlier step of this task, never unlocks.
     other_task = Frame(
-        b"\xff\xd8jpeg", 64, 40, 100.1, meta={"after_task": "s_other:7", "after_step": sid}
+        b"\xff\xd8jpeg", 64, 40, 100.1, meta={"after_task": "s_other:7", "after_step": sid, "after_attempt": 1}
     )
     other_task.seq = 19
     assert w.begin_step(click, 19, other_task) == sid
     earlier = Frame(
-        b"\xff\xd8jpeg", 64, 40, 100.2, meta={"after_task": w.step_task, "after_step": "s0"}
+        b"\xff\xd8jpeg", 64, 40, 100.2, meta={"after_task": w.step_task, "after_step": "s0", "after_attempt": 1}
     )
     earlier.seq = 20
     assert w.begin_step(click, 20, earlier) == sid
+    # A stamp without the attempt never unlocks (fail closed).
+    no_attempt = Frame(
+        b"\xff\xd8jpeg", 64, 40, 100.3, meta={"after_task": w.step_task, "after_step": sid}
+    )
+    no_attempt.seq = 23
+    assert w.begin_step(click, 23, no_attempt) == sid
     # A frame with no stamp and no capture metadata never unlocks either,
     # however late it arrives (fail closed).
     blind = Frame(b"\xff\xd8jpeg", 64, 40, 102.0)
     blind.seq = 21
     assert w.begin_step(click, 21, blind) == sid
     assert w.steps[sid] == "uncertain"
-    # A frame the client stamped after it had received this step of this task
-    # (after_step >= the uncertain step) makes a deliberate repeat a new step
+    # A frame the client stamped after it had received this step (attempt 1)
+    # of this task makes a deliberate repeat a new step
     # (client-reported uncertain, not a lost ack).
     fresh = Frame(
-        b"\xff\xd8jpeg", 64, 40, 100.5, meta={"after_task": w.step_task, "after_step": sid}
+        b"\xff\xd8jpeg", 64, 40, 100.5, meta={"after_task": w.step_task, "after_step": sid, "after_attempt": 1}
     )
     fresh.seq = 22
     w.begin_turn(18)
@@ -186,6 +198,7 @@ def test_uncertain_recovery_waits_for_a_capture_after_dispatch_not_an_older_buff
             await asyncio.sleep(0.05)
             assert not work.done(), "recovery waits for a stamp at or after the uncertain step"
             task_id, step_id = sent[0]["task_id"], sent[0]["step_id"]
+            assert sent[0]["attempt"] == 1
             # Sol case: frame captured 20 ms BEFORE dispatch, delivered 50 ms
             # late (the old conversion counted delivery delay as clock offset
             # and placed it 30 ms after dispatch). It carries no stamp (the
@@ -203,7 +216,7 @@ def test_uncertain_recovery_waits_for_a_capture_after_dispatch_not_an_older_buff
                     64,
                     40,
                     s.clock.now(),
-                    meta={"after_task": "s_other:1", "after_step": step_id},
+                    meta={"after_task": "s_other:1", "after_step": step_id, "after_attempt": 1},
                 )
             )
             # An earlier step of the same task (< uncertain step) never unlocks.
@@ -213,7 +226,17 @@ def test_uncertain_recovery_waits_for_a_capture_after_dispatch_not_an_older_buff
                     64,
                     40,
                     s.clock.now(),
-                    meta={"after_task": task_id, "after_step": "s0"},
+                    meta={"after_task": task_id, "after_step": "s0", "after_attempt": 1},
+                )
+            )
+            # The same task and step but no attempt in the stamp never unlocks.
+            s.ring.push(
+                Frame(
+                    b"\xff\xd8jpeg",
+                    64,
+                    40,
+                    s.clock.now(),
+                    meta={"after_task": task_id, "after_step": step_id},
                 )
             )
             # A frame with no stamp never unlocks either.
@@ -229,7 +252,7 @@ def test_uncertain_recovery_waits_for_a_capture_after_dispatch_not_an_older_buff
                     64,
                     40,
                     s.clock.now(),
-                    meta={"after_task": task_id, "after_step": step_id},
+                    meta={"after_task": task_id, "after_step": step_id, "after_attempt": 1},
                 )
             )
             await asyncio.wait_for(work, 2)
@@ -335,6 +358,7 @@ def test_lost_ack_with_a_fresh_post_dispatch_frame_recovers_with_the_same_step_i
             assert not work.done(), "recovery waits for a frame stamped at or after the uncertain step"
             first_task, first_id = sent[0]["task_id"], sent[0]["step_id"]
             assert first_id == "s1" and "retry" not in sent[0]
+            assert sent[0]["attempt"] == 1
             # A frame stamped after the client had received s1 of this task
             # unlocks recovery (timestamps are irrelevant).
             fresh = Frame(
@@ -342,7 +366,7 @@ def test_lost_ack_with_a_fresh_post_dispatch_frame_recovers_with_the_same_step_i
                 64,
                 40,
                 s.clock.now(),
-                meta={"after_task": first_task, "after_step": first_id},
+                meta={"after_task": first_task, "after_step": first_id, "after_attempt": 1},
             )
             s.ring.push(fresh)
             await asyncio.wait_for(work, 2)
@@ -360,8 +384,136 @@ def test_lost_ack_with_a_fresh_post_dispatch_frame_recovers_with_the_same_step_i
                 "recovery proceeds with the SAME step id",
                 sent,
             )
+            assert sent[1]["attempt"] == 2, "the same-id recovery delivery is attempt 2"
             assert "retry" not in sent[1], "the repeat is not a retry; same id relies on the client ledger"
             assert b.executor.steps[first_id] == "applied"
+
+    asyncio.run(run())
+
+
+def test_a_pre_retry_frame_never_unlocks_recovery_after_a_partially_applied_retry():
+    # Fix round 5 (Sol simulation): s1 fails with no effect (attempt 1), the
+    # planner retries s1 (retry: true, attempt 2) and that retry is partially
+    # applied. A frame captured after the client received attempt 1 but
+    # before the retry carries after_attempt 1: it must NOT unlock recovery
+    # and must NOT dispatch a new step s2. Only a frame stamped with the
+    # retry's attempt 2 unlocks recovery, and then the repeat is a new s2.
+    async def run():
+        sent = []
+        replies = iter([
+            {"ok": False, "error": "background_focus: focus was refused"},
+            {"ok": False, "error": "partially_applied: typing stopped after a prefix was posted"},
+            {"ok": True},
+        ])
+
+        async def request(cmd_id, event, timeout, *, cmds):
+            sent.extend(cmds)
+            return next(replies)
+
+        async def label(text):
+            pass
+
+        time = 100.0
+        ring = FrameRing()
+        session = SimpleNamespace(
+            clock=SimpleNamespace(now=lambda: time),
+            id="session",
+            current=7,
+            local=False,
+            mode="background",
+            ring=ring,
+            cmd_id="c1",
+            validate_mode=lambda mode: None,
+            frame_hold=lambda frame: None,
+            request=request,
+            label=label,
+            acted=[],
+            action_times=[],
+        )
+        sink = WireSink(session)
+
+        def command():
+            return parse_line('type "hello"', width=1280, height=800)
+
+        initial = ring.push(Frame(b"", 1280, 800, 99.95))
+        first = command()
+        sink.begin_turn(initial.seq)
+        step = sink.begin_step(first, initial.seq, initial)
+        assert (await sink.execute(first, initial)).error.startswith("background_focus")
+        assert sent[0]["step_id"] == "s1" and sent[0]["attempt"] == 1
+
+        time = 100.10
+        # Captured after the FIRST attempt was received, before the retry.
+        prior = ring.push(
+            Frame(
+                b"",
+                1280,
+                800,
+                100.08,
+                meta={
+                    "after_task": sink.ledger_task_id(),
+                    "after_step": step,
+                    "after_attempt": 1,
+                    "captured": 100.07,
+                    "client_ts": 100.08,
+                },
+            )
+        )
+        second = command()
+        sink.begin_turn(prior.seq)
+        assert sink.begin_step(second, prior.seq, prior) == step
+        session.cmd_id = "c2"
+        assert (await sink.execute(second, prior)).error.startswith("ledger_uncertain")
+        assert sent[1]["step_id"] == step and sent[1]["retry"] is True and sent[1]["attempt"] == 2
+        assert sink.uncertain_task == sink.ledger_task_id()
+        assert sink.uncertain_step == step and sink.uncertain_attempt == 2
+
+        # The pre-retry capture (attempt 1) is below the latest dispatched
+        # attempt 2: recovery does not unlock.
+        assert (
+            await ring.wait_after_step(sink.uncertain_task, sink.uncertain_step, sink.uncertain_attempt, 0.05)
+            is None
+        )
+        sink.begin_turn(prior.seq)
+        third = command()
+        # On that old capture the repeat keeps the unresolved id and stays
+        # uncertain: no new step s2 is allocated or dispatched.
+        assert sink.begin_step(third, prior.seq, prior) == step
+        assert sink.steps[step] == "uncertain"
+        assert third.step_id == step
+        assert len(sent) == 2, "nothing more was dispatched on the pre-retry frame"
+
+        # A capture the client stamped after receiving the retry (attempt 2)
+        # unlocks recovery, and the deliberate repeat is a new step s2.
+        retried = ring.push(
+            Frame(
+                b"",
+                1280,
+                800,
+                100.12,
+                meta={
+                    "after_task": sink.ledger_task_id(),
+                    "after_step": step,
+                    "after_attempt": 2,
+                    "captured": 100.11,
+                    "client_ts": 100.12,
+                },
+            )
+        )
+        accepted = await ring.wait_after_step(sink.uncertain_task, sink.uncertain_step, sink.uncertain_attempt, 0.05)
+        assert accepted is retried
+        time = 100.20
+        sink.begin_turn(retried.seq)
+        third = command()
+        assert sink.begin_step(third, retried.seq, retried) == "s2"
+        assert third.step_id == "s2"
+        session.cmd_id = "c3"
+        assert (await sink.execute(third, retried)).error is None
+        assert [(item["step_id"], item.get("retry", False), item["attempt"]) for item in sent] == [
+            ("s1", False, 1),
+            ("s1", True, 2),
+            ("s2", False, 1),
+        ]
 
     asyncio.run(run())
 
@@ -539,6 +691,7 @@ def line_info(c):
         step_id=c.get("step_id"),
         task_id=c.get("task_id"),
         retry=c.get("retry"),
+        attempt=c.get("attempt"),
         cmd_id=c["cmd_id"],
     )
 
@@ -581,6 +734,7 @@ async def finish(ws, s, respond=None):
                     captured=0.5,
                     after_task=info["task_id"],
                     after_step=info["step_id"],
+                    after_attempt=info["attempt"],
                 )
         elif ev["type"] == "task.updated" and ev["data"].get("state") == "done":
             return lines
@@ -598,6 +752,7 @@ def test_a_repeated_step_is_sent_once(monkeypatch):
         async with client("background", **app_create()) as (ws, s):
             lines = await finish(ws, s)
             assert lines[0]["line"] == "click 4 6" and lines[0]["step_id"] == "s1", lines[:2]
+            assert lines[0]["attempt"] == 1, "the first delivery of a step is attempt 1"
             # Durable, globally unique task id (session id + task number), not
             # a number that restarts with the brain.
             assert isinstance(lines[0]["task_id"], str) and lines[0]["task_id"].startswith("s_")
@@ -698,6 +853,7 @@ def test_a_failed_step_is_resent_with_retry_and_the_same_ids(monkeypatch):
             assert first["task_id"] == second["task_id"]
             assert first["retry"] is None, "the first send is not a retry"
             assert second["retry"] is True, "the explicit retry keeps both ids and sets retry"
+            assert first["attempt"] == 1 and second["attempt"] == 2, "every delivery is numbered"
             assert len(s.acted) == 1, "only the retried send succeeded"
 
     asyncio.run(run())
@@ -735,6 +891,7 @@ def test_uncertain_recovers_in_either_mode_and_needs_a_fresh_capture(monkeypatch
                 results=[dict(cmd_id=first["cmd_id"], at=1, ok=True,
                               observed={"via": "ledger", "status": "uncertain", "step_id": first["step_id"]})],
             )
+            assert first["attempt"] == 1
             # No fresh capture yet: the run must wait, neither ending nor
             # re-sending a new step on the pre-action frame.
             await asyncio.sleep(0.35)
@@ -757,6 +914,7 @@ def test_uncertain_recovers_in_either_mode_and_needs_a_fresh_capture(monkeypatch
                 captured=0.5,
                 after_task=first["task_id"],
                 after_step=first["step_id"],
+                after_attempt=first["attempt"],
             )
             state = None
             while state is None:
@@ -789,6 +947,7 @@ def test_uncertain_repeat_after_a_fresh_capture_is_a_new_step(monkeypatch):
             assert len(clicks) == 2, lines
             assert clicks[0]["step_id"] != clicks[1]["step_id"], clicks
             assert clicks[0]["task_id"] == clicks[1]["task_id"]
+            assert clicks[0]["attempt"] == clicks[1]["attempt"] == 1, "a new step starts at attempt 1"
             assert len(s.acted) == 1, "the uncertain send is not repeated under its old id"
 
     asyncio.run(run())
@@ -813,7 +972,11 @@ def test_uncertain_feedback_does_not_say_the_action_did_not_run(monkeypatch):
                             64,
                             40,
                             s.clock.now() + 0.05,
-                            meta={"after_task": item["task_id"], "after_step": item["step_id"]},
+                            meta={
+                                "after_task": item["task_id"],
+                                "after_step": item["step_id"],
+                                "after_attempt": item["attempt"],
+                            },
                         )
                     )
                     return {"ok": True, "at": 1.0, "observed": {"via": "ledger", "status": "uncertain"}}
