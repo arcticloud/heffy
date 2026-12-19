@@ -1,0 +1,45 @@
+# Words that on their own are not a request after the wake name (B4):
+# "Heffy ... okay ... open notepad" is one request, not the task "Okay.".
+# One word per line; # starts a comment. UTF-8. Read by heffy/audio/wake.py.
+# English
+okay
+ok
+okey
+so
+well
+um
+umm
+uh
+uhh
+hmm
+hm
+mm
+mhm
+eh
+ah
+oh
+like
+right
+alright
+yeah
+yep
+yup
+# Russian
+ну
+давай
+давайте
+окей
+ок
+слушай
+эй
+ага
+угу
+эм
+ээ
+хм
+так
+вот
+короче
+значит
+типа
+ладно

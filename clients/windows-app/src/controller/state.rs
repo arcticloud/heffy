@@ -105,19 +105,17 @@ const SAY_MUTE: Duration = Duration::from_millis(1500);
 /// After Heffy's voice ends, the wake stream stays muted this much longer
 /// (the room's echo; S21).
 const SAY_TAIL: Duration = Duration::from_millis(400);
-/// The device keeps sounding a moment after the chime's last sample is
-/// queued: the meter does not count this long after it (S17).
-const CHIME_TAIL: Duration = Duration::from_millis(150);
 /// How long the brain has to answer wake.start before the app gives up
 /// listening for the name (S20). Loading the detector takes a few seconds.
 const WAKE_ANSWER_WAIT: Duration = Duration::from_secs(20);
 /// A request after the name with no wake.ended this long after the name
 /// ends as heard nothing (GLM W5): the brain waits 6 s for speech and cuts a
-/// request at 15 s, so only a brain that lost it (an older one swapping its
-/// detector mid-request) or hangs gets here.
-const WAKE_HEARD_MAX: Duration = Duration::from_secs(30);
+/// request at 30 s, so only a brain that lost it (an older one swapping its
+/// detector mid-request) or hangs gets here. B4: after a filler ("Okay.")
+/// the brain opens the recording again, so an episode can take longer.
+const WAKE_HEARD_MAX: Duration = Duration::from_secs(90);
 /// The longest request after the name the brain records (wake_listen.py MAX_REQUEST_S).
-const WAKE_REQUEST_S: u32 = 15;
+const WAKE_REQUEST_S: u32 = 30;
 
 /// "OpenAI (gpt-4o-mini-transcribe)" for `openai:gpt-4o-mini-transcribe` (S22).
 fn stt_company(stt: &str) -> String {
@@ -462,23 +460,12 @@ struct WakeWord {
     /// Spans the stream was muted for Heffy's own voice: the detector heard
     /// nothing then, so the output meter does not count there (S17).
     muted: Vec<(Instant, Option<Instant>)>,
-    /// Spans Heffy's own wake chime sounded (start, end with the device
-    /// tail): the output meter hears it, so it must not count as other sound.
-    own: Vec<(Instant, Instant)>,
     /// The sound reported with the last request heard (S17).
     last_sound: Option<Sound>,
     /// Spoken stops heard lately (S17: the panel counts them).
     stops: Vec<Instant>,
     /// What refused it last, in the header's words ("detector failed").
     fail: Option<&'static str>,
-}
-
-impl WakeWord {
-    /// Everything the output meter hears that is Heffy's own: its voice
-    /// (muted spans) and its chime.
-    fn quiet_spans(&self) -> Vec<(Instant, Option<Instant>)> {
-        self.muted.iter().copied().chain(self.own.iter().map(|(a, b)| (*a, Some(*b)))).collect()
-    }
 }
 
 /// "Test the name" (Settings > Voice): the microphone opens only on the
@@ -1951,7 +1938,8 @@ impl Controller {
             | UiAction::RestartToUpdate { .. }
             | UiAction::UpdateNoticeShown
             | UiAction::UpdateNotice { .. }
-            | UiAction::DismissUpdateRefusal) => self.on_update_action(a),
+            | UiAction::DismissUpdateRefusal
+            | UiAction::RepairInstallation { .. }) => self.on_update_action(a),
             UiAction::ExportDiagnostics {} => self.on_diag_action(),
             UiAction::HidePanel => self.page(Effect::HidePanel),
             UiAction::Quit { injected } => {
@@ -3455,7 +3443,10 @@ impl Controller {
                 now.checked_sub(wakesound::NOW_WINDOW).unwrap_or(now)
             };
             let readings = self.ports.sound.readings(from);
-            let sound = wakesound::verdict(readings.as_deref(), from, now, &self.wake_word.quiet_spans());
+            // 026-L2-own-audio (issue #12): sounds Heffy itself plays come
+            // from the speech port's own-audio timeline.
+            let own = self.ports.speech.own_spans();
+            let sound = wakesound::verdict(readings.as_deref(), from, now, &self.wake_word.muted, &own);
             // B2 third review: report only what the meter actually saw, not
             // `now` while the last poll may be up to MAX_GAP older.
             let measured_to = wakesound::measure_end(readings.as_deref(), from, now);
@@ -3500,7 +3491,10 @@ impl Controller {
         let heard = self.wake_word.heard_at.take().unwrap_or(now);
         let from = heard.checked_sub(wakesound::LOOKBACK).unwrap_or(heard);
         let readings = self.ports.sound.readings(from);
-        let sound = wakesound::verdict(readings.as_deref(), from, now, &self.wake_word.quiet_spans());
+        // 026-L2-own-audio (issue #12): sounds Heffy itself plays come from
+        // the speech port's own-audio timeline.
+        let own = self.ports.speech.own_spans();
+        let sound = wakesound::verdict(readings.as_deref(), from, now, &self.wake_word.muted, &own);
         log(&format!("wake: request heard; {}", wakesound::said(sound)));
         self.trace(format!("wake_sound:{sound:?}"));
         self.wake_word.last_sound = Some(sound);
@@ -3551,7 +3545,6 @@ impl Controller {
         self.wake_word.was_speaking = false;
         self.wake_word.heard_at = None;
         self.wake_word.muted.clear();
-        self.wake_word.own.clear();
         {
             // A tail chunk held for a reconnect would reach the brain outside
             // the wake stream: it goes nowhere.
@@ -4071,16 +4064,10 @@ impl Controller {
                 self.wake_word.heard_at = Some(Instant::now());
                 self.wake_word.mute_until = None;
                 self.ports.speech.stop();
+                // The chime's span is recorded by the playback path itself
+                // (audio::own_spans), not here (issue #12).
                 if self.settings.wake_chime {
-                    let start = Instant::now();
-                    let len = self.ports.speech.chime();
-                    if !len.is_zero() {
-                        self.wake_word.own.push((start, start + len + CHIME_TAIL));
-                        let now = Instant::now();
-                        self.wake_word
-                            .own
-                            .retain(|(_, end)| now.saturating_duration_since(*end) < Duration::from_secs(60));
-                    }
+                    self.ports.speech.chime();
                 }
                 self.buddy(BuddyState::Listening, None);
             }

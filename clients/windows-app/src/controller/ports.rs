@@ -162,10 +162,15 @@ pub trait Speech {
         false
     }
     /// The short soft sound when the wake word is heard. Returns how long it
-    /// sounds (zero when nothing played): the sound report must not count
-    /// Heffy's own chime as other sound on this computer.
+    /// sounds (zero when nothing played).
     fn chime(&mut self) -> std::time::Duration {
         std::time::Duration::ZERO
+    }
+    /// The timeline of sounds Heffy itself plays (issue #12): the sound
+    /// report asks it, so its own sounds are not counted as other sound on
+    /// this computer.
+    fn own_spans(&self) -> std::sync::Arc<crate::audio::OwnSpans> {
+        crate::audio::own_spans::global()
     }
 }
 
