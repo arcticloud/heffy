@@ -48,6 +48,52 @@ def fixture(name: str) -> bytes:
     return (FIXTURES / name).read_text(encoding="utf-8").encode("utf-8")
 
 
+def anthropic_tool_calls(*calls: tuple[str, dict]) -> bytes:
+    """An Anthropic SSE reply with the given tool_use calls, in order."""
+    events: list[str] = []
+
+    def event(name: str, data: dict) -> None:
+        events.append(f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n")
+
+    event(
+        "message_start",
+        {
+            "type": "message_start",
+            "message": {
+                "id": "msg_progress_phrases",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-haiku-5-5",
+                "content": [],
+                "usage": {"input_tokens": 1000, "output_tokens": 1},
+            },
+        },
+    )
+    for index, (name, arguments) in enumerate(calls):
+        event(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": index,
+                "content_block": {"type": "tool_use", "id": f"toolu_{index}", "name": name, "input": {}},
+            },
+        )
+        event(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "input_json_delta", "partial_json": json.dumps(arguments, ensure_ascii=False)},
+            },
+        )
+        event("content_block_stop", {"type": "content_block_stop", "index": index})
+    event(
+        "message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 30}}
+    )
+    event("message_stop", {"type": "message_stop"})
+    return "".join(events).encode("utf-8")
+
+
 def _loopback(address) -> bool:
     host = address[0] if isinstance(address, tuple) else address
     return host in ("127.0.0.1", "::1", "localhost")
@@ -548,6 +594,130 @@ def test_factual_task_progress_say_is_progress_and_final_say_before_done_is_answ
 
     asyncio.run(run())
     assert offline == []
+
+
+def test_final_say_filler_before_done_is_progress(offline, server, monkeypatch):
+    configure(monkeypatch, server, "anthropic")
+    as_brain_host(monkeypatch, "windows")
+
+    async def run():
+        server.replies = [
+            anthropic_tool_calls(
+                ("say", {"text": "Let me check"}),
+                ("done", {"summary": "Answered the question"}),
+            )
+        ]
+        async with client("drive", platform="windows", drive_consent=True) as (ws, s):
+            s.cfg.provider = "anthropic:claude-haiku-5-5"
+            s.cfg.app_response_timeout_s = 0.02
+            await send(ws, "input.text.append", text="what is the capital of France")
+            said = await until(ws, "say")
+            assert said["kind"] == "progress" and said["text"] == "Let me check"
+            assert "question_id" not in said
+            for _ in range(4):
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                await ack(ws, c)
+                if c["line"].startswith("done "):
+                    break
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+    assert offline == []
+
+
+def test_final_say_russian_filler_before_done_is_progress(offline, server, monkeypatch):
+    configure(monkeypatch, server, "anthropic")
+    as_brain_host(monkeypatch, "windows")
+
+    async def run():
+        server.replies = [
+            anthropic_tool_calls(
+                ("say", {"text": "Сейчас посмотрю."}),
+                ("done", {"summary": "Answered the question"}),
+            )
+        ]
+        async with client("drive", platform="windows", drive_consent=True) as (ws, s):
+            s.cfg.provider = "anthropic:claude-haiku-5-5"
+            s.cfg.app_response_timeout_s = 0.02
+            await send(ws, "input.text.append", text="который час")
+            said = await until(ws, "say")
+            assert said["kind"] == "progress" and said["text"] == "Сейчас посмотрю."
+            assert "question_id" not in said
+            for _ in range(4):
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                await ack(ws, c)
+                if c["line"].startswith("done "):
+                    break
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+    assert offline == []
+
+
+def test_final_say_with_digit_before_done_is_answer(offline, server, monkeypatch):
+    configure(monkeypatch, server, "anthropic")
+    as_brain_host(monkeypatch, "windows")
+
+    async def run():
+        answer = "The meeting is at 3 pm."
+        server.replies = [
+            anthropic_tool_calls(
+                ("say", {"text": answer}),
+                ("done", {"summary": "Answered the question"}),
+            )
+        ]
+        async with client("drive", platform="windows", drive_consent=True) as (ws, s):
+            s.cfg.provider = "anthropic:claude-haiku-5-5"
+            s.cfg.app_response_timeout_s = 0.02
+            await send(ws, "input.text.append", text="what time is the meeting")
+            said = await until(ws, "say")
+            assert said["kind"] == "answer" and said["text"] == answer
+            assert "question_id" not in said
+            for _ in range(4):
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                await ack(ws, c)
+                if c["line"].startswith("done "):
+                    break
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+    assert offline == []
+
+
+def test_final_say_question_back_before_done_stays_question(offline, server, monkeypatch):
+    configure(monkeypatch, server, "anthropic")
+    as_brain_host(monkeypatch, "windows")
+
+    async def run():
+        server.replies = [
+            anthropic_tool_calls(
+                ("say", {"text": "Let me check?"}),
+                ("done", {"summary": "Asked the person"}),
+            )
+        ]
+        async with client("drive", platform="windows", drive_consent=True) as (ws, s):
+            s.cfg.provider = "anthropic:claude-haiku-5-5"
+            s.cfg.app_response_timeout_s = 0.02
+            await send(ws, "input.text.append", text="what is the capital of France")
+            said = await until(ws, "say")
+            assert said["kind"] == "question" and said["text"] == "Let me check?"
+            assert isinstance(said.get("question_id"), str) and said["question_id"]
+            say_cmd = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, say_cmd)
+
+    asyncio.run(run())
+    assert offline == []
+
+
+def test_answer_text_ignores_short_replies_and_progress_phrases():
+    from heffy.brain.loop import _is_answer_text
+
+    assert not _is_answer_text("Let me check")
+    assert not _is_answer_text("let me check the calendar")
+    assert not _is_answer_text("Сейчас посмотрю.")
+    assert not _is_answer_text("Paris.")
+    assert _is_answer_text("The meeting is at 3 pm.")
+    assert _is_answer_text("Room 4")
 
 
 # ------------------------------------------------- acting + ask_user in one turn

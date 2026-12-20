@@ -15,6 +15,7 @@ import sys
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Callable, TextIO, Protocol
 
 from ..act.events import HeldState, OSEvent
@@ -70,6 +71,42 @@ from .prompt import build_context, system_prompt
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
+# Filler lines such as "Let me check" that a model says right before done on a
+# factual task: progress, never the answer card. Loaded once at import time.
+PROGRESS_PHRASES_PATH = Path(__file__).with_name("progress_phrases.txt")
+
+
+def _load_progress_phrases() -> tuple[str, ...]:
+    """The normalized phrases of progress_phrases.txt; a missing or unreadable
+    file means none."""
+    try:
+        lines = PROGRESS_PHRASES_PATH.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ()
+    phrases = []
+    for line in lines:
+        raw = line.split("#", 1)[0]
+        cleaned = " ".join(re.sub(r"[^\w\s]", "", raw.casefold()).split())
+        if cleaned:
+            phrases.append(cleaned)
+    return tuple(phrases)
+
+
+PROGRESS_PHRASES = _load_progress_phrases()
+
+
+def _is_answer_text(text: str) -> bool:
+    """True when a final say reads as an answer, not a progress filler: it
+    does not start with a phrase from progress_phrases.txt and has at least
+    three words or a digit."""
+    cleaned = " ".join(re.sub(r"[^\w\s]", "", text.casefold()).split())
+    if not cleaned:
+        return False
+    if any(cleaned.startswith(phrase) for phrase in PROGRESS_PHRASES):
+        return False
+    return len(cleaned.split()) >= 3 or any(ch.isdigit() for ch in text)
+
+
 # How long a run or batch that ends on an error, a cancel or a closed
 # connection waits for the move back and release that let go of the mouse.
 LET_GO_TIMEOUT_S = 3.0
@@ -2053,8 +2090,13 @@ class Brain:
                     continue
                 if pending_say:
                     # A held say is the final say (answer) only when `done`
-                    # immediately follows it; anything else came earlier.
-                    flush_pending("answer" if p.verb == "done" else "progress")
+                    # immediately follows it and its text reads as an answer;
+                    # a filler line stays progress. Anything else came earlier.
+                    if p.verb == "done":
+                        text = pending_say[-1][0].args["text"]
+                        flush_pending("answer" if _is_answer_text(text) else "progress")
+                    else:
+                        flush_pending("progress")
                 enqueue(p, now, ls)
 
         guard = StreamGuard()
@@ -2121,8 +2163,9 @@ class Brain:
                                 self._plain_answer = not question_back
                                 if not question_back:
                                     # A plain-text answer ends the task: it is
-                                    # the final say of a factual task.
-                                    flush_pending("answer")
+                                    # the final say of a factual task, unless
+                                    # it is only a progress filler.
+                                    flush_pending("answer" if _is_answer_text(reply) else "progress")
             queue.put_nowait(None)
             await disp_task
         except (asyncio.CancelledError, Exception) as exc:
