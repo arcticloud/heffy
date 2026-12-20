@@ -36,7 +36,11 @@ impl Menus {
     }
 
     fn snapshot(&self) -> Result<u64, String> {
-        if self.open != 0 { Err(MENU.into()) } else { Ok(self.generation) }
+        if self.open != 0 {
+            Err(MENU.into())
+        } else {
+            Ok(self.generation)
+        }
     }
 }
 
@@ -281,12 +285,7 @@ impl Shield {
     /// Why frames must be held now: a window that should be out of capture
     /// is not and shows. `shows(hwnd)` is None for a window that is gone.
     pub fn held(&mut self, shows: impl Fn(isize) -> Option<bool>) -> Option<&'static str> {
-        let gone: Vec<isize> = self
-            .closing
-            .iter()
-            .copied()
-            .filter(|h| shows(*h).is_none())
-            .collect();
+        let gone: Vec<isize> = self.closing.iter().copied().filter(|h| shows(*h).is_none()).collect();
         for h in gone {
             // Confirmed gone: no refusal is needed, and a reused handle will
             // start clean. Do not bump the generation here: `held` is a read
@@ -863,8 +862,8 @@ mod tests {
         // the affinity of each) before any caller can see the new state.
         let changed = s.set_all(&[7, 8], true, fake);
         assert!(changed.is_empty(), "outside a grab nothing was hidden");
-        assert_eq!(s.windows[&7], true);
-        assert_eq!(s.windows[&8], true);
+        assert!(s.windows[&7]);
+        assert!(s.windows[&8]);
         // A grab starting right after hides nothing: the finished policy
         // already lets the model see both windows.
         assert!(s.start_grab().is_empty());
@@ -875,8 +874,8 @@ mod tests {
         s.start_grab();
         let changed = s.set_all(&[7, 8], false, fake);
         assert_eq!(changed, vec![7, 8]);
-        assert_eq!(s.windows[&7], false);
-        assert_eq!(s.windows[&8], false);
+        assert!(!s.windows[&7]);
+        assert!(!s.windows[&8]);
         assert!(s.hidden.contains(&7) && s.hidden.contains(&8));
         assert!(s.start_grab().is_empty(), "a nested grab adds nothing: they are hidden");
         s.end_grab();
@@ -929,7 +928,11 @@ mod tests {
         let mut checks = [None, Some(HELD), None, None].into_iter();
         let mut g = Guarded::new(b.capture, Box::new(move || checks.next().unwrap()));
         let d = g.displays()[0].id;
-        let plan = CapturePlan { region: g.display_bounds(d).unwrap(), keep: None, windows: None };
+        let plan = CapturePlan {
+            region: g.display_bounds(d).unwrap(),
+            keep: None,
+            windows: None,
+        };
         assert_eq!(g.grab(d, &plan).unwrap_err(), HELD);
         assert!(g.grab(d, &plan).is_ok());
     }
@@ -943,7 +946,11 @@ mod tests {
         let mut g = Guarded::new(b.capture, Box::new(move || o.get().then_some(HELD)));
         let d = g.displays()[0].id;
         let bounds = g.display_bounds(d).unwrap();
-        let plan = CapturePlan { region: bounds, keep: None, windows: None };
+        let plan = CapturePlan {
+            region: bounds,
+            keep: None,
+            windows: None,
+        };
         assert!(g.grab(d, &plan).is_ok());
         on.set(true);
         assert_eq!(g.grab(d, &plan).unwrap_err(), HELD);
@@ -955,7 +962,11 @@ mod tests {
         let mut s = Shield::default();
         assert!(!s.track(7, false), "outside a grab the window is visible to capture");
         assert!(!s.track(8, true), "the model may see this one even during a grab");
-        assert_eq!(s.start_grab(), vec![7], "only the window the model may not see is hidden");
+        assert_eq!(
+            s.start_grab(),
+            vec![7],
+            "only the window the model may not see is hidden"
+        );
         s.report(7, true, true);
         assert_eq!(s.held(|_| Some(true)), None);
         assert_eq!(s.end_grab().len(), 2, "every window is visible to capture again");
@@ -1083,12 +1094,13 @@ mod tests {
         }
         let (b, _h) = heffy_client_core::fakes::backends(None);
         let fresh = Rc::new(Cell::new(false));
-        let mut g = Guarded::new(
-            Box::new(Stale(b.capture, fresh.clone())),
-            Box::new(|| None),
-        );
+        let mut g = Guarded::new(Box::new(Stale(b.capture, fresh.clone())), Box::new(|| None));
         let d = g.displays()[0].id;
-        let plan = CapturePlan { region: g.display_bounds(d).unwrap(), keep: None, windows: None };
+        let plan = CapturePlan {
+            region: g.display_bounds(d).unwrap(),
+            keep: None,
+            windows: None,
+        };
         assert_eq!(g.grab(d, &plan).unwrap_err(), HELD);
         fresh.set(true);
         assert!(g.grab(d, &plan).is_ok());
@@ -1120,7 +1132,10 @@ mod tests {
         let (b, _h) = heffy_client_core::fakes::backends(None);
         let noted = Noting(b.capture, Some("password scan: blacked out: Chrome_WidgetWin_1".into()));
         let mut g = Guarded::new(Box::new(noted), Box::new(|| None));
-        assert_eq!(g.take_note().as_deref(), Some("password scan: blacked out: Chrome_WidgetWin_1"));
+        assert_eq!(
+            g.take_note().as_deref(),
+            Some("password scan: blacked out: Chrome_WidgetWin_1")
+        );
         assert_eq!(g.take_note(), None);
     }
 
@@ -1298,7 +1313,11 @@ mod tests {
 
     fn plan_for(g: &Guarded) -> (u32, CapturePlan) {
         let d = g.displays()[0].id;
-        let plan = CapturePlan { region: g.display_bounds(d).unwrap(), keep: None, windows: None };
+        let plan = CapturePlan {
+            region: g.display_bounds(d).unwrap(),
+            keep: None,
+            windows: None,
+        };
         (d, plan)
     }
 
@@ -1316,10 +1335,7 @@ mod tests {
             }
         };
         let (b, _h) = heffy_client_core::fakes::backends(None);
-        let mut g = Guarded::new(
-            Box::new(Mutating(b.capture, Box::new(action))),
-            Box::new(|| None),
-        );
+        let mut g = Guarded::new(Box::new(Mutating(b.capture, Box::new(action))), Box::new(|| None));
         let (d, plan) = plan_for(&g);
         assert_eq!(g.grab(d, &plan).unwrap_err(), HELD);
         assert!(g.grab(d, &plan).is_ok(), "the next grab has no mid-grab change");
@@ -1338,10 +1354,7 @@ mod tests {
             }
         };
         let (b, _h) = heffy_client_core::fakes::backends(None);
-        let mut g = Guarded::new(
-            Box::new(Mutating(b.capture, Box::new(action))),
-            Box::new(|| None),
-        );
+        let mut g = Guarded::new(Box::new(Mutating(b.capture, Box::new(action))), Box::new(|| None));
         let (d, plan) = plan_for(&g);
         assert_eq!(g.grab(d, &plan).unwrap_err(), HELD);
         assert!(g.grab(d, &plan).is_ok());
@@ -1363,10 +1376,7 @@ mod tests {
             }
         };
         let (b, _h) = heffy_client_core::fakes::backends(None);
-        let mut g = Guarded::new(
-            Box::new(Mutating(b.capture, Box::new(action))),
-            Box::new(|| None),
-        );
+        let mut g = Guarded::new(Box::new(Mutating(b.capture, Box::new(action))), Box::new(|| None));
         let (d, plan) = plan_for(&g);
         assert_eq!(g.grab(d, &plan).unwrap_err(), HELD);
         assert!(g.grab(d, &plan).is_ok(), "the next grab is clean again");
@@ -1393,10 +1403,7 @@ mod tests {
             }
         };
         let (b, _h) = heffy_client_core::fakes::backends(None);
-        let mut g = Guarded::new(
-            Box::new(Mutating(b.capture, Box::new(action))),
-            Box::new(|| None),
-        );
+        let mut g = Guarded::new(Box::new(Mutating(b.capture, Box::new(action))), Box::new(|| None));
         let (d, plan) = plan_for(&g);
         assert_eq!(g.grab(d, &plan).unwrap_err(), HELD);
         assert!(g.grab(d, &plan).is_ok());

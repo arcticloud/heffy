@@ -52,7 +52,15 @@ mod imp {
         let mut out = CRYPT_INTEGER_BLOB::default();
         // SAFETY: the input blobs point at live slices; DPAPI only reads them.
         unsafe {
-            CryptProtectData(&input, None, Some(&extra), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+            CryptProtectData(
+                &input,
+                None,
+                Some(&extra),
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
         }
         .map_err(|e| format!("Windows could not protect the data: {}", e.message()))?;
         Ok(take(out))
@@ -63,7 +71,15 @@ mod imp {
         let mut out = CRYPT_INTEGER_BLOB::default();
         // SAFETY: as above.
         unsafe {
-            CryptUnprotectData(&input, None, Some(&extra), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+            CryptUnprotectData(
+                &input,
+                None,
+                Some(&extra),
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
         }
         .map_err(|_| "not protected data of this Windows user".to_string())?;
         Ok(take(out))
@@ -134,8 +150,14 @@ mod tests {
         let n = bent.len() - 5;
         bent[n] ^= 1;
         assert!(unprotect(&bent, "test label").is_err(), "one bit changed");
-        assert!(unprotect(b"{\"memory_enabled\":true}", "test label").is_err(), "text typed by hand");
+        assert!(
+            unprotect(b"{\"memory_enabled\":true}", "test label").is_err(),
+            "text typed by hand"
+        );
         let typed: Vec<u8> = "x".repeat(64).encode_utf16().flat_map(u16::to_le_bytes).collect();
-        assert!(unprotect(&typed, "test label").is_err(), "what Credential Manager's Edit box stores");
+        assert!(
+            unprotect(&typed, "test label").is_err(),
+            "what Credential Manager's Edit box stores"
+        );
     }
 }

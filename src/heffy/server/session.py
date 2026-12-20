@@ -971,6 +971,30 @@ class Session(WakeListening):
                         ):
                             f.meta["captured"] = float(cap)
                             self._note_capture(f)
+                        # The client's causal stamp (issue #11): the highest
+                        # (step, attempt) it had received before this capture
+                        # started, for the same task. Only a pair of clean
+                        # non-empty ids counts, and the attempt is kept only
+                        # when it is a positive integer; a frame without the
+                        # stamp or its attempt never unlocks recovery (fail
+                        # closed).
+                        after_task, after_step = d.get("after_task"), d.get("after_step")
+                        after_attempt = d.get("after_attempt")
+                        if (
+                            isinstance(after_task, str)
+                            and 0 < len(after_task) <= 256
+                            and after_task.isprintable()
+                            and isinstance(after_step, str)
+                            and 0 < len(after_step) <= 256
+                            and after_step.isprintable()
+                        ):
+                            f.meta["after_task"] = after_task
+                            f.meta["after_step"] = after_step
+                            # The attempt of that step the client had
+                            # received; a stamp without it never unlocks
+                            # recovery (fail closed).
+                            if type(after_attempt) is int and after_attempt >= 1:
+                                f.meta["after_attempt"] = after_attempt
                         # The JPEG comes first: until this arrives, _settle
                         # cannot tell whether the frame says when it was captured.
                         f.meta["meta_received"] = True
@@ -1284,11 +1308,22 @@ class Session(WakeListening):
         if "voice.mode" not in self.capabilities:
             return False
         phrase = " ".join(text.strip().rstrip(".!?…").casefold().split())
-        for prefix in ("hey heffy,", "hey heffy ", "heffy,", "heffy ",
-                       "хэй хеффи,", "хэй хеффи ", "хэй хэффи,", "хэй хэффи ",
-                       "хеффи,", "хеффи ", "хэффи,", "хэффи "):
+        for prefix in (
+            "hey heffy,",
+            "hey heffy ",
+            "heffy,",
+            "heffy ",
+            "хэй хеффи,",
+            "хэй хеффи ",
+            "хэй хэффи,",
+            "хэй хэффи ",
+            "хеффи,",
+            "хеффи ",
+            "хэффи,",
+            "хэффи ",
+        ):
             if phrase.startswith(prefix):
-                phrase = phrase[len(prefix):].strip()
+                phrase = phrase[len(prefix) :].strip()
                 break
         return phrase in ("делай сразу", "do it right away")
 
@@ -1799,9 +1834,7 @@ class Session(WakeListening):
         "unchecked": "scroll sent, but no new screen frame came to check that anything moved.",
     }
 
-    def start_instant(
-        self, text, intent, mode=None, decider=None, user=False, pointer=None, saved=None, origin=None
-    ):
+    def start_instant(self, text, intent, mode=None, decider=None, user=False, pointer=None, saved=None, origin=None):
         """Run an instant command as a task of its own (src/heffy/instant.py).
         `pointer`: where the person pointed with this request (theirs only).
         `saved`: (routine, words for its blank) when `intent` runs a local routine.
@@ -1858,7 +1891,9 @@ class Session(WakeListening):
         one (it would need a model) or it is another routine or an answer."""
         front = self.state.get("frontmost_app")
         app = self.target_app or (front if isinstance(front, str) else None)
-        step = instant.match(said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app)
+        step = instant.match(
+            said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
+        )
         # A click lands at a pointer the person gave for one request: a saved
         # routine never replays it, on a screen the steps before it changed.
         if step is None or step.kind in instant.SPOKEN or step.kind in ("run", "click"):
@@ -1964,7 +1999,9 @@ class Session(WakeListening):
                         # The blank: the words as said, typed as they are.
                         value = saved[1] or ""
                         if len(value) > MAX_TYPE_CHARS or not value.isprintable():
-                            raise instant.InstantError("The words for the blank are too long or hold characters Heffy does not type.")
+                            raise instant.InstantError(
+                                "The words for the blank are too long or hold characters Heffy does not type."
+                            )
                         step = instant.Intent("type", text=value, lang=intent.lang)
                     else:
                         step = self.routine_step(said)

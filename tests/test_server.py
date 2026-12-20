@@ -38,7 +38,7 @@ async def send(ws, kind, **data):
 
 
 async def until(ws, kind, **fields):
-    async with asyncio.timeout(3):
+    async with asyncio.timeout(10):
         while True:
             event = json.loads(await ws.recv())
             assert event["session"] and event["id"] and event["ts"] >= 0

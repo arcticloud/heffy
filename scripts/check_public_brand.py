@@ -164,12 +164,18 @@ def check_public_heffy() -> None:
             fail(f"docs/install.sh: still contains old link {old}")
     ok("docs/install.sh: marked LEGACY, no old repo links")
 
-    public_files = [ROOT / "README.md", ROOT / "ARCHITECTURE.md", ROOT / "CONTRIBUTING.md",
-                    ROOT / "SECURITY.md", ROOT / "BENCHMARKS.md",
-                    *sorted((ROOT / "docs").rglob("*.md")), ROOT / "docs" / "install.sh",
-                    *sorted((ROOT / "site").rglob("*.html")),
-                    *sorted((ROOT / "clients").glob("*README.md")),
-                    ROOT / "clients" / "MONOREPO.md"]
+    public_files = [
+        ROOT / "README.md",
+        ROOT / "ARCHITECTURE.md",
+        ROOT / "CONTRIBUTING.md",
+        ROOT / "SECURITY.md",
+        ROOT / "BENCHMARKS.md",
+        *sorted((ROOT / "docs").rglob("*.md")),
+        ROOT / "docs" / "install.sh",
+        *sorted((ROOT / "site").rglob("*.html")),
+        *sorted((ROOT / "clients").glob("*README.md")),
+        ROOT / "clients" / "MONOREPO.md",
+    ]
     for path in public_files:
         if not path.exists():
             continue
@@ -182,8 +188,7 @@ def check_public_heffy() -> None:
 
     # 2. Required visuals and mermaid diagrams are present and referenced.
     readme = read_public(ROOT / "README.md")
-    for asset in ("docs/assets/heffy-product.png", "docs/assets/heffy-demo.gif",
-                  "docs/assets/heffy-architecture.png"):
+    for asset in ("docs/assets/heffy-product.png", "docs/assets/heffy-demo.gif", "docs/assets/heffy-architecture.png"):
         if asset not in readme:
             fail(f"README.md: missing visual {asset}")
         if not (ROOT / asset).is_file():
@@ -191,8 +196,11 @@ def check_public_heffy() -> None:
     arch = read_public(ROOT / "ARCHITECTURE.md")
     if arch.count("```mermaid") < 3:
         fail("ARCHITECTURE.md: expected 3 Mermaid diagrams")
-    for asset in ("docs/assets/heffy-architecture.png", "docs/assets/heffy-safety-flow.png",
-                  "docs/assets/heffy-update-pipeline.png"):
+    for asset in (
+        "docs/assets/heffy-architecture.png",
+        "docs/assets/heffy-safety-flow.png",
+        "docs/assets/heffy-update-pipeline.png",
+    ):
         if asset not in arch:
             fail(f"ARCHITECTURE.md: missing diagram {asset}")
     ok("README + ARCHITECTURE: hero, GIF and 3 rendered/Mermaid diagrams referenced")

@@ -77,7 +77,18 @@ MAX_EXPANSIONS = 4096  # per template: a typo in a data file must not hang the b
 # every script here. Quotes are kept: quoted words are text to act on.
 _EDGE = ".!?,;:\u2026\u3002\uff01\uff1f\u3001\uff0c\uff1b\uff1a\xa1\xbf\u061f\u060c\u061b\u0964"
 _ARABIC_MARKS = re.compile("[\u064b-\u065f\u0670\u0640]")  # harakat, superscript alef, tatweel
-_ARABIC_LETTERS = str.maketrans({"\u0623": "\u0627", "\u0625": "\u0627", "\u0622": "\u0627", "\u0671": "\u0627", "\u0649": "\u064a", "\u0629": "\u0647", "\u0624": "\u0648", "\u0626": "\u064a"})
+_ARABIC_LETTERS = str.maketrans(
+    {
+        "\u0623": "\u0627",
+        "\u0625": "\u0627",
+        "\u0622": "\u0627",
+        "\u0671": "\u0627",
+        "\u0649": "\u064a",
+        "\u0629": "\u0647",
+        "\u0624": "\u0648",
+        "\u0626": "\u064a",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -309,7 +320,7 @@ def _trim(s: str, where: list[int], lang: Lang) -> tuple[str, list[int]]:
             return s, where
 
 
-_QUOTES = "\"\u201c\u201d\xab\xbb\u201e\u300c\u300d\u300e\u300f\u2018"  # an apostrophe is no quote: capture d'ecran
+_QUOTES = '"\u201c\u201d\xab\xbb\u201e\u300c\u300d\u300e\u300f\u2018'  # an apostrophe is no quote: capture d'ecran
 
 
 def match(text: str) -> Hit | None:

@@ -6,7 +6,6 @@ so this file stays ASCII like the code it tests."""
 
 from __future__ import annotations
 
-import ast
 import json
 from pathlib import Path
 
@@ -79,8 +78,19 @@ def test_every_table_loads_and_has_its_texts(code):
 def test_every_example_in_the_help_answer_is_a_command(code):
     # "What can I say" must not teach phrases that then go to the model.
     lines = instant_lang.help_text(code).splitlines()
-    quotes = {"en": "\u201c\u201d", "es": "\u201c\u201d", "pt": "\u201c\u201d", "zh": "\u201c\u201d", "hi": "\u201c\u201d",
-              "ru": "\xab\xbb", "ar": "\xab\xbb", "de": "\u201e\u201c", "fr": "\xab\xbb", "ja": "\u300c\u300d", "ko": "\u2018\u2019"}[code]
+    quotes = {
+        "en": "\u201c\u201d",
+        "es": "\u201c\u201d",
+        "pt": "\u201c\u201d",
+        "zh": "\u201c\u201d",
+        "hi": "\u201c\u201d",
+        "ru": "\xab\xbb",
+        "ar": "\xab\xbb",
+        "de": "\u201e\u201c",
+        "fr": "\xab\xbb",
+        "ja": "\u300c\u300d",
+        "ko": "\u2018\u2019",
+    }[code]
     import re
 
     examples = re.findall(re.escape(quotes[0]) + "(.+?)" + re.escape(quotes[1]), "\n".join(lines))
@@ -107,7 +117,7 @@ def test_two_languages_never_give_one_phrase_two_meanings():
         lang = instant_lang.load(code)
         for key, command in lang.table.items():
             if key in seen and seen[key][1] != command:
-                pytest.fail(f"{phrase!r}: {seen[key]} vs {(code, command)}")
+                pytest.fail(f"{key!r}: {seen[key]} vs {(code, command)}")
             seen.setdefault(key, (code, command))
 
 
@@ -119,11 +129,17 @@ def test_again_needs_a_scroll_just_before():
 
 
 def test_browser_keys_need_a_browser():
-    for text in ("\u043d\u0430\u0437\u0430\u0434", "\u043d\u043e\u0432\u0430\u044f \u0432\u043a\u043b\u0430\u0434\u043a\u0430", "atr\xe1s"):
+    for text in (
+        "\u043d\u0430\u0437\u0430\u0434",
+        "\u043d\u043e\u0432\u0430\u044f \u0432\u043a\u043b\u0430\u0434\u043a\u0430",
+        "atr\xe1s",
+    ):
         assert said(text, app="notepad.exe") is None
         assert said(text, app=None) is None
     # Scrolling works anywhere.
-    assert said("\u043f\u0440\u043e\u043a\u0440\u0443\u0442\u0438 \u0432\u043d\u0438\u0437", app="notepad.exe") == "down"
+    assert (
+        said("\u043f\u0440\u043e\u043a\u0440\u0443\u0442\u0438 \u0432\u043d\u0438\u0437", app="notepad.exe") == "down"
+    )
 
 
 def test_the_help_answers_in_the_language_it_was_asked_in():
@@ -133,10 +149,14 @@ def test_the_help_answers_in_the_language_it_was_asked_in():
 
 
 def test_a_comma_name_in_russian_remains_one_app():
-    i = instant.match("\u041e\u0442\u043a\u0440\u043e\u0439 \u042d\u0434\u0436, \u041c\u0430\u0439\u043a\u0440\u043e\u0441\u043e\u0444\u0442")
+    i = instant.match(
+        "\u041e\u0442\u043a\u0440\u043e\u0439 \u042d\u0434\u0436, \u041c\u0430\u0439\u043a\u0440\u043e\u0441\u043e\u0444\u0442"
+    )
     assert i.kind == "open" and i.text == "Microsoft Edge"
     assert instant.launchable(i.text)
-    i = instant.match("\u041e\u0442\u043a\u0440\u043e\u0439 \u042d\u0434\u0436, \u041c\u0430\u0439\u043a\u0440\u043e\u0441\u043e\u0444\u0442.")
+    i = instant.match(
+        "\u041e\u0442\u043a\u0440\u043e\u0439 \u042d\u0434\u0436, \u041c\u0430\u0439\u043a\u0440\u043e\u0441\u043e\u0444\u0442."
+    )
     assert i.kind == "open" and i.text == "Microsoft Edge"
 
 
@@ -156,8 +176,11 @@ def test_the_plan_of_a_label_and_a_screenshot():
 def test_the_code_stays_ascii():
     # Phrases live in the UTF-8 data files; code that a pipe or a console
     # could mangle holds none of them.
-    for path in (ROOT / "src" / "heffy" / "instant_lang.py", ROOT / "src" / "heffy" / "server" / "local_routines.py",
-                 Path(__file__)):
+    for path in (
+        ROOT / "src" / "heffy" / "instant_lang.py",
+        ROOT / "src" / "heffy" / "server" / "local_routines.py",
+        Path(__file__),
+    ):
         assert path.read_bytes().isascii(), path
 
 

@@ -69,9 +69,9 @@ def test_session_started_in_drive_never_emits_the_background_notice():
                 # Every startup event is kept: a Background/Private warning
                 # sent before `session.created` must not be drained away.
                 startup = await _collect_until(ws, "session.created")
-                assert not any(
-                    "Background works" in json.dumps(e["data"]) for e in _notice_events(startup)
-                ), [e["data"] for e in _notice_events(startup)]
+                assert not any("Background works" in json.dumps(e["data"]) for e in _notice_events(startup)), [
+                    e["data"] for e in _notice_events(startup)
+                ]
                 created = startup[-1]["data"]
                 assert created["session"]
                 s = next(iter(hub.sessions))

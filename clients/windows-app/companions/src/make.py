@@ -12,6 +12,7 @@ groups named keyline, body, eyes, mouth and prop-1, prop-2, ...
 
 Only the standard library. Run with PYTHONUTF8=1.
 """
+
 import math
 import re
 import os
@@ -45,7 +46,9 @@ def lines(s):
 
 def doc(layers):
     """layers: list of (id, svg, transform or None)."""
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {BOX[0]} {BOX[1]}" width="{BOX[0]}" height="{BOX[1]}">']
+    out = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {BOX[0]} {BOX[1]}" width="{BOX[0]}" height="{BOX[1]}">'
+    ]
     for lid, svg, xf in layers:
         if not svg.strip():
             continue
@@ -66,8 +69,12 @@ def scaled(svg, anchor, k):
 def body_layers(parts, tip_xy, spin):
     dx, dy = TIP[0] - tip_xy[0], TIP[1] - tip_xy[1]
     xf = f"rotate({spin:.2f} {TIP[0]:.2f} {TIP[1]:.2f}) translate({dx:.2f} {dy:.2f})"
-    return [("keyline", parts["keyline"], xf), ("body", parts["body"], xf),
-            ("eyes", parts["eyes"], xf), ("mouth", parts["mouth"], xf)]
+    return [
+        ("keyline", parts["keyline"], xf),
+        ("body", parts["body"], xf),
+        ("eyes", parts["eyes"], xf),
+        ("mouth", parts["mouth"], xf),
+    ]
 
 
 def rim(svg, w):
@@ -109,7 +116,12 @@ PLANE = {
     "acting": (dict(span=0.31, lift=0.06), dict(yaw=-0.85, pitch=0.75, bank=0.12), "work", 2),
     "asking": (dict(lift=0.12), dict(yaw=-0.85, pitch=0.75, bank=-0.12), "ask", -3),
     "done": (dict(lift=0.16, span=0.36, bend_l=0.16, bend_r=0.16, bend_at=(0.7, 0.5)), None, "done", -6),
-    "error": (dict(lift_l=0.02, lift_r=0.10, bend_l=-0.22, bend_at=(0.55, 0.35)), dict(yaw=-0.85, pitch=0.75, bank=0.10), "error", 6),
+    "error": (
+        dict(lift_l=0.02, lift_r=0.10, bend_l=-0.22, bend_at=(0.55, 0.35)),
+        dict(yaw=-0.85, pitch=0.75, bank=0.10),
+        "error",
+        6,
+    ),
     "stopped": (dict(lift=0.0, span=0.33, flap=0.0), None, "stopped", 0),
 }
 
@@ -118,14 +130,25 @@ def props(sid, x, y, small):
     """Props for state `sid`, anchored at the body's right edge (x, y): a
     list of SVG strings, one layer each, and the point they grow from in the
     small drawing."""
-    s = 1.3 if small else 1.0     # thicker lines when drawn at cursor size
+    s = 1.3 if small else 1.0  # thicker lines when drawn at cursor size
     if sid == "idle_wake":
         items = lines(arcs(x - 6, y + 40, COL["cobalt_l"], n=1, start=-40, end=40, r0=16, s=s))
     elif sid == "listening":
         # Two arcs at cursor size (three blur into one), in the light cobalt
         # that reads on a dark desktop too.
-        items = lines(arcs(x - 6, y + 40, COL["cobalt_l"], n=2 if small else 3, start=-46, end=46,
-                           gap=18 if small else 15, r0=18 if small else 16, s=s))
+        items = lines(
+            arcs(
+                x - 6,
+                y + 40,
+                COL["cobalt_l"],
+                n=2 if small else 3,
+                start=-46,
+                end=46,
+                gap=18 if small else 15,
+                r0=18 if small else 16,
+                s=s,
+            )
+        )
     elif sid == "thinking":
         items = lines(dots(x + 6, y + 18, COL["lilac"], s=s))
     elif sid == "acting":
@@ -159,8 +182,16 @@ def rotated_bbox(polys, tip_xy, spin):
 
 def plane_state(sid, small):
     pose, view, expr, spin = PLANE[sid]
-    parts, t, polys = plane_svg(pose=pose, view=view, expr=expr, scale=236, uid=f"p{sid}{int(small)}",
-                                small=small, keyline=KEYLINE_SMALL if small else KEYLINE, split=True)
+    parts, t, polys = plane_svg(
+        pose=pose,
+        view=view,
+        expr=expr,
+        scale=236,
+        uid=f"p{sid}{int(small)}",
+        small=small,
+        keyline=KEYLINE_SMALL if small else KEYLINE,
+        split=True,
+    )
     x0, y0, x1, y1 = rotated_bbox(polys, t, spin)
     items, anchor = props(sid, min(x1 + 10, BOX[0] - 84), y0 + 8, small)
     return doc(body_layers(parts, t, spin) + prop_layers(items, anchor, 1.4 if small else 1.0, small))
@@ -168,28 +199,72 @@ def plane_state(sid, small):
 
 # ---------------------------------------------------------------- the family
 
+
 def m_arrow(expr, kw, uid, small):
     v = dict(yaw=-1.1, pitch=0.9, bank=kw.get("bank", 0.0))
-    return render(arrow_mesh(k=kw.get("k", 0.38)), v, 245, (0, 0, 0), cap_axis=(1, 0, 0), cap_len=0.13,
-                  eyes=(0.40, 0, 0.02), expr=expr, uid=uid, eye_r=0.085, small=small, keyline=KEYLINE_SMALL if small else KEYLINE, split=True)
+    return render(
+        arrow_mesh(k=kw.get("k", 0.38)),
+        v,
+        245,
+        (0, 0, 0),
+        cap_axis=(1, 0, 0),
+        cap_len=0.13,
+        eyes=(0.40, 0, 0.02),
+        expr=expr,
+        uid=uid,
+        eye_r=0.085,
+        small=small,
+        keyline=KEYLINE_SMALL if small else KEYLINE,
+        split=True,
+    )
 
 
 def m_crane(expr, kw, uid, small):
     mesh, h = crane_mesh(wing=kw.get("wing", 0.55), wing_l=kw.get("wing_l"), wing_r=kw.get("wing_r"))
     v = dict(yaw=math.pi + 0.45, pitch=0.55, bank=kw.get("bank", 0.0))
-    return render(mesh, v, 175, h, cap_axis=(-0.8, 0, -0.35), cap_len=0.07, eyes=CRANE_EYES, expr=expr, uid=uid,
-                  eye_r=0.068 if not small else 0.06, eye_gap=0.95, small=small, keyline=KEYLINE_SMALL if small else KEYLINE, split=True)
+    return render(
+        mesh,
+        v,
+        175,
+        h,
+        cap_axis=(-0.8, 0, -0.35),
+        cap_len=0.07,
+        eyes=CRANE_EYES,
+        expr=expr,
+        uid=uid,
+        eye_r=0.068 if not small else 0.06,
+        eye_gap=0.95,
+        small=small,
+        keyline=KEYLINE_SMALL if small else KEYLINE,
+        split=True,
+    )
 
 
 FAMILY = {
-    "paper-arrow": dict(fn=m_arrow, spin0=0, poses=dict(
-        done=dict(k=0.55), stopped=dict(k=0.15), error=dict(bank=0.35, k=0.3), listening=dict(bank=-0.25), acting=dict(k=0.28))),
+    "paper-arrow": dict(
+        fn=m_arrow,
+        spin0=0,
+        poses=dict(
+            done=dict(k=0.55),
+            stopped=dict(k=0.15),
+            error=dict(bank=0.35, k=0.3),
+            listening=dict(bank=-0.25),
+            acting=dict(k=0.28),
+        ),
+    ),
     # The crane (m_crane) is not shipped: at cursor size its head turns into a
     # dark blob and the face is lost. Add it back here when it reads at 24 px.
 }
 STATE_CFG = {
-    "idle": ("calm", 0), "idle_wake": ("calm", 0), "listening": ("listen", 3), "thinking": ("think", -8),
-    "acting": ("work", 2), "asking": ("ask", -3), "done": ("done", -5), "error": ("error", 6), "stopped": ("stopped", 0),
+    "idle": ("calm", 0),
+    "idle_wake": ("calm", 0),
+    "listening": ("listen", 3),
+    "thinking": ("think", -8),
+    "acting": ("work", 2),
+    "asking": ("ask", -3),
+    "done": ("done", -5),
+    "error": ("error", 6),
+    "stopped": ("stopped", 0),
 }
 
 
@@ -205,6 +280,7 @@ def member_state(key, sid, small):
 
 # ---------------------------------------------------------------- the mark
 
+
 def mark(size_class):
     """The app and tray mark: the plane alone, nose up-left, filling a square
     256 canvas. `size_class`: small (16-24 px: no face, no creases, heavier
@@ -213,9 +289,15 @@ def mark(size_class):
     eyes = size_class == "large"
     pose = dict(span=0.38, lift=0.12)
     scale = 300
-    parts, t, polys = plane_svg(pose=pose, expr="calm" if eyes else None, scale=scale, small=small,
-                                line=scale * (0.07 if size_class == "small" else 0.05 if size_class == "medium" else 0.034),
-                                uid="mark" + size_class, split=True)
+    parts, t, polys = plane_svg(
+        pose=pose,
+        expr="calm" if eyes else None,
+        scale=scale,
+        small=small,
+        line=scale * (0.07 if size_class == "small" else 0.05 if size_class == "medium" else 0.034),
+        uid="mark" + size_class,
+        split=True,
+    )
     # Fit the rotated plane into the square with an even margin.
     spin = 14.0
     c, s = math.cos(math.radians(spin)), math.sin(math.radians(spin))

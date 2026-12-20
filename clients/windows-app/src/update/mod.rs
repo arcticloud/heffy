@@ -1027,7 +1027,10 @@ pub fn hold_update(f: &Folder, s: &Staged) -> Result<Vec<std::fs::File>, String>
 pub fn hold_kept(f: &Folder) -> Result<Vec<std::fs::File>, String> {
     let mut held = Vec::new();
     for name in f.names() {
-        if name.eq_ignore_ascii_case(MANIFEST) || name.eq_ignore_ascii_case(SIGNATURE) || name.to_lowercase().ends_with(".msi") {
+        if name.eq_ignore_ascii_case(MANIFEST)
+            || name.eq_ignore_ascii_case(SIGNATURE)
+            || name.to_lowercase().ends_with(".msi")
+        {
             held.push(f.hold(&name)?);
         }
     }
@@ -1158,7 +1161,11 @@ pub fn finish(args: &[String]) -> Result<i32, String> {
         installed_version: msi::installed_version(),
         elevated: folder::elevated(),
         // Only a restart opens Heffy again; nothing reads the user's block otherwise.
-        reopen_env: if relaunch { win_env::user_env().unwrap_or_else(|| env.clone()) } else { env.clone() },
+        reopen_env: if relaunch {
+            win_env::user_env().unwrap_or_else(|| env.clone())
+        } else {
+            env.clone()
+        },
         env,
         verify: &verify,
         launch_elevated: &launch_elevated_real,
@@ -1636,7 +1643,7 @@ mod win_env {
     #[cfg(windows)]
     pub fn user_env() -> Option<Vec<(OsString, OsString)>> {
         use std::ffi::c_void;
-        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use std::os::windows::ffi::OsStrExt;
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
@@ -1663,12 +1670,15 @@ mod win_env {
             if m.is_null() {
                 return None;
             }
-            let c = GetProcAddress(m, b"CreateEnvironmentBlock\0".as_ptr());
-            let d = GetProcAddress(m, b"DestroyEnvironmentBlock\0".as_ptr());
+            let c = GetProcAddress(m, c"CreateEnvironmentBlock".as_ptr().cast::<u8>());
+            let d = GetProcAddress(m, c"DestroyEnvironmentBlock".as_ptr().cast::<u8>());
             if c.is_null() || d.is_null() {
                 return None;
             }
-            let (create, destroy): (Create, Destroy) = (std::mem::transmute(c), std::mem::transmute(d));
+            let (create, destroy): (Create, Destroy) = (
+                std::mem::transmute::<*mut c_void, Create>(c),
+                std::mem::transmute::<*mut c_void, Destroy>(d),
+            );
             let mut token: *mut c_void = std::ptr::null_mut();
             if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut token) == 0 {
                 return None;
@@ -1704,7 +1714,11 @@ mod win_env {
     /// with `=`: the name is what lies before the next `=`.
     pub fn split_entry(entry: &[u16]) -> Option<(OsString, OsString)> {
         use std::os::windows::ffi::OsStringExt;
-        let i = entry.iter().skip(1).position(|&c| c == u16::from(b'=')).map(|i| i + 1)?;
+        let i = entry
+            .iter()
+            .skip(1)
+            .position(|&c| c == u16::from(b'='))
+            .map(|i| i + 1)?;
         Some((OsString::from_wide(&entry[..i]), OsString::from_wide(&entry[i + 1..])))
     }
 
@@ -1781,12 +1795,21 @@ mod page_tests {
     #[test]
     fn the_pages_update_messages_parse() {
         let p = |s: &str| serde_json::from_str::<UiAction>(s).unwrap();
-        assert_eq!(p(r#"{"type":"check_updates"}"#), UiAction::CheckUpdates { injected: true });
-        assert_eq!(p(r#"{"type":"restart_to_update"}"#), UiAction::RestartToUpdate { injected: true });
+        assert_eq!(
+            p(r#"{"type":"check_updates"}"#),
+            UiAction::CheckUpdates { injected: true }
+        );
+        assert_eq!(
+            p(r#"{"type":"restart_to_update"}"#),
+            UiAction::RestartToUpdate { injected: true }
+        );
         assert_eq!(p(r#"{"type":"quit"}"#), UiAction::Quit { injected: true });
         assert_eq!(
             p(r#"{"type":"update_notice","keep":false}"#),
-            UiAction::UpdateNotice { keep: false, injected: true }
+            UiAction::UpdateNotice {
+                keep: false,
+                injected: true
+            }
         );
         assert_eq!(p(r#"{"type":"update_notice_shown"}"#), UiAction::UpdateNoticeShown);
     }

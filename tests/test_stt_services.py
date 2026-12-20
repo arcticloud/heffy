@@ -13,7 +13,6 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from heffy.audio import stt as stt_mod
 from heffy.audio.stt import (
     AssemblyAITranscription,
     AudioTooLong,
@@ -45,7 +44,13 @@ class Fake:
                 body = self.rfile.read(int(self.headers.get("content-length") or 0))
                 u = urlsplit(self.path)
                 fake.seen.append(
-                    {"method": self.command, "path": u.path, "query": parse_qs(u.query), "headers": dict(self.headers), "body": body}
+                    {
+                        "method": self.command,
+                        "path": u.path,
+                        "query": parse_qs(u.query),
+                        "headers": dict(self.headers),
+                        "body": body,
+                    }
                 )
                 route = fake.routes.get((self.command, u.path))
                 if callable(route):

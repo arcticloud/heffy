@@ -23,7 +23,9 @@ pub const VISION_NAME: &str = "Qwen3-VL 2B";
 
 /// A planner Heffy runs itself on this PC (`local:<model>`).
 pub fn on_this_pc(provider: &str) -> bool {
-    provider.split_once(':').is_some_and(|(v, m)| v.trim().eq_ignore_ascii_case(VENDOR) && !m.trim().is_empty())
+    provider
+        .split_once(':')
+        .is_some_and(|(v, m)| v.trim().eq_ignore_ascii_case(VENDOR) && !m.trim().is_empty())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -84,7 +86,10 @@ pub enum Line {
 }
 
 fn spec_ok(s: &str) -> bool {
-    !s.is_empty() && !s.starts_with('-') && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-:._".contains(c))
+    !s.is_empty()
+        && !s.starts_with('-')
+        && s.len() <= 64
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || "-:._".contains(c))
 }
 
 pub fn parse_line(line: &str) -> Option<Line> {
@@ -106,7 +111,11 @@ pub fn parse_line(line: &str) -> Option<Line> {
         "need" => two().map(|(a, b)| Line::Need(a, b)),
         "device" => {
             let (kind, card) = rest.split_once(' ').unwrap_or((rest, ""));
-            let card: String = card.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(80).collect();
+            let card: String = card
+                .chars()
+                .filter(|c| c.is_ascii_graphic() || *c == ' ')
+                .take(80)
+                .collect();
             match kind {
                 "fast" => Some(Line::Device(true, card.trim().into())),
                 "slow" => Some(Line::Device(false, card.trim().into())),
@@ -133,7 +142,10 @@ pub fn args(req: &OfflineReq) -> Vec<String> {
         OfflineReq::Plan { language } => {
             let mut a = vec!["offline".to_string(), "plan".into()];
             let lang = language.trim();
-            if lang != "auto" && (2..=8).contains(&lang.len()) && lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            if lang != "auto"
+                && (2..=8).contains(&lang.len())
+                && lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            {
                 a.push("--language".into());
                 a.push(lang.into());
             }
@@ -178,7 +190,16 @@ pub fn work(
             } else if problem.is_none() && (vision.is_empty() || speech.is_empty()) {
                 problem = Some("This brain cannot run a model on this PC. Reinstall Heffy to get it.".into());
             }
-            OfflineMsg::Plan { vision, speech, need, total, ready, problem, fast, card }
+            OfflineMsg::Plan {
+                vision,
+                speech,
+                need,
+                total,
+                ready,
+                problem,
+                fast,
+                card,
+            }
         }
         OfflineReq::Install { speech } => {
             log("on this pc: install");
@@ -199,7 +220,12 @@ pub fn work(
             match (r, error, tested, done) {
                 (Ok(true), None, Some((ms, device)), true) => {
                     log(&format!("on this pc: ready, test {ms:.0} ms on the {device}"));
-                    OfflineMsg::Ready { vision: format!("{VENDOR}:qwen3-vl-2b"), speech, ms, device }
+                    OfflineMsg::Ready {
+                        vision: format!("{VENDOR}:qwen3-vl-2b"),
+                        speech,
+                        ms,
+                        device,
+                    }
                 }
                 (Err(e), _, _, _) | (_, Some(e), _, _) => {
                     log("on this pc: failed");
@@ -235,18 +261,30 @@ mod tests {
 
     #[test]
     fn reads_every_line_the_brain_prints() {
-        assert_eq!(parse_line("vision qwen3-vl-2b"), Some(Line::Vision("qwen3-vl-2b".into())));
+        assert_eq!(
+            parse_line("vision qwen3-vl-2b"),
+            Some(Line::Vision("qwen3-vl-2b".into()))
+        );
         assert_eq!(parse_line("speech gigaam:v4"), Some(Line::Speech("gigaam:v4".into())));
-        assert_eq!(parse_line("need 249421104 2206922152"), Some(Line::Need(249421104, 2206922152)));
+        assert_eq!(
+            parse_line("need 249421104 2206922152"),
+            Some(Line::Need(249421104, 2206922152))
+        );
         assert_eq!(parse_line("progress 10 20"), Some(Line::Progress(10, 20)));
         assert_eq!(parse_line("progress 30 20"), None);
         assert_eq!(parse_line("step test"), Some(Line::Step("test".into())));
         assert_eq!(parse_line("step rm -rf"), None);
         assert_eq!(parse_line("tested 812 gpu"), Some(Line::Tested(812.0, "gpu".into())));
         assert_eq!(parse_line("tested 9000 cpu"), Some(Line::Tested(9000.0, "cpu".into())));
-        assert_eq!(parse_line("error No connection."), Some(Line::Error("No connection.".into())));
+        assert_eq!(
+            parse_line("error No connection."),
+            Some(Line::Error("No connection.".into()))
+        );
         assert_eq!(parse_line("ready"), Some(Line::Ready));
-        assert_eq!(parse_line("device fast NVIDIA GeForce RTX 3060"), Some(Line::Device(true, "NVIDIA GeForce RTX 3060".into())));
+        assert_eq!(
+            parse_line("device fast NVIDIA GeForce RTX 3060"),
+            Some(Line::Device(true, "NVIDIA GeForce RTX 3060".into()))
+        );
         assert_eq!(parse_line("device slow"), Some(Line::Device(false, String::new())));
         assert_eq!(parse_line("device quick x"), None);
         assert_eq!(parse_line("vision --evil"), None);
@@ -254,11 +292,32 @@ mod tests {
 
     #[test]
     fn arguments_never_become_flags() {
-        assert_eq!(args(&OfflineReq::Plan { language: "ru".into() }), ["offline", "plan", "--language", "ru"]);
-        assert_eq!(args(&OfflineReq::Plan { language: "auto".into() }), ["offline", "plan"]);
-        assert_eq!(args(&OfflineReq::Plan { language: "--x y".into() }), ["offline", "plan"]);
-        assert_eq!(args(&OfflineReq::Install { speech: "gigaam:v4".into() }), ["offline", "install", "--speech", "gigaam:v4"]);
-        assert_eq!(args(&OfflineReq::Install { speech: "--no".into() }), ["offline", "install"]);
+        assert_eq!(
+            args(&OfflineReq::Plan { language: "ru".into() }),
+            ["offline", "plan", "--language", "ru"]
+        );
+        assert_eq!(
+            args(&OfflineReq::Plan {
+                language: "auto".into()
+            }),
+            ["offline", "plan"]
+        );
+        assert_eq!(
+            args(&OfflineReq::Plan {
+                language: "--x y".into()
+            }),
+            ["offline", "plan"]
+        );
+        assert_eq!(
+            args(&OfflineReq::Install {
+                speech: "gigaam:v4".into()
+            }),
+            ["offline", "install", "--speech", "gigaam:v4"]
+        );
+        assert_eq!(
+            args(&OfflineReq::Install { speech: "--no".into() }),
+            ["offline", "install"]
+        );
     }
 
     #[test]

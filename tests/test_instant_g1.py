@@ -2,10 +2,15 @@
 No TCP, model, key or real input."""
 
 import asyncio
+import json
+from pathlib import Path
+
+import pytest
 
 from test_instant import NoNetwork, client, send, until
 
-from heffy.server import dispatch
+from heffy import instant
+from heffy.server import dispatch, local_routines
 
 
 async def routines(ws, *rows):
@@ -49,18 +54,26 @@ def test_G6_a_denied_instant_scroll_does_not_adopt_a_model_scroll(monkeypatch):
 
 # Finding 9 (earlier, not fixed): the brain's save_hint needs a count or the
 # word for "commands", like the panel's own parse.
-import pytest
-
-from heffy import instant
-
 SAVE_HINT = [
     ("save last as draft", "en", False),
     ("save the last as PDF", "en", False),
     ("save last 2 as two", "en", True),
     ("save last commands as two", "en", True),
-    ("\u0441\u043e\u0445\u0440\u0430\u043d\u0438 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0435\u0435 \u043a\u0430\u043a \u0447\u0435\u0440\u043d\u043e\u0432\u0438\u043a", "ru", False),
-    ("\u0441\u043e\u0445\u0440\u0430\u043d\u0438 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0439 \u043a\u0430\u043a PDF", "ru", False),
-    ("\u0441\u043e\u0445\u0440\u0430\u043d\u0438 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0435 2 \u043a\u0430\u043a \u043f\u043e\u0438\u0441\u043a", "ru", True),
+    (
+        "\u0441\u043e\u0445\u0440\u0430\u043d\u0438 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0435\u0435 \u043a\u0430\u043a \u0447\u0435\u0440\u043d\u043e\u0432\u0438\u043a",
+        "ru",
+        False,
+    ),
+    (
+        "\u0441\u043e\u0445\u0440\u0430\u043d\u0438 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0439 \u043a\u0430\u043a PDF",
+        "ru",
+        False,
+    ),
+    (
+        "\u0441\u043e\u0445\u0440\u0430\u043d\u0438 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0435 2 \u043a\u0430\u043a \u043f\u043e\u0438\u0441\u043a",
+        "ru",
+        True,
+    ),
     ("speichere die letzten als Entwurf", "de", False),
     ("guarda los \u00faltimos como borrador", "es", False),
     ("enregistre les derni\u00e8res comme brouillon", "fr", False),
@@ -76,11 +89,6 @@ def test_finding9_save_hint_needs_a_count_or_commands(said, lang, hint):
 
 
 # Finding 12 (earlier, not fixed): the app and the brain take the same text.
-import json
-from pathlib import Path
-
-from heffy.server import local_routines
-
 TEXTS = json.loads((Path(__file__).resolve().parent / "fixtures" / "routine_text.json").read_text(encoding="utf-8"))
 
 
@@ -103,7 +111,10 @@ def test_finding12_the_brain_takes_the_same_names_and_steps_as_the_app(text, ok)
         ("\u043e\u0442\u043a\u0440\u043e\u0439 This \u0430nd That", False),  # Cyrillic a in "and"
         ("\u043e\u0442\u043a\u0440\u043e\u0439 My file", False),
         ("abre Caf\u00e9 Central", True),
-        ("\u043e\u0442\u043a\u0440\u043e\u0439 \u042f\u043d\u0434\u0435\u043a\u0441 \u0411\u0440\u0430\u0443\u0437\u0435\u0440", True),
+        (
+            "\u043e\u0442\u043a\u0440\u043e\u0439 \u042f\u043d\u0434\u0435\u043a\u0441 \u0411\u0440\u0430\u0443\u0437\u0435\u0440",
+            True,
+        ),
     ],
 )
 def test_G4_native_open_names_get_the_english_task_rules_too(said, opens):

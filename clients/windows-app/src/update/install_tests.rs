@@ -311,7 +311,15 @@ fn a_declined_prompt_is_remembered_for_that_version() {
 /// leave the mark.
 #[test]
 fn an_install_that_did_not_finish_is_not_started_again_on_every_quit() {
-    for (code, marked) in [(1603, true), (1625, true), (1223, true), (-1, true), (1602, true), (0, false), (3010, false)] {
+    for (code, marked) in [
+        (1603, true),
+        (1625, true),
+        (1223, true),
+        (-1, true),
+        (1602, true),
+        (0, false),
+        (3010, false),
+    ] {
         let s = setup(&format!("failed{code}"), "0.3.0");
         let verify = |_: &Path, _: &str| verified(&s);
         let f = Finish {

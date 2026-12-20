@@ -495,15 +495,27 @@ fn a_kept_download_is_held_and_a_link_among_its_files_is_refused() {
     let local = root.join("Heffy");
     std::fs::create_dir_all(&root).unwrap();
     let f = Folder::open(&local, true).unwrap().unwrap();
-    for (name, data) in [(MANIFEST, &b"{}"[..]), (SIGNATURE, b"sig"), ("Heffy-windows-x64.msi", b"msi"), ("update.log", b"")] {
+    for (name, data) in [
+        (MANIFEST, &b"{}"[..]),
+        (SIGNATURE, b"sig"),
+        ("Heffy-windows-x64.msi", b"msi"),
+        ("update.log", b""),
+    ] {
         std::fs::write(f.path().join(name), data).unwrap();
     }
     {
         let held = hold_kept(&f).expect("three plain files");
-        assert_eq!(held.len(), 3, "the manifest, the signature and the installer; not the log");
+        assert_eq!(
+            held.len(),
+            3,
+            "the manifest, the signature and the installer; not the log"
+        );
         for name in [MANIFEST, SIGNATURE, "Heffy-windows-x64.msi"] {
             let p = f.path().join(name);
-            assert!(std::fs::OpenOptions::new().write(true).open(&p).is_err(), "{name} cannot be written");
+            assert!(
+                std::fs::OpenOptions::new().write(true).open(&p).is_err(),
+                "{name} cannot be written"
+            );
             assert!(std::fs::remove_file(&p).is_err(), "{name} cannot be replaced");
         }
     }
@@ -552,7 +564,10 @@ fn the_update_worker_runs_only_the_installed_brain_and_holds_what_it_verifies() 
     let src = include_str!("mod.rs");
     let worker = &src[src.find("impl UpdateWorker {").unwrap()..];
     let worker = &worker[..worker.find("impl UpdatePort for UpdateWorker").unwrap()];
-    assert!(!worker.contains("run(&me"), "a request runs through run_for, which never searches PATH on an install");
+    assert!(
+        !worker.contains("run(&me"),
+        "a request runs through run_for, which never searches PATH on an install"
+    );
     // The three request sites (check, download, verify) all run the installed
     // brain. Whitespace is removed, so a rewrap cannot weaken the test.
     let flat = worker.chars().filter(|c| !c.is_whitespace()).collect::<String>();
@@ -562,7 +577,10 @@ fn the_update_worker_runs_only_the_installed_brain_and_holds_what_it_verifies() 
         "check, download and verify each run the installed brain"
     );
     let verify = &worker[worker.find("UpdateReq::Verify").unwrap()..];
-    assert!(verify.contains("hold_kept(&f)"), "the kept files are held while the brain verifies them");
+    assert!(
+        verify.contains("hold_kept(&f)"),
+        "the kept files are held while the brain verifies them"
+    );
     assert!(verify.find("hold_kept(&f)").unwrap() < verify.find("run_for(").unwrap());
 }
 
@@ -598,8 +616,9 @@ fn an_environment_entry_may_start_with_any_letter() {
 #[test]
 fn the_user_environment_is_read_only_for_a_restart() {
     let src = include_str!("mod.rs");
-    assert!(src.contains("reopen_env: if relaunch { win_env::user_env()"));
-    assert!(!src.contains("reopen_env: win_env::user_env()"));
+    let flat = src.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("reopen_env: if relaunch { win_env::user_env()"));
+    assert!(!flat.contains("reopen_env: win_env::user_env()"));
 }
 
 // ------------------------------------------------------- update retry/backoff
@@ -986,9 +1005,15 @@ fn an_invalid_test_reopen_target_refuses_and_never_names_the_installed_exe() {
     assert_eq!(test_reopen_target(me.as_os_str()), Some(me.clone()));
     // UNC, a directory and a missing path are all invalid — and none of
     // them may name the installed Heffy instead.
-    assert_eq!(test_reopen_target(std::ffi::OsStr::new(r"\\server\share\heffy.exe")), None);
+    assert_eq!(
+        test_reopen_target(std::ffi::OsStr::new(r"\\server\share\heffy.exe")),
+        None
+    );
     assert_eq!(test_reopen_target(std::ffi::OsStr::new(r"C:\Windows")), None);
-    assert_eq!(test_reopen_target(std::ffi::OsStr::new(r"C:\heffy-tests\missing\heffy.exe")), None);
+    assert_eq!(
+        test_reopen_target(std::ffi::OsStr::new(r"C:\heffy-tests\missing\heffy.exe")),
+        None
+    );
 }
 
 // ------------------------------------------------- fix round 2: deadlines, sticky
@@ -1253,7 +1278,8 @@ fn a_refused_downgrade_is_persisted_for_the_app_ui_with_its_sentence_and_action(
 fn only_a_declined_elevation_launch_is_uac_declined_and_msi_codes_keep_their_meaning() {
     use crate::preflight::{Code, message};
     let (uac_sentence, uac_action) = message(Code::UacDeclined);
-    let cases: [(&str, Result<i32, u32>, i32, Option<Code>, &str); 4] = [
+    type Case = (&'static str, Result<i32, u32>, i32, Option<Code>, &'static str);
+    let cases: [Case; 4] = [
         (
             "elevation-cancelled",
             Err(crate::preflight::ERROR_CANCELLED),
@@ -1407,7 +1433,10 @@ fn install_outcomes_leave_an_honest_record_and_the_right_sentence() {
         assert_eq!(rec.effective().verified_signature, checks_passed, "{tag}");
         assert_eq!(rec.effective().verified_sha256, checks_passed, "{tag}");
         assert_eq!(rec.effective().verified_size, checks_passed, "{tag}");
-        assert!(rec.effective().started > 0.0 && rec.effective().at >= rec.effective().started, "{tag}");
+        assert!(
+            rec.effective().started > 0.0 && rec.effective().at >= rec.effective().started,
+            "{tag}"
+        );
         let sentence = rec.sentence();
         if want_ok {
             assert!(
@@ -1415,14 +1444,19 @@ fn install_outcomes_leave_an_honest_record_and_the_right_sentence() {
                 "{tag}: {sentence}"
             );
             if want_reboot {
-                assert!(sentence.ends_with(", and Windows needs a restart."), "{tag}: {sentence}");
+                assert!(
+                    sentence.ends_with(", and Windows needs a restart."),
+                    "{tag}: {sentence}"
+                );
             } else {
                 assert!(sentence.ends_with('.'), "{tag}: {sentence}");
                 assert!(!sentence.contains("restart"), "{tag}: {sentence}");
             }
         } else {
             let want = match want_reason {
-                "declined" => "The update to 0.3.0 was not installed because the Windows permission prompt was declined.",
+                "declined" => {
+                    "The update to 0.3.0 was not installed because the Windows permission prompt was declined."
+                }
                 "msi_cancelled" => "The update to 0.3.0 was cancelled in the installer.",
                 "msi_failed" => "The update to 0.3.0 failed because the installer stopped with an error.",
                 "hash_mismatch" => "The update to 0.3.0 failed because the download did not match its signature.",
@@ -1499,19 +1533,59 @@ fn the_result_sentence_is_one_plain_sentence_for_the_date_and_reason() {
         "Updated from 0.2.5 to 0.2.6 on 19 Dec., and Windows needs a restart."
     );
     assert_eq!(
-        write("hash_mismatch", false, "hash_mismatch", "download", false, false, true, false, true),
+        write(
+            "hash_mismatch",
+            false,
+            "hash_mismatch",
+            "download",
+            false,
+            false,
+            true,
+            false,
+            true
+        ),
         "The update to 0.2.6 failed because the download did not match its signature."
     );
     assert_eq!(
-        write("declined", false, "uac_declined", "install", false, true, true, true, true),
+        write(
+            "declined",
+            false,
+            "uac_declined",
+            "install",
+            false,
+            true,
+            true,
+            true,
+            true
+        ),
         "The update to 0.2.6 was not installed because the Windows permission prompt was declined."
     );
     assert_eq!(
-        write("msi_cancelled", false, "msi_cancelled", "install", false, true, true, true, true),
+        write(
+            "msi_cancelled",
+            false,
+            "msi_cancelled",
+            "install",
+            false,
+            true,
+            true,
+            true,
+            true
+        ),
         "The update to 0.2.6 was cancelled in the installer."
     );
     assert_eq!(
-        write("msi_failed", false, "msi_failed", "install", false, false, true, true, true),
+        write(
+            "msi_failed",
+            false,
+            "msi_failed",
+            "install",
+            false,
+            false,
+            true,
+            true,
+            true
+        ),
         "The update to 0.2.6 failed because the installer stopped with an error."
     );
     // A startup verification shows the kept install outcome, not itself.
@@ -1590,7 +1664,11 @@ fn the_version_preflight_is_shared_and_a_wrong_package_version_never_installs() 
     );
     let rec = retry::read_update_result(&local).unwrap();
     assert!(!rec.effective().ok);
-    assert!(rec.effective().message.contains("own version"), "{}", rec.effective().message);
+    assert!(
+        rec.effective().message.contains("own version"),
+        "{}",
+        rec.effective().message
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

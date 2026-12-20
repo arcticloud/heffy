@@ -117,6 +117,7 @@ impl Cancel {
 
     /// Registers this attempt (and its opened request handle on Windows) in
     /// the shared slot. Returns false when revocation already cancelled it.
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn register(self: &Arc<Self>, handle: Option<usize>) -> bool {
         #[cfg_attr(not(windows), allow(unused_mut))]
         let mut state = lock(&self.state);
@@ -146,6 +147,7 @@ impl Cancel {
 
     /// Reads the session consent switch (SeqCst) for the final check right
     /// before the send starts. Called after the handle is registered.
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn consent_on(&self) -> bool {
         self.switch.allowed()
     }
@@ -2889,8 +2891,7 @@ mod tests {
         // A failed policy call is a send failure.
         assert!(require_option(0).is_err(), "WinHttpSetOption failure is a send failure");
         // A real WinHTTP session accepts the no-redirect and TLS policy.
-        let session = open_test_session().expect("session opens with the policy");
-        let _ = session;
+        open_test_session().expect("session opens with the policy");
     }
 
     #[cfg(windows)]

@@ -22,8 +22,8 @@ use serde_json::{Value, json};
 
 use super::applog::{self, log};
 use super::book::{self, Memory, StepRec, TaskRec};
-use super::routines::{self, Recent, Routines};
 use super::ports::*;
+use super::routines::{self, Recent, Routines};
 use super::wakesound;
 use crate::contracts::*;
 use crate::history::History;
@@ -68,7 +68,6 @@ pub fn opened_line(kind: OpenKind, name: &str, button: Option<&str>) -> String {
 fn shown_name(name: &str) -> String {
     cap(&heffy_client_core::safety::shown_text(name), 48)
 }
-
 
 const LOST_BRAIN: &str = "Lost the connection: ask again";
 
@@ -133,14 +132,24 @@ fn stt_company(stt: &str) -> String {
         "" => "the speech service",
         v => v,
     };
-    if model.is_empty() { who.to_string() } else { format!("{who} ({model})") }
+    if model.is_empty() {
+        who.to_string()
+    } else {
+        format!("{who} ({model})")
+    }
 }
 
 /// [`stt_company`], with your own speech server's address (S22: the person
 /// knows where the voice goes).
 fn stt_who(s: &Settings) -> String {
     if crate::brainhost::is_custom_stt(&s.stt) {
-        let host = s.stt_base_url.trim().split("://").nth(1).and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or("");
+        let host = s
+            .stt_base_url
+            .trim()
+            .split("://")
+            .nth(1)
+            .and_then(|r| r.split(['/', '?', '#']).next())
+            .unwrap_or("");
         if !host.is_empty() {
             return format!("your own speech server at {host}");
         }
@@ -156,7 +165,8 @@ const WAKE_UNSUPPORTED: &str = "The connected brain does not listen for a name (
 /// time to read the question.
 /// How often a running app prunes History and memory to their retention.
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
-pub(crate) const CONFIRM_SETTLE: Duration = Duration::from_millis((crate::overlay::model::ANSWER_AFTER * 1000.0) as u64);
+pub(crate) const CONFIRM_SETTLE: Duration =
+    Duration::from_millis((crate::overlay::model::ANSWER_AFTER * 1000.0) as u64);
 /// The longest confirmation summary the panel shows (S14b).
 pub const MAX_CONFIRM_CHARS: usize = 4000;
 
@@ -173,7 +183,10 @@ pub fn confirm_summary(raw: &str) -> String {
     let keep = (MAX_CONFIRM_CHARS - 60) / 2;
     let head: String = clean.chars().take(keep).collect();
     let tail: String = clean.chars().skip(n - keep).collect();
-    format!("{head} \u{2026} [{} characters not shown] \u{2026} {tail}", n - 2 * keep)
+    format!(
+        "{head} \u{2026} [{} characters not shown] \u{2026} {tail}",
+        n - 2 * keep
+    )
 }
 
 /// `draw`: shapes, ink and the answer card; `draw.visible`: the drawings are
@@ -203,10 +216,16 @@ pub enum Effect {
     ShowOnboarding,
     /// The onboarding window on the model step alone ("Connect a brain").
     ShowConnect,
-    SetShortcuts { talk: Shortcut, open: Shortcut },
+    SetShortcuts {
+        talk: Shortcut,
+        open: Shortcut,
+    },
     /// "Open Heffy when I sign in": set or remove the Run value.
     LaunchAtLogin(bool),
-    Notify { title: String, body: String },
+    Notify {
+        title: String,
+        body: String,
+    },
     Quit,
 }
 
@@ -284,6 +303,9 @@ pub struct Controller {
     opts: Options,
     settings: Settings,
     history: History,
+    /// The exactly-once ledger of task actions (issue #11), shared with the
+    /// session thread's hook and kept across sessions.
+    ledger: Arc<Mutex<super::ledger::Ledger>>,
     memory: Memory,
     /// Routines of instant commands the person saved by typing in the panel.
     routines: Routines,
@@ -609,9 +631,15 @@ fn cap(text: &str, max: usize) -> String {
 fn lower_first(text: &str) -> String {
     let t = text.trim();
     let first = t.split_whitespace().next().unwrap_or("");
-    if ["The", "A", "An", "No", "It", "This", "That", "There", "Another", "Your", "Port", "Process"].contains(&first) {
+    if [
+        "The", "A", "An", "No", "It", "This", "That", "There", "Another", "Your", "Port", "Process",
+    ]
+    .contains(&first)
+    {
         let mut c = t.chars();
-        c.next().map(|f| f.to_lowercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        c.next()
+            .map(|f| f.to_lowercase().collect::<String>() + c.as_str())
+            .unwrap_or_default()
     } else {
         t.to_string()
     }
@@ -729,13 +757,17 @@ pub fn weakens_safety(old: &Settings, new: &Settings) -> Option<&'static str> {
         Some("opening Heffy at sign-in")
     } else if old.countdown != new.countdown {
         Some("the confirmation countdown")
-    } else if (new.voice_on && new.voice_engine != "system") && (old.voice_engine != new.voice_engine || !old.voice_on) {
+    } else if (new.voice_on && new.voice_engine != "system") && (old.voice_engine != new.voice_engine || !old.voice_on)
+    {
         Some("where spoken replies go")
     } else if old.show_buddy && !new.show_buddy {
         Some("the companion")
     } else if !old.drawing_on && new.drawing_on {
         Some("drawings")
-    } else if old.microphone_id != new.microphone_id || old.talk_shortcut != new.talk_shortcut || old.open_shortcut != new.open_shortcut {
+    } else if old.microphone_id != new.microphone_id
+        || old.talk_shortcut != new.talk_shortcut
+        || old.open_shortcut != new.open_shortcut
+    {
         Some("the microphone and its shortcuts")
     } else if !old.crash_reports && new.crash_reports {
         Some("crash reports")
@@ -828,12 +860,10 @@ impl Controller {
         // settings.
         let mut ports = ports;
         let stored = ports.keys.safety_read();
-        let protected_copy_read = matches!(&stored, crate::seal::Stored::Found(json) if crate::seal::decode_copy(json).is_ok());
-        let boot = crate::settings_migrate::boot(
-            &ports.data_dir,
-            stored,
-            &mut |s: &Settings| ports.keys.safety_write(s),
-        );
+        let protected_copy_read =
+            matches!(&stored, crate::seal::Stored::Found(json) if crate::seal::decode_copy(json).is_ok());
+        let boot =
+            crate::settings_migrate::boot(&ports.data_dir, stored, &mut |s: &Settings| ports.keys.safety_write(s));
         let mut settings = boot.settings;
         // 026-L8-crash-client: crash reports start on only when the protected
         // copy says on AND a previous successful opt-in left its unsealed
@@ -879,7 +909,10 @@ impl Controller {
                         log(&format!("settings: {e}"));
                     }
                 }
-                Err(e) => log(&format!("settings: the protected copy was not written: {}", applog::kind(&e))),
+                Err(e) => log(&format!(
+                    "settings: the protected copy was not written: {}",
+                    applog::kind(&e)
+                )),
             }
         }
         // S10: history and memory stay on this PC; an older version kept
@@ -891,6 +924,10 @@ impl Controller {
         history.prune(now_unix());
         let _ = history.flush();
         let memory = Memory::load(&ports.local_dir);
+        // Issue #11: steps the app left running when it last quit become
+        // `Uncertain` here, before any session runs again.
+        let ledger_file = ports.local_dir.join(super::ledger::FILE);
+        let ledger = Arc::new(Mutex::new(super::ledger::Ledger::load_at(ledger_file)));
         let routines = Routines::load(&ports.local_dir);
         let mut view = AppView {
             settings: settings.clone(),
@@ -919,7 +956,9 @@ impl Controller {
         }
         if routines.untrusted {
             log("routines: the file was not written by Heffy; no routines");
-            view.notices.push("Heffy's routines file was not written by this Heffy, so your saved routines start empty.".into());
+            view.notices.push(
+                "Heffy's routines file was not written by this Heffy, so your saved routines start empty.".into(),
+            );
         }
         let mut ctl = Controller {
             settings_ask,
@@ -928,6 +967,7 @@ impl Controller {
             opts,
             settings,
             history,
+            ledger,
             memory,
             routines,
             recent_local: Recent::default(),
@@ -1038,8 +1078,14 @@ impl Controller {
             self.refuse("the safety settings");
             return;
         }
-        let Some((file, _)) = self.settings_ask.take() else { return };
-        log(if keep { "settings: kept the file's values" } else { "settings: kept the safer values" });
+        let Some((file, _)) = self.settings_ask.take() else {
+            return;
+        };
+        log(if keep {
+            "settings: kept the file's values"
+        } else {
+            "settings: kept the safer values"
+        });
         let mut chosen = if keep {
             crate::seal::Safety::of(&file).apply(&self.settings)
         } else {
@@ -1352,7 +1398,11 @@ impl Controller {
         self.view.confirm = self.confirm.as_ref().map(|c| ConfirmView {
             id: c.id.clone(),
             summary: c.summary.clone(),
-            seconds_left: c.deadline.saturating_duration_since(Instant::now()).as_secs_f64().ceil(),
+            seconds_left: c
+                .deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs_f64()
+                .ceil(),
             voice: c.voice,
             detail: c.detail.clone(),
         });
@@ -1418,7 +1468,12 @@ impl Controller {
             self.view.wake.heard = false;
             waiting = true;
         }
-        if !self.live_on && matches!(self.view.buddy, BuddyState::Thinking | BuddyState::Listening | BuddyState::Working) {
+        if !self.live_on
+            && matches!(
+                self.view.buddy,
+                BuddyState::Thinking | BuddyState::Listening | BuddyState::Working
+            )
+        {
             waiting = true;
         }
         if waiting {
@@ -1446,7 +1501,11 @@ impl Controller {
             !c.ok && c.problem.as_deref() == Some("key") && self.settings.provider.ends_with(&format!(":{}", c.model))
         });
         if let Some(c) = refused {
-            return say("Key not accepted", format!("{} {}", lower_first(&c.message), "Paste a working key to fix it."), "connect");
+            return say(
+                "Key not accepted",
+                format!("{} {}", lower_first(&c.message), "Paste a working key to fix it."),
+                "connect",
+            );
         }
         if let Some(n) = &self.view.connect.needed {
             if matches!(self.conn, Conn::Off | Conn::Failed(_)) {
@@ -1500,7 +1559,10 @@ impl Controller {
         let after = if installed.is_some() {
             "It is already downloaded.".to_string()
         } else {
-            let size = model.and_then(|m| m.size_mb).map(|mb| format!(" ({mb:.0} MB)")).unwrap_or_default();
+            let size = model
+                .and_then(|m| m.size_mb)
+                .map(|mb| format!(" ({mb:.0} MB)"))
+                .unwrap_or_default();
             format!("Download it once{size} in Settings \u{2192} Voice before you talk.")
         };
         let line = format!(
@@ -1530,7 +1592,10 @@ impl Controller {
         Some(if m.progress.is_some() {
             format!("I can\u{2019}t hear you yet: {} is still downloading.", m.name)
         } else {
-            format!("I can\u{2019}t hear you yet: the speech model {} is not on this PC. Download it in Settings \u{2192} Voice.", m.name)
+            format!(
+                "I can\u{2019}t hear you yet: the speech model {} is not on this PC. Download it in Settings \u{2192} Voice.",
+                m.name
+            )
         })
     }
 
@@ -1540,7 +1605,12 @@ impl Controller {
         if !s.wake_on || !self.wake_armed || !s.disclosure_accepted {
             return None;
         }
-        if self.view.wake.listening || self.wake_word.heard || self.listening || self.live_on || self.wake_test.running() {
+        if self.view.wake.listening
+            || self.wake_word.heard
+            || self.listening
+            || self.live_on
+            || self.wake_test.running()
+        {
             return None;
         }
         let why = if self.desk_away {
@@ -1551,7 +1621,10 @@ impl Controller {
             "this brain cannot"
         } else if !self.view.wake.model.installed {
             "no detector"
-        } else if self.wake_key().is_some_and(|k| self.wake_word.refused.as_ref() == Some(&k)) {
+        } else if self
+            .wake_key()
+            .is_some_and(|k| self.wake_word.refused.as_ref() == Some(&k))
+        {
             self.wake_word.fail.unwrap_or("detector failed")
         } else if self.wake_word.asked.is_some() {
             return None; // asked the brain; it says on in a moment
@@ -1707,7 +1780,9 @@ impl Controller {
             }
             Internal::BrainStopped => {
                 if let Some(speech) = self.models.repair_install.take() {
-                    self.ports.speech_models.send(SpeechReq::Offline(super::offline::OfflineReq::Install { speech }));
+                    self.ports
+                        .speech_models
+                        .send(SpeechReq::Offline(super::offline::OfflineReq::Install { speech }));
                 }
             }
             Internal::HomeAccessRepaired { generation, result } => {
@@ -1767,7 +1842,14 @@ impl Controller {
         // was not started (no key, no model) is not "not ours" (owner's
         // log, 17.12.2026). The reason follows on its own line.
         match view.state {
-            BrainState::Ready => log(&format!("brain: ready ({})", if d.owned { "started by Heffy" } else { "not started by Heffy" })),
+            BrainState::Ready => log(&format!(
+                "brain: ready ({})",
+                if d.owned {
+                    "started by Heffy"
+                } else {
+                    "not started by Heffy"
+                }
+            )),
             ref other => log(&format!("brain: {other:?}, not started")),
         }
         if let Some(spec) = self.models.remove_after_brain.take() {
@@ -1776,10 +1858,7 @@ impl Controller {
         match view.state {
             BrainState::Ready => self.no_brain = None,
             _ => {
-                let why = view
-                    .detail
-                    .clone()
-                    .unwrap_or_else(|| "Heffy is not available.".into());
+                let why = view.detail.clone().unwrap_or_else(|| "Heffy is not available.".into());
                 self.no_brain = Some(if view.state == BrainState::Foreign {
                     NoBrain::Port(d.held_by.clone())
                 } else {
@@ -1848,6 +1927,9 @@ impl Controller {
             .then(|| super::drawing::hook(self.internal_tx.clone(), self.wake.clone(), serial));
         // `copy` (a screenshot to the clipboard) always; drawing when it is on.
         let line_hook = Some(super::clipboard::hook(drawing));
+        // Issue #11: the session asks the ledger before every step and
+        // tells it what came of the steps it let run.
+        let ledger_hook = Some(super::ledger::hook(self.ledger.clone()));
         let plan = SessionPlan {
             cfg,
             // Our own brain where it listens this run; else the URL in Settings.
@@ -1859,6 +1941,7 @@ impl Controller {
             background: mode == Mode::Background,
             target: target.as_ref().map(|t| t.binding),
             line_hook,
+            ledger_hook,
         };
         match (self.ports.sessions)(plan, owner) {
             Ok(link) => {
@@ -1866,9 +1949,7 @@ impl Controller {
                 self.session_serial = serial;
                 self.session_mode = mode.as_str().into();
                 self.conn = Conn::Connecting;
-                self.overlay(OverlayCmd::VisibleToCapture {
-                    visible: s.see_heffy,
-                });
+                self.overlay(OverlayCmd::VisibleToCapture { visible: s.see_heffy });
                 if let Some(why) = why {
                     self.set_mode_notice_for(mode, why);
                 }
@@ -1980,8 +2061,11 @@ impl Controller {
             UiAction::RepairHomeAccess { injected } => {
                 if !injected && self.view.brain.state == BrainState::HomeAccessDenied {
                     self.view.brain.state = BrainState::Starting;
-                    self.view.brain.detail = Some("Heffy is waiting for Windows to restore access to its data folder.".into());
-                    self.ports.brain.send(BrainReq::RepairHomeAccess { generation: self.generation });
+                    self.view.brain.detail =
+                        Some("Heffy is waiting for Windows to restore access to its data folder.".into());
+                    self.ports.brain.send(BrainReq::RepairHomeAccess {
+                        generation: self.generation,
+                    });
                 }
             }
             UiAction::InstallSpeechModel { spec } => self.install_model(spec),
@@ -2290,9 +2374,19 @@ impl Controller {
                     self.install_model(WAKE_MODEL.into());
                 }
             }
-            SpeechMsg::Checked { spec, base_url, ok, message } => {
+            SpeechMsg::Checked {
+                spec,
+                base_url,
+                ok,
+                message,
+            } => {
                 self.trace(format!("stt_checked:{spec}:{ok}"));
-                if let Some(c) = self.view.stt_check.as_mut().filter(|c| c.spec == spec && c.base_url == base_url) {
+                if let Some(c) = self
+                    .view
+                    .stt_check
+                    .as_mut()
+                    .filter(|c| c.spec == spec && c.base_url == base_url)
+                {
                     c.running = false;
                     c.ok = ok;
                     c.message = short(&message);
@@ -2452,7 +2546,8 @@ impl Controller {
     }
 
     fn background_hint(&self) -> Option<String> {
-        if self.background_requested || self.settings.background_hint_dismissed
+        if self.background_requested
+            || self.settings.background_hint_dismissed
             || !matches!(self.settings.mode.as_str(), "dry-run" | "guide")
         {
             return None;
@@ -2546,14 +2641,24 @@ impl Controller {
             self.trace("work_in:stale".into());
             return;
         };
-        if !self.view.opened.as_ref().is_some_and(|o| o.task_id == task_id && o.button.is_some()) {
+        if !self
+            .view
+            .opened
+            .as_ref()
+            .is_some_and(|o| o.task_id == task_id && o.button.is_some())
+        {
             return;
         }
         if self.busy() {
             self.refuse("what Heffy shares");
             return;
         }
-        let name = self.view.opened.as_ref().map(|o| o.name.clone()).unwrap_or_else(|| exe.clone());
+        let name = self
+            .view
+            .opened
+            .as_ref()
+            .map(|o| o.name.clone())
+            .unwrap_or_else(|| exe.clone());
         self.view.opened = None;
         self.work_in = None;
         self.view.dry_run = None;
@@ -2563,7 +2668,9 @@ impl Controller {
         self.persist();
         log("work in: Background in the opened app");
         self.trace("work_in".into());
-        self.set_mode_notice(format!("I work inside {name} now. Settings \u{2192} General changes it."));
+        self.set_mode_notice(format!(
+            "I work inside {name} now. Settings \u{2192} General changes it."
+        ));
         if self.session.is_some() || self.conn != Conn::Off {
             self.connect();
         }
@@ -2659,7 +2766,9 @@ impl Controller {
         {
             let r = self.ports.keys.delete("CUSTOM_STT_API_KEY");
             self.key_changed("CUSTOM_STT_API_KEY", r);
-            self.notice("Your speech server has a new address, so its old key was removed. Save the key for the new server.");
+            self.notice(
+                "Your speech server has a new address, so its old key was removed. Save the key for the new server.",
+            );
         }
         if old.talk_shortcut != s.talk_shortcut || old.open_shortcut != s.open_shortcut {
             self.effects.push(Effect::SetShortcuts {
@@ -2678,15 +2787,18 @@ impl Controller {
             self.overlay(OverlayCmd::Show { visible: s.show_buddy });
         }
         if old.companion != s.companion {
-            self.overlay(OverlayCmd::Companion { id: s.companion.clone() });
+            self.overlay(OverlayCmd::Companion {
+                id: s.companion.clone(),
+            });
         }
         if old.text_size != s.text_size || old.font != s.font {
-            self.overlay(OverlayCmd::Appearance { text_size: s.text_size.clone(), font: s.font.clone() });
+            self.overlay(OverlayCmd::Appearance {
+                text_size: s.text_size.clone(),
+                font: s.font.clone(),
+            });
         }
         if old.see_heffy != s.see_heffy {
-            self.overlay(OverlayCmd::VisibleToCapture {
-                visible: s.see_heffy,
-            });
+            self.overlay(OverlayCmd::VisibleToCapture { visible: s.see_heffy });
         }
         if old.follow_cursor != s.follow_cursor && s.follow_cursor {
             self.overlay(OverlayCmd::Follow);
@@ -2729,11 +2841,28 @@ impl Controller {
     fn check_stt(&mut self, spec: String, base_url: String) {
         let spec = spec.trim().to_string();
         let base_url = base_url.trim().to_string();
-        let mut view = SttCheckView { spec: spec.clone(), base_url: base_url.clone(), running: true, ..SttCheckView::default() };
+        let mut view = SttCheckView {
+            spec: spec.clone(),
+            base_url: base_url.clone(),
+            running: true,
+            ..SttCheckView::default()
+        };
         let env = crate::brainhost::stt_key_env(&spec);
-        let probe = Settings { stt: spec.clone(), voice_local: false, provider: String::new(), decider: "local".into(), live_provider: String::new(), ..self.settings.clone() };
+        let probe = Settings {
+            stt: spec.clone(),
+            voice_local: false,
+            provider: String::new(),
+            decider: "local".into(),
+            live_provider: String::new(),
+            ..self.settings.clone()
+        };
         let key = env.and_then(|e| {
-            self.ports.keys.brain_keys(&probe).into_iter().find(|(k, v)| k == e && !v.trim().is_empty()).map(|(k, v)| (k, Secret::from(v)))
+            self.ports
+                .keys
+                .brain_keys(&probe)
+                .into_iter()
+                .find(|(k, v)| k == e && !v.trim().is_empty())
+                .map(|(k, v)| (k, Secret::from(v)))
         });
         let custom = crate::brainhost::is_custom_stt(&spec);
         let refused = if let Err(e) = super::speech::check_args(&spec, &base_url) {
@@ -2813,7 +2942,8 @@ impl Controller {
             return Claim::Typed(title.trim().to_string());
         }
         let now = Instant::now();
-        self.voice_asks.retain(|t| now.saturating_duration_since(*t) < VOICE_CLAIM);
+        self.voice_asks
+            .retain(|t| now.saturating_duration_since(*t) < VOICE_CLAIM);
         if !self.voice_asks.is_empty() {
             self.voice_asks.remove(0);
             return Claim::Voice;
@@ -2829,7 +2959,10 @@ impl Controller {
 
     fn routine_command(&mut self, cmd: &routines::Typed) {
         let (msg, changed) = routines::apply(&mut self.routines, &self.recent_local, cmd);
-        log(&format!("routine command: changed {changed}, {} saved", self.routines.list.len()));
+        log(&format!(
+            "routine command: changed {changed}, {} saved",
+            self.routines.list.len()
+        ));
         if changed {
             if let Err(e) = self.routines.save() {
                 log(&format!("routines: not saved ({})", applog::kind(&e)));
@@ -3309,7 +3442,9 @@ impl Controller {
         }
         if super::offline::on_this_pc(&self.settings.provider) {
             self.show_error("Heffy runs on this PC: Live is off");
-            self.notice("Live sends your voice to a model on the internet. Pick another brain in Settings > Models to use it.");
+            self.notice(
+                "Live sends your voice to a model on the internet. Pick another brain in Settings > Models to use it.",
+            );
             return;
         }
         if let Some(c) = self.cant_think() {
@@ -3455,15 +3590,27 @@ impl Controller {
             self.wake_test_end("refused at the answer", Some(why.into()), true);
             return;
         }
-        if self.wake_test.asked.is_some_and(|a| a.elapsed() >= self.wake_answer_wait) {
+        if self
+            .wake_test
+            .asked
+            .is_some_and(|a| a.elapsed() >= self.wake_answer_wait)
+        {
             self.wake_test_end("late answer", Some(WAKE_TEST_NO_ANSWER.into()), true);
             return;
         }
         if let Err(e) = self.start_mic(true) {
-            self.wake_test_end("microphone", Some(cap(&format!("The microphone is not available: {e}"), MAX_NOTICE_CHARS)), true);
+            self.wake_test_end(
+                "microphone",
+                Some(cap(&format!("The microphone is not available: {e}"), MAX_NOTICE_CHARS)),
+                true,
+            );
             return;
         }
-        let secs = t.seconds.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(10.0).min(WAKE_TEST_MAX_S);
+        let secs = t
+            .seconds
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .unwrap_or(10.0)
+            .min(WAKE_TEST_MAX_S);
         self.wake_test.asked = None;
         self.wake_test.mic = true;
         self.wake_test.until = Some(Instant::now() + Duration::from_secs_f64(secs));
@@ -3487,7 +3634,11 @@ impl Controller {
             }
             MicMsg::Failed(why) => {
                 log(&format!("wake test: microphone failed: {why}"));
-                self.wake_test_end("microphone", Some(cap(&format!("The microphone stopped: {why}"), MAX_NOTICE_CHARS)), true);
+                self.wake_test_end(
+                    "microphone",
+                    Some(cap(&format!("The microphone stopped: {why}"), MAX_NOTICE_CHARS)),
+                    true,
+                );
             }
             MicMsg::Level(_) | MicMsg::Opened { .. } | MicMsg::Stalled | MicMsg::Recovered => {}
         }
@@ -3507,7 +3658,11 @@ impl Controller {
             self.wake_test_end("Windows is locked", Some("Windows is locked.".into()), true);
             return;
         }
-        if self.wake_test.asked.is_some_and(|a| a.elapsed() >= self.wake_answer_wait) {
+        if self
+            .wake_test
+            .asked
+            .is_some_and(|a| a.elapsed() >= self.wake_answer_wait)
+        {
             self.wake_test_end("no answer", Some(WAKE_TEST_NO_ANSWER.into()), true);
             return;
         }
@@ -3580,7 +3735,9 @@ impl Controller {
             && self.brain_wake
             && !self.desk_away
             && self.view.wake.model.installed
-            && self.wake_key().is_some_and(|k| self.wake_word.refused.as_ref() != Some(&k))
+            && self
+                .wake_key()
+                .is_some_and(|k| self.wake_word.refused.as_ref() != Some(&k))
     }
 
     /// Opens, re-aims or closes the wake word stream to match the settings
@@ -3599,7 +3756,11 @@ impl Controller {
         self.desk_away = self.settings.wake_on && self.ports.desk.away();
         if self.view.wake.paused != self.desk_away {
             self.view.wake.paused = self.desk_away;
-            log(if self.desk_away { "wake: paused, Windows is locked" } else { "wake: Windows is back" });
+            log(if self.desk_away {
+                "wake: paused, Windows is locked"
+            } else {
+                "wake: Windows is back"
+            });
         }
         if self.settings.wake_on
             && self.conn == Conn::Connected
@@ -3727,12 +3888,19 @@ impl Controller {
                 None,
             )
         } else {
-            let offer = self.view.speech_models.iter().find(|m| m.installed).map(|m| m.spec.clone());
+            let offer = self
+                .view
+                .speech_models
+                .iter()
+                .find(|m| m.installed)
+                .map(|m| m.spec.clone());
             // A DeepSeek brain with no key for the picked service turns the
             // speech into text itself (speech_by_model): name DeepSeek, not
             // the service that has no key.
             let keys = &self.view.keys;
-            let who = if crate::brainhost::speech_by_model(&self.settings, |env| keys.iter().any(|k| k.env == env && k.set)) {
+            let who = if crate::brainhost::speech_by_model(&self.settings, |env| {
+                keys.iter().any(|k| k.env == env && k.set)
+            }) {
                 "DeepSeek, with your brain's key".to_string()
             } else {
                 stt_who(&self.settings)
@@ -3850,7 +4018,11 @@ impl Controller {
         if let Some(c) = self.confirm.as_mut() {
             c.voice_sent = Some(want);
             c.voice_sent_at = Some(now);
-            c.voice_from = if want == (true, Sound::Silent) { cover.map(|(from, _)| from) } else { None };
+            c.voice_from = if want == (true, Sound::Silent) {
+                cover.map(|(from, _)| from)
+            } else {
+                None
+            };
         }
         self.trace(format!("confirm_voice:{}:{:?}", want.0, want.1));
         self.send(Inbound::ConfirmVoice {
@@ -3883,11 +4055,15 @@ impl Controller {
     /// for the name it sent, not muted for Heffy's voice, and not already
     /// hearing a request.
     fn wake_detection_is_ours(&self, word: &str) -> bool {
-        let Some((name, _)) = self.wake_word.sent.as_ref() else { return false };
+        let Some((name, _)) = self.wake_word.sent.as_ref() else {
+            return false;
+        };
         self.wake_wanted()
             && self.wake_word.mic
             && !self.wake_word.heard
-            && self.wake_key().is_some_and(|k| self.wake_word.sent.as_ref() == Some(&k))
+            && self
+                .wake_key()
+                .is_some_and(|k| self.wake_word.sent.as_ref() == Some(&k))
             && !lock(&self.route).muted
             && word.trim().to_lowercase() == name.to_lowercase()
     }
@@ -3958,7 +4134,10 @@ impl Controller {
             if !self.wake_wanted()
                 || self.wake_word.sent != self.wake_key()
                 || self.ports.desk.away()
-                || self.wake_word.asked.is_some_and(|t| t.elapsed() >= self.wake_answer_wait)
+                || self
+                    .wake_word
+                    .asked
+                    .is_some_and(|t| t.elapsed() >= self.wake_answer_wait)
             {
                 return;
             }
@@ -4023,7 +4202,11 @@ impl Controller {
                 // the key, a model install or an explicit retry can restart it.
                 self.view.brain = BrainView {
                     state: BrainState::Ready,
-                    detail: if self.brain_owned { self.brain_moved.clone() } else { Some(BRAIN_NOT_VERIFIED.into()) },
+                    detail: if self.brain_owned {
+                        self.brain_moved.clone()
+                    } else {
+                        Some(BRAIN_NOT_VERIFIED.into())
+                    },
                 };
                 self.view.brain_unverified = !self.brain_owned;
                 if !self.brain_owned {
@@ -4224,10 +4407,19 @@ impl Controller {
                 if let Some(e) = &error {
                     log(&format!("command {cmd_id} failed: {}", applog::kind(e)));
                 }
-                let launched = line.starts_with("open ") && self.active_task.as_ref().is_some_and(|id| self.launches.contains_key(id));
+                let launched = line.starts_with("open ")
+                    && self
+                        .active_task
+                        .as_ref()
+                        .is_some_and(|id| self.launches.contains_key(id));
                 let preview = matches!(self.session_mode.as_str(), "dry-run" | "guide") && !launched;
-                let russian = russian_request(&self.settings, self.active_task.as_ref()
-                    .and_then(|id| self.tasks.get(id)).map_or("", |task| task.title.as_str()));
+                let russian = russian_request(
+                    &self.settings,
+                    self.active_task
+                        .as_ref()
+                        .and_then(|id| self.tasks.get(id))
+                        .map_or("", |task| task.title.as_str()),
+                );
                 self.record_step(StepRec {
                     cmd_id,
                     words: book::words(&line, preview, ok, russian),
@@ -4244,7 +4436,11 @@ impl Controller {
                 self.trace(format!("confirm_ask:{}", a.confirm_id));
                 self.buddy(BuddyState::Waiting, None);
                 let now = Instant::now();
-                let secs = if a.seconds.is_finite() { a.seconds.clamp(0.0, 3600.0) } else { 12.0 };
+                let secs = if a.seconds.is_finite() {
+                    a.seconds.clamp(0.0, 3600.0)
+                } else {
+                    12.0
+                };
                 let asked = confirm_summary(&a.summary);
                 let mut summary = asked.clone();
                 if a.wake {
@@ -4366,7 +4562,9 @@ impl Controller {
                     // A spoken stop always stops, but never quietly: a video
                     // saying it over and over shows here (S17).
                     let now = Instant::now();
-                    self.wake_word.stops.retain(|t| now.saturating_duration_since(*t) < WAKE_STOPS_SPAN);
+                    self.wake_word
+                        .stops
+                        .retain(|t| now.saturating_duration_since(*t) < WAKE_STOPS_SPAN);
                     self.wake_word.stops.push(now);
                     let n = self.wake_word.stops.len();
                     if n > 1 {
@@ -4498,7 +4696,14 @@ impl Controller {
                 }
                 self.view.mic_level = 0.0;
                 self.overlay(OverlayCmd::MicLevel { level: 0.0 });
-                self.buddy(if accepted { BuddyState::Thinking } else { BuddyState::Idle }, None);
+                self.buddy(
+                    if accepted {
+                        BuddyState::Thinking
+                    } else {
+                        BuddyState::Idle
+                    },
+                    None,
+                );
             }
             SessionEvent::Log(line) => log(&format!("session: {line}")),
             SessionEvent::Opened { kind, name, exe } => {
@@ -4509,7 +4714,9 @@ impl Controller {
                 log(&format!("launch step: opened {}", kind.as_str()));
                 self.trace(format!("opened:{}", kind.as_str()));
                 let exe = exe.filter(|e| {
-                    !e.is_empty() && e.len() <= 64 && e.chars().all(|c| c.is_ascii_alphanumeric() || "._-+ ".contains(c))
+                    !e.is_empty()
+                        && e.len() <= 64
+                        && e.chars().all(|c| c.is_ascii_alphanumeric() || "._-+ ".contains(c))
                 });
                 self.launches.insert(id, (kind, shown_name(&name), exe));
             }
@@ -4523,7 +4730,11 @@ impl Controller {
         };
         let key = format!("{}/{}", self.session_id.as_deref().unwrap_or_default(), task_id);
         self.trace(format!("task:{}:{}", t.state, t.title));
-        log(&format!("task {}: {}", applog::token(&task_id), applog::token(&t.state)));
+        log(&format!(
+            "task {}: {}",
+            applog::token(&task_id),
+            applog::token(&t.state)
+        ));
         let mode = self.session_mode.clone();
         let rec = self.tasks.entry(key.clone()).or_insert_with(|| TaskRec {
             id: key.clone(),
@@ -4564,17 +4775,26 @@ impl Controller {
         let launched = if finished { self.launches.remove(&key) } else { None };
         let opens = self.open_tasks.contains(&key) && rec.planned_by.as_deref() == Some("builtin");
         let russian = russian_request(&self.settings, &rec.title);
-        let preview = t.state == "done" && matches!(rec.mode.as_str(), "dry-run" | "guide") && launched.is_none()
+        let preview = t.state == "done"
+            && matches!(rec.mode.as_str(), "dry-run" | "guide")
+            && launched.is_none()
             && rec.local.as_deref() != Some("answer");
-        let dry = (preview && ours
-            && !rec.title.trim().is_empty() && rec.title.chars().count() <= heffy_client_core::safety::MAX_DETAIL_CHARS).then(|| DryRunDone {
-            task_id: key.clone(),
-            title: rec.title.clone(),
-            line: format!("{}\n{} {}", if russian { DRY_RUN_LINE_RU } else { DRY_RUN_LINE },
-                if russian { "Запрос:" } else { "Request:" }, heffy_client_core::safety::detail_text(&rec.title)),
-            needs_app: false,
-            opens,
-        });
+        let dry = (preview
+            && ours
+            && !rec.title.trim().is_empty()
+            && rec.title.chars().count() <= heffy_client_core::safety::MAX_DETAIL_CHARS)
+            .then(|| DryRunDone {
+                task_id: key.clone(),
+                title: rec.title.clone(),
+                line: format!(
+                    "{}\n{} {}",
+                    if russian { DRY_RUN_LINE_RU } else { DRY_RUN_LINE },
+                    if russian { "Запрос:" } else { "Request:" },
+                    heffy_client_core::safety::detail_text(&rec.title)
+                ),
+                needs_app: false,
+                opens,
+            });
         if finished {
             self.open_tasks.remove(&key);
         }
@@ -4655,7 +4875,10 @@ impl Controller {
                 rec.mode = "direct-open".into();
                 self.history.upsert(rec.item());
             }
-            let button = exe.as_ref().filter(|_| kind == OpenKind::App).map(|e| format!("Work in {name} ({e}.exe)"));
+            let button = exe
+                .as_ref()
+                .filter(|_| kind == OpenKind::App)
+                .map(|e| format!("Work in {name} ({e}.exe)"));
             self.work_in = exe.filter(|_| button.is_some()).map(|e| (key.clone(), e));
             self.view.opened = Some(OpenedDone {
                 task_id: key.clone(),
@@ -4665,10 +4888,12 @@ impl Controller {
             });
             pill = Some(cap(&format!("Opened {name}"), 40));
         }
-        if t.state == "done" && self.view.buddy != BuddyState::Error && self.followup.is_none() { // 026-B5: keep Listening for the answer
-            self.buddy(BuddyState::Done, pill.or_else(|| preview.then(|| {
-                if russian { DRY_RUN_LINE_RU } else { DRY_RUN_PILL }.into()
-            })));
+        if t.state == "done" && self.view.buddy != BuddyState::Error && self.followup.is_none() {
+            // 026-B5: keep Listening for the answer
+            self.buddy(
+                BuddyState::Done,
+                pill.or_else(|| preview.then(|| if russian { DRY_RUN_LINE_RU } else { DRY_RUN_PILL }.into())),
+            );
         }
         if finished {
             if self.settings.follow_cursor {
@@ -4724,7 +4949,11 @@ fn overlay_kind(cmd: &OverlayCmd) -> String {
             .and_then(|(l, _)| l.split_whitespace().next().map(str::to_lowercase))
             .unwrap_or_default(),
         OverlayCmd::Clear => "clear".into(),
-        other => format!("{other:?}").split([' ', '{']).next().unwrap_or_default().to_lowercase(),
+        other => format!("{other:?}")
+            .split([' ', '{'])
+            .next()
+            .unwrap_or_default()
+            .to_lowercase(),
     }
 }
 

@@ -55,7 +55,9 @@ def require_normal_user() -> None:
     except OSError as exc:
         raise ElevatedProcessError(f"Heffy could not check its Windows permissions. {exc}") from exc
     if elevated:
-        raise ElevatedProcessError("Heffy is running as administrator. Open Heffy from the Start menu with your usual permissions.")
+        raise ElevatedProcessError(
+            "Heffy is running as administrator. Open Heffy from the Start menu with your usual permissions."
+        )
 
 
 def home_dir() -> Path:

@@ -32,10 +32,13 @@ from ..commands import (
     MAX_STROKES_PER_TURN,
     MUTATING,
     NORM1000,
+    RECT_VERBS,
+    ELEMENT_VERBS,
     Command,
     LineParser,
     Rejected,
     coordinate_space,
+    format_command,
     element_name,
     element_describe,
     parse_line,
@@ -295,6 +298,31 @@ GLOBAL_COMBOS = {
 SCREENSHOT_COMBOS = [{"cmd", "shift", k} | c for k in ("3", "4", "5") for c in (set(), {"control"})]
 
 
+def action_key(cmd: Command) -> str:
+    """What identifies one planner step to the client's action ledger
+    (issue #11): the action itself, written the same way however the model
+    spelled it (`click 4, 6` and `click 4 6` are one step)."""
+    a = cmd.args
+    if (
+        cmd.verb in {"move", "double", "click", "drag", "scroll", "point_at", "open"}
+        or cmd.verb in RECT_VERBS
+        or cmd.verb in draw.ALL_DRAW_VERBS
+    ):
+        return format_command(cmd)
+    if cmd.verb in ELEMENT_VERBS:
+        text = f" {a['text']!r}" if a.get("text") is not None else ""
+        return f"{cmd.verb} {a.get('table')}:{a['el']}{text}"
+    if cmd.verb == "copy":
+        return f"copy {a['x']} {a['y']} {a['w']} {a['h']}"
+    if cmd.verb == "type":
+        return f"type {a['text']!r}"
+    if cmd.verb == "press":
+        return "press " + "+".join(a["keys"])
+    if cmd.verb in {"hold", "release"}:
+        return f"{cmd.verb} {a.get('key')}"
+    return f"{cmd.verb} {sorted((k, repr(v)) for k, v in a.items())}"
+
+
 def chord_keys(keys: list[str]) -> set[str]:
     """The keys of a chord as compared: right-hand modifiers as left, fn and
     globe dropped (only control, cmd, option, shift and the main key count)."""
@@ -536,7 +564,9 @@ class Brain:
         self._stroke_points = 0
         self._stroke_capped = False
         self._opened: str | None = None  # name of the last `open "..."` that ran
-        self._open_done: str | None = None  # the `open` that ran last, with nothing done after it (one request, one open)
+        self._open_done: str | None = (
+            None  # the `open` that ran last, with nothing done after it (one request, one open)
+        )
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
@@ -1452,6 +1482,8 @@ class Brain:
             self._log("repeat_skipped", line=cmd.raw)
             self._finish_timing(timing)
             return
+        if await self._ledger_skip(cmd, timing, assessment, frame):
+            return
         self._showed = True
         if cmd.verb == "inspect":
             self._inspected = True
@@ -1845,6 +1877,10 @@ class Brain:
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = frames[-1]
         self.draw_budget.new_turn()
+        # The action ledger (issue #11): keep the current step identity across
+        # turns; a fresh id is only allocated for a distinct occurrence.
+        if hasattr(self.executor, "begin_turn"):
+            self.executor.begin_turn(frame.seq)
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
@@ -2021,9 +2057,11 @@ class Brain:
             queue.put_nowait((p, t, assessment, plan))
             if p.verb == "done":
                 done_queued = True
-            elif p.verb == "say" and (
-                p.args.get("say_kind") or self._say_kind(p.args["text"], getattr(p, "full_text", None))
-            ) == "question":
+            elif (
+                p.verb == "say"
+                and (p.args.get("say_kind") or self._say_kind(p.args["text"], getattr(p, "full_text", None)))
+                == "question"
+            ):
                 question_queued = True
 
         def flush_pending(kind: str = "progress") -> None:
@@ -2221,6 +2259,43 @@ class Brain:
         """This turn said something and did nothing else: no action, no wait,
         no pointing or inspecting, no done."""
         return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task"}
+
+    async def _ledger_skip(self, cmd: Command, timing: ActionTiming, assessment: asyncio.Task | None, frame) -> bool:
+        """The client's action ledger (issue #11), when this executor keeps
+        step ids: the same step twice is sent once. Returns True when this
+        line must not run: its step is on its way, applied (the client
+        answered `already_applied`) or unknown (`uncertain`) — the planner
+        reads the screen, never the same click, type or launch twice.
+        A failed step is re-sent with the explicit `retry` flag while the
+        planner stays on it."""
+        begin = getattr(self.executor, "begin_step", None)
+        if begin is None or cmd.verb not in MUTATING:
+            return False
+        step_id = begin(cmd, frame.seq, frame)
+        if step_id is None:
+            return False  # a direct call outside any task: no ids, no ledger
+        state = self.executor.steps.get(step_id)
+        if state not in ("sent", "applied", "uncertain"):
+            return False
+        why = {"sent": "the same step is already being applied",
+               "applied": "the client reports the step is already applied",
+               "uncertain": "the client cannot yet say whether the step ran"}[state]
+        self._not_run(cmd)
+        if assessment is not None:
+            assessment.cancel()
+        await self.gate.finalize(cmd, Verdict("deny", why))
+        timing.dispatched_t = self.clock.now()
+        timing.extra["verdict"] = "deny"
+        timing.extra["ledger_skipped"] = state
+        self.confirmed.append(f"{cmd.as_written} (skipped: {why})")
+        self.feedback.append(
+            f"{cmd.as_written} was not sent again ({why}). Read the latest screenshot: the step's effect is "
+            "either already on screen or the step never ran; go on, or do it again as a new step."
+        )
+        self.print(f"  SKIPPED {cmd.raw}: {why}")
+        self._log("ledger_skipped", line=cmd.raw, state=state)
+        self._finish_timing(timing)
+        return True
 
     def _say_kind(self, text: str, full_text: str | None = None) -> str:
         """A say that ends with "?" is a question back to the person. Every
@@ -2749,7 +2824,7 @@ class Brain:
                     self._log("done_check", ok=False, reason="no visible change after the last action")
                     self.feedback.append(
                         "You wrote done, but your last action changed nothing on screen, so it did not take "
-                        "effect. If the task was already complete before it, reply with done \"already complete\"; "
+                        'effect. If the task was already complete before it, reply with done "already complete"; '
                         "otherwise try another way."
                     )
                     if self._after_repeat(changes0, result):

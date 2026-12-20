@@ -209,7 +209,12 @@ mod tests {
         let new = slot.install(new_tx);
         slot.release(old);
         let tx = slot.sender().expect("the new monitor's channel");
-        tx.send(UserEvent { kind: heffy_client_core::safety::UserEventKind::KeyDown { escape: true }, tag: 0, t: 1.0 }).unwrap();
+        tx.send(UserEvent {
+            kind: heffy_client_core::safety::UserEventKind::KeyDown { escape: true },
+            tag: 0,
+            t: 1.0,
+        })
+        .unwrap();
         assert_eq!(new_rx.try_iter().count(), 1);
         slot.release(new);
         assert!(slot.sender().is_none());

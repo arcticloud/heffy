@@ -177,6 +177,10 @@ impl Input for FakeInput {
             "dry-run and guide must never reach an input backend"
         );
         let cut = self.fail_after.borrow_mut().take();
+        if cut == Some(0) {
+            // Nothing was posted at all: a confirmed no-effect refusal.
+            return Err("bad_command: the fake input posted nothing".into());
+        }
         for e in events.iter().take(cut.unwrap_or(usize::MAX)) {
             self.posted.borrow_mut().push((mode, e.clone()));
             self.held.borrow_mut().apply(e);

@@ -98,8 +98,6 @@ def test_a_wake_request_can_run_no_instant_command_but_open(monkeypatch):
 
 
 def test_without_the_capability_a_routine_open_is_still_only_a_plan(monkeypatch):
-    sent, _, brains, _, _, _ = run_routine(
-        monkeypatch, capabilities=["ax.query", "ax.elements", "open"]
-    )
+    sent, _, brains, _, _, _ = run_routine(monkeypatch, capabilities=["ax.query", "ax.elements", "open"])
     assert all("launch" not in c for c in sent)
     assert all(b.gate.live is False for b in brains)

@@ -164,7 +164,12 @@ def serve():
                     "result": {
                         "data": [
                             {"id": "gpt-6", "model": "gpt-6", "displayName": "GPT-6", "isDefault": True},
-                            {"id": "gpt-6-mini", "model": "gpt-6-mini", "displayName": "GPT-6 Mini", "isDefault": False},
+                            {
+                                "id": "gpt-6-mini",
+                                "model": "gpt-6-mini",
+                                "displayName": "GPT-6 Mini",
+                                "isDefault": False,
+                            },
                         ],
                         "nextCursor": None,
                     },

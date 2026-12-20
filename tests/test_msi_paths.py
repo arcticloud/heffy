@@ -4,24 +4,16 @@ import os
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
-from msi_cargo_fixture import cargo_messages
-
-REPO = Path(__file__).resolve().parents[1]
-SCRIPT = Path("clients/windows/packaging/build-msi.ps1")
-# build-msi.ps1 runs this on the client it built, so the fake checkout needs it.
-CHECK_MSI = Path("scripts/ci/check_msi.py")
+from msi_cargo_fixture import cargo_messages, copy_build_script
 
 
 @pytest.mark.skipif(sys.platform != "win32" and not shutil.which("pwsh"), reason="needs PowerShell")
 @pytest.mark.parametrize("checkout", ["plain", "build[2026]"])
 def test_msi_uses_literal_checkout_paths(tmp_path, checkout):
     root = tmp_path / checkout
-    script = root / SCRIPT
-    script.parent.mkdir(parents=True)
-    shutil.copyfile(Path(__file__).resolve().parents[1] / SCRIPT, script)
+    script = copy_build_script(root)
     stage = script.parent / "out/stage"
     stale = stage / "stale.txt"
 
@@ -32,7 +24,7 @@ def test_msi_uses_literal_checkout_paths(tmp_path, checkout):
         Get-Content -LiteralPath $env:CARGO_MESSAGES
     }
     function Invoke-WebRequest { throw 'stopped before download' }
-    $script = Join-Path $env:CHECKOUT 'clients\windows\packaging\build-msi.ps1'
+    $script = $env:BUILD_SCRIPT
     # Let the first pass create the private output directory. The second
     # must remove the stale staging file even under a bracketed checkout.
     foreach ($pass in 1, 2) {
@@ -49,7 +41,12 @@ def test_msi_uses_literal_checkout_paths(tmp_path, checkout):
     subprocess.run(
         [shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
         cwd=tmp_path,
-        env={**os.environ, "CHECKOUT": str(root), "CARGO_MESSAGES": str(cargo_messages(root)), "STALE": str(stale)},
+        env={
+            **os.environ,
+            "BUILD_SCRIPT": str(script),
+            "CARGO_MESSAGES": str(cargo_messages(root)),
+            "STALE": str(stale),
+        },
         check=True,
         timeout=30,
     )

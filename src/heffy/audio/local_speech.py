@@ -430,7 +430,9 @@ def install(
             mismatch = False
             for revision in () if ok else model.revisions():
                 try:
-                    with client.stream("GET", f"https://huggingface.co/{model.repo}/resolve/{revision}/{remote}") as resp:
+                    with client.stream(
+                        "GET", f"https://huggingface.co/{model.repo}/resolve/{revision}/{remote}"
+                    ) as resp:
                         resp.raise_for_status()
                         ok = save(resp.iter_bytes(CHUNK))
                 except httpx.HTTPStatusError as exc:

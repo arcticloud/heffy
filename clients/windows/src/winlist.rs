@@ -544,7 +544,10 @@ mod tests {
             assert!(!is_own_image(other, exe), "{other}");
         }
         // A dev build (no install layout) is still its own file.
-        assert!(is_own_image(r"C:\ft-fix\debug\heffy-app.exe", r"C:\ft-fix\debug\heffy-app.exe"));
+        assert!(is_own_image(
+            r"C:\ft-fix\debug\heffy-app.exe",
+            r"C:\ft-fix\debug\heffy-app.exe"
+        ));
         assert!(!is_own_image(r"C:\x.exe", "heffy-app.exe"));
     }
 
@@ -997,7 +1000,8 @@ mod overlay_tests {
         let mut plain = raw(1, 10, [0, 0, 2560, 1440]);
         plain.exact = true;
         assert!(plain.covers());
-        let variants: [(&str, fn(&mut RawWindow)); 7] = [
+        type Variant = (&'static str, fn(&mut RawWindow));
+        let variants: [Variant; 7] = [
             ("layered", |w| w.layered = true),
             ("no redirection bitmap", |w| w.no_redirect = true),
             ("window region", |w| w.shaped = true),

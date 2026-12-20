@@ -24,7 +24,7 @@ MODEL_CHECK_FRESH_S = 300.0
 
 
 def key_state(cfg, spec: str) -> str:
-    """"not_needed", "present" or "missing" for the key `spec` runs on."""
+    """ "not_needed", "present" or "missing" for the key `spec` runs on."""
     from .cli import _key_vendor
 
     vendor = _key_vendor(spec)
@@ -112,7 +112,15 @@ async def check_model(session, run=None) -> dict:
     cfg = session.cfg
     spec = str(cfg.provider or "")
     vendor, model = split_spec(spec)
-    result = {"spec": spec, "checked": False, "ok": None, "problem": None, "message": "", "listed": None, "at": time.time()}
+    result = {
+        "spec": spec,
+        "checked": False,
+        "ok": None,
+        "problem": None,
+        "message": "",
+        "listed": None,
+        "at": time.time(),
+    }
     if vendor in connect.LISTABLE and model:
         answer = await asyncio.to_thread(run or _check_now, cfg, spec)
         models = answer.get("models") or []

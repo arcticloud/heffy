@@ -20,7 +20,13 @@ fn safety_at(x: f64, y: f64) -> Option<[f64; 2]> {
     let s2 = seen.clone();
     c.set_event_sink(Box::new(move |e| s2.borrow_mut().push(e)));
     brain
-        .send_text(encode(ev::SESSION_CREATED, Some("s"), 0.0, 1, &json!({"session": "s", "brain": "t"})))
+        .send_text(encode(
+            ev::SESSION_CREATED,
+            Some("s"),
+            0.0,
+            1,
+            &json!({"session": "s", "brain": "t"}),
+        ))
         .unwrap();
     c.start(Duration::from_secs(1)).unwrap();
     assert!(c.capture_once().unwrap());

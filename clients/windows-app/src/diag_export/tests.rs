@@ -53,7 +53,10 @@ fn assert_no_fake_secret(v: &Value, secrets: &[&str]) {
         Value::Object(o) => {
             for (k, x) in o {
                 for f in secrets {
-                    assert!(!k.to_lowercase().contains(&f.to_lowercase()), "a fake secret survived as a key name: {k:?}");
+                    assert!(
+                        !k.to_lowercase().contains(&f.to_lowercase()),
+                        "a fake secret survived as a key name: {k:?}"
+                    );
                 }
                 assert_no_fake_secret(x, secrets);
             }
@@ -127,7 +130,11 @@ fn the_export_environment_holds_no_key_and_no_setting() {
     assert!(!names.iter().any(|n| n.eq_ignore_ascii_case("OPENAI_API_KEY")));
     assert!(!names.iter().any(|n| n.eq_ignore_ascii_case("HEFFY_OWNER_TOKEN")));
     assert!(!names.iter().any(|n| n.eq_ignore_ascii_case("HEFFY_BRAIN_CMD")));
-    let facts_env = env.iter().find(|(k, _)| k == APP_FACTS_ENV).map(|(_, v)| v.clone()).unwrap();
+    let facts_env = env
+        .iter()
+        .find(|(k, _)| k == APP_FACTS_ENV)
+        .map(|(_, v)| v.clone())
+        .unwrap();
     let f: Value = serde_json::from_str(facts_env.to_str().unwrap()).unwrap();
     assert_eq!(f["app"]["version"], "0.2.6");
     // The values of the facts never mention a key either.
@@ -144,7 +151,19 @@ fn the_export_command_runs_the_brains_cli() {
     let out = dest.to_string_lossy().into_owned();
     assert_eq!(
         args,
-        ["-I", "-B", "-u", "-X", "utf8", "-m", "heffy.cli", "diagnostics", "export", "--out", out.as_str()]
+        [
+            "-I",
+            "-B",
+            "-u",
+            "-X",
+            "utf8",
+            "-m",
+            "heffy.cli",
+            "diagnostics",
+            "export",
+            "--out",
+            out.as_str()
+        ]
     );
 }
 
@@ -178,7 +197,9 @@ fn test_python() -> String {
     {
         return venv.to_string_lossy().into_owned();
     }
-    panic!("no Python that can import heffy.cli: run cargo test with the project venv on PATH or set HEFFY_TEST_PYTHON");
+    panic!(
+        "no Python that can import heffy.cli: run cargo test with the project venv on PATH or set HEFFY_TEST_PYTHON"
+    );
 }
 
 /// The one test that runs the brain's real export: fake keys in the log the
@@ -233,7 +254,10 @@ fn no_fake_secret_survives_in_the_finished_zip() {
         &[
             ("HEFFY_DATA_DIR".into(), tmp.join("data").to_string_lossy().into_owned()),
             ("HEFFY_LOCAL_DATA_DIR".into(), local.to_string_lossy().into_owned()),
-            ("HEFFY_KEYCHAIN_SERVICE".into(), format!("dev.heffy.test-{}", std::process::id())),
+            (
+                "HEFFY_KEYCHAIN_SERVICE".into(),
+                format!("dev.heffy.test-{}", std::process::id()),
+            ),
             ("USERPROFILE".into(), tmp.join("home").to_string_lossy().into_owned()),
             ("APPDATA".into(), appdata.to_string_lossy().into_owned()),
         ],
@@ -249,7 +273,10 @@ fn no_fake_secret_survives_in_the_finished_zip() {
     // something).
     let log = zip_entry(&python, &saved, "logs/app.txt");
     assert!(log.contains("openai key"), "the fixture log is in the bundle: {log:?}");
-    assert!(log.contains("paid with card") && log.contains("Authorization: Bearer"), "{log:?}");
+    assert!(
+        log.contains("paid with card") && log.contains("Authorization: Bearer"),
+        "{log:?}"
+    );
     assert!(log.contains("[redacted]"), "the fixture log was redacted: {log:?}");
     for kept in [
         "openai key",
@@ -262,7 +289,10 @@ fn no_fake_secret_survives_in_the_finished_zip() {
         "paid with card",
         "grouped card",
     ] {
-        assert!(log.contains(kept), "fixture text {kept:?} missing from bundle log: {log:?}");
+        assert!(
+            log.contains(kept),
+            "fixture text {kept:?} missing from bundle log: {log:?}"
+        );
     }
     // The bundle really is what the app asked for: the app's own structured
     // facts, and the persisted update result as its own entry.
@@ -290,7 +320,11 @@ fn read_zip_entries(python: &str, zip: &Path) -> String {
         .arg(zip)
         .output()
         .expect("python ran for the zip read");
-    assert!(out.status.success(), "the zip read failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "the zip read failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -307,7 +341,11 @@ fn zip_entry(python: &str, zip: &Path, name: &str) -> String {
         .arg(name)
         .output()
         .expect("python ran for the zip read");
-    assert!(out.status.success(), "reading {name} failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "reading {name} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -325,13 +363,19 @@ impl EnvSetting {
     fn set(key: &str, value: &str) -> EnvSetting {
         let old = std::env::var_os(key);
         unsafe { std::env::set_var(key, value) };
-        EnvSetting { key: key.to_string(), old }
+        EnvSetting {
+            key: key.to_string(),
+            old,
+        }
     }
 
     fn remove(key: &str) -> EnvSetting {
         let old = std::env::var_os(key);
         unsafe { std::env::remove_var(key) };
-        EnvSetting { key: key.to_string(), old }
+        EnvSetting {
+            key: key.to_string(),
+            old,
+        }
     }
 }
 
@@ -361,7 +405,11 @@ fn the_spawned_export_child_gets_only_the_allowlist_environment() {
     };
     let mut cmd = command_for(&launcher, Path::new("unused.zip"), &facts);
     let out = cmd.output().expect("the probe Python ran");
-    assert!(out.status.success(), "probe failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "probe failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let env: Value = serde_json::from_slice(&out.stdout).expect("the probe printed JSON");
     let obj = env.as_object().expect("an environment object");
     assert!(
@@ -418,8 +466,14 @@ fn the_registry_build_is_read_with_its_dword_revision() {
     let parts: Vec<&str> = b.split('.').collect();
     assert_eq!(parts.len(), 4, "expected 10.0.<build>.<UBR>, got {b:?}");
     assert_eq!(&parts[..2], &["10", "0"]);
-    assert!(!parts[2].is_empty() && parts[2].chars().all(|c| c.is_ascii_digit()), "{b}");
-    assert!(!parts[3].is_empty() && parts[3].chars().all(|c| c.is_ascii_digit()), "{b}");
+    assert!(
+        !parts[2].is_empty() && parts[2].chars().all(|c| c.is_ascii_digit()),
+        "{b}"
+    );
+    assert!(
+        !parts[3].is_empty() && parts[3].chars().all(|c| c.is_ascii_digit()),
+        "{b}"
+    );
 }
 
 /// Finding 6: only the HRESULT for an explicit dismissal is cancellation;
@@ -490,7 +544,10 @@ fn the_cbt_hook_picks_the_activated_window_from_wparam() {
     use windows::Win32::Foundation::{HWND, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{HCBT_ACTIVATE, HCBT_CREATEWND};
     let hwnd = HWND(0x1234 as *mut _);
-    assert_eq!(hook_activation(HCBT_ACTIVATE as i32, WPARAM(hwnd.0 as usize)), Some(hwnd));
+    assert_eq!(
+        hook_activation(HCBT_ACTIVATE as i32, WPARAM(hwnd.0 as usize)),
+        Some(hwnd)
+    );
     assert_eq!(hook_activation(HCBT_CREATEWND as i32, WPARAM(hwnd.0 as usize)), None);
     assert_eq!(hook_activation(0, WPARAM(hwnd.0 as usize)), None);
     assert_eq!(hook_activation(HCBT_ACTIVATE as i32, WPARAM(0)), None);

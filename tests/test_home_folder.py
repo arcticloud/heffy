@@ -188,7 +188,9 @@ def test_an_existing_private_folder_is_accepted_but_a_link_is_refused(monkeypatc
     monkeypatch.setattr(home, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(home, "home_dir", lambda: directory)
     monkeypatch.setattr(_win32, "process_elevated", lambda: False)
-    monkeypatch.setattr(_win32, "create_private_directory", lambda path: (_ for _ in ()).throw(FileExistsError(17, "exists")))
+    monkeypatch.setattr(
+        _win32, "create_private_directory", lambda path: (_ for _ in ()).throw(FileExistsError(17, "exists"))
+    )
     monkeypatch.setattr(_win32, "home_directory_problem", lambda path: None)
     assert home.ensure_home() == directory
 
@@ -287,6 +289,7 @@ def test_private_home_security_accepts_only_trusted_sids_and_inherited_entries()
     users = "S-1-5-32-545"
     full = 0x1F01FF
     read = 0x1200A9
+
     def allow(sid, mask, flags=0, kind=0):
         return (kind, flags, mask, sid)
 
@@ -319,7 +322,9 @@ def test_an_existing_home_with_a_broad_acl_is_reported_repairable(monkeypatch, t
     monkeypatch.setattr(home, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(home, "home_dir", lambda: directory)
     monkeypatch.setattr(_win32, "process_elevated", lambda: False)
-    monkeypatch.setattr(_win32, "create_private_directory", lambda path: (_ for _ in ()).throw(FileExistsError(17, "exists")))
+    monkeypatch.setattr(
+        _win32, "create_private_directory", lambda path: (_ for _ in ()).throw(FileExistsError(17, "exists"))
+    )
     monkeypatch.setattr(_win32, "home_directory_problem", lambda path: "the folder grants access to S-1-1-0.")
     with pytest.raises(PermissionError, match="not private|is private") as exc:
         home.ensure_home()
@@ -341,8 +346,19 @@ def test_windows_existing_home_acl_is_checked_and_a_broad_acl_fails(tmp_path):
     icacls = ["icacls", str(directory)]
     def run(args):
         return subprocess.run(icacls + args, check=True, capture_output=True)
-    run(["/inheritance:r", "/grant:r", f"*{user}:(OI)(CI)F", "/grant:r", "*S-1-5-18:(OI)(CI)F",
-         "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "/Q"])
+
+    run(
+        [
+            "/inheritance:r",
+            "/grant:r",
+            f"*{user}:(OI)(CI)F",
+            "/grant:r",
+            "*S-1-5-18:(OI)(CI)F",
+            "/grant:r",
+            "*S-1-5-32-544:(OI)(CI)F",
+            "/Q",
+        ]
+    )
     assert _win32.home_directory_problem(str(directory)) is None
     run(["/grant", "*S-1-1-0:(OI)(CI)R", "/Q"])
     problem = _win32.home_directory_problem(str(directory))

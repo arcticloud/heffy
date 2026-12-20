@@ -55,7 +55,12 @@ MODEL_CHOICES: dict[str, tuple[dict[str, Any], ...]] = {
     ),
     "groq": (
         {"id": "qwen/qwen3.8-27b", "name": "Qwen3.8 27B", "vision": True, "recommended": True},
-        {"id": "meta-llama/llama-4-scout-17b-16e-instruct", "name": "Llama 4 Scout 17B", "vision": True, "recommended": False},
+        {
+            "id": "meta-llama/llama-4-scout-17b-16e-instruct",
+            "name": "Llama 4 Scout 17B",
+            "vision": True,
+            "recommended": False,
+        },
     ),
     "ollama": (
         {"id": "qwen2.5vl:7b", "name": "Qwen2.5 VL 7B", "vision": True, "recommended": True},
@@ -65,18 +70,12 @@ MODEL_CHOICES: dict[str, tuple[dict[str, Any], ...]] = {
         {"id": "qwen2.5-vl-7b-instruct", "name": "Qwen2.5 VL 7B Instruct", "vision": True, "recommended": True},
         {"id": "qwen3-vl-8b", "name": "Qwen3 VL 8B", "vision": True, "recommended": False},
     ),
-    "local": (
-        {"id": "qwen3-vl-2b", "name": "Qwen3 VL 2B, built into Heffy", "vision": True, "recommended": True},
-    ),
+    "local": ({"id": "qwen3-vl-2b", "name": "Qwen3 VL 2B, built into Heffy", "vision": True, "recommended": True},),
     # The ChatGPT plan is read live from Codex (`model/list`); this is only
     # shown before sign-in or when Codex cannot answer, and means "let Codex
     # pick its own default model".
-    "chatgpt": (
-        {"id": "", "name": "Codex’s default model", "vision": None, "recommended": True},
-    ),
-    "codex": (
-        {"id": "", "name": "Codex’s default model", "vision": None, "recommended": True},
-    ),
+    "chatgpt": ({"id": "", "name": "Codex’s default model", "vision": None, "recommended": True},),
+    "codex": ({"id": "", "name": "Codex’s default model", "vision": None, "recommended": True},),
 }
 
 

@@ -60,7 +60,12 @@ class H(BaseHTTPRequestHandler):
                     images.append(p["image_url"]["url"])
         if a.log:
             with open(a.log, "a", encoding="utf-8") as f:
-                f.write(json.dumps({"stream": bool(body.get("stream")), "texts": texts, "images": len(images), "urls": images}) + "\n")
+                f.write(
+                    json.dumps(
+                        {"stream": bool(body.get("stream")), "texts": texts, "images": len(images), "urls": images}
+                    )
+                    + "\n"
+                )
         if not body.get("stream"):
             return self._send(200, json.dumps({"choices": [{"message": {"content": a.point}}]}))
         self.send_response(200)

@@ -373,8 +373,11 @@ def test_the_options_page_and_upgrades_keep_the_choices():
     publishes = [(p.get("Dialog"), p.get("Control"), p.get("Event"), p) for p in ui.findall(f"{W}Publish")]
 
     def publish(dialog, control, event, **attrs):
-        return [p for d, c, e, p in publishes if (d, c, e) == (dialog, control, event)
-                and all(p.get(k) == v for k, v in attrs.items())]
+        return [
+            p
+            for d, c, e, p in publishes
+            if (d, c, e) == (dialog, control, event) and all(p.get(k) == v for k, v in attrs.items())
+        ]
 
     assert publish("LicenseAgreementDlg", "Next", "NewDialog", Value="OptionsDlg")
     assert publish("OptionsDlg", "Back", "NewDialog", Value="LicenseAgreementDlg")
@@ -401,11 +404,19 @@ def test_the_options_page_and_upgrades_keep_the_choices():
     # all the actions are deferred and impersonated. An upgrade skips neither
     # the saved options nor the Run value, while a full uninstall removes both.
     deferred_sets = [
-        p for p in pkg.findall(f"{W}SetProperty")
-        if p.get("Before") in {
-            "SaveStartWithWindows", "SaveDesktopShortcut", "SaveStartMenuShortcut",
-            "SaveOpenAfterInstall", "WriteRunValue", "DeleteRunValue",
-            "RemoveRunValue", "RemoveOptions", "SaveMachineChoice",
+        p
+        for p in pkg.findall(f"{W}SetProperty")
+        if p.get("Before")
+        in {
+            "SaveStartWithWindows",
+            "SaveDesktopShortcut",
+            "SaveStartMenuShortcut",
+            "SaveOpenAfterInstall",
+            "WriteRunValue",
+            "DeleteRunValue",
+            "RemoveRunValue",
+            "RemoveOptions",
+            "SaveMachineChoice",
         }
     ]
     sets = {p.get("Action"): p for p in deferred_sets}
@@ -454,13 +465,16 @@ def test_the_options_page_and_upgrades_keep_the_choices():
     value = machine_set.get("Value")
     assert "HKLM\\Software\\Heffy\\Installer\\Users\\[UserSID]" in value
     assert "/v Choice " in value
-    assert 'v1|[STARTWITHWINDOWS]|[ProductCode][Date][Time]|[CHOICECONFIRMED]' in value
+    assert "v1|[STARTWITHWINDOWS]|[ProductCode][Date][Time]|[CHOICECONFIRMED]" in value
     assert "SetSaveChoiceStampData" not in sets and "SetSaveMachineStartWithWindowsData" not in sets
     (machine_ca,) = [c for c in pkg.findall(f"{W}CustomAction") if c.get("Id") == "SaveMachineChoice"]
     assert machine_ca.get("DllEntry") == "WixQuietExec" and machine_ca.get("Execute") == "deferred"
     assert machine_ca.get("Impersonate") == "no" and machine_ca.get("Return") == "ignore"
-    assert [c.get("Id") for c in pkg.findall(f"{W}CustomAction") if c.get("Id") in
-            ("SaveChoiceStamp", "SaveMachineStartWithWindows")] == []
+    assert [
+        c.get("Id")
+        for c in pkg.findall(f"{W}CustomAction")
+        if c.get("Id") in ("SaveChoiceStamp", "SaveMachineStartWithWindows")
+    ] == []
     # A cleared check box clears its property (null), so each option is
     # normalized to an explicit 0 or 1 before its deferred command is built.
     normalizers = {
@@ -490,12 +504,10 @@ def test_the_options_page_and_upgrades_keep_the_choices():
     # ProductCode means Installed is false during its install.
     fresh = "(NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT UPGRADINGPRODUCTCODE)"
     assert sets["SetWriteRunData"].get("Condition") == (
-        'NOT REMOVE~="ALL" AND STARTWITHWINDOWS = "1" AND '
-        f'(CHOICECONFIRMED = "1" OR {fresh})'
+        f'NOT REMOVE~="ALL" AND STARTWITHWINDOWS = "1" AND (CHOICECONFIRMED = "1" OR {fresh})'
     )
     assert sets["SetDeleteRunData"].get("Condition") == (
-        'NOT REMOVE~="ALL" AND STARTWITHWINDOWS <> "1" AND '
-        f'(CHOICECONFIRMED = "1" OR {fresh})'
+        f'NOT REMOVE~="ALL" AND STARTWITHWINDOWS <> "1" AND (CHOICECONFIRMED = "1" OR {fresh})'
     )
     for ca_id in ("WriteRunValue", "DeleteRunValue", "RemoveOptions"):
         (ca,) = [c for c in pkg.findall(f"{W}CustomAction") if c.get("Id") == ca_id]
@@ -557,11 +569,13 @@ def test_an_unconfirmed_major_upgrade_leaves_the_run_value_alone():
     CHOICECONFIRMED=0; it must not pass the first-install guard. A confirmed
     options page and a genuinely fresh install still change the Run value."""
     pkg = wxs().find(f"{W}Package")
-    sets = {p.get("Action"): p for p in pkg.findall(f"{W}SetProperty") if p.get("Action") in {"SetWriteRunData", "SetDeleteRunData"}}
+    sets = {
+        p.get("Action"): p
+        for p in pkg.findall(f"{W}SetProperty")
+        if p.get("Action") in {"SetWriteRunData", "SetDeleteRunData"}
+    }
     by_action = {
-        c.get("Action"): c
-        for seq in pkg.findall(f"{W}InstallExecuteSequence")
-        for c in seq.findall(f"{W}Custom")
+        c.get("Action"): c for seq in pkg.findall(f"{W}InstallExecuteSequence") for c in seq.findall(f"{W}Custom")
     }
     fresh = "(NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT UPGRADINGPRODUCTCODE)"
     for set_action, ca_id, choice in (
@@ -663,3 +677,34 @@ def test_the_readme_check_names_the_released_file_and_fails_closed():
     for line in readme.splitlines():
         if "Windows" in line and "/releases" in line:
             assert "walidboulanouar/heffy/releases" not in line, line
+
+
+def test_cleanup_uses_only_checker_made_paths_and_verifies_before_pass():
+    # Sol findings 1 and 4 on PR #64: the elevated checker never deletes a
+    # path read from the standard-user trace; it removes the temporary
+    # profile by SID, keeps the launcher admin-owned and read-only for the
+    # test account, and reports PASS only after cleanup proved the account
+    # and its profile are gone.
+    assert "Remove-Item -LiteralPath $script:SelfTestHome" not in CHECK
+    assert "Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid }" in CHECK
+    assert "Remove-CimInstance -InputObject $ProfileInfo -Confirm:$false -ErrorAction Stop" in CHECK
+    assert 'icacls.exe $AppHome /grant "$($script:SelfTestUser):(OI)(CI)M"' in CHECK
+    assert "icacls.exe $ScriptDir /grant" in CHECK and ":(OI)(CI)RX" in CHECK
+    assert "Get-LocalUser -Name $User -ErrorAction Stop" in CHECK
+    assert "net user $User /delete *> $null" not in CHECK and "net user $script:SelfTestUser /delete *>" not in CHECK
+    tail = CHECK[CHECK.rindex("} finally {") :]
+    assert "Remove-SelfTestUser" in tail
+    assert tail.index("Remove-SelfTestUser") < tail.index('"install check: PASS"')
+
+
+def test_uninstall_waits_for_the_recorded_app_and_brain_pids():
+    # Sol finding 3 on PR #64: record both process identities, require both
+    # to be alive immediately before the uninstall, and check those exact
+    # PIDs are gone afterwards (not just any heffy.exe or python.exe).
+    assert "$SelfTestPids" in CHECK and "$BrainPids" in CHECK
+    before = CHECK.index('Write-Host "uninstall, with the app and its brain running"')
+    uninstall = CHECK.index('$Code = Invoke-Msiexec @("/x"')
+    assert "Get-Process -Id $ProcId -ErrorAction SilentlyContinue" in CHECK[before:uninstall]
+    after = CHECK[uninstall:]
+    assert "Get-Process -Id $_ -ErrorAction SilentlyContinue" in after
+    assert after.index("$SelfTestPids") < after.index('throw "the uninstall did not end heffy.exe')

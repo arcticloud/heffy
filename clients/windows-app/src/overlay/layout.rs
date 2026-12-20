@@ -120,7 +120,10 @@ pub fn top_pill(m: &dyn Measure, label: &str, wave: bool, bounds: &Rect, s: f64)
     let min_w = TOP_MIN_W.min(max_w);
     let natural = TOP_PAD_L + mark + TOP_MARK_GAP + tw + TOP_STOP_GAP + stop_w + TOP_PAD_R;
     let w = natural.clamp(min_w, max_w);
-    let rect = clamp_x(Rect::new(bounds.x + (bounds.w - w) / 2.0, bounds.y + TOP_Y, w, h), bounds);
+    let rect = clamp_x(
+        Rect::new(bounds.x + (bounds.w - w) / 2.0, bounds.y + TOP_Y, w, h),
+        bounds,
+    );
     let cy = rect.y + h / 2.0;
     let dot = (rect.x + TOP_PAD_L + mark / 2.0, cy);
     let text_x = rect.x + TOP_PAD_L + mark + TOP_MARK_GAP;
@@ -128,13 +131,15 @@ pub fn top_pill(m: &dyn Measure, label: &str, wave: bool, bounds: &Rect, s: f64)
     let stop = Rect::new(rect.right() - TOP_PAD_R - stop_w, cy - stop_h / 2.0, stop_w, stop_h);
     let text_w = (stop.x - TOP_STOP_GAP - text_x).max(1.0).min(tw.max(1.0));
     let text = Rect::new(text_x, cy - th / 2.0, text_w, th);
-    let stop_text = Rect::new(
-        stop.center().x - sw / 2.0,
-        cy - sh / 2.0,
-        sw,
-        sh,
-    );
-    TopPill { rect, dot, text, stop, stop_text, wave }
+    let stop_text = Rect::new(stop.center().x - sw / 2.0, cy - sh / 2.0, sw, sh);
+    TopPill {
+        rect,
+        dot,
+        text,
+        stop,
+        stop_text,
+        wave,
+    }
 }
 
 /// The question pill (round 3): countdown ring, the question, a divider,
@@ -226,7 +231,14 @@ pub const UNBOUNDED: f64 = 100_000.0;
 /// when it is the `whole` question, sits on one line and the pill with it
 /// fits the monitor and [`PILL_MAX_W`]; else the pill hands over to the
 /// panel. Nothing is ever shortened.
-pub fn confirm_pill(m: &dyn Measure, summary: &str, whole: bool, look: Appearance, s: f64, bounds: &Rect) -> ConfirmPill {
+pub fn confirm_pill(
+    m: &dyn Measure,
+    summary: &str,
+    whole: bool,
+    look: Appearance,
+    s: f64,
+    bounds: &Rect,
+) -> ConfirmPill {
     let s = if s.is_finite() && s > 0.0 { s } else { 1.0 };
     let font = Font::Pill(look);
     let btn_h = look.size.pill_button();
@@ -263,11 +275,34 @@ pub fn confirm_pill(m: &dyn Measure, summary: &str, whole: bool, look: Appearanc
         let h = pill::PAD_V + 4.0 + top_h + pill::GAP + btn_h + pill::PAD_V;
         let rect = clamp_x(Rect::new(-w / 2.0, 0.0, w, h), bounds);
         let top = rect.y + pill::PAD_V + 4.0;
-        let ring = Rect::new(rect.x + pill::PAD_L, top + (top_h - pill::RING) / 2.0, pill::RING, pill::RING);
+        let ring = Rect::new(
+            rect.x + pill::PAD_L,
+            top + (top_h - pill::RING) / 2.0,
+            pill::RING,
+            pill::RING,
+        );
         let text = Rect::new(ring.right() + pill::GAP, top + (top_h - th) / 2.0, tw, th);
-        let yes = Rect::new(rect.x + pill::PAD_L, top + top_h + pill::GAP, w - pill::PAD_L - pill::PAD_R, btn_h);
+        let yes = Rect::new(
+            rect.x + pill::PAD_L,
+            top + top_h + pill::GAP,
+            w - pill::PAD_L - pill::PAD_R,
+            btn_h,
+        );
         let yes_text = Rect::new(yes.center().x - pw / 2.0, yes.center().y - ph / 2.0, pw, ph);
-        return ConfirmPill { rect, ring, text, fits: false, stacked: true, lines, divider: None, no: None, no_text: None, yes, yes_text, look };
+        return ConfirmPill {
+            rect,
+            ring,
+            text,
+            fits: false,
+            stacked: true,
+            lines,
+            divider: None,
+            no: None,
+            no_text: None,
+            yes,
+            yes_text,
+            look,
+        };
     }
     let (tw, w) = if fits { (qw, full_w) } else { (hw, hand_w) };
     let th = if fits { qh.max(line_h) } else { line_h };
@@ -283,14 +318,30 @@ pub fn confirm_pill(m: &dyn Measure, summary: &str, whole: bool, look: Appearanc
     let (no, no_text) = if fits {
         let no = Rect::new(x, cy - btn_h / 2.0, no_w, btn_h);
         x += no_w + pill::GAP;
-        (Some(no), Some(Rect::new(no.center().x - nw / 2.0, cy - nh / 2.0, nw, nh)))
+        (
+            Some(no),
+            Some(Rect::new(no.center().x - nw / 2.0, cy - nh / 2.0, nw, nh)),
+        )
     } else {
         (None, None)
     };
     let (bw, lw, lh) = if fits { (yes_w, yw, yh) } else { (pw_btn, pw, ph) };
     let yes = Rect::new(x, cy - btn_h / 2.0, bw, btn_h);
     let yes_text = Rect::new(yes.center().x - lw / 2.0, cy - lh / 2.0, lw, lh);
-    ConfirmPill { rect, ring, text, fits, stacked: false, lines: 1, divider: Some(divider), no, no_text, yes, yes_text, look }
+    ConfirmPill {
+        rect,
+        ring,
+        text,
+        fits,
+        stacked: false,
+        lines: 1,
+        divider: Some(divider),
+        no,
+        no_text,
+        yes,
+        yes_text,
+        look,
+    }
 }
 
 /// Points around the confirmation pill where no drawing the model made is
@@ -359,12 +410,7 @@ pub fn confirm_home(monitors: &[(Rect, f64)], place: Option<(Vec2, f64, f64)>) -
     ConfirmHome {
         origin,
         s,
-        bounds: Rect::new(
-            (mon.x - origin.x) / s,
-            (mon.y - origin.y) / s,
-            mon.w / s,
-            mon.h / s,
-        ),
+        bounds: Rect::new((mon.x - origin.x) / s, (mon.y - origin.y) / s, mon.w / s, mon.h / s),
     }
 }
 
@@ -389,7 +435,11 @@ impl ConfirmHome {
     fn at(&self, origin: Vec2) -> ConfirmHome {
         let mon = self.monitor();
         let s = self.s;
-        ConfirmHome { origin, s, bounds: Rect::new((mon.x - origin.x) / s, (mon.y - origin.y) / s, mon.w / s, mon.h / s) }
+        ConfirmHome {
+            origin,
+            s,
+            bounds: Rect::new((mon.x - origin.x) / s, (mon.y - origin.y) / s, mon.w / s, mon.h / s),
+        }
     }
 
     /// Global px rect a pill of `w` x `h` points takes here (kept on the
@@ -418,7 +468,12 @@ pub fn clear_of(home: ConfirmHome, w: f64, h: f64, avoid: Rect) -> ConfirmHome {
     let (pw, ph) = (w * s, h * s);
     // Top centres whose pill comes within `keep` of the companion (one px
     // wider, so a spot on its edge is clear).
-    let no = Rect::new(avoid.x - keep - pw / 2.0 - 1.0, avoid.y - keep - ph - 1.0, avoid.w + 2.0 * keep + pw + 2.0, avoid.h + 2.0 * keep + ph + 2.0);
+    let no = Rect::new(
+        avoid.x - keep - pw / 2.0 - 1.0,
+        avoid.y - keep - ph - 1.0,
+        avoid.w + 2.0 * keep + pw + 2.0,
+        avoid.h + 2.0 * keep + ph + 2.0,
+    );
     let region = |fx: (f64, f64), fy: (f64, f64)| {
         let x0 = (mon.x + fx.0 * mon.w).max(mon.x + PILL_EDGE * s + pw / 2.0);
         let x1 = (mon.x + fx.1 * mon.w).min(mon.right() - PILL_EDGE * s - pw / 2.0);
@@ -429,10 +484,21 @@ pub fn clear_of(home: ConfirmHome, w: f64, h: f64, avoid: Rect) -> ConfirmHome {
     // The sampled spot, as two even fractions: its place in the part of
     // the region it fell in that is too close.
     let o = home.origin;
-    let frac = |v: f64, a: f64, b: f64| if b - a > 1e-9 { ((v - a) / (b - a)).clamp(0.0, 1.0) } else { 0.5 };
+    let frac = |v: f64, a: f64, b: f64| {
+        if b - a > 1e-9 {
+            ((v - a) / (b - a)).clamp(0.0, 1.0)
+        } else {
+            0.5
+        }
+    };
     for (fx, fy) in [(PLACE_X, PLACE_Y), (WIDE_X, WIDE_Y)] {
         let r = region(fx, fy);
-        let cut = (no.x.max(r.x), no.y.max(r.y), no.right().min(r.right()), no.bottom().min(r.bottom()));
+        let cut = (
+            no.x.max(r.x),
+            no.y.max(r.y),
+            no.right().min(r.right()),
+            no.bottom().min(r.bottom()),
+        );
         let u = frac(o.x, cut.0, cut.2);
         let v = frac(o.y, cut.1, cut.3);
         let parts = free_parts(r, no);
@@ -457,7 +523,10 @@ pub fn clear_of(home: ConfirmHome, w: f64, h: f64, avoid: Rect) -> ConfirmHome {
         }
     }
     // A monitor too small for both: right under the companion, else over it.
-    let x = avoid.center().x.clamp(mon.x + pw / 2.0, (mon.right() - pw / 2.0).max(mon.x + pw / 2.0));
+    let x = avoid
+        .center()
+        .x
+        .clamp(mon.x + pw / 2.0, (mon.right() - pw / 2.0).max(mon.x + pw / 2.0));
     let under = home.at(Vec2::new(x, avoid.bottom() + keep));
     if under.pill_at(w, h).bottom() <= mon.bottom() {
         return under;
@@ -476,7 +545,12 @@ fn free_parts(r: Rect, cut: Rect) -> Vec<Rect> {
         Rect::new(r.x, r.y, r.w, top - r.y),
         Rect::new(r.x, bottom, r.w, r.bottom() - bottom),
         Rect::new(r.x, top, cut.x.min(r.right()) - r.x, bottom - top),
-        Rect::new(cut.right().max(r.x), top, r.right() - cut.right().max(r.x), bottom - top),
+        Rect::new(
+            cut.right().max(r.x),
+            top,
+            r.right() - cut.right().max(r.x),
+            bottom - top,
+        ),
     ];
     parts.into_iter().filter(|p| p.w > 0.0 && p.h > 0.0).collect()
 }
@@ -497,7 +571,13 @@ pub struct BubbleLayout {
 /// companion (`left` points right of the body centre), the person's words in
 /// a bubble under it. None when that does not fit the monitor (the
 /// companion near its right or bottom edge): the usual places are used.
-pub fn listening(m: &dyn Measure, label: &str, transcript: Option<&str>, bounds: &Rect, left: f64) -> Option<(StatusPill, Option<BubbleLayout>)> {
+pub fn listening(
+    m: &dyn Measure,
+    label: &str,
+    transcript: Option<&str>,
+    bounds: &Rect,
+    left: f64,
+) -> Option<(StatusPill, Option<BubbleLayout>)> {
     let (tw, th) = m.measure(label, Font::Status, 260.0, 1);
     let h = size::PILL_H;
     let w = 10.0 + STATUS_WAVE + 8.0 + tw + 14.0;
@@ -518,9 +598,16 @@ pub fn listening(m: &dyn Measure, label: &str, transcript: Option<&str>, bounds:
         let body = Rect::new(left, rect.bottom() + 8.0, bw + 24.0, bh + 18.0);
         right = right.max(body.right());
         bottom = body.bottom();
-        BubbleLayout { rect: body, body, text: Rect::new(body.x + 12.0, body.y + 9.0, bw, bh), tail_left: true, tail_y: body.center().y }
+        BubbleLayout {
+            rect: body,
+            body,
+            text: Rect::new(body.x + 12.0, body.y + 9.0, bw, bh),
+            tail_left: true,
+            tail_y: body.center().y,
+        }
     });
-    (right <= bounds.right() - 8.0 && bottom <= bounds.bottom() - 8.0 && rect.y >= bounds.y + 8.0).then_some((pill, bubble))
+    (right <= bounds.right() - 8.0 && bottom <= bounds.bottom() - 8.0 && rect.y >= bounds.y + 8.0)
+        .then_some((pill, bubble))
 }
 
 /// Height of the `MODEL_MARK` line over a `say` bubble's text.
@@ -541,7 +628,11 @@ pub fn bubble_at(m: &dyn Measure, text: &str, bounds: &Rect, marked: bool, left:
     let (tw, th) = m.measure(text, Font::Bubble, inner, size::BUBBLE_LINES);
     let mark = if marked { MARK_H } else { 0.0 };
     let tw = tw.min(inner) + 3.0; // room for the transcript caret
-    let tw = if marked { tw.max(m.measure(MODEL_MARK, Font::Caption, inner, 1).0 + 13.0) } else { tw };
+    let tw = if marked {
+        tw.max(m.measure(MODEL_MARK, Font::Caption, inner, 1).0 + 13.0)
+    } else {
+        tw
+    };
     let tail = size::BUBBLE_TAIL;
     let w = tw + 24.0 + tail;
     let h = th + 18.0 + mark;
@@ -620,12 +711,20 @@ pub mod tests {
             let home = confirm_home(&desk, Some((Vec2::new(10.0, 10.0), fx, fy)));
             let r = size(&home);
             let clear = clear_of(home, r.w, r.h, avoid);
-            let px = clear.to_px(confirm_pill(&Fake, "Press Return in Mail", true, look(), clear.s, &clear.bounds).rect);
+            let px =
+                clear.to_px(confirm_pill(&Fake, "Press Return in Mail", true, look(), clear.s, &clear.bounds).rect);
             assert!(!px.inset(-keep + 1e-6, -keep + 1e-6).intersects(&avoid), "{px:?}");
-            assert!(px.x >= mon.x && px.right() <= mon.right() && px.bottom() <= mon.bottom(), "{px:?}");
+            assert!(
+                px.x >= mon.x && px.right() <= mon.right() && px.bottom() <= mon.bottom(),
+                "{px:?}"
+            );
             // Still the random middle: the room around the companion is enough.
             let (ox, oy) = ((clear.origin.x - mon.x) / mon.w, (clear.origin.y - mon.y) / mon.h);
-            assert!((PLACE_X.0 - 1e-9..=PLACE_X.1 + 1e-9).contains(&ox) && (PLACE_Y.0 - 1e-9..=PLACE_Y.1 + 1e-9).contains(&oy), "{ox} {oy}");
+            assert!(
+                (PLACE_X.0 - 1e-9..=PLACE_X.1 + 1e-9).contains(&ox)
+                    && (PLACE_Y.0 - 1e-9..=PLACE_Y.1 + 1e-9).contains(&oy),
+                "{ox} {oy}"
+            );
             if !home.pill_at(r.w, r.h).inset(-keep, -keep).intersects(&avoid) {
                 assert_eq!(clear, home, "a clear spot is kept");
             }
@@ -645,7 +744,10 @@ pub mod tests {
         let body = Rect::new(150.0, 60.0, 70.0, 50.0);
         let clear = clear_of(home, r.w, r.h, body);
         let px = clear.to_px(confirm_pill(&Fake, "Press Return in Mail", true, look(), clear.s, &clear.bounds).rect);
-        assert!(!px.intersects(&body) && px.bottom() <= 260.0 && px.x >= 0.0 && px.right() <= 460.0, "{px:?}");
+        assert!(
+            !px.intersects(&body) && px.bottom() <= 260.0 && px.x >= 0.0 && px.right() <= 460.0,
+            "{px:?}"
+        );
     }
 
     #[test]
@@ -678,7 +780,10 @@ pub mod tests {
             let n = confirm_home(&narrow, Some((Vec2::new(1.0, 1.0), fx, 0.55)));
             for q in ["Send it?", &"x".repeat(200)] {
                 let p = n.to_px(confirm_pill(&Fake, q, true, look(), n.s, &n.bounds).rect);
-                assert!(p.x >= 0.0 && p.right() <= 800.0 && p.y >= 0.0 && p.bottom() <= 600.0, "{p:?}");
+                assert!(
+                    p.x >= 0.0 && p.right() <= 800.0 && p.y >= 0.0 && p.bottom() <= 600.0,
+                    "{p:?}"
+                );
             }
         }
         // No monitors at all (between display changes): still a place.
@@ -699,7 +804,10 @@ pub mod tests {
         // The whole question's measured width, never less.
         assert!(c.text.w >= 20.0 * 7.0);
         // Bigger text, taller buttons, a taller pill.
-        let xl = Appearance { size: super::super::theme::TextSize::XLarge, ..look() };
+        let xl = Appearance {
+            size: super::super::theme::TextSize::XLarge,
+            ..look()
+        };
         let big = confirm_pill(&Fake, "Press Return in Mail", true, xl, 1.0, &screen());
         assert_eq!(big.yes.h, 44.0);
         assert_eq!(big.rect.h, 58.0);
@@ -723,7 +831,8 @@ pub mod tests {
     fn a_question_that_does_not_fit_hands_over_to_the_panel() {
         // 620 pt less the ring, divider, both buttons and the gaps.
         let btn = |label: &str| up(label.chars().count() as f64 * 7.0, 1.0) + 2.0 * pill::BUTTON_PAD;
-        let room = PILL_MAX_W - (pill::PAD_L + pill::RING + 4.0 * pill::GAP + pill::DIVIDER + btn(NO) + btn(YES) + pill::PAD_R);
+        let room = PILL_MAX_W
+            - (pill::PAD_L + pill::RING + 4.0 * pill::GAP + pill::DIVIDER + btn(NO) + btn(YES) + pill::PAD_R);
         let mut last_fit = 0;
         for n in 1..120 {
             let c = confirm_pill(&Fake, &"a".repeat(n), true, look(), 1.0, &screen());
@@ -732,10 +841,16 @@ pub mod tests {
                 assert_eq!(last_fit, n - 1, "fits, then never again");
                 last_fit = n;
             } else {
-                assert!(c.no.is_none() && c.text.w == up(HANDOVER.len() as f64 * 7.0, 1.0), "{c:?}");
+                assert!(
+                    c.no.is_none() && c.text.w == up(HANDOVER.len() as f64 * 7.0, 1.0),
+                    "{c:?}"
+                );
             }
         }
-        assert!((last_fit as f64 * 7.0 - room).abs() <= 8.0, "{last_fit} chars for {room} pt");
+        assert!(
+            (last_fit as f64 * 7.0 - room).abs() <= 8.0,
+            "{last_fit} chars for {room} pt"
+        );
         for q in ["Send this?\nAnd that.", "Send this?\u{2028}And that.", "Send\rthis?"] {
             assert!(!confirm_pill(&Fake, q, true, look(), 1.0, &screen()).fits, "{q:?}");
         }
@@ -750,7 +865,10 @@ pub mod tests {
         assert!(c.yes_text.x >= c.yes.x && c.yes_text.right() <= c.yes.right(), "{c:?}");
         for r in [c.ring, c.text, c.yes] {
             assert!(r.x >= c.rect.x && r.right() <= c.rect.right() + 1e-9, "{r:?} in {c:?}");
-            assert!(r.y >= c.rect.y && r.bottom() <= c.rect.bottom() + 1e-9, "{r:?} in {c:?}");
+            assert!(
+                r.y >= c.rect.y && r.bottom() <= c.rect.bottom() + 1e-9,
+                "{r:?} in {c:?}"
+            );
         }
         assert!(c.rect.x >= tiny.x && c.rect.right() <= tiny.right());
     }
@@ -763,7 +881,12 @@ pub mod tests {
         let b = b.expect("the words");
         assert!(p.wave && p.rect.x == 30.0 && b.body.x == 30.0);
         assert!(b.body.y >= p.rect.bottom() && b.text.w >= 25.0 * 7.0);
-        assert!(listening(&Fake, "Listening", None, &screen(), 30.0).unwrap().1.is_none());
+        assert!(
+            listening(&Fake, "Listening", None, &screen(), 30.0)
+                .unwrap()
+                .1
+                .is_none()
+        );
         let near = Rect::new(-1000.0, -500.0, 1100.0, 1000.0); // 100 pt to the right edge
         assert!(listening(&Fake, "Listening", Some("forward the March invoice"), &near, 30.0).is_none());
     }
@@ -794,12 +917,21 @@ pub mod tests {
         ] {
             let p = top_pill(&Fake, label, wave, &bounds, 1.0);
             assert!(p.rect.w >= TOP_MIN_W && p.rect.w <= TOP_MAX_W, "{label}: {:?}", p.rect);
-            assert!((p.rect.center().x - bounds.center().x).abs() < 1e-9, "{label}: {:?}", p.rect);
+            assert!(
+                (p.rect.center().x - bounds.center().x).abs() < 1e-9,
+                "{label}: {:?}",
+                p.rect
+            );
             assert_eq!(p.rect.y, TOP_Y);
             assert_eq!(p.rect.h, TOP_HEIGHT);
             assert_eq!(p.wave, wave);
             assert!(p.dot.0 > p.rect.x && p.text.x > p.dot.0);
-            assert!(p.text.right() <= p.stop.x - TOP_STOP_GAP + 1e-9, "{label}: {:?} {:?}", p.text, p.stop);
+            assert!(
+                p.text.right() <= p.stop.x - TOP_STOP_GAP + 1e-9,
+                "{label}: {:?} {:?}",
+                p.text,
+                p.stop
+            );
             assert!(p.stop.right() <= p.rect.right(), "{label}");
             assert!(p.stop.x >= p.rect.x && p.stop_text.x >= p.stop.x && p.stop_text.right() <= p.stop.right() + 1e-9);
             assert_eq!(p.stop_text.y.round(), (p.stop.center().y - p.stop_text.h / 2.0).round());
@@ -808,7 +940,11 @@ pub mod tests {
         // A narrow monitor keeps the pill inside it and the Stop button whole.
         let narrow = Rect::new(0.0, 0.0, 360.0, 640.0);
         let p = top_pill(&Fake, "Waiting for you", false, &narrow, 1.0);
-        assert!(p.rect.x >= TOP_EDGE && p.rect.right() <= narrow.right() - TOP_EDGE, "{:?}", p.rect);
+        assert!(
+            p.rect.x >= TOP_EDGE && p.rect.right() <= narrow.right() - TOP_EDGE,
+            "{:?}",
+            p.rect
+        );
         assert!(p.stop.right() <= p.rect.right() && p.stop.w >= TOP_STOP_MIN_W);
         // At 2x the geometry stays in DIPs (the pixel rounding differs by
         // less than a point).
@@ -829,8 +965,14 @@ pub mod tests {
         assert!(said.text.y >= said.body.y + MARK_H);
         assert!(said.body.w >= MODEL_MARK.len() as f64 * 7.0, "the mark fits: {said:?}");
         let pill = Rect::new(1000.0, 96.0, 500.0, 51.0);
-        assert!(near_pill(&Rect::new(1100.0, 200.0, 50.0, 20.0), &pill, 1.5), "just under the pill");
+        assert!(
+            near_pill(&Rect::new(1100.0, 200.0, 50.0, 20.0), &pill, 1.5),
+            "just under the pill"
+        );
         assert!(near_pill(&Rect::new(700.0, 0.0, 30.0, 30.0), &pill, 1.5), "beside it");
-        assert!(!near_pill(&Rect::new(1100.0, 900.0, 50.0, 20.0), &pill, 1.5), "far below");
+        assert!(
+            !near_pill(&Rect::new(1100.0, 900.0, 50.0, 20.0), &pill, 1.5),
+            "far below"
+        );
     }
 }

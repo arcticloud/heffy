@@ -15,11 +15,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::contracts::UpdateView;
 use crate::controller::ports::{DiagPort, Internal, Wake};
@@ -93,11 +93,9 @@ fn build_line(build: &str, ubr: Option<u32>) -> String {
 #[cfg(windows)]
 fn reg_string(sub: &str, value: &str) -> String {
     // Follows the read in `autostart.rs`: a wide value, up to a line.
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
     use windows::core::PCWSTR;
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
-    let wide = |v: &str| -> Vec<u16> {
-        v.encode_utf16().chain(std::iter::once(0)).collect()
-    };
+    let wide = |v: &str| -> Vec<u16> { v.encode_utf16().chain(std::iter::once(0)).collect() };
     let key: Vec<u16> = wide(sub);
     let name: Vec<u16> = wide(value);
     let mut buf = [0u16; 256];
@@ -115,9 +113,7 @@ fn reg_string(sub: &str, value: &str) -> String {
     };
     if ok.is_ok() {
         let len = (size as usize / 2).min(buf.len());
-        String::from_utf16_lossy(&buf[..len])
-            .trim_end_matches('\0')
-            .to_string()
+        String::from_utf16_lossy(&buf[..len]).trim_end_matches('\0').to_string()
     } else {
         String::new()
     }
@@ -126,11 +122,9 @@ fn reg_string(sub: &str, value: &str) -> String {
 /// A DWORD value from the registry (`UBR` is one, not a string).
 #[cfg(windows)]
 fn reg_dword(sub: &str, value: &str) -> Option<u32> {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
     use windows::core::PCWSTR;
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD};
-    let wide = |v: &str| -> Vec<u16> {
-        v.encode_utf16().chain(std::iter::once(0)).collect()
-    };
+    let wide = |v: &str| -> Vec<u16> { v.encode_utf16().chain(std::iter::once(0)).collect() };
     let key: Vec<u16> = wide(sub);
     let name: Vec<u16> = wide(value);
     let mut data = 0u32;
@@ -181,7 +175,12 @@ pub fn local_stamp() -> String {
 /// `heffy` console script is refused: the app's exe is not an export.
 pub fn launcher(exe: &Path) -> Result<crate::brainhost::Launcher, String> {
     let l = crate::brainhost::Launcher::find_checked(exe)?;
-    let takes_cli_args = l.prefix.iter().rev().take(2).eq(["heffy.cli".to_string(), "-m".to_string()].iter().rev());
+    let takes_cli_args = l
+        .prefix
+        .iter()
+        .rev()
+        .take(2)
+        .eq(["heffy.cli".to_string(), "-m".to_string()].iter().rev());
     if takes_cli_args {
         Ok(l)
     } else {
@@ -243,7 +242,9 @@ pub fn run_with_env(
     // The same pinning and no-console-window flags as the speech and
     // update helpers: the checked program's handles stay held through
     // process creation, so it cannot be swapped between check and spawn.
-    let _held = launcher.pin().map_err(|e| format!("Heffy could not check its export program: {e}"))?;
+    let _held = launcher
+        .pin()
+        .map_err(|e| format!("Heffy could not check its export program: {e}"))?;
     let (child, _job) = heffy_windows::brain::spawn_contained(&mut cmd, CREATE_NO_WINDOW)
         .map_err(|e| format!("Heffy could not start its export: {e}"))?;
     let out = child
@@ -255,7 +256,11 @@ pub fn run_with_env(
         return Err(format!(
             "Heffy's export stopped (exit code {}){}",
             out.status.code().unwrap_or(1),
-            if why.is_empty() { String::new() } else { format!(": {why}") }
+            if why.is_empty() {
+                String::new()
+            } else {
+                format!(": {why}")
+            }
         ));
     }
     if !dest.is_file() {
@@ -295,7 +300,7 @@ fn is_cancelled_code(code: i32) -> bool {
 /// not be prepared, protected or shown, or its result could not be read.
 #[cfg(windows)]
 pub fn choose_dest(default_name: &str) -> Result<Option<PathBuf>, String> {
-    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 
     unsafe {
         // A fresh thread of this app: the apartment mode is ours to pick.
@@ -315,15 +320,16 @@ pub fn choose_dest(default_name: &str) -> Result<Option<PathBuf>, String> {
 /// The Save-as dialog itself, with COM already initialized on this thread.
 #[cfg(windows)]
 fn choose_dest_inner(default_name: &str) -> Result<Option<PathBuf>, String> {
-    use windows::core::HSTRING;
-    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
     use windows::Win32::UI::Shell::{
         FOS_DEFAULTNOMINIMODE, FOS_FORCEFILESYSTEM, FileSaveDialog, IFileDialogEvents, IFileSaveDialog, IShellItem,
     };
+    use windows::core::HSTRING;
 
-    let dialog: IFileSaveDialog =
-        unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL) }.map_err(|e| format!("Heffy could not open the Save-as window: {e}"))?;
-    let mut options = unsafe { dialog.GetOptions() }.map_err(|e| format!("Heffy could not open the Save-as window: {e}"))?;
+    let dialog: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL) }
+        .map_err(|e| format!("Heffy could not open the Save-as window: {e}"))?;
+    let mut options =
+        unsafe { dialog.GetOptions() }.map_err(|e| format!("Heffy could not open the Save-as window: {e}"))?;
     options |= FOS_FORCEFILESYSTEM | FOS_DEFAULTNOMINIMODE;
     unsafe { dialog.SetOptions(options) }.map_err(|e| format!("Heffy could not open the Save-as window: {e}"))?;
     let downloads = downloads_dir();
@@ -331,7 +337,8 @@ fn choose_dest_inner(default_name: &str) -> Result<Option<PathBuf>, String> {
         Some(dir) => free_default_name(dir, default_name),
         None => default_name.to_string(),
     };
-    unsafe { dialog.SetFileName(&HSTRING::from(name.as_str())) }.map_err(|e| format!("Heffy could not open the Save-as window: {e}"))?;
+    unsafe { dialog.SetFileName(&HSTRING::from(name.as_str())) }
+        .map_err(|e| format!("Heffy could not open the Save-as window: {e}"))?;
     unsafe { dialog.SetDefaultExtension(&HSTRING::from("zip")) }
         .map_err(|e| format!("Heffy could not open the Save-as window: {e}"))?;
     if let Some(dir) = &downloads
@@ -343,7 +350,8 @@ fn choose_dest_inner(default_name: &str) -> Result<Option<PathBuf>, String> {
     // dialog refuses an existing name itself, so the person picks a free
     // one right there without losing the export.
     let events: IFileDialogEvents = NoOverwrite.into();
-    let cookie = unsafe { dialog.Advise(&events) }.map_err(|e| format!("Heffy could not watch the Save-as window: {e}"))?;
+    let cookie =
+        unsafe { dialog.Advise(&events) }.map_err(|e| format!("Heffy could not watch the Save-as window: {e}"))?;
     let result = (|| -> Result<Option<PathBuf>, String> {
         let shield = DialogShield::install().map_err(|e| format!("Heffy could not protect the Save-as window: {e}"))?;
         // The Settings window owns the dialog: it stays in front of it
@@ -358,8 +366,10 @@ fn choose_dest_inner(default_name: &str) -> Result<Option<PathBuf>, String> {
             Err(e) if is_cancelled_code(e.code().0) => return Ok(None),
             Err(e) => return Err(format!("Heffy could not show the Save-as window: {e}")),
         }
-        let item: IShellItem = unsafe { dialog.GetResult() }.map_err(|e| format!("Heffy could not read the Save-as result: {e}"))?;
-        let path = unsafe { item_path(&item) }.map_err(|e| format!("Heffy could not read the chosen file name: {e}"))?;
+        let item: IShellItem =
+            unsafe { dialog.GetResult() }.map_err(|e| format!("Heffy could not read the Save-as result: {e}"))?;
+        let path =
+            unsafe { item_path(&item) }.map_err(|e| format!("Heffy could not read the chosen file name: {e}"))?;
         if path.as_os_str().is_empty() {
             return Err("The Save-as window returned no file name.".into());
         }
@@ -436,10 +446,16 @@ impl windows::Win32::UI::Shell::IFileDialogEvents_Impl for NoOverwrite_Impl {
     ) -> windows::core::Result<()> {
         Ok(())
     }
-    fn OnFolderChange(&self, _pfd: windows::core::Ref<windows::Win32::UI::Shell::IFileDialog>) -> windows::core::Result<()> {
+    fn OnFolderChange(
+        &self,
+        _pfd: windows::core::Ref<windows::Win32::UI::Shell::IFileDialog>,
+    ) -> windows::core::Result<()> {
         Ok(())
     }
-    fn OnSelectionChange(&self, _pfd: windows::core::Ref<windows::Win32::UI::Shell::IFileDialog>) -> windows::core::Result<()> {
+    fn OnSelectionChange(
+        &self,
+        _pfd: windows::core::Ref<windows::Win32::UI::Shell::IFileDialog>,
+    ) -> windows::core::Result<()> {
         Ok(())
     }
     fn OnShareViolation(
@@ -449,7 +465,10 @@ impl windows::Win32::UI::Shell::IFileDialogEvents_Impl for NoOverwrite_Impl {
     ) -> windows::core::Result<windows::Win32::UI::Shell::FDE_SHAREVIOLATION_RESPONSE> {
         Ok(windows::Win32::UI::Shell::FDESVR_DEFAULT)
     }
-    fn OnTypeChange(&self, _pfd: windows::core::Ref<windows::Win32::UI::Shell::IFileDialog>) -> windows::core::Result<()> {
+    fn OnTypeChange(
+        &self,
+        _pfd: windows::core::Ref<windows::Win32::UI::Shell::IFileDialog>,
+    ) -> windows::core::Result<()> {
         Ok(())
     }
     fn OnOverwrite(
@@ -474,8 +493,8 @@ fn downloads_dir() -> Option<PathBuf> {
 
 #[cfg(windows)]
 fn downloads_item(dir: &Path) -> Option<windows::Win32::UI::Shell::IShellItem> {
-    use windows::core::HSTRING;
     use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName};
+    use windows::core::HSTRING;
     unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir.as_os_str()), None).ok() }
 }
 
@@ -483,10 +502,14 @@ fn downloads_item(dir: &Path) -> Option<windows::Win32::UI::Shell::IShellItem> {
 /// to this process.
 #[cfg(windows)]
 fn settings_hwnd() -> Option<isize> {
-    use windows::core::PCWSTR;
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId};
+    use windows::core::PCWSTR;
     let class: Vec<u16> = "HeffyWindow".encode_utf16().chain(std::iter::once(0)).collect();
-    let title: Vec<u16> = crate::ui::page::PageKind::Settings.title().encode_utf16().chain(std::iter::once(0)).collect();
+    let title: Vec<u16> = crate::ui::page::PageKind::Settings
+        .title()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let hwnd = unsafe { FindWindowW(PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr())) }.ok()?;
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
@@ -501,10 +524,7 @@ static DIALOG_WINDOWS: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec:
 /// `HCBT_ACTIVATE` is the Save-as dialog about to be shown, and its HWND is
 /// `wParam`. The hook's code is the first argument, never a window handle.
 #[cfg(windows)]
-fn hook_activation(
-    code: i32,
-    wp: windows::Win32::Foundation::WPARAM,
-) -> Option<windows::Win32::Foundation::HWND> {
+fn hook_activation(code: i32, wp: windows::Win32::Foundation::WPARAM) -> Option<windows::Win32::Foundation::HWND> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::HCBT_ACTIVATE;
     (code == HCBT_ACTIVATE as i32 && wp.0 != 0).then_some(HWND(wp.0 as *mut _))
@@ -520,9 +540,7 @@ unsafe extern "system" fn dialog_hook(
     wp: windows::Win32::Foundation::WPARAM,
     lp: windows::Win32::Foundation::LPARAM,
 ) -> windows::Win32::Foundation::LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GA_ROOT, GetAncestor, GetClassNameW, GetWindowThreadProcessId,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClassNameW, GetWindowThreadProcessId};
     if let Some(hwnd) = hook_activation(code, wp) {
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
@@ -600,7 +618,12 @@ pub struct Worker {
 
 impl Worker {
     pub fn new(exe: PathBuf, internal: Sender<Internal>, wake: Wake) -> Worker {
-        Worker { exe, internal, wake, busy: Arc::new(AtomicBool::new(false)) }
+        Worker {
+            exe,
+            internal,
+            wake,
+            busy: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     /// The helper thread did not start: never leave the About row stuck in
@@ -626,15 +649,12 @@ impl DiagPort for Worker {
             wake: self.wake.clone(),
             busy: self.busy.clone(),
         };
-        if let Err(e) = std::thread::Builder::new()
-            .name("diag-export".into())
-            .spawn(move || {
-                let done = export_once(&state.exe, facts);
-                state.busy.store(false, Ordering::SeqCst);
-                let _ = state.internal.send(Internal::Diag(done));
-                (state.wake)();
-            })
-        {
+        if let Err(e) = std::thread::Builder::new().name("diag-export".into()).spawn(move || {
+            let done = export_once(&state.exe, facts);
+            state.busy.store(false, Ordering::SeqCst);
+            let _ = state.internal.send(Internal::Diag(done));
+            (state.wake)();
+        }) {
             self.report_start_failure(&e);
         }
     }
@@ -651,17 +671,33 @@ struct WorkerState {
 fn export_once(exe: &Path, facts: Value) -> DiagDone {
     let l = match launcher(exe) {
         Ok(l) => l,
-        Err(e) => return DiagDone { path: None, error: Some(e) },
+        Err(e) => {
+            return DiagDone {
+                path: None,
+                error: Some(e),
+            };
+        }
     };
     let dest = match choose_dest(&default_file_name(&local_stamp())) {
         Ok(Some(p)) => p,
         // Explicit cancellation only: the dialog closed and nothing happened.
         Ok(None) => return DiagDone::default(),
-        Err(e) => return DiagDone { path: None, error: Some(e) },
+        Err(e) => {
+            return DiagDone {
+                path: None,
+                error: Some(e),
+            };
+        }
     };
     match run(&l, &dest, &facts) {
-        Ok(p) => DiagDone { path: Some(p), error: None },
-        Err(e) => DiagDone { path: None, error: Some(e) },
+        Ok(p) => DiagDone {
+            path: Some(p),
+            error: None,
+        },
+        Err(e) => DiagDone {
+            path: None,
+            error: Some(e),
+        },
     }
 }
 

@@ -77,7 +77,7 @@ def test_one_crash_host_in_server_readme_and_the_shared_json_allowlist() -> None
     rust = _rust()
     assert 'include_str!("../../../src/heffy/safety/egress_hosts.json")' in rust
     production = _production()
-    assert not re.search(r'const CRASH_HOST\s*:', production), "no separate Rust host constant"
+    assert not re.search(r"const CRASH_HOST\s*:", production), "no separate Rust host constant"
     assert 'EGRESS_HOSTS_JSON: &str = include_str!("../../../src/heffy/safety/egress_hosts.json")' in production
     # The Rust endpoint builder uses the shared allowlist and the one path
     # only, and the Windows transport enforces no proxy, no redirects and

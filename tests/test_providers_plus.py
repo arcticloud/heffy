@@ -32,6 +32,8 @@ CLICK = ToolSpec(
 
 
 def _loopback(address) -> bool:
+    if isinstance(address, (str, bytes)):  # AF_UNIX socket path, local only
+        return True
     host = address[0] if isinstance(address, tuple) else address
     return host in ("127.0.0.1", "::1", "localhost")
 

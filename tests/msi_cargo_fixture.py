@@ -2,11 +2,40 @@
 
 import json
 import shutil
+import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 # build-msi.ps1 reads the release version from these before it builds.
 VERSION_FILES = ("clients/Cargo.toml", "pyproject.toml", "src/heffy/__init__.py")
+BUILD_SCRIPT = Path("clients/windows/packaging/build-msi.ps1")
+
+# PowerShell on Unix keeps the backslash in Join-Path results, so join the
+# copied script's paths with '/'. Outside Windows the output folder is created
+# without the ACL check: PowerShell there has no WindowsIdentity or Get-Acl.
+UNIX_JOIN_PATH = r"""function Join-Path {
+  param([string] $Path, [string] $ChildPath)
+  [IO.Path]::Combine($Path.Replace('\', '/'), $ChildPath.Replace('\', '/'))
+}
+"""
+
+
+def copy_build_script(root: Path) -> Path:
+    """Copies the MSI build script into the test checkout `root`."""
+    script = root / BUILD_SCRIPT
+    script.parent.mkdir(parents=True)
+    source = REPO / BUILD_SCRIPT
+    if sys.platform == "win32":
+        shutil.copyfile(source, script)
+        return script
+    text = source.read_text(encoding="utf-8")
+    acl_call = "Protect-OutDir $Out\n"
+    strict_mode = "Set-StrictMode -Version Latest\n"
+    assert text.count(acl_call) == 1 and text.count(strict_mode) == 1
+    text = text.replace(acl_call, "New-Item -ItemType Directory -Force -Path $Out | Out-Null\n")
+    text = text.replace(strict_mode, strict_mode + UNIX_JOIN_PATH)
+    script.write_text(text, encoding="utf-8")
+    return script
 
 
 def cargo_messages(root: Path) -> Path:

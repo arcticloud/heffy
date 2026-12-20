@@ -575,7 +575,7 @@ def test_opening_something_else_between_is_not_a_repeat():
 
 def test_waiting_between_two_opens_is_not_a_new_request():
     brain, provider, backend, _ = make(
-        ['open "Edge"\n', 'wait 50\n', 'open "Edge"\n', 'done "opened"\n'],
+        ['open "Edge"\n', "wait 50\n", 'open "Edge"\n', 'done "opened"\n'],
         decider=FakeDecider({"risk": 0, "step_done": 0.9}),
         max_turns=5,
     )

@@ -82,6 +82,7 @@ def offline(monkeypatch):
     return blocked
 
 
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="AF_UNIX sockets are not available on this platform")
 def test_offline_allows_local_sockets_and_blocks_network(offline, tmp_path):
     if hasattr(socket, "AF_UNIX"):
         path = tmp_path / "ws"

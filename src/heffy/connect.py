@@ -142,8 +142,11 @@ def problem(kind: str, vendor: str, model: str = "", detail: str = "") -> Connec
 
 _CREDIT = re.compile(r"credit|balance|billing|insufficient|quota|payment|funds", re.I)
 _BAD_KEY = re.compile(r"api key not valid|invalid api key|invalid_api_key|incorrect api key|authentication", re.I)
-_MODEL = re.compile(r"model.*(not found|does not exist|not exist|unknown|invalid|not available|no such)|"
-                    r"(not found|unknown|invalid).*model|not a valid model", re.I)
+_MODEL = re.compile(
+    r"model.*(not found|does not exist|not exist|unknown|invalid|not available|no such)|"
+    r"(not found|unknown|invalid).*model|not a valid model",
+    re.I,
+)
 _REGION = re.compile(r"location is not supported|unsupported_country|not available in your (country|region)", re.I)
 
 
@@ -243,7 +246,9 @@ def parse_anthropic(body: Any) -> list[Model]:
     for e in _rows(body):
         if not e.get("id"):
             continue
-        image = ((e.get("capabilities") or {}).get("image_input") or {}) if isinstance(e.get("capabilities"), dict) else {}
+        image = (
+            ((e.get("capabilities") or {}).get("image_input") or {}) if isinstance(e.get("capabilities"), dict) else {}
+        )
         supported = image.get("supported") if isinstance(image, dict) else None
         out.append(
             Model(
@@ -343,9 +348,7 @@ def _as_models(rows: list[dict[str, Any]]) -> list[Model]:
                 id=mid,
                 name=str(row.get("name") or mid),
                 vision=vision,
-                recommended=bool(
-                    row.get("recommended") or row.get("isDefault") is True or row.get("default") is True
-                ),
+                recommended=bool(row.get("recommended") or row.get("isDefault") is True or row.get("default") is True),
             )
         )
     return out
@@ -427,9 +430,12 @@ def check_custom_url(url: str) -> None:
     except ValueError:
         if parts.scheme == "http" and parts.host and not _is_loopback(parts.host):
             raise ConnectError(
-                "url", "Use an https:// address. Plain http:// is only for a server on this PC, such as http://127.0.0.1:8000/v1."
+                "url",
+                "Use an https:// address. Plain http:// is only for a server on this PC, such as http://127.0.0.1:8000/v1.",
             ) from None
-        raise ConnectError("url", "Use an address like https://api.example.com/v1, with no name or password in it.") from None
+        raise ConnectError(
+            "url", "Use an address like https://api.example.com/v1, with no name or password in it."
+        ) from None
 
 
 def _auth(vendor: str, key: str | None) -> dict[str, str]:
@@ -445,7 +451,9 @@ def _auth(vendor: str, key: str | None) -> dict[str, str]:
     return h
 
 
-def _get(url: str, headers: dict[str, str], transport: httpx.BaseTransport | None, timeout: httpx.Timeout) -> httpx.Response:
+def _get(
+    url: str, headers: dict[str, str], transport: httpx.BaseTransport | None, timeout: httpx.Timeout
+) -> httpx.Response:
     with net.sync_client(url, timeout=timeout, transport=transport, follow_redirects=False, headers=headers) as c:
         return c.get(url)
 
@@ -562,7 +570,9 @@ def list_models(
         else:
             models = parse_plain(body, chat_only=vendor not in ("openai-compatible", "vllm"))
     except ConnectError:
-        raise problem("url" if vendor == "openai-compatible" else "other", vendor, detail="no model list in the answer") from None
+        raise problem(
+            "url" if vendor == "openai-compatible" else "other", vendor, detail="no model list in the answer"
+        ) from None
     except (TypeError, ValueError, KeyError):
         raise problem("other", vendor, detail="the model list did not make sense") from None
     return ranked(models, vendor)
@@ -706,7 +716,9 @@ def login_codex(run: Callable[..., Any] | None = None) -> dict[str, str]:
 
 # ------------------------------------------------------------------ CLI
 def add_parser(sub: Any) -> None:
-    c = sub.add_parser("connect", help="for the app: check a provider and list its models, find sign-ins and local servers")
+    c = sub.add_parser(
+        "connect", help="for the app: check a provider and list its models, find sign-ins and local servers"
+    )
     csub = c.add_subparsers(dest="connect_cmd", required=True)
     ch = csub.add_parser("check", help="check the key in the vendor's environment variable; list its models")
     ch.add_argument("--vendor", required=True, choices=VENDORS)

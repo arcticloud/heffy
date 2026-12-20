@@ -27,7 +27,7 @@
   "x-default-mode": "dry-run",
   "x-capabilities": ["ax.query", "ax.elements", "ax.at", "live", "voice.out", "draw", "draw.visible", "routines", "open", "open.launch", "open.launch.direct", "wake", "voice.mode"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "off_target_app", "open_not_found", "open_scheme_refused", "open_invalid_url", "open_failed"],
-  "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay", "workspace", "shell"],
+  "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay", "workspace", "shell", "ledger"],
   "x-open": {
     "description": "open \"TEXT\" (1-200 printable characters): an app, a folder, or an http, https or mailto link (mailto opens a draft, never sends). The brain plans it for macOS app clients and for clients whose session.create capabilities include open (the Windows client). It posts no input events. Dry-run only resolves the text. Background never brings anything forward (Windows: with its bound target the app is already where keys go, so opening it does nothing, and a web link is refused with background_focus). Drive brings what it opened forward and names it in observed.opened_app, which the brain checks against client.state.frontmost_app. A session with a target app opens only that app, or a web link in it when it is a browser; a folder, a mail draft or another app is off_target_app. Other schemes (file:, javascript:, ms-settings:, shell:) are refused before any lookup.",
     "observed": {"via": "dry-run | workspace (macOS) | shell (Windows)", "open": "app | folder | url | draft", "opened_app": "Drive only: the opened app's name (Windows: the target's name with a target, else the program's description)"},
@@ -347,9 +347,10 @@
         "ok": {"type": "boolean"},
         "at": {"type": "number", "description": "Client clock (the session ts clock) when the OS event was posted."},
         "error": {"type": "string"},
-        "observed": {"type": "object"}
+        "observed": {"type": "object", "description": "What the client did. A line the action ledger answered instead of acting (issue #11) reports a StepObservation here."}
       },
-      "examples": [{"cmd_id": "0002", "ok": false, "at": 2.5, "error": "stale_target"}]
+      "examples": [{"cmd_id": "0002", "ok": false, "at": 2.5, "error": "stale_target"},
+                   {"cmd_id": "0005", "ok": true, "at": 3.0, "observed": {"via": "ledger", "status": "already_applied", "step_id": "s3", "task_id": "s_a1b2c3d4:7"}}]
     },
     "InputNack": {
       "x-events": ["computer.input.nack"], "x-direction": "client-to-brain", "x-swift": "InputNack",
@@ -418,9 +419,12 @@
         "changed_rect": {"type": "array", "items": {"type": "integer"}, "maxItems": 4},
         "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
         "windows": {"type": "integer", "minimum": 0},
-        "captured": {"type": "number", "description": "When the frame's pixels were captured, on the same client clock as the frame's ts and a command result's at (never later than ts). The brain counts a frame captured after an input's at as showing that input, even when it arrives before the acknowledgement, and never one captured before. Without it the brain counts frames that arrive after the acknowledgement."}
+        "captured": {"type": "number", "description": "When the frame's pixels were captured, on the same client clock as the frame's ts and a command result's at (never later than ts). The brain counts a frame captured after an input's at as showing that input, even when it arrives before the acknowledgement, and never one captured before. Without it the brain counts frames that arrive after the acknowledgement."},
+        "after_task": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional (the exactly-once action ledger, issue #11): the task id of the highest ledger (step, attempt) this client had RECEIVED before the frame's capture started. Sent together with after_step and after_attempt. Recovery after an uncertain step compares this stamp with the uncertain step's task: clocks on two machines are never compared."},
+        "after_step": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional (issue #11): the highest ledger step id this client had RECEIVED (not only applied) before the frame's capture started, for after_task. The client stamps every frame with it. Recovery after a lost acknowledgement or an uncertain result unlocks only on a frame of the same task whose (after_step, after_attempt) is at least the uncertain step and its LATEST dispatched attempt; a frame without the stamp or without its attempt never unlocks (fail closed), whatever its timestamps say."},
+        "after_attempt": {"type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Optional (issue #11): the delivery attempt number of after_step this client had RECEIVED before the capture started (1 for a step's first delivery, going up on a retry or same-id recovery). Missing in a stamp never unlocks recovery (fail closed)."}
       },
-      "examples": [{"seq": 17, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": []}, {"seq": 18, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.483}]
+      "examples": [{"seq": 17, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": []}, {"seq": 18, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.483}, {"seq": 19, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.5, "after_task": "s_a1b2c3d4:7", "after_step": "s3", "after_attempt": 2}]
     },
     "WakeStart": {
       "x-events": ["wake.start"], "x-direction": "client-to-brain",
@@ -644,9 +648,33 @@
                     "type": "boolean"},
         "image": {"description": "Only with a `copy X Y W H` line: that region of frame `frame_seq`, cut by the brain, for the client to put on the clipboard.",
                   "type": "object", "required": ["png"], "additionalProperties": false,
-                  "properties": {"png": {"type": "string", "description": "base64 PNG"}, "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1}}}
+                  "properties": {"png": {"type": "string", "description": "base64 PNG"}, "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1}}},
+        "task_id": {"description": "Optional (the exactly-once action ledger, issue #11): the task this line belongs to, a durable, globally unique id (the brain's session id and its task number, never reused across a brain restart). The client's ledger is kept per task and its records are retained until the brain reports the task done or stopped. Both `task_id` and `step_id` are required for the client to ledger a line; moves, releases and safety cleanup never carry them. Optional so old brains and old clients keep today's behaviour.",
+                   "type": "string"},
+        "step_id": {"description": "Optional (issue #11): a step id bound to this one command, unique within `task_id` and never reused for a different action of the same task. The client records each step once in its ledger and answers a line whose step is already applied with an `observed` `StepObservation` of `already_applied` instead of acting again. Both `task_id` and `step_id` are required for ledgering.",
+                    "type": "string"},
+        "retry": {"description": "Optional (issue #11): true only when the brain explicitly re-sends a step it knows the client reported failed with no effect. A failed step runs again only with this flag; without it the client answers `not_retried`. A partial or ambiguous outcome is `uncertain`, never retried without a fresh capture.",
+                   "type": "boolean"},
+        "attempt": {"description": "Optional (issue #11): every delivery of a ledgered action carries an attempt number chosen by the brain. The first delivery of a step is 1; each later delivery of the same step (an explicit retry, a same-id recovery after a lost acknowledgement) goes up by one; a new step starts again at 1. The client stamps every frame with the highest (step, attempt) it had received before capture, so recovery after an uncertain step needs a capture taken after the latest dispatched attempt.",
+                    "type": "integer", "minimum": 1, "maximum": 9007199254740991}
       },
-      "examples": [{"cmd_id": "0003", "line": "press #2", "seq": 18, "frame_seq": 18, "mode": "background", "element": {"table": "t1", "n": 2}}]
+      "examples": [{"cmd_id": "0003", "line": "press #2", "seq": 18, "frame_seq": 18, "mode": "background", "element": {"table": "t1", "n": 2}},
+                   {"cmd_id": "0004", "line": "type #2 \"Heffy\"", "seq": 19, "frame_seq": 19, "mode": "background", "element": {"table": "t1", "n": 2}, "task_id": "s_a1b2c3d4:7", "step_id": "s3", "retry": false, "attempt": 1},
+                   {"cmd_id": "0005", "line": "type #2 \"Heffy\"", "seq": 20, "frame_seq": 20, "mode": "background", "element": {"table": "t1", "n": 2}, "task_id": "s_a1b2c3d4:7", "step_id": "s3", "retry": true, "attempt": 2}]
+    },
+    "StepObservation": {
+      "x-direction": "client-to-brain",
+      "description": "The `observed` object of a command result that the client's action ledger answered (issue #11) instead of posting input: the step was already applied (a repeated line for the same step), the client cannot say whether it ran (it was interrupted or the outcome was partial or ambiguous), or it failed with no effect earlier and this line carried no `retry`. The brain never re-sends a step whose observation says `already_applied`; for `uncertain` it requires a fresh capture and lets the planner read the screen and decide.",
+      "type": "object", "required": ["via", "status"], "additionalProperties": false,
+      "properties": {
+        "via": {"const": "ledger"},
+        "status": {"enum": ["already_applied", "uncertain", "not_retried"]},
+        "step_id": {"type": "string"},
+        "task_id": {"type": "string"}
+      },
+      "examples": [{"via": "ledger", "status": "already_applied", "step_id": "s3", "task_id": "s_a1b2c3d4:7"},
+                   {"via": "ledger", "status": "uncertain"},
+                   {"via": "ledger", "status": "not_retried", "step_id": "s3"}]
     },
     "SafetyEvent": {
       "x-events": ["computer.safety.started", "computer.safety.finished"], "x-direction": "brain-to-client", "x-swift": "SafetyEvent",

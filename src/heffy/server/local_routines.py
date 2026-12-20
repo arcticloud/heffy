@@ -79,7 +79,11 @@ def catalog(data: dict) -> dict[str, LocalRoutine]:
         name, steps, blank = row["name"], row["steps"], row.get("blank")
         if not _plain(name, MAX_NAME) or name != name.strip():
             raise ValueError("invalid local routine name")
-        if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS or not all(_plain(s, MAX_STEP) for s in steps):
+        if (
+            not isinstance(steps, list)
+            or not 1 <= len(steps) <= MAX_STEPS
+            or not all(_plain(s, MAX_STEP) for s in steps)
+        ):
             raise ValueError("invalid local routine steps")
         if blank is not None and (type(blank) is not int or not 0 <= blank < len(steps)):
             raise ValueError("invalid local routine blank")

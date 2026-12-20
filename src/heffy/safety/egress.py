@@ -93,9 +93,7 @@ def load_egress_hosts(path: Path | None = None) -> dict:
 
 _EGRESS_HOSTS = load_egress_hosts()
 CRASH_ALLOWED_HOSTS = frozenset(
-    host.strip()
-    for host in _EGRESS_HOSTS.get("crash_reports", [])
-    if isinstance(host, str) and host.strip()
+    host.strip() for host in _EGRESS_HOSTS.get("crash_reports", []) if isinstance(host, str) and host.strip()
 )
 CRASH_HOST = sorted(CRASH_ALLOWED_HOSTS)[0] if len(CRASH_ALLOWED_HOSTS) == 1 else ""
 

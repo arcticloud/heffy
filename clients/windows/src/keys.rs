@@ -318,6 +318,10 @@ impl<'a> TypingWatch<'a> {
     /// Ok while typing may go on. The window in front is taken at the first
     /// check, after the line's first character, so a click earlier in the
     /// same batch may still bring a window forward.
+    ///
+    /// This runs at pauses between typed characters, after a prefix already
+    /// went out: a refusal here is a partially applied text, never a
+    /// retryable `bad_command` with no effect.
     pub fn check(&mut self, held: &Held) -> Result<(), String> {
         let input = (self.user_input)();
         if input == u64::MAX {
@@ -326,7 +330,8 @@ impl<'a> TypingWatch<'a> {
         if input != self.input_at_start {
             return Err("interrupted: user input while typing".into());
         }
-        (self.modifiers)(held)?;
+        (self.modifiers)(held)
+            .map_err(|e| format!("partially_applied: typing stopped after a prefix was posted: {e}"))?;
         let now = (self.front)();
         if !(self.on_target)(now) {
             return Err("off_target_window: the target app is no longer in front".into());
@@ -1400,7 +1405,9 @@ mod tests {
         let mut w = watch();
         assert!(w.check(&held).is_ok());
         modifier_down.set(true);
-        assert!(w.check(&held).unwrap_err().contains("Shift"));
+        let err = w.check(&held).unwrap_err();
+        assert!(err.starts_with("partially_applied:"), "{err}");
+        assert!(!err.starts_with("bad_command"), "a prefix already went out: {err}");
 
         reset();
         let mut w = watch();
@@ -1442,6 +1449,52 @@ mod tests {
         );
         assert!(r.unwrap_err().starts_with("off_target_window"));
         assert_eq!(typed, 3, "h, e, l; the rest never goes to the other app");
+    }
+
+    #[test]
+    fn a_modifier_between_typed_characters_is_partially_applied_not_retryable() {
+        use std::cell::Cell;
+        let input = Cell::new(0u64);
+        let ctrl_down = Cell::new(false);
+        let front = || 1isize;
+        let on_target = |w: isize| w == 1;
+        let user_input = || input.get();
+        let modifiers = |_: &Held| {
+            if ctrl_down.get() {
+                modifier_guard(&|vk| vk == 0xA2, &[])
+            } else {
+                Ok(())
+            }
+        };
+        let front_now = || front();
+        let mut watch = TypingWatch::new(&user_input, &modifiers, &front_now, &on_target);
+        let mut held = Held::default();
+        let mut sent = 0usize;
+        let mut pauses = 0usize;
+        let err = drive(
+            &[PlannedEvent::Unicode { text: "hello".into() }],
+            SCREEN,
+            &no_layout,
+            &mut held,
+            &mut |b| {
+                sent += 1;
+                if sent == 3 {
+                    ctrl_down.set(true); // Ctrl pressed after "hel" went out
+                }
+                b.len()
+            },
+            &mut |_| {},
+            &mut |_, h| {
+                pauses += 1;
+                watch.check(h)
+            },
+        )
+        .unwrap_err();
+        assert!(err.starts_with("partially_applied:"), "{err}");
+        assert!(!err.starts_with("bad_command"), "{err}");
+        assert_eq!(sent, 3, "h, e and l went out; o never does and no prefix repeats");
+        assert_eq!(pauses, 3, "the pause after l stops the line before o");
+        assert!(held.is_empty());
     }
 
     #[test]
@@ -1803,7 +1856,10 @@ mod tests {
             PlannedEvent::Unicode { text: "sk-or-".into() },
             PlannedEvent::KeyDown { key: "tab".into() },
         ] {
-            assert_eq!(require_not_own(std::slice::from_ref(&e), (0.0, 0.0), &own, true), own_err);
+            assert_eq!(
+                require_not_own(std::slice::from_ref(&e), (0.0, 0.0), &own, true),
+                own_err
+            );
             assert!(require_not_own(&[e], (0.0, 0.0), &own, false).is_ok());
         }
         assert!(

@@ -191,11 +191,11 @@ pub trait SpeechPort {
 }
 
 /// The line for the user when the status says this brain has no local speech.
-pub const UNAVAILABLE: &str = "On-device speech is not available in this copy of Heffy. Reinstall Heffy to get it back.";
+pub const UNAVAILABLE: &str =
+    "On-device speech is not available in this copy of Heffy. Reinstall Heffy to get it back.";
 pub const WAKE_UNAVAILABLE: &str =
     "Listening for the name is not available in this copy of Heffy. Reinstall Heffy to get it back.";
-pub const NO_RUNTIME: &str =
-    "On-device speech is not included in this copy of Heffy. Reinstall Heffy to use it.";
+pub const NO_RUNTIME: &str = "On-device speech is not included in this copy of Heffy. Reinstall Heffy to use it.";
 
 /// What one output line of `speech-model` means.
 #[derive(Clone, Debug, PartialEq)]
@@ -219,7 +219,12 @@ pub fn parse_line(line: &str) -> Option<Line> {
         _ => {}
     }
     if let Some(p) = l.strip_prefix("progress ") {
-        return p.trim().parse::<f64>().ok().filter(|p| p.is_finite()).map(|p| Line::Progress(p.clamp(0.0, 1.0)));
+        return p
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|p| p.is_finite())
+            .map(|p| Line::Progress(p.clamp(0.0, 1.0)));
     }
     if let Some(why) = l.strip_prefix("error ") {
         return Some(Line::Error(why.trim().to_string()));
@@ -227,8 +232,14 @@ pub fn parse_line(line: &str) -> Option<Line> {
     let (spec, state) = l.split_once(' ')?;
     info(spec)?;
     match state {
-        "ready" => Some(Line::Model { spec: spec.into(), ready: true }),
-        "missing" => Some(Line::Model { spec: spec.into(), ready: false }),
+        "ready" => Some(Line::Model {
+            spec: spec.into(),
+            ready: true,
+        }),
+        "missing" => Some(Line::Model {
+            spec: spec.into(),
+            ready: false,
+        }),
         _ => None,
     }
 }
@@ -242,7 +253,10 @@ pub fn models_root() -> PathBuf {
 }
 
 fn models_root_with(env: impl Fn(&str) -> Option<OsString>) -> PathBuf {
-    let home = env("USERPROFILE").or_else(|| env("HOME")).map(PathBuf::from).unwrap_or_default();
+    let home = env("USERPROFILE")
+        .or_else(|| env("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_default();
     home.join(".heffy").join("models")
 }
 
@@ -304,22 +318,20 @@ impl SpeechWorker {
                         SpeechReq::Check { spec, base_url, key } => {
                             // Beside a download, on its own thread.
                             let (out, wake) = (out.clone(), wake.clone());
-                            let _ = std::thread::Builder::new().name("heffy-stt-check".into()).spawn(move || {
-                                let m = check(&spec, &base_url, key);
-                                if out.send(Internal::Speech(m)).is_ok() {
-                                    wake();
-                                }
-                            });
+                            let _ = std::thread::Builder::new()
+                                .name("heffy-stt-check".into())
+                                .spawn(move || {
+                                    let m = check(&spec, &base_url, key);
+                                    if out.send(Internal::Speech(m)).is_ok() {
+                                        wake();
+                                    }
+                                });
                         }
                     }
                 }
             })
             .map_err(|e| format!("Heffy could not start speech models: {e}."))?;
-        Ok(SpeechWorker {
-            tx,
-            running,
-            cancelled,
-        })
+        Ok(SpeechWorker { tx, running, cancelled })
     }
 }
 
@@ -349,9 +361,8 @@ fn start_with(
     env: Vec<(OsString, OsString)>,
 ) -> Result<(Child, Option<heffy_windows::brain::Job>), String> {
     let exe = std::env::current_exe().unwrap_or_default();
-    let launcher = Launcher::find(&exe).ok_or(
-        "The brain is missing, so speech models cannot be checked. Reinstall Heffy.",
-    )?;
+    let launcher =
+        Launcher::find(&exe).ok_or("The brain is missing, so speech models cannot be checked. Reinstall Heffy.")?;
     let mut cmd = Command::new(&launcher.program);
     cmd.args(&launcher.prefix)
         .args(args)
@@ -410,7 +421,11 @@ fn status(running: &Mutex<Option<Child>>) -> SpeechMsg {
     if let Err(e) = r {
         problem = Some(e);
     }
-    log(&format!("speech models: {} ready{}", ready.len(), if problem.is_some() { ", not available" } else { "" }));
+    log(&format!(
+        "speech models: {} ready{}",
+        ready.len(),
+        if problem.is_some() { ", not available" } else { "" }
+    ));
     SpeechMsg::Status { ready, problem }
 }
 
@@ -425,7 +440,10 @@ fn wake_status(running: &Mutex<Option<Child>>) -> SpeechMsg {
     });
     match (r, state) {
         (Ok(_), Some(ready)) => SpeechMsg::WakeStatus { ready, problem: None },
-        (Err(e), _) => SpeechMsg::WakeStatus { ready: false, problem: Some(e) },
+        (Err(e), _) => SpeechMsg::WakeStatus {
+            ready: false,
+            problem: Some(e),
+        },
         (Ok(_), None) => SpeechMsg::WakeStatus {
             ready: false,
             problem: Some(WAKE_UNAVAILABLE.into()),
@@ -433,12 +451,7 @@ fn wake_status(running: &Mutex<Option<Child>>) -> SpeechMsg {
     }
 }
 
-fn install(
-    spec: &str,
-    running: &Mutex<Option<Child>>,
-    cancelled: &AtomicBool,
-    send: &dyn Fn(SpeechMsg),
-) -> SpeechMsg {
+fn install(spec: &str, running: &Mutex<Option<Child>>, cancelled: &AtomicBool, send: &dyn Fn(SpeechMsg)) -> SpeechMsg {
     let mut result: Option<Result<(), String>> = None;
     let mut last = -1.0;
     log(&format!("speech model {spec}: install"));
@@ -470,7 +483,14 @@ fn install(
             why: "The download stopped. Try again.".into(),
         },
     };
-    log(&format!("speech model {spec}: {}", if matches!(msg, SpeechMsg::Installed { .. }) { "ready" } else { "failed" }));
+    log(&format!(
+        "speech model {spec}: {}",
+        if matches!(msg, SpeechMsg::Installed { .. }) {
+            "ready"
+        } else {
+            "failed"
+        }
+    ));
     msg
 }
 
@@ -500,7 +520,9 @@ pub fn check_env(
     key: Option<&(String, crate::contracts::Secret)>,
 ) -> Vec<(OsString, OsString)> {
     let mut env = speech_env(base);
-    if let Some((name, value)) = key.filter(|(n, v)| crate::contracts::KEY_ENVS.contains(&n.as_str()) && !v.trim().is_empty()) {
+    if let Some((name, value)) =
+        key.filter(|(n, v)| crate::contracts::KEY_ENVS.contains(&n.as_str()) && !v.trim().is_empty())
+    {
         env.push((name.into(), value.trim().into()));
         env.push(("HEFFY_APP_KEYS".into(), name.into()));
     }
@@ -517,7 +539,12 @@ pub fn parse_check(line: &str) -> Option<(bool, String)> {
 }
 
 fn check(spec: &str, base_url: &str, key: Option<(String, crate::contracts::Secret)>) -> SpeechMsg {
-    let done = |ok: bool, message: String| SpeechMsg::Checked { spec: spec.into(), base_url: base_url.into(), ok, message };
+    let done = |ok: bool, message: String| SpeechMsg::Checked {
+        spec: spec.into(),
+        base_url: base_url.into(),
+        ok,
+        message,
+    };
     let args = match check_args(spec, base_url) {
         Ok(a) => a,
         Err(e) => return done(false, e),
@@ -531,18 +558,20 @@ fn check(spec: &str, base_url: &str, key: Option<(String, crate::contracts::Secr
     let child = Arc::new(Mutex::new(Some(child)));
     let finished = Arc::new(AtomicBool::new(false));
     let (c2, f2) = (child.clone(), finished.clone());
-    let _ = std::thread::Builder::new().name("heffy-stt-check-wait".into()).spawn(move || {
-        let start = std::time::Instant::now();
-        while start.elapsed() < CHECK_WAIT {
-            if f2.load(Ordering::SeqCst) {
-                return;
+    let _ = std::thread::Builder::new()
+        .name("heffy-stt-check-wait".into())
+        .spawn(move || {
+            let start = std::time::Instant::now();
+            while start.elapsed() < CHECK_WAIT {
+                if f2.load(Ordering::SeqCst) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
             }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-        if let Some(c) = lock(&c2).as_mut() {
-            let _ = c.kill();
-        }
-    });
+            if let Some(c) = lock(&c2).as_mut() {
+                let _ = c.kill();
+            }
+        });
     let mut result = None;
     if let Some(out) = stdout {
         for line in BufReader::new(out).lines() {
@@ -560,7 +589,10 @@ fn check(spec: &str, base_url: &str, key: Option<(String, crate::contracts::Secr
     if let Some(mut c) = lock(&child).take() {
         let _ = c.wait();
     }
-    let (ok, message) = result.unwrap_or((false, "The check did not finish. Check your internet connection and try again.".into()));
+    let (ok, message) = result.unwrap_or((
+        false,
+        "The check did not finish. Check your internet connection and try again.".into(),
+    ));
     log(&format!("stt check: {}", if ok { "ok" } else { "failed" }));
     done(ok, message)
 }
@@ -607,13 +639,24 @@ mod tests {
         ];
         let env = speech_env(base.clone());
         let names: Vec<String> = env.iter().map(|(k, _)| k.to_string_lossy().to_uppercase()).collect();
-        for gone in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "OPENAI_API_KEY", "HEFFY_BRAIN_URL", "HEFFY_OWNER_TOKEN"] {
+        for gone in [
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+            "OPENAI_API_KEY",
+            "HEFFY_BRAIN_URL",
+            "HEFFY_OWNER_TOKEN",
+        ] {
             assert!(!names.iter().any(|n| n == gone), "{gone} in {names:?}");
         }
         assert!(env.iter().any(|(k, v)| k == "PYTHONUTF8" && v == "1"));
         assert!(names.iter().any(|n| n == "PATH"));
         // N7: it is the brain's allow list without keys, nothing of its own.
-        assert_eq!(env, crate::brainhost::helper_env(base, &heffy_windows::win::system_dirs()));
+        assert_eq!(
+            env,
+            crate::brainhost::helper_env(base, &heffy_windows::win::system_dirs())
+        );
     }
 
     /// S24: the app, the model-install process and the brain agree on the
@@ -627,14 +670,24 @@ mod tests {
             "USERPROFILE" => Some(OsString::from("C:\\Users\\me")),
             _ => None,
         };
-        assert_eq!(models_root_with(env), PathBuf::from("C:\\Users\\me").join(".heffy").join("models"));
-        let child = speech_env(vec![("HEFFY_MODELS_DIR".into(), "C:\\elsewhere".into()), ("USERPROFILE".into(), "C:\\Users\\me".into())]);
+        assert_eq!(
+            models_root_with(env),
+            PathBuf::from("C:\\Users\\me").join(".heffy").join("models")
+        );
+        let child = speech_env(vec![
+            ("HEFFY_MODELS_DIR".into(), "C:\\elsewhere".into()),
+            ("USERPROFILE".into(), "C:\\Users\\me".into()),
+        ]);
         assert!(!child.iter().any(|(k, _)| k == "HEFFY_MODELS_DIR"));
         assert!(child.iter().any(|(k, v)| k == "USERPROFILE" && v == "C:\\Users\\me"));
-        let brain = crate::brainhost::child_env(vec![("HEFFY_MODELS_DIR".into(), "C:\\elsewhere".into())], &[], "t", &heffy_windows::win::system_dirs());
+        let brain = crate::brainhost::child_env(
+            vec![("HEFFY_MODELS_DIR".into(), "C:\\elsewhere".into())],
+            &[],
+            "t",
+            &heffy_windows::win::system_dirs(),
+        );
         assert!(!brain.iter().any(|(k, _)| k == "HEFFY_MODELS_DIR"));
     }
-
 
     #[test]
     fn output_lines_are_read_like_macos() {
@@ -642,17 +695,26 @@ mod tests {
         assert_eq!(parse_line("needs-runtime"), Some(Line::NeedsRuntime));
         assert_eq!(
             parse_line("parakeet:v3 ready"),
-            Some(Line::Model { spec: "parakeet:v3".into(), ready: true })
+            Some(Line::Model {
+                spec: "parakeet:v3".into(),
+                ready: true
+            })
         );
         assert_eq!(
             parse_line("whisper:small missing\r"),
-            Some(Line::Model { spec: "whisper:small".into(), ready: false })
+            Some(Line::Model {
+                spec: "whisper:small".into(),
+                ready: false
+            })
         );
         assert_eq!(parse_line("progress 0.42"), Some(Line::Progress(0.42)));
         assert_eq!(parse_line("progress 7"), Some(Line::Progress(1.0)));
         assert_eq!(parse_line("progress nan"), None);
         assert_eq!(parse_line("ready"), Some(Line::Ready));
-        assert_eq!(parse_line("error Download failed (ConnectError)."), Some(Line::Error("Download failed (ConnectError).".into())));
+        assert_eq!(
+            parse_line("error Download failed (ConnectError)."),
+            Some(Line::Error("Download failed (ConnectError).".into()))
+        );
         assert_eq!(parse_line("other:x ready"), None);
         assert_eq!(parse_line("hello"), None);
     }
@@ -660,13 +722,32 @@ mod tests {
     #[test]
     fn the_catalog_matches_the_brain() {
         let specs: Vec<_> = CATALOG.iter().map(|m| m.spec).collect();
-        assert_eq!(specs, ["parakeet:v3", "gigaam:v4", "canary:180m-flash", "whisper:small", "whisper:turbo"]);
+        assert_eq!(
+            specs,
+            [
+                "parakeet:v3",
+                "gigaam:v4",
+                "canary:180m-flash",
+                "whisper:small",
+                "whisper:turbo"
+            ]
+        );
         assert!(info("whisper:small").is_some_and(|m| m.size_mb < 600.0));
         // Exactly one model is suggested for Russian: the measured winner.
-        let ru: Vec<_> = CATALOG.iter().filter(|m| m.best_for.contains(&"ru")).map(|m| m.spec).collect();
+        let ru: Vec<_> = CATALOG
+            .iter()
+            .filter(|m| m.best_for.contains(&"ru"))
+            .map(|m| m.spec)
+            .collect();
         assert_eq!(ru, ["gigaam:v4"]);
         assert!(CATALOG.iter().all(|m| !m.languages.is_empty() && !m.speed.is_empty()));
-        assert_eq!(parse_line("gigaam:v4 ready"), Some(Line::Model { spec: "gigaam:v4".into(), ready: true }));
+        assert_eq!(
+            parse_line("gigaam:v4 ready"),
+            Some(Line::Model {
+                spec: "gigaam:v4".into(),
+                ready: true
+            })
+        );
     }
 
     /// The key check: the key only in the child's environment, never in its
@@ -676,23 +757,56 @@ mod tests {
         let args = check_args("groq:whisper-large-v3-turbo", "").unwrap();
         assert_eq!(args, ["stt-check", "groq:whisper-large-v3-turbo", "--app"]);
         let args = check_args("custom-stt:whisper-1", "https://stt.example.com/v1").unwrap();
-        assert_eq!(args, ["stt-check", "custom-stt:whisper-1", "--stt-base-url", "https://stt.example.com/v1", "--app"]);
+        assert_eq!(
+            args,
+            [
+                "stt-check",
+                "custom-stt:whisper-1",
+                "--stt-base-url",
+                "https://stt.example.com/v1",
+                "--app"
+            ]
+        );
         assert!(check_args("--provider=x", "").is_err());
         assert!(check_args("", "").is_err());
         assert!(check_args("custom-stt:x", "").is_err());
-        assert!(check_args("custom-stt:x", "http://stt.example.com/v1").is_err(), "plain http only on this PC");
+        assert!(
+            check_args("custom-stt:x", "http://stt.example.com/v1").is_err(),
+            "plain http only on this PC"
+        );
         assert!(check_args("custom-stt:x", "https://me:pw@stt.example.com").is_err());
         assert!(check_args("custom-stt:x", "http://127.0.0.1:9000/v1").is_ok());
 
-        let base = vec![("PATH".into(), "C:\\Windows".into()), ("GROQ_API_KEY".into(), "gsk-from-outside".into()), ("OPENAI_API_KEY".into(), "sk-x".into())];
+        let base = vec![
+            ("PATH".into(), "C:\\Windows".into()),
+            ("GROQ_API_KEY".into(), "gsk-from-outside".into()),
+            ("OPENAI_API_KEY".into(), "sk-x".into()),
+        ];
         let key = ("GROQ_API_KEY".to_string(), crate::contracts::Secret::from("gsk-saved"));
         let env = check_env(base.clone(), Some(&key));
-        let vals: Vec<_> = env.iter().filter(|(k, _)| k.to_string_lossy().ends_with("_API_KEY")).collect();
-        assert_eq!(vals, [&(OsString::from("GROQ_API_KEY"), OsString::from("gsk-saved"))], "only the saved key, nothing from outside");
+        let vals: Vec<_> = env
+            .iter()
+            .filter(|(k, _)| k.to_string_lossy().ends_with("_API_KEY"))
+            .collect();
+        assert_eq!(
+            vals,
+            [&(OsString::from("GROQ_API_KEY"), OsString::from("gsk-saved"))],
+            "only the saved key, nothing from outside"
+        );
         let unknown = ("SOMETHING_ELSE".to_string(), crate::contracts::Secret::from("x"));
-        assert!(!check_env(base, Some(&unknown)).iter().any(|(k, _)| k == "SOMETHING_ELSE"));
-        assert_eq!(parse_check("ok Connected. Groq accepted the key."), Some((true, "Connected. Groq accepted the key.".into())));
-        assert_eq!(parse_check("error Groq refused the key (HTTP 401)."), Some((false, "Groq refused the key (HTTP 401).".into())));
+        assert!(
+            !check_env(base, Some(&unknown))
+                .iter()
+                .any(|(k, _)| k == "SOMETHING_ELSE")
+        );
+        assert_eq!(
+            parse_check("ok Connected. Groq accepted the key."),
+            Some((true, "Connected. Groq accepted the key.".into()))
+        );
+        assert_eq!(
+            parse_check("error Groq refused the key (HTTP 401)."),
+            Some((false, "Groq refused the key (HTTP 401).".into()))
+        );
         assert_eq!(parse_check("note something"), None);
     }
 }

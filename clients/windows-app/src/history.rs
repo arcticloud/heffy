@@ -140,7 +140,11 @@ impl History {
         items.iter_mut().for_each(clamp_item);
         // Scrubbed or clamped: written back (U3-15).
         let dirty = items != before;
-        History { items, dirty, ..History::empty(path) }
+        History {
+            items,
+            dirty,
+            ..History::empty(path)
+        }
     }
 
     fn empty(path: PathBuf) -> Self {
@@ -286,7 +290,9 @@ fn item(v: Value) -> Option<HistoryItem> {
         // only "wake" (S17) and the three local kinds mean anything.
         let known = obj.contains_key(&k)
             || (k == "origin" && v.as_str() == Some("wake"))
-            || (k == "local" && v.as_str().is_some_and(|s| ["command", "routine", "answer"].contains(&s)))
+            || (k == "local"
+                && v.as_str()
+                    .is_some_and(|s| ["command", "routine", "answer"].contains(&s)))
             || (k == "how" && v.is_string());
         if known && !v.is_null() {
             obj.insert(k, v);
@@ -367,7 +373,11 @@ mod tests {
         let back = History::load_from(&dir);
         let i = &back.items()[0];
         assert_eq!(i.steps.len(), MAX_STEPS);
-        assert_eq!(i.steps.last().map(String::as_str), Some("Clicked #1999"), "the newest steps are kept");
+        assert_eq!(
+            i.steps.last().map(String::as_str),
+            Some("Clicked #1999"),
+            "the newest steps are kept"
+        );
         assert_eq!(i.title.chars().count(), MAX_TITLE_CHARS);
         assert_eq!(i.answer.as_ref().unwrap().chars().count(), MAX_ANSWER_CHARS);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -401,7 +411,13 @@ mod tests {
         assert_eq!(h.items().len(), 1);
         assert_eq!(
             h.items()[0].steps,
-            ["Typed 18 characters", "Typed more than 298 characters", "Clicked", "Typed 7 characters", "Typed 7 characters"]
+            [
+                "Typed 18 characters",
+                "Typed more than 298 characters",
+                "Clicked",
+                "Typed 7 characters",
+                "Typed 7 characters"
+            ]
         );
         h.save().unwrap();
         let disk = std::fs::read_to_string(local.join(FILE)).unwrap();
@@ -424,14 +440,21 @@ mod tests {
         let mut t = task("t", 2_000_000_000.0);
         t.steps = vec!["Typed \"hunter2\"".into()];
         write_json(&roaming.join(FILE), &vec![t.clone()]).unwrap();
-        std::fs::write(roaming.join("history.json.bad"), b"[{\"steps\": [\"Typed \\\"hunter2\\\"\"]}]").unwrap();
+        std::fs::write(
+            roaming.join("history.json.bad"),
+            b"[{\"steps\": [\"Typed \\\"hunter2\\\"\"]}]",
+        )
+        .unwrap();
         move_to_local(&roaming, &local);
         assert!(!roaming.join("history.json.bad").exists() && !local.join("history.json.bad").exists());
         let mut h = History::load_from(&local);
         assert_eq!(h.prune(2_000_000_000.0), 0);
         h.flush().unwrap();
         let disk = std::fs::read_to_string(local.join(FILE)).unwrap();
-        assert!(!disk.contains("hunter2") && disk.contains("Typed 7 characters"), "{disk}");
+        assert!(
+            !disk.contains("hunter2") && disk.contains("Typed 7 characters"),
+            "{disk}"
+        );
         // A roaming copy comes back (another PC): deleted, the local one kept.
         write_json(&roaming.join(FILE), &vec![t]).unwrap();
         move_to_local(&roaming, &local);

@@ -36,7 +36,9 @@ PYTHON = getattr(sys, "_base_executable", sys.executable)  # the real python.exe
 
 
 def pinned(name: str, data: bytes, url: str = "") -> lv.Pinned:
-    return lv.Pinned(name, url or f"https://huggingface.co/x/resolve/abc/{name}", len(data), hashlib.sha256(data).hexdigest())
+    return lv.Pinned(
+        name, url or f"https://huggingface.co/x/resolve/abc/{name}", len(data), hashlib.sha256(data).hexdigest()
+    )
 
 
 class Files:
@@ -249,7 +251,6 @@ def test_an_installed_brain_finds_the_runner_next_to_its_python_and_nowhere_else
 
 def test_with_the_runner_from_the_installer_only_the_models_are_downloaded(program_files, catalogue):
     put_runner(program_files)
-    total = lv.RUNNER.archive.size + 8000
     assert lv.to_download("test") == (8000, 8000), "[G2] the program that is already here is not part of the sum"
     seen = []
     lv.install("test", lambda done, t: seen.append(done), client=client(catalogue))
@@ -522,7 +523,9 @@ async def collect(provider, messages, images):
 
 
 def test_named_targets_become_coordinates_found_on_the_same_screenshot(tmp_path):
-    srv = fake_server(tmp_path, plan='move "Save button"\\nscroll 500 500 0 300\\ndouble "Budget.xlsx" x2\\ndone "ok"\\n')
+    srv = fake_server(
+        tmp_path, plan='move "Save button"\\nscroll 500 500 0 300\\ndouble "Budget.xlsx" x2\\ndone "ok"\\n'
+    )
     srv.start(timeout=30)
     try:
         p = lvp.LocalVisionProvider("qwen3-vl-2b", server=srv)
@@ -543,7 +546,16 @@ def test_named_targets_become_coordinates_found_on_the_same_screenshot(tmp_path)
 
 @pytest.mark.parametrize(
     "change",
-    ["click 500 500", "double 500 500", "drag 1 2 3 4", "scroll 500 500 0 300", 'type "x"', "press return", "hold shift", "wait 500"],
+    [
+        "click 500 500",
+        "double 500 500",
+        "drag 1 2 3 4",
+        "scroll 500 500 0 300",
+        'type "x"',
+        "press return",
+        "hold shift",
+        "wait 500",
+    ],
 )
 def test_a_named_target_after_a_line_that_changes_the_screen_is_not_searched_on_the_old_screenshot(tmp_path, change):
     """[R1-6] The named line after it is dropped and the turn ends, whatever
@@ -597,7 +609,16 @@ def test_guide_mode_points_by_name(tmp_path):
 
 @pytest.mark.parametrize(
     "point, expected",
-    [("[687, 703]", (687, 703)), ("(12,9)", (12, 9)), ("[10, 20] then [30, 40]", (10, 20)), ("[1200, 4]", None), ("no", None), ("[0, 0]", None), ("none", None), ("None [10, 20]", None)],
+    [
+        ("[687, 703]", (687, 703)),
+        ("(12,9)", (12, 9)),
+        ("[10, 20] then [30, 40]", (10, 20)),
+        ("[1200, 4]", None),
+        ("no", None),
+        ("[0, 0]", None),
+        ("none", None),
+        ("None [10, 20]", None),
+    ],
 )
 def test_points_off_the_grid_are_not_points(point, expected):
     assert lv.parse_point(point) == expected
@@ -654,7 +675,12 @@ def test_g1_on_this_pc_no_server_on_loopback_hears_the_voice_or_decides(stt, bas
     egress.keep_local(cfg)
     assert cfg.decider == "local" and cfg.stt == "gigaam:v4"
     # Another planner keeps the old rule: a loopback server is fine there.
-    other = Config(provider="ollama:qwen3-vl:2b", decider="ollama:llama3", stt="custom-stt:whisper-1", stt_base_url=base or "http://127.0.0.1:9999/v1")
+    other = Config(
+        provider="ollama:qwen3-vl:2b",
+        decider="ollama:llama3",
+        stt="custom-stt:whisper-1",
+        stt_base_url=base or "http://127.0.0.1:9999/v1",
+    )
     other.named = {"decider", "stt"}
     egress.keep_local(other)
     assert other.decider == "ollama:llama3" and other.stt == "custom-stt:whisper-1"
@@ -731,7 +757,11 @@ def test_the_setup_test_passes_only_when_the_model_points_at_the_button(tmp_path
 
 def test_the_card_is_the_one_llama_cpp_picks_and_fast_only_with_room_for_the_model():
     G = lv.GpuDevice
-    igpu, small, big = G(lv.VK_INTEGRATED, "Intel UHD", 2**30), G(lv.VK_DISCRETE, "GTX 1050", 4 * 2**30), G(lv.VK_DISCRETE, "RTX 3060", 12 * 2**30)
+    igpu, small, big = (
+        G(lv.VK_INTEGRATED, "Intel UHD", 2**30),
+        G(lv.VK_DISCRETE, "GTX 1050", 4 * 2**30),
+        G(lv.VK_DISCRETE, "RTX 3060", 12 * 2**30),
+    )
     assert lv.runner_device([igpu, small, big]) == big
     assert lv.runner_device([G(lv.VK_CPU, "llvmpipe", 0), igpu]) == igpu
     assert lv.runner_device([G(lv.VK_CPU, "llvmpipe", 0)]) is None
@@ -764,7 +794,11 @@ def test_without_a_card_the_setup_test_runs_on_the_cpu_only(tmp_path, monkeypatc
     def server(spec, gpu=True):
         asked.append(gpu)
         log = tmp_path / "requests.jsonl"
-        return real(spec, command=[PYTHON, str(FAKE), "--plan", "done\\n", "--point", "[640, 703]", "--log", str(log)], cwd=tmp_path)
+        return real(
+            spec,
+            command=[PYTHON, str(FAKE), "--plan", "done\\n", "--point", "[640, 703]", "--log", str(log)],
+            cwd=tmp_path,
+        )
 
     monkeypatch.setattr(lv, "Server", server)
     monkeypatch.setattr(lv, "_vulkan_devices", lambda: [])
@@ -803,7 +837,11 @@ def no_network(monkeypatch):
     cable pulled. Loopback (127.0.0.1, ::1, localhost) still works."""
     import ipaddress
 
-    real_connect, real_connect_ex, real_getaddrinfo = socket.socket.connect, socket.socket.connect_ex, socket.getaddrinfo
+    real_connect, real_connect_ex, real_getaddrinfo = (
+        socket.socket.connect,
+        socket.socket.connect_ex,
+        socket.getaddrinfo,
+    )
     tried: list = []
 
     def local(addr) -> bool:
@@ -890,7 +928,9 @@ def test_a_task_runs_to_the_click_with_every_host_but_this_pc_unreachable(tmp_pa
         srv.stop()
     downs = [e for e in backend.posted if e.kind == "mouse_down"]
     assert result.status == "done"
-    assert [(round(e.x), round(e.y)) for e in downs] == [(820, 506)]  # 640,703 of 1000 on 1280x720 (the grid cell centre)
+    assert [(round(e.x), round(e.y)) for e in downs] == [
+        (820, 506)
+    ]  # 640,703 of 1000 on 1280x720 (the grid cell centre)
     assert no_network == []
     assert egress.stt_is_local("gigaam:v4", Config()) and egress.stt_is_local("parakeet:v3", Config())
 
@@ -919,7 +959,11 @@ def _udp_rows() -> list[tuple[int, int, int]]:
         raise OSError("GetExtendedUdpTable kept growing")
     count = int.from_bytes(buf.raw[:4], "little")
     return [
-        (int.from_bytes(buf.raw[4 + 12 * i : 8 + 12 * i], "little"), int.from_bytes(buf.raw[8 + 12 * i : 12 + 12 * i], "little") & 0xFFFF, int.from_bytes(buf.raw[12 + 12 * i : 16 + 12 * i], "little"))
+        (
+            int.from_bytes(buf.raw[4 + 12 * i : 8 + 12 * i], "little"),
+            int.from_bytes(buf.raw[8 + 12 * i : 12 + 12 * i], "little") & 0xFFFF,
+            int.from_bytes(buf.raw[12 + 12 * i : 16 + 12 * i], "little"),
+        )
         for i in range(count)
     ]
 
@@ -1036,7 +1080,11 @@ def test_the_endpoint_check_sees_what_it_is_for():
     import subprocess
 
     child = subprocess.Popen(
-        [PYTHON, "-c", "import socket,time;s=socket.socket();s.bind(('0.0.0.0',0));s.listen();print(1,flush=True);time.sleep(30)"],
+        [
+            PYTHON,
+            "-c",
+            "import socket,time;s=socket.socket();s.bind(('0.0.0.0',0));s.listen();print(1,flush=True);time.sleep(30)",
+        ],
         stdout=subprocess.PIPE,
     )
     try:
@@ -1050,7 +1098,11 @@ def test_the_endpoint_check_sees_what_it_is_for():
         child.wait()
     # IPv6 too: a child on `::` (every address), and one connected out over ::1 only.
     child6 = subprocess.Popen(
-        [PYTHON, "-c", "import socket,time;s=socket.socket(socket.AF_INET6);s.bind(('::',0));s.listen();u=socket.socket(socket.AF_INET6,socket.SOCK_DGRAM);u.bind(('::',0));print(1,flush=True);time.sleep(30)"],
+        [
+            PYTHON,
+            "-c",
+            "import socket,time;s=socket.socket(socket.AF_INET6);s.bind(('::',0));s.listen();u=socket.socket(socket.AF_INET6,socket.SOCK_DGRAM);u.bind(('::',0));print(1,flush=True);time.sleep(30)",
+        ],
         stdout=subprocess.PIPE,
     )
     try:
@@ -1125,7 +1177,9 @@ def test_a_whole_task_leaves_no_socket_of_the_runner_or_the_brain_off_this_pc(tm
 REAL = Path(__import__("os").environ.get("HEFFY_TEST_LOCAL_MODELS", "") or "-")
 
 
-@pytest.mark.skipif(not (REAL / lv.RUNNER.folder).is_dir(), reason="set HEFFY_TEST_LOCAL_MODELS to a folder with the real model")
+@pytest.mark.skipif(
+    not (REAL / lv.RUNNER.folder).is_dir(), reason="set HEFFY_TEST_LOCAL_MODELS to a folder with the real model"
+)
 def test_the_real_model_clicks_save_with_the_network_off(monkeypatch, no_network):
     """With llama-server and Qwen3-VL 2B themselves: the setup test, then a
     whole task through Heffy's planner prompt, offline."""
@@ -1312,7 +1366,9 @@ def test_a_folder_others_can_change_or_a_link_stops_the_runner(installed, tmp_pa
 
     with pytest.raises(lv.LocalVisionError, match="other programs"):
         lv.hold("test", trusted=only_root_bad).close()
-    assert {lv.models_root(), lv.runner_dir(), lv.model_dir("test"), lv.runner_dir() / "llama-server.exe"} <= set(checked)
+    assert {lv.models_root(), lv.runner_dir(), lv.model_dir("test"), lv.runner_dir() / "llama-server.exe"} <= set(
+        checked
+    )
     # The runner folder replaced by a link to a copy elsewhere.
     import shutil
     import subprocess
@@ -1500,7 +1556,9 @@ def test_after_inspect_targets_are_found_on_the_full_screenshot_not_the_zoom(tmp
 
 
 def test_after_a_named_click_the_turn_ends_and_nothing_is_found_on_the_old_screen(tmp_path):
-    srv = fake_server(tmp_path, plan='move "File menu"\\nclick "File menu"\\nclick "Delete"\\nscroll 500 500 0 3\\ndone "ok"\\n')
+    srv = fake_server(
+        tmp_path, plan='move "File menu"\\nclick "File menu"\\nclick "Delete"\\nscroll 500 500 0 3\\ndone "ok"\\n'
+    )
     srv.start(timeout=30)
     try:
         p = lvp.LocalVisionProvider("qwen3-vl-2b", server=srv)
@@ -1619,7 +1677,9 @@ def test_stop_does_not_wait_for_a_runner_that_is_still_starting(tmp_path):
         return s
 
     errors = []
-    t = threading.Thread(target=lambda: errors.append(_catch(lambda: lv.server("qwen3-vl-2b", factory=slow))), daemon=True)
+    t = threading.Thread(
+        target=lambda: errors.append(_catch(lambda: lv.server("qwen3-vl-2b", factory=slow))), daemon=True
+    )
     t.start()
     for _ in range(100):
         if made and made[0].proc is not None:
@@ -1752,7 +1812,9 @@ def test_f7_the_plan_hashes_what_is_here_so_a_same_size_change_is_not_ready(inst
     assert "ready" not in capsys.readouterr().out.splitlines()
 
 
-def test_f7_a_damaged_runner_from_the_installer_is_unavailable_not_in_use(program_files, catalogue, monkeypatch, capsys):
+def test_f7_a_damaged_runner_from_the_installer_is_unavailable_not_in_use(
+    program_files, catalogue, monkeypatch, capsys
+):
     runner = put_runner(program_files)
     lv.install("test", client=client(catalogue))
     monkeypatch.setattr(lv, "DEFAULT", "test")
@@ -1763,7 +1825,9 @@ def test_f7_a_damaged_runner_from_the_installer_is_unavailable_not_in_use(progra
     assert capsys.readouterr().out.startswith("unavailable ")
 
 
-def test_g6_the_plan_says_at_once_what_the_download_would_find_out_at_the_end(program_files, catalogue, monkeypatch, tmp_path, capsys):
+def test_g6_the_plan_says_at_once_what_the_download_would_find_out_at_the_end(
+    program_files, catalogue, monkeypatch, tmp_path, capsys
+):
     """[G6] Not after 2.2 GB: no runner in the installation, or a folder
     name the program cannot read and no short name for it."""
     monkeypatch.setattr(lv, "DEFAULT", "test")
@@ -1793,7 +1857,7 @@ def test_g6_the_plan_says_at_once_what_the_download_would_find_out_at_the_end(pr
 
 def test_g6_settings_calls_it_in_use_only_when_the_plan_says_ready():
     js = (Path(__file__).resolve().parents[1] / "clients" / "windows-app" / "ui" / "app.js").read_text(encoding="utf-8")
-    group = js[js.index("function PcGroup"):]
+    group = js[js.index("function PcGroup") :]
     group = group[: group.index("\n  }")]
     assert "o.active && o.state === 'ready'" in group, group
 
@@ -1804,7 +1868,9 @@ def _junction(link: Path, target: Path) -> None:
     subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
 
 
-def test_g4_a_junction_above_the_models_folder_stops_install_remove_and_the_device_file(catalogue, tmp_path, monkeypatch):
+def test_g4_a_junction_above_the_models_folder_stops_install_remove_and_the_device_file(
+    catalogue, tmp_path, monkeypatch
+):
     """[G4] `%USERPROFILE%\\.heffy` swapped for a junction: nothing is created,
     written or deleted in the place it leads to."""
     victim = tmp_path / "victim"
@@ -1836,7 +1902,9 @@ def test_g4_a_dangling_junction_in_place_of_the_runner_folder_is_not_skipped(cat
         lv.install("test", client=client(catalogue))
 
 
-def test_g7_every_drive_the_runner_and_the_models_sit_on_is_asked_if_it_is_a_network_drive(installed, monkeypatch, tmp_path):
+def test_g7_every_drive_the_runner_and_the_models_sit_on_is_asked_if_it_is_a_network_drive(
+    installed, monkeypatch, tmp_path
+):
     import shutil
     import tempfile
 
@@ -1882,7 +1950,9 @@ def test_g8_the_part_file_is_held_from_the_hash_of_what_is_there_to_the_last_byt
         except PermissionError:
             denied.append(True)
         start = int(request.headers["range"].split("=")[1].rstrip("-"))
-        return httpx.Response(206, content=data[start:], headers={"content-range": f"bytes {start}-{len(data) - 1}/{len(data)}"})
+        return httpx.Response(
+            206, content=data[start:], headers={"content-range": f"bytes {start}-{len(data) - 1}/{len(data)}"}
+        )
 
     http = httpx.Client(transport=httpx.MockTransport(handler))
     lv.fetch(http, item, target)
