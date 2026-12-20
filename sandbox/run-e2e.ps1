@@ -31,24 +31,10 @@ param(
   [int]$Port = 8787,
   [switch]$DryRun,
   [switch]$SkipInstall,
-  [int]$TaskTimeoutSec = 120,
-  # Set by the elevated bootstrap when it re-runs this script with a
-  # restricted token (TokenElevation 0); not meant to be passed by hand.
-  [switch]$AsRestrictedToken
+  [int]$TaskTimeoutSec = 120
 )
 
 $ErrorActionPreference = 'Stop'
-
-# First line the restricted-token child writes: proves Windows PowerShell
-# started this script. Runs before anything else, so a hang before the first
-# log line can be told apart from a hang inside the script.
-if ($AsRestrictedToken) {
-  try {
-    $earlyDir = Join-Path $Root 'logs'
-    if (-not (Test-Path -LiteralPath $earlyDir)) { New-Item -ItemType Directory -Force -Path $earlyDir | Out-Null }
-    [System.IO.File]::AppendAllText((Join-Path $earlyDir 'restricted-child.boot.log'), ((Get-Date -Format 'HH:mm:ss') + ' script-enter' + "`r`n"))
-  } catch {}
-}
 
 function Get-Plan {
   $r = $Root
@@ -92,23 +78,13 @@ $ShotsDir = Join-Path $Root 'shots'
 New-Item -ItemType Directory -Force -Path $LogsDir, $ShotsDir | Out-Null
 
 $script:RunLog = Join-Path $LogsDir 'run-e2e.log'
-if ($AsRestrictedToken) { $script:RunLog = Join-Path $LogsDir 'run-e2e-child.log' }
-function Boot([string]$Message) {
-  # Early markers of the restricted-token child run: written
-  # directly and unbuffered, so a hang before the first log line is visible.
-  if (-not $AsRestrictedToken) { return }
-  try { [System.IO.File]::AppendAllText((Join-Path $LogsDir 'restricted-child.boot.log'), ((Get-Date -Format 'HH:mm:ss') + ' ' + $Message + "`r`n"), (New-Object System.Text.UTF8Encoding($false))) } catch {}
-}
 function Say([string]$Message) {
   # Write-Host keeps logs off the pipeline: functions that Say and then return
   # a value must return only that value.
   $line = "[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message
   Write-Host $line
-  try { Add-Content -LiteralPath $script:RunLog -Value $line -Encoding UTF8 } catch {
-    if ($AsRestrictedToken) { try { [System.IO.File]::AppendAllText((Join-Path $LogsDir 'restricted-child.boot.log'), ("say-write-failed: " + $line + "`r`n")) } catch {} }
-  }
+  try { Add-Content -LiteralPath $script:RunLog -Value $line -Encoding UTF8 } catch {}
 }
-Boot 'script parsed, folders ready'
 
 function Write-E2EOutcome([bool]$Passed, [string]$Step, [string]$Reason) {
   # The final line of the step log: `E2E: PASS` or `E2E: FAIL <step> <reason>`.
@@ -142,14 +118,11 @@ function Add-Dialog([string]$Key, [string]$Kind, [string]$Detail) {
 }
 
 # ------------------------------------------------------------------ native helper
-Boot 'loading assemblies'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Security
-Boot 'winforms, drawing and security loaded'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-Boot 'assemblies loaded'
 
 $nativeCode = @'
 using System;
@@ -313,329 +286,10 @@ public static class HeffyE2E {
     Thread.Sleep(80);
   }
 
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-  struct STARTUPINFO {
-    public int cb;
-    public string lpReserved;
-    public string lpDesktop;
-    public string lpTitle;
-    public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
-    public short wShowWindow, cbReserved2;
-    public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
-  }
-  [StructLayout(LayoutKind.Sequential)]
-  struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
-
-  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
   [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int infoClass, out uint value, uint length, out uint returned);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr h, uint ms);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr VirtualQueryEx(IntPtr process, IntPtr addr, out MEMORY_BASIC_INFORMATION info, IntPtr length);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr addr, byte[] buffer, IntPtr size, out IntPtr read);
-
-  [StructLayout(LayoutKind.Sequential)]
-  struct MEMORY_BASIC_INFORMATION {
-    public IntPtr BaseAddress;
-    public IntPtr AllocationBase;
-    public uint AllocationProtect;
-    public IntPtr RegionSize;
-    public uint State;
-    public uint Protect;
-    public uint Type;
-  }
-
-  // Printable ASCII keys of the readable private heap pages of a process that
-  // contain at least one marker (for example "capture:"): the full text of an
-  // error that app.log keeps only as its length.
-  public static string[] ReadProcessMarkedStrings(int pid, string[] markers) {
-    List<string> found = new List<string>();
-    IntPtr proc = OpenProcess(0x0410, false, pid); // PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
-    if (proc == IntPtr.Zero) { return found.ToArray(); }
-    try {
-      IntPtr addr = IntPtr.Zero;
-      long total = 0;
-      IntPtr mbiSize = (IntPtr)Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION));
-      while (true) {
-        MEMORY_BASIC_INFORMATION mbi;
-        if (VirtualQueryEx(proc, addr, out mbi, mbiSize) == IntPtr.Zero) { break; }
-        long baseAddr = mbi.BaseAddress.ToInt64();
-        long size = mbi.RegionSize.ToInt64();
-        if (size <= 0) { break; }
-        bool readable = (mbi.Protect & 0x101) == 0 && (mbi.Protect & 0xff) != 0;
-        if (mbi.State == 0x1000 && mbi.Type == 0x20000 && readable && size <= 33554432 && total < 1073741824) {
-          byte[] buf = new byte[size];
-          IntPtr got;
-          if (ReadProcessMemory(proc, mbi.BaseAddress, buf, (IntPtr)size, out got) && got.ToInt64() > 0) {
-            int n = (int)got.ToInt64();
-            total += n;
-            int i = 0;
-            while (i < n) {
-              if (buf[i] >= 0x20 && buf[i] < 0x7f) {
-                int start = i;
-                while (i < n && buf[i] >= 0x20 && buf[i] < 0x7f) { i++; }
-                int len = i - start;
-                if (len >= 24 && len <= 2000) {
-                  string s = Encoding.ASCII.GetString(buf, start, len);
-                  foreach (string mk in markers) {
-                    if (s.IndexOf(mk, StringComparison.Ordinal) >= 0) {
-                      if (s.Length > 700) { s = s.Substring(0, 700); }
-                      if (!found.Contains(s)) { found.Add(s); }
-                      break;
-                    }
-                  }
-                }
-              } else { i++; }
-            }
-          }
-        }
-        long next = baseAddr + size;
-        if (next <= baseAddr) { break; }
-        addr = new IntPtr(next);
-      }
-    } finally { CloseHandle(proc); }
-    return found.ToArray();
-  }
-
-  public static string StartRestrictedError = "";
-  static IntPtr ChildProcess = IntPtr.Zero;
-  static IntPtr ProbeProcess = IntPtr.Zero;
-  [StructLayout(LayoutKind.Sequential)]
-  struct LUID_AND_ONE { public uint PrivilegeCount; public uint LowPart; public int HighPart; public uint Attributes; }
-  [StructLayout(LayoutKind.Sequential)]
-  struct SID_AND_ATTR { public IntPtr Sid; public uint Attributes; }
-  [DllImport("advapi32.dll", SetLastError = true)]
-  static extern bool CreateRestrictedToken(IntPtr existingToken, uint flags, uint disableSidCount, IntPtr sidsToDisable, uint deletePrivilegeCount, IntPtr privilegesToDelete, uint restrictedSidCount, IntPtr sidsToRestrict, out IntPtr newToken);
-  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
-  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern bool CreateProcessAsUserW(IntPtr token, string appName, StringBuilder cmdLine, IntPtr procAttrs, IntPtr threadAttrs, bool inheritHandles, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
-  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern bool LookupPrivilegeValueW(string systemName, string name, out long luid);
-  [DllImport("advapi32.dll", SetLastError = true)]
-  static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAllPrivileges, ref LUID_AND_ONE newState, uint bufferLength, IntPtr previousState, IntPtr returnLength);
-  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern bool ConvertStringSidToSidW(string sidString, out IntPtr sid);
-  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr sidString);
-  [DllImport("advapi32.dll", SetLastError = true)]
-  static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, uint length, out uint returned);
-  [DllImport("kernel32.dll", SetLastError = true)]
-  static extern bool TerminateProcess(IntPtr h, uint code);
-  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr h);
-
-  static string TokenInfo(IntPtr token) {
-    string info = "";
-    uint value, returned;
-    if (GetTokenInformation(token, 20, out value, 4, out returned)) { info += "elev=" + value; }
-    if (GetTokenInformation(token, 18, out value, 4, out returned)) { info += " type=" + value; }
-    if (GetTokenInformation(token, 8, out value, 4, out returned)) { info += " restricted=" + value; }
-    if (GetTokenInformation(token, 21, out value, 4, out returned)) { info += " hasrestrictions=" + value; }
-    uint need = 0;
-    GetTokenInformation(token, 25, IntPtr.Zero, 0, out need);
-    if (need > 0) {
-      IntPtr buf = Marshal.AllocHGlobal((int)need);
-      try {
-        if (GetTokenInformation(token, 25, buf, need, out returned)) {
-          IntPtr sid = Marshal.ReadIntPtr(buf);
-          IntPtr str;
-          if (ConvertSidToStringSidW(sid, out str)) {
-            info += " il=" + Marshal.PtrToStringUni(str);
-            LocalFree(str);
-          }
-        }
-      } finally { Marshal.FreeHGlobal(buf); }
-    }
-    info += " groups=[";
-    need = 0;
-    GetTokenInformation(token, 2, IntPtr.Zero, 0, out need);
-    if (need > 0) {
-      IntPtr buf = Marshal.AllocHGlobal((int)need);
-      try {
-        if (GetTokenInformation(token, 2, buf, need, out returned)) {
-          int count = Marshal.ReadInt32(buf);
-          for (int i = 0; i < count; i++) {
-            IntPtr pa = new IntPtr(buf.ToInt64() + 8 + i * 16);
-            if (IntPtr.Size == 4) { pa = new IntPtr(buf.ToInt64() + 4 + i * 8); }
-            IntPtr sid = Marshal.ReadIntPtr(pa);
-            uint attr = (uint)Marshal.ReadInt32(new IntPtr(pa.ToInt64() + IntPtr.Size));
-            IntPtr str;
-            if (ConvertSidToStringSidW(sid, out str)) {
-              string ss = Marshal.PtrToStringUni(str);
-              LocalFree(str);
-              if (ss == "S-1-5-32-544" || ss == "S-1-5-4" || ss == "S-1-16-8192" || ss == "S-1-16-12288" || ss == "S-1-16-4096") {
-                info += ss + ":" + attr.ToString("x") + " ";
-              }
-            }
-          }
-        }
-      } finally { Marshal.FreeHGlobal(buf); }
-    }
-    info += "]";
-    return info;
-  }
-
-  static void EnablePrivilege(IntPtr token, string name) {
-    long luid;
-    if (LookupPrivilegeValueW(null, name, out luid)) {
-      LUID_AND_ONE tp = new LUID_AND_ONE();
-      tp.PrivilegeCount = 1;
-      tp.LowPart = (uint)(luid & 0xFFFFFFFFL);
-      tp.HighPart = (int)(luid >> 32);
-      tp.Attributes = 2; // SE_PRIVILEGE_ENABLED
-      AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
-    }
-  }
-
-  // Starts a program with a restricted copy of the current user's token
-  // marked as a low-profile UAC token (CreateRestrictedToken, LUA_TOKEN):
-  // the copy reports TokenElevation 0, runs on this desktop and keeps this
-  // user's per-user services (Graphics Capture). Used on an elevated CI
-  // runner (UAC off) when the caller is already the desktop user.
-  static int StartRestrictedInternal(uint logonFlags, string appName, string commandLine, uint tokenFlags, bool restrictSids, string desktop, uint creationFlags, bool useAsUser, out IntPtr process, out string tokenInfo) {
-    StartRestrictedError = "";
-    process = IntPtr.Zero;
-    tokenInfo = "";
-    IntPtr token = IntPtr.Zero;
-    IntPtr restricted = IntPtr.Zero;
-    IntPtr sidArray = IntPtr.Zero;
-    System.Collections.Generic.List<IntPtr> sidAllocs = new System.Collections.Generic.List<IntPtr>();
-    try {
-      if (!OpenProcessToken(GetCurrentProcess(), 0x000F01FF, out token)) {
-        StartRestrictedError = "OpenProcessToken error " + Marshal.GetLastWin32Error();
-        return -1;
-      }
-      EnablePrivilege(token, "SeImpersonatePrivilege");
-      EnablePrivilege(token, "SeAssignPrimaryTokenPrivilege");
-      EnablePrivilege(token, "SeIncreaseQuotaPrivilege");
-      uint restrictedCount = 0;
-      if (restrictSids) {
-        System.Collections.Generic.List<IntPtr> all = new System.Collections.Generic.List<IntPtr>();
-        uint need = 0;
-        GetTokenInformation(token, 1, IntPtr.Zero, 0, out need);
-        if (need > 0) {
-          IntPtr ubuf = Marshal.AllocHGlobal((int)need);
-          try {
-            uint got;
-            if (GetTokenInformation(token, 1, ubuf, need, out got)) {
-              IntPtr userSid = Marshal.ReadIntPtr(ubuf);
-              IntPtr str;
-              if (ConvertSidToStringSidW(userSid, out str)) {
-                string us = Marshal.PtrToStringUni(str);
-                LocalFree(str);
-                IntPtr s2;
-                if (ConvertStringSidToSidW(us, out s2)) { all.Add(s2); }
-              }
-            }
-          } finally { Marshal.FreeHGlobal(ubuf); }
-        }
-        string[] names = new string[] { "S-1-1-0", "S-1-5-32-545", "S-1-5-11", "S-1-5-4" };
-        for (int i = 0; i < names.Length; i++) {
-          IntPtr s;
-          if (ConvertStringSidToSidW(names[i], out s)) { all.Add(s); }
-        }
-        restrictedCount = (uint)all.Count;
-        if (restrictedCount > 0) {
-          int stride = Marshal.SizeOf(typeof(SID_AND_ATTR));
-          sidArray = Marshal.AllocHGlobal(stride * all.Count);
-          for (int i = 0; i < all.Count; i++) {
-            SID_AND_ATTR e = new SID_AND_ATTR();
-            e.Sid = all[i];
-            e.Attributes = 0;
-            Marshal.StructureToPtr(e, new IntPtr(sidArray.ToInt64() + stride * i), false);
-          }
-          sidAllocs = all;
-        }
-      }
-      if (!CreateRestrictedToken(token, tokenFlags, 0, IntPtr.Zero, 0, IntPtr.Zero, restrictedCount, sidArray, out restricted)) {
-        StartRestrictedError = "CreateRestrictedToken error " + Marshal.GetLastWin32Error();
-        return -1;
-      }
-      tokenInfo = TokenInfo(restricted) + " rsids=" + restrictedCount;
-      uint value, returned;
-      if (!GetTokenInformation(restricted, 20, out value, 4, out returned)) {
-        StartRestrictedError = "TokenElevation query error " + Marshal.GetLastWin32Error();
-        return -1;
-      }
-      if (value != 0) {
-        StartRestrictedError = "the restricted token still reports TokenElevation " + value;
-        return -1;
-      }
-      STARTUPINFO si = new STARTUPINFO();
-      si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-      if (desktop != null) { si.lpDesktop = desktop; }
-      PROCESS_INFORMATION pi;
-      StringBuilder cmd = new StringBuilder(commandLine);
-      bool ok;
-      if (useAsUser) {
-        ok = CreateProcessAsUserW(restricted, appName, cmd, IntPtr.Zero, IntPtr.Zero, false, creationFlags, IntPtr.Zero, null, ref si, out pi);
-      } else {
-        ok = CreateProcessWithTokenW(restricted, logonFlags, appName, cmd, creationFlags, IntPtr.Zero, null, ref si, out pi);
-      }
-      if (!ok) {
-        StartRestrictedError = (useAsUser ? "CreateProcessAsUserW error " : "CreateProcessWithTokenW error ") + Marshal.GetLastWin32Error();
-        return -1;
-      }
-      CloseHandle(pi.hThread);
-      process = pi.hProcess;
-      return pi.dwProcessId;
-    } finally {
-      if (sidArray != IntPtr.Zero) { Marshal.FreeHGlobal(sidArray); }
-      for (int i = 0; i < sidAllocs.Count; i++) { LocalFree(sidAllocs[i]); }
-      if (restricted != IntPtr.Zero) { CloseHandle(restricted); }
-      if (token != IntPtr.Zero) { CloseHandle(token); }
-    }
-  }
-
-  public static string LastTokenInfo = "";
-  public static int StartAsRestricted(string appName, string commandLine) {
-    IntPtr h;
-    string ti;
-    int pid = StartRestrictedInternal(0, appName, commandLine, 4, true, "winsta0\\default", 0x08000000, false, out h, out ti);
-    LastTokenInfo = ti;
-    if (pid > 0) { ChildProcess = h; }
-    return pid;
-  }
-
-  public static int StartRestrictedProbe(string appName, string commandLine, uint logonFlags, uint tokenFlags, bool restrictSids, string desktop, uint creationFlags, bool useAsUser) {
-    IntPtr h;
-    string ti;
-    int pid = StartRestrictedInternal(logonFlags, appName, commandLine, tokenFlags, restrictSids, desktop, creationFlags, useAsUser, out h, out ti);
-    LastTokenInfo = ti;
-    if (pid > 0) { ProbeProcess = h; }
-    return pid;
-  }
-
-  static int WaitAndClose(ref IntPtr process, uint timeoutMs) {
-    if (process == IntPtr.Zero) { return -1; }
-    uint waited = WaitForSingleObject(process, timeoutMs);
-    if (waited == 0x102) { return -2; } // WAIT_TIMEOUT
-    uint code = 0;
-    GetExitCodeProcess(process, out code);
-    CloseHandle(process);
-    process = IntPtr.Zero;
-    return (int)code;
-  }
-
-  // Returns the exit code, or -2 if the process did not end within timeoutMs.
-  public static int WaitRestricted(uint timeoutMs) {
-    return WaitAndClose(ref ChildProcess, timeoutMs);
-  }
-
-  public static int WaitProbe(uint timeoutMs) {
-    return WaitAndClose(ref ProbeProcess, timeoutMs);
-  }
-
-  public static void KillProbe() {
-    if (ProbeProcess != IntPtr.Zero) {
-      TerminateProcess(ProbeProcess, 1);
-      CloseHandle(ProbeProcess);
-      ProbeProcess = IntPtr.Zero;
-    }
-  }
-
   // TokenElevation (info class 20) of a running process: 0 normal, 1 elevated, negative on error.
   public static int ProcessElevation(int pid) {
     IntPtr proc = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
@@ -700,7 +354,6 @@ public static class HeffyE2E {
 }
 '@
 Add-Type -TypeDefinition $nativeCode -Language CSharp
-Boot 'native helper compiled'
 
 # ------------------------------------------------------------------ helpers
 function Test-Elevated {
@@ -877,123 +530,6 @@ function Get-ImageStats([string]$Path) {
   } finally { $bmp.Dispose() }
 }
 
-function Save-HeffyUiDump([string]$Name = 'heffy-ui') {
-  # What Heffy's windows show (the panel shows the error text that app.log
-  # keeps as only its length) and the files the app left in its data.
-  try {
-    $lines = @()
-    $wins = @(Get-TopWindows)
-    foreach ($w in $wins) {
-      if ($w.Process -eq 'heffy') { $lines += ("WINDOW [{0}] '{1}' rect {2}" -f $w.Class, $w.Title, ($w.Rect -join ',')) }
-    }
-    foreach ($w in $wins) {
-      if ($w.Process -ne 'heffy') { continue }
-      try {
-        $root = [System.Windows.Automation.AutomationElement]::FromHandle($w.Handle)
-        $els = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-        $n = 0
-        foreach ($el in $els) {
-          if ($n -ge 1500) { break }
-          $n++
-          try {
-            $nm = [string]$el.Current.Name
-            $ct = ''
-            try { $ct = [string]$el.Current.ControlType.ProgrammaticName } catch {}
-            $aid = ''
-            try { $aid = [string]$el.Current.AutomationId } catch {}
-            $txt = Read-ElementText $el
-            if ($nm -or $txt) {
-              $line = "  " + $ct + " id=" + $aid + " name=" + ($nm -replace "`r?`n", " / ") + " text=" + ($txt -replace "`r?`n", " / ")
-              if ($line.Length -gt 500) { $line = $line.Substring(0, 500) }
-              $lines += $line
-            }
-          } catch {}
-        }
-      } catch { $lines += ("  uia failed: " + $_.Exception.Message) }
-    }
-    [System.IO.File]::WriteAllLines((Join-Path $LogsDir ($Name + '.txt')), [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
-  } catch {}
-  try {
-    $src = Join-Path $env:LOCALAPPDATA 'Heffy'
-    $dst = Join-Path $LogsDir 'heffy-local'
-    if (Test-Path -LiteralPath $src) {
-      New-Item -ItemType Directory -Force -Path $dst | Out-Null
-      foreach ($f in @(Get-ChildItem -LiteralPath $src -Recurse -File -ErrorAction SilentlyContinue)) {
-        if ($f.Length -gt 2000000) { continue }
-        $rel = $f.FullName.Substring($src.Length).TrimStart('\')
-        $out = Join-Path $dst $rel
-        $dir = Split-Path -Parent $out
-        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-        Copy-Item -LiteralPath $f.FullName -Destination $out -Force
-      }
-    }
-  } catch {}
-}
-
-function Save-HeffyHeapStrings([string]$Name = 'heffy-heap') {
-  # The full error text of a failed session: app.log keeps only its length,
-  # the panel shows a friendly line, and the message itself is on the
-  # process heap (view.notices). Look for the backend error prefixes there.
-  try {
-    $lines = @()
-    $pids = @()
-    try { $pids = @(Get-Process -Name heffy -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) } catch {}
-    foreach ($procId in $pids) {
-      try {
-        foreach ($s in @([HeffyE2E]::ReadProcessMarkedStrings($procId, [string[]]@('capture:', 'uia:', 'jpeg:', 'COM:', 'backends')))) {
-          $lines += ("pid " + $procId + ": " + $s)
-        }
-      } catch { $lines += ("pid " + $procId + ": read failed: " + $_.Exception.Message) }
-    }
-    [System.IO.File]::WriteAllLines((Join-Path $LogsDir ($Name + '.txt')), [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
-  } catch {}
-}
-
-function Write-EnvDiagnostics([string]$Name) {
-  # Why the real backends start or fail on this machine: OS edition, the
-  # Graphics Capture services and what GraphicsCaptureSession::IsSupported says.
-  $out = @()
-  try {
-    $id = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $out += ("who=" + $id + " session=" + [System.Diagnostics.Process]::GetCurrentProcess().SessionId + " elevated=" + (Test-Elevated))
-    try {
-      $os = Get-CimInstance Win32_OperatingSystem
-      $out += ("os=" + $os.Caption + " | " + $os.Version + " | build " + $os.BuildNumber)
-    } catch {}
-    $out += ("capture dll=" + (Test-Path -LiteralPath (Join-Path $env:WINDIR 'System32\CaptureService.dll')) + " gfx=" + (Test-Path -LiteralPath (Join-Path $env:WINDIR 'System32\GraphicsCapture.dll')))
-    try {
-      $svcs = @(Get-CimInstance Win32_Service | Where-Object { $_.Name -match '^(CaptureService|GraphicsPerfSvc|FrameServer)' } | ForEach-Object { $_.Name + ':' + $_.State + ':' + $_.StartMode })
-      $out += ("services=" + ($svcs -join '; '))
-    } catch { $out += ("services error: " + $_.Exception.Message) }
-    try {
-      $keys = @()
-      foreach ($k in @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^(CaptureService|GraphicsPerfSvc|FrameServer)' })) {
-        $p = Get-ItemProperty $k.PSPath
-        $keys += ($k.PSChildName + ':Start=' + $p.Start + ',Type=' + $p.Type + ',Flags=' + $p.UserServiceFlags)
-      }
-      $out += ("registry=" + ($keys -join '; '))
-    } catch { $out += ("registry error: " + $_.Exception.Message) }
-    try {
-      $procs = @(Get-Process explorer, dwm -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName + ':' + $_.Id + ':s' + $_.SessionId })
-      $out += ("processes=" + ($procs -join '; '))
-    } catch {}
-    try {
-      $t = [Windows.Graphics.Capture.GraphicsCaptureSession, Windows.Graphics.Capture, ContentType = WindowsRuntime]
-      $v = $t::IsSupported()
-      $out += ("IsSupported=" + $v)
-    } catch {
-      $e = $_.Exception
-      $hr = ''
-      try { $hr = ('0x{0:X8}' -f $e.HResult) } catch {}
-      $inner = ''
-      try { if ($e.InnerException) { $inner = $e.InnerException.Message } } catch {}
-      $out += ("IsSupported failed: " + $e.Message + " | inner=" + $inner + " | hr=" + $hr)
-    }
-  } catch { $out += ("probe error: " + $_.Exception.Message) }
-  try { [System.IO.File]::WriteAllLines((Join-Path $LogsDir ($Name + '.txt')), [string[]]$out, (New-Object System.Text.UTF8Encoding($false))) } catch {}
-  if ($Name -eq 'env-diag-parent') { foreach ($l in $out) { Write-Host ("[env] " + $l) } }
-}
-
 function Find-ByName($ElRoot, [string]$Name) {
   try {
     $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $Name)
@@ -1054,6 +590,23 @@ function Read-ElementText($Element) {
     if ($tp.DocumentRange) { return [string]$tp.DocumentRange.GetText(4000) }
   } catch {}
   return ''
+}
+
+function Test-HeffyAdminRefusal {
+  # True when a Heffy dialog says the desktop itself runs with administrator
+  # rights: Heffy refuses to run there (for example a CI runner with UAC off).
+  try {
+    foreach ($w in (Get-TopWindows)) {
+      if ($w.Process -ne 'heffy' -or $w.Class -ne '#32770') { continue }
+      $r = [System.Windows.Automation.AutomationElement]::FromHandle($w.Handle)
+      $els = $r.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+      foreach ($el in $els) {
+        $t = ([string]$el.Current.Name) + ' ' + (Read-ElementText $el)
+        if ($t -match 'running as administrator|runs with administrator') { return $true }
+      }
+    }
+  } catch {}
+  return $false
 }
 
 function Get-NotepadInfo {
@@ -1123,140 +676,6 @@ function Start-HeffyApp([string]$Exe, [string]$Arguments = '') {
 function Get-AppLogPath { return (Join-Path $env:LOCALAPPDATA 'Heffy\logs\app.log') }
 function Get-BrainLogPath { return (Join-Path $env:LOCALAPPDATA 'Heffy\logs\brain.log') }
 
-if ((Test-Elevated) -and -not $AsRestrictedToken) {
-  # On an elevated shell (a CI runner with UAC off, or an admin sandbox)
-  # explorer.exe is elevated too and Heffy refuses administrator rights by
-  # design. The check installs the MSI as the administrator, then re-runs
-  # itself with a restricted copy of its own token marked as a low-profile
-  # UAC token (CreateRestrictedToken, LUA_TOKEN). The child reports
-  # TokenElevation 0 and stays the same user: same profile, Credential
-  # Manager and desktop, and the same per-user Graphics Capture service, so
-  # Heffy starts as a normal user and can capture the screen.
-  $script:Phase = 'install'
-  $script:Step = 'bootstrap'
-  $msi = Get-ChildItem -LiteralPath $Root -Filter '*.msi' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-  if (-not $msi) { throw "no *.msi in $Root" }
-  Say ("MSI: {0} sha256 {1}" -f $msi.FullName, (Get-FileHash -Algorithm SHA256 -LiteralPath $msi.FullName).Hash)
-  Save-Screen '00-before-install'
-  if (-not $SkipInstall) {
-    $msiLog = Join-Path $LogsDir 'msi-install.log'
-    if (Test-Path -LiteralPath $msiLog) { Remove-Item -LiteralPath $msiLog -Force }
-    $msiArgs = '/i "{0}" /qn /norestart /l*v "{1}"' -f $msi.FullName, $msiLog
-    $p = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\msiexec.exe') -ArgumentList $msiArgs -Wait -PassThru
-    Say ("msiexec exit code " + $p.ExitCode)
-    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw ("msiexec failed with exit code " + $p.ExitCode + "; see " + $msiLog) }
-  } else {
-    Say 'SkipInstall: msiexec not run'
-  }
-  Save-Screen '01-installed-desktop'
-  $heffyExe = Join-Path $env:ProgramFiles 'Heffy\bin\heffy.exe'
-  if (-not (Test-Path -LiteralPath $heffyExe)) { throw "installed app not found: $heffyExe" }
-
-  Write-EnvDiagnostics 'env-diag-parent'
-  # Diagnostic probe: which restricted-token launch makes a child actually run?
-  try {
-    $cmdExe0 = Join-Path $env:WINDIR 'System32\cmd.exe'
-    $probes = @(
-      @{ n = 'asuser-norsids-desk'; exe = $cmdExe0; flags = [uint32]0x08000000; asuser = $true; rsids = $false; desk = 'winsta0\default' },
-      @{ n = 'asuser-norsids-nodesk'; exe = $cmdExe0; flags = [uint32]0x08000000; asuser = $true; rsids = $false; desk = $null },
-      @{ n = 'asuser-rsids-nodesk'; exe = $cmdExe0; flags = [uint32]0x08000000; asuser = $true; rsids = $true; desk = $null },
-      @{ n = 'withtoken-norsids'; exe = $cmdExe0; flags = [uint32]0x08000000; asuser = $false; rsids = $false; desk = 'winsta0\default' }
-    )
-    foreach ($v in $probes) {
-      $pf = Join-Path $LogsDir ("restricted-probe-{0}.txt" -f $v.n)
-      if (Test-Path -LiteralPath $pf) { Remove-Item -LiteralPath $pf -Force }
-      $pc = Join-Path $LogsDir ("restricted-probe-{0}.cmd" -f $v.n)
-      $pt = '@echo off' + "`r`n" + 'whoami /groups > "' + $pf + '" 2>&1' + "`r`n" + 'echo probe-ok >> "' + $pf + '"' + "`r`n" + 'ping -n 4 127.0.0.1 >nul' + "`r`n" + 'exit /b 7' + "`r`n"
-      [System.IO.File]::WriteAllText($pc, $pt, (New-Object System.Text.ASCIIEncoding))
-      $pline = '"' + $v.exe + '" /d /c "' + $pc + '"'
-      $ppid2 = [HeffyE2E]::StartRestrictedProbe($v.exe, $pline, [uint32]0, [uint32]4, [bool]$v.rsids, $v.desk, $v.flags, [bool]$v.asuser)
-      if ($ppid2 -le 0) { Say ("probe " + $v.n + ": could not start (" + [HeffyE2E]::StartRestrictedError + ")"); continue }
-      $pel = [HeffyE2E]::ProcessElevation($ppid2)
-      $pw = -2
-      for ($pi2 = 0; $pi2 -lt 5; $pi2++) { $pw = [HeffyE2E]::WaitProbe(2000); if ($pw -ne -2) { break } }
-      if ($pw -eq -2) { [HeffyE2E]::KillProbe(); $pw = 'timeout (killed)' }
-      $pex = Test-Path -LiteralPath $pf
-      $ptxt = ''
-      if ($pex) { try { $ptxt = (Read-SharedText $pf).Trim() } catch {} }
-      Say ("probe " + $v.n + ": pid " + $ppid2 + " elev " + $pel + " exit " + $pw + " file " + $pex + " text '" + ($ptxt -replace "`r?`n", ' | ') + "'")
-    }
-  } catch { Say ("probe error: " + $_.Exception.Message) }
-  try {
-    $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $wscript = Join-Path $env:WINDIR 'System32\wscript.exe'
-    $runas = Join-Path $env:WINDIR 'System32\runas.exe'
-    $scriptPath = $PSCommandPath
-    if (-not $scriptPath) { $scriptPath = Join-Path $Root 'run-e2e.ps1' }
-    $outLog = Join-Path $LogsDir 'restricted-child.out.log'
-    $bootLog = Join-Path $LogsDir 'restricted-child.boot.log'
-    $childLog = Join-Path $LogsDir 'run-e2e-child.log'
-    foreach ($old in @($outLog, $bootLog, $childLog)) { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } }
-    # A cmd.exe wrapper leaves milestones in the boot log and sends the
-    # child script's console output to the .out.log file. A .vbs host starts
-    # that wrapper with a hidden window, so no console shows on the desktop
-    # while the check takes screenshots.
-    $wrapper = Join-Path $LogsDir 'run-restricted.cmd'
-    $childLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $scriptPath + '" -Root "' + $Root + '" -Port ' + $Port + ' -SkipInstall -AsRestrictedToken -TaskTimeoutSec ' + $TaskTimeoutSec
-    $wrapperText = '@echo off' + "`r`n" + 'echo cmd-start >> "' + $bootLog + '"' + "`r`n" + '"' + $ps + '" ' + $childLine + ' > "' + $outLog + '" 2>&1' + "`r`n" + 'set HEFFY_E2E_RC=%ERRORLEVEL%' + "`r`n" + 'echo cmd-exit %HEFFY_E2E_RC% >> "' + $bootLog + '"' + "`r`n" + 'exit /b %HEFFY_E2E_RC%' + "`r`n"
-    [System.IO.File]::WriteAllText($wrapper, $wrapperText, (New-Object System.Text.ASCIIEncoding))
-    $vbs = Join-Path $LogsDir 'run-restricted.vbs'
-    $vbsText = 'Set sh = CreateObject("WScript.Shell")' + "`r`n" + 'rc = sh.Run("cmd.exe /d /c " & Chr(34) & "' + $wrapper + '" & Chr(34), 0, True)' + "`r`n" + 'WScript.Quit rc' + "`r`n"
-    [System.IO.File]::WriteAllText($vbs, $vbsText, (New-Object System.Text.ASCIIEncoding))
-    # runas /trustlevel:0x20000 runs the script host with a Safer restricted
-    # token of this user: same profile, desktop and per-user services.
-    $runasArgs = '/trustlevel:0x20000 "' + $wscript + ' //B //Nologo \"' + $vbs + '\""'
-    $rp = Start-Process -FilePath $runas -ArgumentList $runasArgs -PassThru -WindowStyle Hidden
-    $rp.WaitForExit(20000) | Out-Null
-    Say ("runas /trustlevel launch exit code " + $rp.ExitCode + "; milestones go to logs\restricted-child.boot.log, console output to logs\restricted-child.out.log")
-    $deadline = (Get-Date).AddSeconds(600)
-    $code = $null
-    $t0c = Get-Date
-    $loggedState = $false
-    while ((Get-Date) -lt $deadline) {
-      Start-Sleep -Milliseconds 2000
-      $b = ''
-      if (Test-Path -LiteralPath $bootLog) { try { $b = Read-SharedText $bootLog } catch { $b = '' } }
-      $m = [regex]::Match($b, 'cmd-exit (-?\d+)')
-      if ($m.Success) { $code = [int]$m.Groups[1].Value; break }
-      if ((-not $loggedState) -and ((Get-Date) - $t0c).TotalSeconds -ge 20) {
-        $loggedState = $true
-        Say ("child boot markers so far: " + ($b.Trim() -replace "`r?`n", ' | '))
-      }
-    }
-    # The child logs to its own file (the parent keeps run-e2e.log open between
-    # lines); copy the child's lines into the shared log in order.
-    $childLines = @()
-    try { if (Test-Path -LiteralPath $childLog) { $childLines = @((Read-SharedText $childLog) -split "`r?`n" | Where-Object { $_ -ne '' }) } } catch {}
-    if ($childLines.Count -eq 0) {
-      try { $childLines = @((Read-SharedText $outLog) -split "`r?`n" | Where-Object { $_ -ne '' }) } catch {}
-    }
-    $sharedLog = Join-Path $LogsDir 'run-e2e.log'
-    foreach ($cl in $childLines) { Add-Content -LiteralPath $sharedLog -Value $cl -Encoding UTF8 }
-    if ($null -eq $code) {
-      try { $boot = (Read-SharedText $bootLog).Trim() } catch { $boot = '' }
-      Say ("the restricted-token child has not finished; boot markers: " + ($boot -replace "`r?`n", ' | '))
-      try {
-        foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe' OR Name = 'powershell.exe' OR Name = 'wscript.exe' OR Name = 'heffy.exe' OR Name = 'python.exe'")) {
-          $own = ''
-          try { $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop; $own = $o.Domain + '\' + $o.User } catch {}
-          Say ("process: {0} pid {1} ppid {2} session {3} owner {4} elev {5} cmd {6}" -f $p.Name, $p.ProcessId, $p.ParentProcessId, $p.SessionId, $own, [HeffyE2E]::ProcessElevation($p.ProcessId), $p.CommandLine)
-        }
-      } catch { Say ("process list error: " + $_.Exception.Message) }
-      throw 'the restricted-token child did not finish within 10 minutes (see logs\restricted-child.boot.log and logs\restricted-child.out.log)'
-    }
-    # Not Say: the child already wrote the final E2E line to the shared log.
-    Write-Host ("[{0}] the restricted-token child ended with exit code {1}" -f (Get-Date -Format 'HH:mm:ss'), $code)
-    exit $code
-  } catch {
-    $where = ''
-    try { $where = " (line " + $_.InvocationInfo.ScriptLineNumber + ": " + $_.InvocationInfo.Line.Trim() + ")" } catch {}
-    Say ("ERROR: " + $_.Exception.Message + " [" + $_.Exception.GetType().FullName + "]" + $where)
-    try { [void](Save-Screen '99-on-error') } catch {}
-    Write-E2EOutcome $false 'bootstrap' $_.Exception.Message
-    exit 1
-  }
-}
-
 # ------------------------------------------------------------------ result skeleton
 $result = [ordered]@{
   task = '026-B6-ci-e2e'
@@ -1268,7 +687,7 @@ $result = [ordered]@{
   install = [ordered]@{ exit_code = $null; installed = $false; installed_exe = $false; bundled_python = $false }
   fake_server = [ordered]@{ port = $Port; pid = $null; health = $null; requests = @() }
   config = [ordered]@{ settings_path = $null; safety_blob_bytes = 0; key_env = $null; safety_roundtrip = $false; key_roundtrip = $false; see_heffy_initial = $null }
-  launch = [ordered]@{ elevated = (Test-Elevated); restricted_token = [bool]$AsRestrictedToken; panel_opened = $false; brain_ready = $false; session_mode = $null; layout_before = $null; layout_after = $null }
+  launch = [ordered]@{ elevated = (Test-Elevated); panel_opened = $false; brain_ready = $false; session_mode = $null; layout_before = $null; layout_after = $null }
   request = [ordered]@{ text = 'open Notepad and write hello'; typed = $false; elapsed_s = $null; task_log_lines = @(); notepad = $null; hello_found = $false }
   voice_file = [ordered]@{ wav_generated = $false; wav_path = $null; supported = $false; ran = $false; shot = $null; note = '' }
   b3 = [ordered]@{ see_heffy_on_setting = $null; see_heffy_on_shot = $null; see_heffy_on_stats = $null; panel_renders_on = $false; see_heffy_off_setting = $null; see_heffy_off_shot = $null; see_heffy_off_stats = $null; panel_renders_off = $false; toggle_method = @() }
@@ -1283,7 +702,6 @@ $result = [ordered]@{
 }
 
 try {
-  if ($AsRestrictedToken) { Write-EnvDiagnostics 'env-diag-child' }
   # ---------------------------------------------------------------- 1. MSI
   $script:Phase = 'install'
   $script:Step = 'install'
@@ -1292,7 +710,7 @@ try {
   $result.msi = $msi.FullName
   $result.msi_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $msi.FullName).Hash
   Say ("MSI: {0} sha256 {1}" -f $msi.FullName, $result.msi_sha256)
-  if (-not $AsRestrictedToken) { Save-Screen '00-before-install' }
+  Save-Screen '00-before-install'
 
   # ---------------------------------------------------------------- 2. install
   if (-not $SkipInstall) {
@@ -1317,7 +735,7 @@ try {
   if (-not $result.install.installed_exe) { throw "installed app not found: $heffyExe" }
   if (-not $result.install.bundled_python) { throw "bundled python not found: $bundlePy" }
   Say ("installed: {0} (sha256 {1})" -f $heffyExe, (Get-FileHash -Algorithm SHA256 -LiteralPath $heffyExe).Hash)
-  if (-not $AsRestrictedToken) { Save-Screen '01-installed-desktop' }
+  Save-Screen '01-installed-desktop'
 
   # ---------------------------------------------------------------- 4. fake server
   $script:Step = 'fake-server'
@@ -1448,6 +866,9 @@ try {
   } 30 400
   if (-not $started) {
     Save-Screen '01b-after-start-no-panel'
+    if (Test-HeffyAdminRefusal) {
+      throw 'Heffy refuses to run as administrator: the desktop itself runs elevated (a CI runner with UAC off); run the check as a normal user or in Windows Sandbox'
+    }
     throw 'Heffy did not start within 30 s (see app.log)'
   }
   Say 'Heffy started in the background; opening the panel'
@@ -1461,6 +882,9 @@ try {
   if (-not $panelWin) {
     # Maybe a question or error dialog appeared instead; record what is on screen.
     Save-Screen '01b-after-start-no-panel'
+    if (Test-HeffyAdminRefusal) {
+      throw 'Heffy refuses to run as administrator: the desktop itself runs elevated (a CI runner with UAC off); run the check as a normal user or in Windows Sandbox'
+    }
     throw 'Heffy panel window did not appear (see app.log)'
   }
   Say ("Heffy panel up: hwnd {0} rect {1}" -f $panelWin.Handle, ($panelWin.Rect -join ','))
@@ -1481,8 +905,6 @@ try {
   else { Say ("brain ready; session mode " + $result.launch.session_mode + "; connected") }
   Start-Sleep -Milliseconds 800
   Save-Screen '02b-panel-ready'
-  Save-HeffyUiDump 'heffy-ui-02b'
-  Save-HeffyHeapStrings 'heffy-heap-02b'
 
   # ---------------------------------------------------------------- 7. English layout and the Ask Heffy input
   $panelWin = Get-HeffyWindow 'Heffy'
@@ -1686,8 +1108,6 @@ try {
   }
   Update-DialogWatch
   Save-Screen '08-final'
-  Save-HeffyUiDump 'heffy-ui-final'
-  Save-HeffyHeapStrings 'heffy-heap-final'
 } catch {
   $err = $_.Exception.Message
   $script:FailStep = $script:Step
@@ -1696,8 +1116,6 @@ try {
   $result.errors += $err
   try { Update-DialogWatch } catch {}
   try { Save-Screen '99-on-error' } catch {}
-  try { Save-HeffyUiDump 'heffy-ui-error' } catch {}
-  try { Save-HeffyHeapStrings 'heffy-heap-error' } catch {}
 } finally {
   # ------------------------------------------------------------------ collect logs, write result
   try {

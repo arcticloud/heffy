@@ -71,19 +71,23 @@ runs `run-e2e.ps1 -Root $env:RUNNER_TEMP\sbx`, then always uploads `shots\`,
 fails unless the last line of `logs\run-e2e.log` is `E2E: PASS`.
 
 The `windows-latest` runner shell is elevated with UAC off, so `explorer.exe`
-is elevated too, and Heffy refuses administrator rights by design. A plain
-restricted token still reports `TokenElevation = 1`, and a freshly created
-temporary standard user has no per-user Graphics Capture service
-(`GraphicsCaptureSession::IsSupported` fails with 0x80070424), so when
-`run-e2e.ps1` finds its own shell elevated it installs the MSI as the
-administrator and re-runs the check with a restricted copy of its own token
-marked as a low-profile UAC token (`CreateRestrictedToken`, `LUA_TOKEN`,
-started with `CreateProcessWithTokenW` and `LOGON_WITH_PROFILE`): the child
-reports `TokenElevation = 0` and stays the same user, with the same profile,
-settings, Credential Manager, DPAPI key, desktop and per-user Graphics Capture
-service, so its `heffy.exe` starts as a normal user and the real screen
-capture backends come up. The step log records each launched `heffy.exe`
-process id with its token elevation, which must be 0.
+is elevated too, and Heffy refuses administrator rights by design: it shows
+"Heffy is running as administrator. ... The desktop itself runs with
+administrator rights." and exits without opening the panel. A restricted copy
+of the runner token still reports `TokenElevation = 1` (both the Safer
+`runas /trustlevel:0x20000` token and `CreateRestrictedToken` without
+`LUA_TOKEN`), a `LUA_TOKEN` copy reports 0 but its child processes fail to
+initialise, and a freshly created temporary standard user has no per-user
+Graphics Capture service (`GraphicsCaptureSession::IsSupported` fails with
+0x80070424), so the app cannot use the real screen capture backends there.
+
+The check therefore does not pass on that runner: it stops at the `launch`
+step, writes a screenshot and the step log, and its last line names the
+administrator refusal. The step log also records each launched `heffy.exe`
+process id with its token elevation. To run the check end to end, use a
+non-elevated desktop session (a normal user account), Windows Sandbox, or a
+runner whose interactive user is not an administrator and whose desktop does
+not run elevated.
 
 ### In Windows Sandbox (by hand)
 
