@@ -1153,6 +1153,34 @@ if ((Test-Elevated) -and -not $AsRestrictedToken) {
   if (-not (Test-Path -LiteralPath $heffyExe)) { throw "installed app not found: $heffyExe" }
 
   Write-EnvDiagnostics 'env-diag-parent'
+  # Diagnostic probe: which restricted-token launch makes a child actually run?
+  try {
+    $cmdExe0 = Join-Path $env:WINDIR 'System32\cmd.exe'
+    $probes = @(
+      @{ n = 'asuser-norsids-desk'; exe = $cmdExe0; flags = [uint32]0x08000000; asuser = $true; rsids = $false; desk = 'winsta0\default' },
+      @{ n = 'asuser-norsids-nodesk'; exe = $cmdExe0; flags = [uint32]0x08000000; asuser = $true; rsids = $false; desk = $null },
+      @{ n = 'asuser-rsids-nodesk'; exe = $cmdExe0; flags = [uint32]0x08000000; asuser = $true; rsids = $true; desk = $null },
+      @{ n = 'withtoken-norsids'; exe = $cmdExe0; flags = [uint32]0x08000000; asuser = $false; rsids = $false; desk = 'winsta0\default' }
+    )
+    foreach ($v in $probes) {
+      $pf = Join-Path $LogsDir ("restricted-probe-{0}.txt" -f $v.n)
+      if (Test-Path -LiteralPath $pf) { Remove-Item -LiteralPath $pf -Force }
+      $pc = Join-Path $LogsDir ("restricted-probe-{0}.cmd" -f $v.n)
+      $pt = '@echo off' + "`r`n" + 'whoami /groups > "' + $pf + '" 2>&1' + "`r`n" + 'echo probe-ok >> "' + $pf + '"' + "`r`n" + 'ping -n 4 127.0.0.1 >nul' + "`r`n" + 'exit /b 7' + "`r`n"
+      [System.IO.File]::WriteAllText($pc, $pt, (New-Object System.Text.ASCIIEncoding))
+      $pline = '"' + $v.exe + '" /d /c "' + $pc + '"'
+      $ppid2 = [HeffyE2E]::StartRestrictedProbe($v.exe, $pline, [uint32]0, [uint32]4, [bool]$v.rsids, $v.desk, $v.flags, [bool]$v.asuser)
+      if ($ppid2 -le 0) { Say ("probe " + $v.n + ": could not start (" + [HeffyE2E]::StartRestrictedError + ")"); continue }
+      $pel = [HeffyE2E]::ProcessElevation($ppid2)
+      $pw = -2
+      for ($pi2 = 0; $pi2 -lt 5; $pi2++) { $pw = [HeffyE2E]::WaitProbe(2000); if ($pw -ne -2) { break } }
+      if ($pw -eq -2) { [HeffyE2E]::KillProbe(); $pw = 'timeout (killed)' }
+      $pex = Test-Path -LiteralPath $pf
+      $ptxt = ''
+      if ($pex) { try { $ptxt = (Read-SharedText $pf).Trim() } catch {} }
+      Say ("probe " + $v.n + ": pid " + $ppid2 + " elev " + $pel + " exit " + $pw + " file " + $pex + " text '" + ($ptxt -replace "`r?`n", ' | ') + "'")
+    }
+  } catch { Say ("probe error: " + $_.Exception.Message) }
   try {
     $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $wscript = Join-Path $env:WINDIR 'System32\wscript.exe'
