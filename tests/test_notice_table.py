@@ -780,6 +780,14 @@ SAMPLES: list[tuple[str, dict]] = [
         },
     ),
     (
+        "Speech to text did not work, and no speech model is on this PC to use instead. Download one in Settings → Voice.",
+        {
+            "text": "Speech to text did not work, and Heffy has no speech model on this PC to use instead.",
+            "action": "settings:voice:models",
+            "label": "Download a speech model",
+        },
+    ),
+    (
         "I can’t hear you yet: whisper-small is still downloading.",
         {"text": "The speech model is still downloading. Heffy will hear you when it is ready."},
     ),
