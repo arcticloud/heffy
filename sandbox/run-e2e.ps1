@@ -39,6 +39,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# First line the temporary-user child writes: proves Windows PowerShell
+# started this script. Runs before anything else, so a hang before the first
+# log line can be told apart from a hang inside the script.
+if ($AsTestUser) {
+  try {
+    $earlyDir = Join-Path $Root 'logs'
+    if (-not (Test-Path -LiteralPath $earlyDir)) { New-Item -ItemType Directory -Force -Path $earlyDir | Out-Null }
+    [System.IO.File]::AppendAllText((Join-Path $earlyDir 'test-user.boot.log'), ((Get-Date -Format 'HH:mm:ss') + ' script-enter' + "`r`n"))
+  } catch {}
+}
+
 function Get-Plan {
   $r = $Root
   return @(
@@ -130,9 +141,11 @@ function Add-Dialog([string]$Key, [string]$Kind, [string]$Detail) {
 }
 
 # ------------------------------------------------------------------ native helper
+Boot 'loading assemblies'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Security
+Boot 'winforms, drawing and security loaded'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Boot 'assemblies loaded'
@@ -323,23 +336,19 @@ public static class HeffyE2E {
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
 
   // Starts a program as another local user with that user's profile loaded
-  // (CreateProcessWithLogonW, LOGON_WITH_PROFILE). Used on an elevated CI
-  // runner (UAC off) to run the check as a temporary standard user, so Heffy
-  // starts with TokenElevation 0. The console is a real but hidden console:
-  // CREATE_NO_WINDOW with a console child hung on the runner before printing
-  // a single line.
+  // (CreateProcessWithLogonW, LOGON_WITH_PROFILE, CREATE_NO_WINDOW), the same
+  // call check-msi.ps1 uses for its temporary self-test user. Used on an
+  // elevated CI runner (UAC off) to run the check as a temporary standard
+  // user, so Heffy starts with TokenElevation 0.
   public static string StartAsUserError = "";
   static IntPtr UserProcess = IntPtr.Zero;
   public static int StartAsUser(string user, string password, string appName, string commandLine) {
     StartAsUserError = "";
     STARTUPINFO si = new STARTUPINFO();
     si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-    si.lpDesktop = "winsta0\\default";
-    si.dwFlags = 0x00000001; // STARTF_USESHOWWINDOW
-    si.wShowWindow = 0; // SW_HIDE
     PROCESS_INFORMATION pi;
     StringBuilder cmd = new StringBuilder(commandLine);
-    if (!CreateProcessWithLogonW(user, null, password, 1, appName, cmd, 0x00000010, IntPtr.Zero, null, ref si, out pi)) {
+    if (!CreateProcessWithLogonW(user, null, password, 1, appName, cmd, 0x08000000, IntPtr.Zero, null, ref si, out pi)) {
       int e = Marshal.GetLastWin32Error();
       StartAsUserError = "CreateProcessWithLogonW error " + e;
       return -e;
@@ -743,14 +752,13 @@ function New-StandardTestUser {
 }
 
 function Grant-TestUserRoot([string]$UserName, [string]$Path) {
-  # icacls with the SID, the same way check-msi.ps1 grants its self-test
-  # account: Set-Acl on a just-created account failed with a bare Windows
-  # error ("No valid response was provided.").
-  $grant = $UserName + ':(OI)(CI)M'
-  if ($script:TestUserSid) { $grant = '*' + $script:TestUserSid + ':(OI)(CI)M' }
+  # icacls with well-known SIDs, never a fresh account's name (Set-Acl on a
+  # just-created account failed with a bare Windows error, "No valid response
+  # was provided."). The temporary standard user is a member of BUILTIN\Users;
+  # /T also stamps the files that already exist (the MSI, logs, screenshots).
   $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
-  & $icacls $Path /grant $grant /T /Q | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw ("could not grant {0} modify rights on {1} (icacls exit {2})" -f $UserName, $Path, $LASTEXITCODE) }
+  & $icacls $Path /grant '*S-1-5-32-545:(OI)(CI)M' /T /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw ("could not grant Users modify rights on {0} (icacls exit {1})" -f $Path, $LASTEXITCODE) }
 }
 
 function Remove-StandardTestUser($Info) {
@@ -826,20 +834,43 @@ if ((Test-Elevated) -and -not $AsTestUser) {
     $outLog = Join-Path $LogsDir 'test-user.out.log'
     $bootLog = Join-Path $LogsDir 'test-user.boot.log'
     foreach ($old in @($outLog, $bootLog)) { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } }
-    $wrapper = Join-Path $LogsDir 'run-as-test-user.cmd'
     $scriptLiteral = $scriptPath.Replace("'", "''")
     $rootLiteral = $Root.Replace("'", "''")
     $bootLiteral = $bootLog.Replace("'", "''")
-    $psCommand = "Add-Content -LiteralPath '" + $bootLiteral + "' -Value 'ps-start'; & '" + $scriptLiteral + "' -Root '" + $rootLiteral + "' -Port " + $Port + " -SkipInstall -AsTestUser -TaskTimeoutSec " + $TaskTimeoutSec + "; exit `$LASTEXITCODE"
-    $wrapperText = '@echo off' + "`r`n" + 'echo cmd-start >> "' + $bootLiteral + '"' + "`r`n" + '"' + $ps + '" -NoProfile -ExecutionPolicy Bypass -Command "' + $psCommand + '" > "' + $outLog + '" 2>&1' + "`r`n" + 'echo cmd-exit %ERRORLEVEL% >> "' + $bootLiteral + '"' + "`r`n"
+    $outLiteral = $outLog.Replace("'", "''")
+    # cmd.exe wrapper, the same way check-msi.ps1 starts its temporary-user
+    # check: the wrapper leaves milestones in logs\test-user.boot.log, and the
+    # child script's console output goes to logs\test-user.out.log.
+    $wrapper = Join-Path $LogsDir 'run-as-test-user.cmd'
+    $childLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $scriptPath + '" -Root "' + $Root + '" -Port ' + $Port + ' -SkipInstall -AsTestUser -TaskTimeoutSec ' + $TaskTimeoutSec
+    $wrapperText = '@echo off' + "`r`n" + 'echo cmd-start >> "' + $bootLog + '"' + "`r`n" + '"' + $ps + '" ' + $childLine + ' > "' + $outLog + '" 2>&1' + "`r`n" + 'echo cmd-exit %ERRORLEVEL% >> "' + $bootLog + '"' + "`r`n"
     [System.IO.File]::WriteAllText($wrapper, $wrapperText, (New-Object System.Text.ASCIIEncoding))
     $cmdExe = Join-Path $env:WINDIR 'System32\cmd.exe'
     $cmdLine = '"' + $cmdExe + '" /d /c "' + $wrapper + '"'
     $childPid = [HeffyE2E]::StartAsUser($testUser.name, $testUser.password, $cmdExe, $cmdLine)
     if ($childPid -le 0) { throw ("could not start the check as the temporary standard user (" + [HeffyE2E]::StartAsUserError + ")") }
     Say ("running the check as temporary standard user {0} (pid {1}); milestones go to logs\test-user.boot.log, console output to logs\test-user.out.log" -f $testUser.name, $childPid)
-    $code = [HeffyE2E]::WaitAsUser(1800000)
-    if ($code -eq -2) { throw 'the check as the temporary standard user did not finish within 30 minutes (see logs\test-user.boot.log and logs\test-user.out.log)' }
+    $deadline = (Get-Date).AddSeconds(540)
+    $code = -2
+    while ((Get-Date) -lt $deadline) {
+      $w = [HeffyE2E]::WaitAsUser(10000)
+      if ($w -ne -2) { $code = $w; break }
+    }
+    if ($code -eq -2) {
+      try { $boot = (Read-SharedText $bootLog).Trim() } catch { $boot = '' }
+      Say ("the check as temporary standard user has not finished; boot markers: " + ($boot -replace "`r?`n", ' | '))
+      try {
+        foreach ($p in @(Get-CimInstance Win32_Process)) {
+          $own = $null
+          try { $own = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop } catch {}
+          if ($own -and $own.ReturnValue -eq 0 -and $own.User -ieq $testUser.name) {
+            Say ("temp-user process: {0} pid {1} ppid {2} {3}" -f $p.Name, $p.ProcessId, $p.ParentProcessId, $p.CommandLine)
+          }
+        }
+      } catch { Say ("could not list temp-user processes: " + $_.Exception.Message) }
+      throw 'the check as the temporary standard user did not finish within 9 minutes (see logs\test-user.boot.log and logs\test-user.out.log)'
+    }
+    Say ("the check as temporary standard user ended with exit code " + $code)
     exit $code
   } catch {
     $where = ''
