@@ -1296,3 +1296,115 @@ def test_a_stop_after_a_quote_still_stops():
     assert _stops("type \u201cgo, stop\u201d and then stop")
     assert not _stops('type "go, stop"')
     assert not _stops("type \u201cgo, stop\u201d")
+
+
+# ------------------------------------------------------------ lifecycle, round 3 (Sol re-review of PR #105)
+
+
+def test_close_cancels_a_pending_final_before_it_waits_for_warm_up(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, early="off")  # no early act: the final would start the whole request
+        rig.stt.hold_final = asyncio.Event()
+        await rig.audio(1500)
+        rig.stt.total = rig.audio_bytes
+        await rig.s.receive(json.dumps({"type": "input.audio.end", "data": {}}))
+        await rig.settle()
+        assert rig.s.transcription is not None and not rig.s.transcription.done()
+        warm_gate = asyncio.Event()
+
+        async def warm():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await warm_gate.wait()  # the provider takes a moment to let go
+                raise
+
+        rig.s.warming = asyncio.create_task(warm())
+        await rig.settle()
+        closing = asyncio.create_task(rig.s.close())
+        await rig.settle()
+        rig.stt.hold_final.set()  # the transcript lands while close() waits for the warm-up
+        await rig.settle()
+        warm_gate.set()
+        await closing
+        assert rig.starts == [] and rig.brains == [] and not task_rows(rig)
+
+    run(go())
+
+
+def spoken(rig):
+    return [getattr(b, "spoken", False) for b in rig.brains]
+
+
+def test_a_late_correction_and_a_rest_task_are_spoken_tasks(monkeypatch):
+    async def go():
+        final = "find car photos and save the best one"
+        rig = make_rig(monkeypatch, WordsSTT(SENTENCE, final=final))
+        rig.s.cfg.max_seconds = 0.4
+        await rig.audio(1500)
+        await asyncio.wait_for(rig.s.job, 5)
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["find cat", final]
+        assert spoken(rig) == [True, True], "every brain started from what was said keeps it out of the log"
+
+    run(go())
+
+
+def test_a_final_that_came_before_the_task_deadline_hit_the_frame_wait_takes_todays_path(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.s.cfg.max_seconds = 1.5
+        calls = []
+
+        async def fresh(*, allow_held=False):
+            calls.append(allow_held)
+            if len(calls) == 1:
+                await asyncio.Event().wait()  # no frame ever comes: the task deadline ends the wait
+
+        monkeypatch.setattr(rig.s, "fresh", fresh)
+        await rig.audio(1500)
+        assert rig.started() == ["find cat"]
+        await rig.audio(600)
+        await rig.release()  # the final arrives while the task still waits for its first frame
+        await asyncio.wait_for(rig.s.job, 5)
+        assert [e["code"] for e in rig.ws.of("error")] == ["timeout"]
+        for _ in range(200):
+            if len(rig.starts) > 1:
+                break
+            await asyncio.sleep(0.01)
+        await finish(rig)
+        assert len(rig.starts) == 2, "the final is not lost"
+        final = rig.started()[1]
+        assert final.startswith("find cat pictures") and rig.brains[-1].runs == [final]
+        assert spoken(rig) == [True, True]
+
+    run(go())
+
+
+DICTATED = "zebra quartz marmalade"
+
+
+def test_tasks_started_from_a_spoken_final_keep_its_words_out_of_the_session_log(tmp_path, monkeypatch):
+    from heffy.providers.fake import FakeProvider
+    from test_routines import app
+
+    async def go():
+        async with app(tmp_path, monkeypatch, enabled=False) as client:
+            planner = FakeProvider(script=['done "ok"\n'] * 3)
+            monkeypatch.setattr("heffy.server.session.get_provider", lambda *_: planner)
+            s = client.session
+            await s.start(DICTATED, user=True, voice=True)  # today's path for a spoken final
+            await asyncio.wait_for(s.job, 4)
+            await s._early_rest_task(DICTATED)  # the rest after an early task, the fresh-frame recovery
+            await asyncio.wait_for(s.job, 4)
+            hint = f"Part of this spoken request already ran. The person's complete request is {DICTATED!r}."
+            await s._early_rest_task(DICTATED, hints=(hint,))  # a late correction
+            await asyncio.wait_for(s.job, 4)
+            assert len(planner.calls) == 3, "the model planned all three"
+            log = open(s.telemetry.path, encoding="utf-8").read()
+            assert "zebra" not in log and "marmalade" not in log
+            assert "<speech: " in log
+
+    run(go())
