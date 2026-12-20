@@ -5116,6 +5116,26 @@ fn asked_local(h: &mut Harness, id: i64, title: &str) {
     h.event(local_task(id, "done", title, Some("command"), false, "user"));
 }
 
+/// A scripted brain turn: the outbound request must already be on the
+/// session channel, and only then does the task finish. Returns what the
+/// controller sent before the completion.
+fn complete_after_outbound(h: &mut Harness, what: &str, expected: &Inbound, done: SessionEvent) -> Vec<Inbound> {
+    let sent = h.sent();
+    assert!(
+        sent.contains(expected),
+        "{what}: the brain got {expected:?} before its completion: {sent:?}"
+    );
+    h.event(done);
+    let v = h.ctl.view();
+    assert!(v.task.is_none(), "{what}: the task left the pill: {:?}", v.task);
+    assert!(
+        matches!(v.buddy, BuddyState::Idle | BuddyState::Done),
+        "{what}: the screen is free after the task: {:?}",
+        v.buddy
+    );
+    sent
+}
+
 fn routines_sent(h: &Harness) -> Vec<Vec<heffy_client_core::protocol::brain::LocalRoutine>> {
     h.sent()
         .into_iter()
@@ -8936,7 +8956,8 @@ fn an_authorized_drive_choice_opens_its_first_session_directly_in_drive() {
 /// standing in for the provider), the panel goes the whole way a person's
 /// request goes — typed, and said with the talk key — and no step shows a
 /// Live or Gemini notice, asks a question or adds a click. The mode is
-/// chosen with the action the panel's "Do it" click sends.
+/// chosen with the action parsed from the panel's "Do it" click
+/// (`tests/test_notice_table.py` clicks the same control and pins the JSON).
 #[test]
 fn only_an_anthropic_key_shows_no_live_or_gemini_notice_and_do_it_is_enabled() {
     let mut h = harness_with(Settings {
@@ -8968,36 +8989,47 @@ fn only_an_anthropic_key_shows_no_live_or_gemini_notice_and_do_it_is_enabled() {
         }
     };
     no_questions(&mut h, "connected");
-    // A typed request runs to the end: the task is done and the screen is
-    // free again (no task in the pill, no question, no extra click).
-    asked_local(&mut h, 1, "open the downloads folder");
-    no_questions(&mut h, "typed request");
-    assert!(
-        !matches!(h.ctl.view().buddy, BuddyState::Thinking | BuddyState::Working),
-        "the task ended: {:?}",
-        h.ctl.view().buddy
+    // A typed request runs to the end: the brain receives the real Ask
+    // before it reports the task done, and the screen is free again.
+    h.act(UiAction::Ask {
+        text: "open the downloads folder".into(),
+    });
+    complete_after_outbound(
+        &mut h,
+        "typed request",
+        &Inbound::Ask {
+            text: "open the downloads folder".into(),
+            replay: false,
+        },
+        local_task(1, "done", "open the downloads folder", Some("command"), false, "user"),
     );
-    // A said request runs the same way: the talk key records, the fake brain
-    // answers (the test's fake voice), and nothing waits for a click.
+    no_questions(&mut h, "typed request");
+    // A said request runs the same way: the talk key records audio, the
+    // recording reaches the brain before its done update, and nothing waits.
     h.act(UiAction::TalkDown);
     assert!(h.ctl.view().listening, "the microphone opened for the talk key");
+    h.push_audio(vec![1; 4].into());
     h.act(UiAction::TalkUp);
-    assert!(
-        h.sent().iter().any(|m| matches!(m, Inbound::AudioEnd { .. })),
-        "the recording went to the brain"
+    assert!(!h.ctl.view().listening, "the talk key closed the microphone");
+    let sent = complete_after_outbound(
+        &mut h,
+        "said request",
+        &Inbound::AudioEnd {
+            pointer: Some(Point { x: 10.0, y: 20.0 }),
+        },
+        local_task(2, "done", "open the downloads folder", Some("command"), false, "user"),
     );
-    h.event(local_task(
-        2,
-        "done",
-        "open the downloads folder",
-        Some("command"),
-        false,
-        "user",
-    ));
+    assert!(
+        sent.iter().any(|m| matches!(m, Inbound::Audio(_))),
+        "the recorded audio went to the brain before the end: {sent:?}"
+    );
     no_questions(&mut h, "said request");
     // "Do it" is the click the panel sends (choose_start_mode): it is
     // accepted at once, with no question and no extra click.
-    h.act(UiAction::ChooseStartMode { mode: "drive".into() });
+    let do_it: UiAction = serde_json::from_str(r#"{"type":"choose_start_mode","mode":"drive"}"#)
+        .expect("the panel's Do it click is a UiAction");
+    assert_eq!(do_it, UiAction::ChooseStartMode { mode: "drive".into() });
+    h.act(do_it);
     let v = h.ctl.view();
     assert_eq!(v.mode, "drive", "Do it is enabled with the Anthropic key");
     assert!(h.ctl.settings().drive_consent);
