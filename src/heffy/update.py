@@ -90,12 +90,30 @@ class UpdateError(Exception):
     `kind` is the error class shared with the app (offline, rate_limited,
     timeout, http_server, bad_manifest, hash_mismatch, size_mismatch,
     bad_signature, ...). `retry_after` is the server's Retry-After in seconds
-    when it sent one."""
+    when it sent one. `verified` says which checks completed before the
+    failure: the manifest signature, the file size and the SHA-256."""
 
-    def __init__(self, message: str, kind: str = "bad_manifest", retry_after: float | None = None):
+    def __init__(
+        self,
+        message: str,
+        kind: str = "bad_manifest",
+        retry_after: float | None = None,
+        verified: dict[str, bool] | None = None,
+    ):
         super().__init__(message)
         self.kind = kind
         self.retry_after = retry_after
+        self.verified = {"signature": False, "sha256": False, "size": False}
+        explicit = {key: bool(value) for key, value in (verified or {}).items() if key in self.verified}
+        self.verified.update(explicit)
+        self._explicit_verified = set(explicit)
+
+
+def _carry_verified(exc: UpdateError, verified: dict[str, bool]) -> None:
+    """Merge checks that completed into an error, keeping explicitly set flags."""
+    for key, value in verified.items():
+        if value and key not in exc._explicit_verified:
+            exc.verified[key] = True
 
 
 def _parse_retry_after(value: str | None) -> float | None:
@@ -538,19 +556,24 @@ def _find(feed: Feed, current: tuple[int, int, int], platform: str, keys: list[b
     manifest_raw = fetch(feed, feed.asset_url(tag, MANIFEST_NAME), MAX_MANIFEST_BYTES, timeout=timeout)
     sig = fetch(feed, feed.asset_url(tag, SIGNATURE_NAME), MAX_SIGNATURE_BYTES, timeout=timeout)
     verify_signature(manifest_raw, sig, keys)  # before anything in it is trusted
-    m = parse_manifest(manifest_raw)
-    if m.tag != tag:
-        raise UpdateError(f"The signed manifest is for {m.tag}, not {tag}, so the update was refused.")
-    if parse_version(m.version) <= current:
-        raise UpdateError("The update would go back to an older version, so it was refused.")
-    asset = m.assets.get(platform)
-    if asset is None:
-        return {
-            "status": "no_build",
-            "version": m.version,
-            "message": f"Heffy {m.version} has no build for this computer ({platform}).",
-        }
-    return Found(m, asset, feed.download_base + f"/{feed.repo}/releases/tag/{tag}", manifest_raw, sig)
+    verified = {"signature": True, "sha256": False, "size": False}
+    try:
+        m = parse_manifest(manifest_raw)
+        if m.tag != tag:
+            raise UpdateError(f"The signed manifest is for {m.tag}, not {tag}, so the update was refused.")
+        if parse_version(m.version) <= current:
+            raise UpdateError("The update would go back to an older version, so it was refused.")
+        asset = m.assets.get(platform)
+        if asset is None:
+            return {
+                "status": "no_build",
+                "version": m.version,
+                "message": f"Heffy {m.version} has no build for this computer ({platform}).",
+            }
+        return Found(m, asset, feed.download_base + f"/{feed.repo}/releases/tag/{tag}", manifest_raw, sig)
+    except UpdateError as exc:
+        _carry_verified(exc, verified)
+        raise
 
 
 # ---------------------------------------------------------------- download
@@ -576,7 +599,10 @@ def download(
         raise UpdateError("This build has no update key, so it cannot verify updates.")
     found = _find(feed, current, platform, keys, timeout)
     if isinstance(found, dict):
-        raise UpdateError(found["message"])
+        raise UpdateError(
+            found["message"],
+            verified={"signature": True} if found.get("status") == "no_build" else None,
+        )
     a = found.asset
     out_dir = Path(to_dir)
     out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -633,58 +659,66 @@ def _download_from(
     size cap, the exact size, the SHA-256 and the file name are checked the
     same way for every source; on any failure the part file is deleted and
     nothing is kept."""
-    ff = urlsplit(url).path.rsplit("/", 1)[-1]
-    if ff != a.name:
-        raise UpdateError("A download URL did not name the installer in the signed manifest, so it was refused.")
-
-    fd, part = tempfile.mkstemp(prefix=".download-", suffix=".part", dir=out_dir)
-    ok = False
-    digest = hashlib.sha256()
-    got = 0
+    verified = {"signature": True, "sha256": False, "size": False}
     try:
-        conn, resp = _open(feed, url, "application/octet-stream", timeout)
+        ff = urlsplit(url).path.rsplit("/", 1)[-1]
+        if ff != a.name:
+            raise UpdateError("A download URL did not name the installer in the signed manifest, so it was refused.")
+
+        fd, part = tempfile.mkstemp(prefix=".download-", suffix=".part", dir=out_dir)
+        ok = False
+        digest = hashlib.sha256()
+        got = 0
         try:
-            with os.fdopen(fd, "wb") as fh:
-                fd = -1
-                while True:
-                    try:
-                        chunk = resp.read(1 << 20)
-                    except (OSError, http.client.HTTPException) as exc:
-                        raise _network_error(exc) from None
-                    if not chunk:
-                        break
-                    got += len(chunk)
-                    if got > a.size:
-                        raise UpdateError(
-                            "The download was larger than the signed manifest says, so it was refused and deleted.",
-                            kind="size_mismatch",
-                        )
-                    digest.update(chunk)
-                    fh.write(chunk)
-                    if progress:
-                        progress(got, a.size)
-        finally:
-            conn.close()
-        if got != a.size:
-            raise UpdateError("The download stopped early. Try again.", kind="size_mismatch")
-        if digest.hexdigest() != a.sha256:
-            raise UpdateError(
-                "The download does not match the signed manifest (SHA-256), so it was refused and deleted.",
-                kind="hash_mismatch",
-            )
-        if keep_manifest:
-            for name, data in ((MANIFEST_NAME, found.manifest_raw), (SIGNATURE_NAME, found.signature)):
-                _write_replace(out_dir / name, data)
-        os.replace(part, final)
-        ok = True
-    finally:
-        if fd >= 0:
-            os.close(fd)
-        if not ok:
+            conn, resp = _open(feed, url, "application/octet-stream", timeout)
             try:
-                os.unlink(part)
-            except FileNotFoundError:
-                pass
+                with os.fdopen(fd, "wb") as fh:
+                    fd = -1
+                    while True:
+                        try:
+                            chunk = resp.read(1 << 20)
+                        except (OSError, http.client.HTTPException) as exc:
+                            raise _network_error(exc) from None
+                        if not chunk:
+                            break
+                        got += len(chunk)
+                        if got > a.size:
+                            raise UpdateError(
+                                "The download was larger than the signed manifest says, so it was refused and deleted.",
+                                kind="size_mismatch",
+                            )
+                        digest.update(chunk)
+                        fh.write(chunk)
+                        if progress:
+                            progress(got, a.size)
+            finally:
+                conn.close()
+            if got != a.size:
+                raise UpdateError("The download stopped early. Try again.", kind="size_mismatch")
+            verified["size"] = True
+            if digest.hexdigest() != a.sha256:
+                raise UpdateError(
+                    "The download does not match the signed manifest (SHA-256), so it was refused and deleted.",
+                    kind="hash_mismatch",
+                    verified=dict(verified),
+                )
+            verified["sha256"] = True
+            if keep_manifest:
+                for name, data in ((MANIFEST_NAME, found.manifest_raw), (SIGNATURE_NAME, found.signature)):
+                    _write_replace(out_dir / name, data)
+            os.replace(part, final)
+            ok = True
+        finally:
+            if fd >= 0:
+                os.close(fd)
+            if not ok:
+                try:
+                    os.unlink(part)
+                except FileNotFoundError:
+                    pass
+    except UpdateError as exc:
+        _carry_verified(exc, verified)
+        raise
 
 
 def _write_replace(path: Path, data: bytes) -> None:
@@ -776,33 +810,40 @@ def verify(current_version: str, from_dir: str | Path, platform: str | None = No
     raw = _read_capped(d / MANIFEST_NAME, MAX_MANIFEST_BYTES)
     sig = _read_capped(d / SIGNATURE_NAME, MAX_SIGNATURE_BYTES)
     verify_signature(raw, sig, keys)  # before anything in it is trusted
-    m = parse_manifest(raw)
-    if parse_version(m.version) <= current:
-        raise UpdateError("The update is not newer than the installed Heffy, so it was not installed.")
-    a = m.assets.get(platform)
-    if a is None:
-        raise UpdateError(f"The signed manifest has no build for this computer ({platform}).")
-    path = d / a.name
-    digest, got = hashlib.sha256(), 0
-    bad = "The installer does not match the signed manifest, so it was not installed."
+    verified = {"signature": True, "sha256": False, "size": False}
     try:
-        with _open_plain(path) as fh:
-            while chunk := fh.read(1 << 20):
-                got += len(chunk)
-                if got > a.size:
-                    raise UpdateError(bad, kind="size_mismatch")
-                digest.update(chunk)
-    except FileNotFoundError:
-        raise UpdateError("The downloaded installer is missing, so it was not installed.") from None
-    except OSError:
-        # A folder, a locked file or no right to read it: not an installer.
-        raise UpdateError("The downloaded installer cannot be read, so it was not installed.") from None
-    if got != a.size:
-        raise UpdateError(bad, kind="size_mismatch")
-    if digest.hexdigest() != a.sha256:
-        raise UpdateError(bad, kind="hash_mismatch")
-    found = Found(m, a, feed.download_base + f"/{feed.repo}/releases/tag/{m.tag}")
-    return {**found.as_json(current_version, feed), "status": "verified", "path": str(path)}
+        m = parse_manifest(raw)
+        if parse_version(m.version) <= current:
+            raise UpdateError("The update is not newer than the installed Heffy, so it was not installed.")
+        a = m.assets.get(platform)
+        if a is None:
+            raise UpdateError(f"The signed manifest has no build for this computer ({platform}).")
+        path = d / a.name
+        digest, got = hashlib.sha256(), 0
+        bad = "The installer does not match the signed manifest, so it was not installed."
+        try:
+            with _open_plain(path) as fh:
+                while chunk := fh.read(1 << 20):
+                    got += len(chunk)
+                    if got > a.size:
+                        raise UpdateError(bad, kind="size_mismatch")
+                    digest.update(chunk)
+        except FileNotFoundError:
+            raise UpdateError("The downloaded installer is missing, so it was not installed.") from None
+        except OSError:
+            # A folder, a locked file or no right to read it: not an installer.
+            raise UpdateError("The downloaded installer cannot be read, so it was not installed.") from None
+        if got != a.size:
+            raise UpdateError(bad, kind="size_mismatch")
+        verified["size"] = True
+        if digest.hexdigest() != a.sha256:
+            raise UpdateError(bad, kind="hash_mismatch", verified=dict(verified))
+        verified["sha256"] = True
+        found = Found(m, a, feed.download_base + f"/{feed.repo}/releases/tag/{m.tag}")
+        return {**found.as_json(current_version, feed), "status": "verified", "path": str(path)}
+    except UpdateError as exc:
+        _carry_verified(exc, verified)
+        raise
 
 
 # --------------------------------------------------------------------- CLI
@@ -849,6 +890,12 @@ def cmd_update(args) -> int:
             # kept as it is so the app never wakes before the server's time.
             ra = exc.retry_after
             out["retry_after"] = int(ra) if float(ra).is_integer() else ra
+        if any(exc.verified.values()):
+            out["verified"] = {
+                "signature": bool(exc.verified.get("signature")),
+                "sha256": bool(exc.verified.get("sha256")),
+                "size": bool(exc.verified.get("size")),
+            }
     if as_json:
         print(json.dumps(out, sort_keys=True))
     else:

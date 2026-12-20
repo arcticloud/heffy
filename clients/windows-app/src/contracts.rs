@@ -1108,6 +1108,87 @@ pub fn clamp_answer(text: &str) -> String {
     format!("{head} \u{2026} [{} characters not shown]", n - keep)
 }
 
+/// A structured live failure the panel shows as one notice and one button.
+/// The controller classifies the brain's error once, in Rust, so the page
+/// never matches raw text to decide what a Live failure means.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveNotice {
+    /// The plain sentence the panel shows and the pill says.
+    pub text: String,
+    /// The action id for the notice's button; empty when there is no button.
+    pub action: String,
+    /// The button's words; empty when there is no button.
+    pub label: String,
+}
+
+/// Classify a Live error into the sentence and button the panel shows.
+/// Every string is a Live error here: an unrecognized one gets the generic
+/// Live sentence rather than its raw internal text.
+pub fn live_notice(raw: &str) -> LiveNotice {
+    let t = raw.trim();
+    if t == "live session closed" {
+        return LiveNotice {
+            text: "Live stopped because the connection to the brain closed.".into(),
+            ..LiveNotice::default()
+        };
+    }
+    let Some(rest) = t.strip_prefix("Live could not start:") else {
+        return LiveNotice {
+            text: "Live could not start. Check the Live model and its key in Settings.".into(),
+            action: "settings:models".into(),
+            label: "Open model settings".into(),
+        };
+    };
+    let rest = rest.trim_start();
+    let lower = rest.to_lowercase();
+    if lower.contains("no gemini api key") || lower.contains("needs a gemini key") {
+        return LiveNotice {
+            text: "Live talk needs a Gemini key.".into(),
+            action: "settings:models:GEMINI_API_KEY".into(),
+            label: "Add Gemini key".into(),
+        };
+    }
+    if lower.contains("no openai api key") {
+        return LiveNotice {
+            text: "Live talk needs an OpenAI key.".into(),
+            action: "settings:models:OPENAI_API_KEY".into(),
+            label: "Add OpenAI key".into(),
+        };
+    }
+    if [
+        "python-socks",
+        "invalidproxy",
+        "importerror",
+        "connecterror",
+        "connectionerror",
+        "timeouterror",
+        "proxy",
+    ]
+    .iter()
+    .any(|w| lower.contains(w))
+    {
+        return LiveNotice {
+            text: "Live could not start because its connection did not work. Check the network or the Live key in Settings."
+                .into(),
+            action: "settings:models".into(),
+            label: "Open model settings".into(),
+        };
+    }
+    if lower.contains("not allowed") {
+        return LiveNotice {
+            text: "Live is not allowed with this brain's settings.".into(),
+            action: "settings:models:brain".into(),
+            label: "Open model settings".into(),
+        };
+    }
+    LiveNotice {
+        text: "Live could not start. Check the Live model and its key in Settings.".into(),
+        action: "settings:models".into(),
+        label: "Open model settings".into(),
+    }
+}
+
 /// 026-B1-messages: the companion's pill shows an error too. It shows the
 /// same sentence the panel's notice table (`NOTICE_TABLE` in ui/app.js)
 /// shows, matched by prefix — never a traceback, an exception name or an
@@ -1151,26 +1232,8 @@ pub fn person_text(raw: &str) -> String {
             return format!("Heffy needs {article} {name} key to use this model.");
         }
     }
-    if let Some(rest) = t.strip_prefix("Live could not start: ") {
-        return if [
-            "python-socks",
-            "InvalidProxy",
-            "ImportError",
-            "ConnectError",
-            "ConnectionError",
-            "TimeoutError",
-            "proxy",
-        ]
-        .iter()
-        .any(|w| rest.contains(w))
-        {
-            "Live could not start because its connection did not work. Check the network or the Live key in Settings."
-                .into()
-        } else if rest.contains("not allowed") {
-            "Live is not allowed with this brain's settings.".into()
-        } else {
-            "Live could not start. Check the Live model and its key in Settings.".into()
-        };
+    if t.starts_with("Live could not start:") || t == "live session closed" {
+        return live_notice(t).text;
     }
     if t == "Invalid event or busy session" {
         return "Something went wrong.".into();
@@ -1354,6 +1417,10 @@ pub struct AppView {
     pub settings: Settings,
     /// Short notices (shortcut taken, update ready, mic blocked).
     pub notices: Vec<String>,
+    /// A Live failure classified in Rust (sentence and button), so the panel
+    /// does not classify raw Live text with regular expressions.
+    #[serde(default)]
+    pub live_notice: Option<LiveNotice>,
     /// Built-in updates.
     #[serde(default)]
     pub update: UpdateView,
@@ -1613,7 +1680,7 @@ mod notice_text_tests {
         );
         assert_eq!(
             person_text("Live could not start: ProviderError: no Gemini API key (set GEMINI_API_KEY)"),
-            "Live could not start. Check the Live model and its key in Settings."
+            "Live talk needs a Gemini key."
         );
         assert_eq!(person_text("Invalid event or busy session"), "Something went wrong.");
         assert_eq!(
@@ -1651,6 +1718,107 @@ mod notice_text_tests {
         ] {
             assert_eq!(person_text(raw), "Heffy ran into an unexpected problem.", "{raw}");
         }
+    }
+
+    /// 026-B1-3: Live failures become structured notices in Rust, with the
+    /// same sentence the pill shows, and no raw internal text reaches the panel.
+    #[test]
+    fn live_notices_are_structured_and_match_the_pill() {
+        use super::{LiveNotice, live_notice};
+
+        let cases: &[(&str, &str, &str, &str)] = &[
+            (
+                "Live could not start: ProviderError: no Gemini API key (set GEMINI_API_KEY)",
+                "Live talk needs a Gemini key.",
+                "settings:models:GEMINI_API_KEY",
+                "Add Gemini key",
+            ),
+            (
+                "Live could not start: ProviderError: needs a gemini key",
+                "Live talk needs a Gemini key.",
+                "settings:models:GEMINI_API_KEY",
+                "Add Gemini key",
+            ),
+            (
+                "Live could not start: ProviderError: no OpenAI API key",
+                "Live talk needs an OpenAI key.",
+                "settings:models:OPENAI_API_KEY",
+                "Add OpenAI key",
+            ),
+            (
+                "Live could not start: httpx.ConnectError: connection refused by the proxy",
+                "Live could not start because its connection did not work. Check the network or the Live key in Settings.",
+                "settings:models",
+                "Open model settings",
+            ),
+            (
+                "Live could not start: InvalidProxy: bad address",
+                "Live could not start because its connection did not work. Check the network or the Live key in Settings.",
+                "settings:models",
+                "Open model settings",
+            ),
+            (
+                "Live could not start: python-socks is not installed",
+                "Live could not start because its connection did not work. Check the network or the Live key in Settings.",
+                "settings:models",
+                "Open model settings",
+            ),
+            (
+                "Live could not start: TimeoutError: timed out",
+                "Live could not start because its connection did not work. Check the network or the Live key in Settings.",
+                "settings:models",
+                "Open model settings",
+            ),
+            (
+                "Live could not start: live provider 'openai-realtime:gpt-realtime' is not allowed while Heffy runs its model on this PC",
+                "Live is not allowed with this brain's settings.",
+                "settings:models:brain",
+                "Open model settings",
+            ),
+            (
+                "Live could not start: TypeError: cannot read properties of undefined",
+                "Live could not start. Check the Live model and its key in Settings.",
+                "settings:models",
+                "Open model settings",
+            ),
+            (
+                "Live could not start: something unexpected happened",
+                "Live could not start. Check the Live model and its key in Settings.",
+                "settings:models",
+                "Open model settings",
+            ),
+        ];
+        for (raw, text, action, label) in cases {
+            assert_eq!(
+                live_notice(raw),
+                LiveNotice {
+                    text: (*text).into(),
+                    action: (*action).into(),
+                    label: (*label).into(),
+                },
+                "{raw}"
+            );
+            assert_eq!(person_text(raw), *text, "{raw}");
+        }
+        assert_eq!(
+            live_notice("something unexpected happened"),
+            LiveNotice {
+                text: "Live could not start. Check the Live model and its key in Settings.".into(),
+                action: "settings:models".into(),
+                label: "Open model settings".into(),
+            }
+        );
+        assert_eq!(
+            live_notice("live session closed"),
+            LiveNotice {
+                text: "Live stopped because the connection to the brain closed.".into(),
+                ..LiveNotice::default()
+            }
+        );
+        assert_eq!(
+            person_text("live session closed"),
+            "Live stopped because the connection to the brain closed."
+        );
     }
 }
 
