@@ -126,7 +126,7 @@ heffy-cli --brain ws://127.0.0.1:8799/v1/session --text "open Notepad"
 
 ## كيف يتكوّن
 
-![هندسة Heffy: تطبيق Windows، والعقل المحلي المرفق، وعملاء Rust](../../docs/assets/heffy-architecture.png)
+![هندسة Heffy: تطبيق Windows، والعقل المحلي المرفق، وعملاء Rust](../../docs/assets/drawn/architecture.webp)
 
 تطبيق Windows (`heffy.exe`) يشغّل عقلًا مرفقًا بلغة Python على loopback ويتحدّث معه ببروتوكول WebSocket واحد. عميل Rust يلتقط الشاشة ويقرأ UI Automation وينفّذ الخطوات؛ والعقل يخطّط ويشغّل بوابة السلامة ويتحدّث مع مزوّدي النماذج والكلام الذين تختارهم. لا يُرسَل إلينا شيء.
 

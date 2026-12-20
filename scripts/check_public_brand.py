@@ -188,7 +188,7 @@ def check_public_heffy() -> None:
 
     # 2. Required visuals and mermaid diagrams are present and referenced.
     readme = read_public(ROOT / "README.md")
-    for asset in ("docs/assets/heffy-product.png", "docs/assets/heffy-demo.gif", "docs/assets/heffy-architecture.png"):
+    for asset in ("docs/assets/heffy-product.png", "docs/assets/heffy-demo.gif", "docs/assets/drawn/architecture.webp"):
         if asset not in readme:
             fail(f"README.md: missing visual {asset}")
         if not (ROOT / asset).is_file():
