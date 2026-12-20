@@ -98,6 +98,8 @@ struct Driver {
     inbound: Receiver<Inbound>,
     events: Sender<SessionEvent>,
     plan_mode: String,
+    /// `ClientConfig::drive_consent` of the session.
+    plan_drive_consent: bool,
     /// The launch step (`ClientConfig::open_launch`).
     open_launch: bool,
     owner: bool,
@@ -410,6 +412,7 @@ fn harness_at(dir: std::path::PathBuf, rec: Shared) -> Harness {
             inbound,
             events,
             plan_mode: plan.cfg.mode.as_str().into(),
+            plan_drive_consent: plan.cfg.drive_consent,
             open_launch: plan.cfg.open_launch,
             owner: owner.is_some(),
             url: plan.url.clone(),
@@ -2361,12 +2364,64 @@ fn a_brain_that_dies_is_restarted_a_few_times() {
     assert_eq!(h.last_ensure_gen(), before, "the retry waits");
 }
 
+/// 0.2.6: the owner's profile had `mode: "drive"` and `drive_consent: false`
+/// and every session ran as Dry run. Picking Drive is the OK.
+#[test]
+fn a_drive_profile_without_the_consent_flag_still_acts() {
+    let s = Settings {
+        mode: "drive".into(),
+        drive_consent: false,
+        ..accepted()
+    };
+    assert_eq!(effective_mode(&s), (heffy_client_core::protocol::Mode::Drive, None));
+    let mut h = Harness::connected(s);
+    h.brain_ready();
+    {
+        let r = h.rec.borrow();
+        let d = r.drivers.last().unwrap();
+        assert_eq!(d.plan_mode, "drive");
+        assert!(d.plan_drive_consent, "the core accepts Drive commands");
+    }
+    assert!(
+        !h.ctl
+            .view()
+            .notices
+            .iter()
+            .any(|n| n.contains("needs your OK once") || n.contains("Turn on Drive")),
+        "{:?}",
+        h.ctl.view().notices
+    );
+}
+
+/// Choosing Drive in the panel allows it, it is never refused.
+#[test]
+fn choosing_drive_allows_it_instead_of_refusing() {
+    let mut h = Harness::connected(Settings {
+        mode: "dry-run".into(),
+        drive_consent: false,
+        ..accepted()
+    });
+    h.act(UiAction::SetMode { mode: "drive".into() });
+    assert!(h.ctl.settings().mode == "drive" && h.ctl.settings().drive_consent);
+    assert!(
+        !h.ctl.view().notices.iter().any(|n| n.starts_with("Turn on Drive")),
+        "{:?}",
+        h.ctl.view().notices
+    );
+    h.brain_ready();
+    assert_eq!(h.rec.borrow().drivers.last().unwrap().plan_mode, "drive");
+}
+
 #[test]
 fn modes_follow_the_cli_rules() {
     let mut s = Settings::default();
     assert_eq!(effective_mode(&s).0.as_str(), "dry-run");
     s.mode = "drive".into();
-    assert_eq!(effective_mode(&s).0.as_str(), "dry-run", "drive needs consent");
+    assert_eq!(
+        effective_mode(&s),
+        (heffy_client_core::protocol::Mode::Drive, None),
+        "picking Drive is the OK, no consent flag needed"
+    );
     s.drive_consent = true;
     assert_eq!(effective_mode(&s).0.as_str(), "drive");
     s.mode = "background".into();
@@ -5930,11 +5985,12 @@ fn setup_saves_the_chosen_start_mode_and_nothing_else() {
         "Drive is the fresh default, not yet allowed"
     );
     let mut h = Harness::connected(fresh.clone());
-    // Before the OK nothing acts, and the notice says why in plain words.
+    // Picking Drive is the OK: even before setup's answer the session acts,
+    // and no notice says it only shows what it would do.
     h.brain_ready();
-    assert_eq!(h.rec.borrow().drivers.last().unwrap().plan_mode, "dry-run");
+    assert_eq!(h.rec.borrow().drivers.last().unwrap().plan_mode, "drive");
     assert!(
-        h.ctl
+        !h.ctl
             .view()
             .notices
             .iter()
@@ -5971,23 +6027,18 @@ fn setup_saves_the_chosen_start_mode_and_nothing_else() {
     assert_eq!(h.rec.borrow().drivers.last().unwrap().plan_mode, "background");
     let mut h = Harness::connected(fresh.clone());
     h.act(UiAction::ChooseStartMode { mode: "dry-run".into() });
-    assert!(
-        h.ctl.settings().mode == "dry-run" && h.ctl.settings().start_mode_chosen && !h.ctl.settings().drive_consent
-    );
+    assert!(h.ctl.settings().mode == "dry-run" && h.ctl.settings().start_mode_chosen);
     // Guide is not setup's answer.
     for m in ["guide", "anything"] {
         let mut h = Harness::connected(fresh.clone());
         h.act(UiAction::ChooseStartMode { mode: m.into() });
-        assert!(
-            h.ctl.settings().mode == "drive" && !h.ctl.settings().start_mode_chosen && !h.ctl.settings().drive_consent,
-            "{m}"
-        );
+        assert_eq!(h.ctl.settings().mode, "drive", "{m}: the mode is not changed");
     }
-    // The OK is not taken while the agent acts.
+    // Choosing Drive again while the agent acts changes nothing.
     let mut h = Harness::connected(fresh.clone());
     h.event(task(1, "active", "read the page"));
     h.act(UiAction::ChooseStartMode { mode: "drive".into() });
-    assert!(!h.ctl.settings().drive_consent);
+    assert_eq!(h.ctl.settings().mode, "drive", "a task in progress is not disturbed");
     let off = Settings {
         confirm_risky: false,
         ..fresh
@@ -8537,7 +8588,7 @@ fn a_setup_that_never_finished_starts_in_the_mode_it_will_run_in() {
         s.mode == "drive",
         "setup shows Do it, not the old Background default: {s:?}"
     );
-    assert!(!s.drive_consent, "the OK still comes from setup");
+    assert!(s.drive_consent, "picking Drive is the OK");
     assert!(
         h.rec.borrow().brain.is_empty(),
         "no session and no brain before the disclosure"
@@ -8575,44 +8626,46 @@ fn a_setup_that_never_finished_starts_in_the_mode_it_will_run_in() {
     );
 }
 
-/// A profile already on Drive but without its consent yet (the start-up
-/// decision moved the mode, the OK still comes) runs Dry-run with the OK
-/// notice. "Do it" and "Do it for real" reconnect: a consent change always
-/// opens its session in Drive, even though the configured mode stayed.
+/// A profile already on Drive but without its consent flag (0.2.5 -> 0.2.6 on
+/// the owner's PC): picking Drive is the OK. The start-up gives it the
+/// consent in the protected copy, its first session opens in Drive with no
+/// notice, and setup's "Do it" opens no second session.
 #[test]
-fn a_drive_consent_change_reconnects_even_when_the_mode_stayed() {
+fn a_drive_profile_without_consent_acts_from_the_first_session() {
     let migrated = Settings {
         mode: "drive".into(),
         drive_consent: false,
         acting_default: true,
         ..accepted()
     };
-    // Setup's "Do it".
     let mut h = Harness::connected(migrated.clone());
     let modes: Vec<String> = h.rec.borrow().drivers.iter().map(|d| d.plan_mode.clone()).collect();
-    assert_eq!(modes, vec!["dry-run"], "nothing acts before the OK");
+    assert_eq!(modes, vec!["drive"], "nothing waits for an OK");
     assert!(
-        h.ctl.view().notices.iter().any(|n| n.contains("OK once")),
+        !h.ctl.view().notices.iter().any(|n| n.contains("OK once")),
         "{:?}",
         h.ctl.view().notices
     );
-    h.act(UiAction::ChooseStartMode { mode: "drive".into() });
-    h.brain_ready();
-    assert!(h.ctl.settings().drive_consent);
-    let modes: Vec<String> = h.rec.borrow().drivers.iter().map(|d| d.plan_mode.clone()).collect();
-    assert_eq!(
-        modes,
-        vec!["dry-run", "drive"],
-        "the OK opens Drive, exactly one new session"
-    );
+    assert!(h.ctl.settings().drive_consent, "the consent caught up");
     assert!(
-        h.ctl.view().notices.is_empty(),
-        "the OK notice is gone: {:?}",
-        h.ctl.view().notices
+        crate::settings::load_from(&h.dir).drive_consent,
+        "and is saved in the settings file"
     );
+    let sealed: crate::seal::Safety = match h.rec.borrow().safety.clone() {
+        crate::seal::Stored::Found(json) => serde_json::from_str(&json).unwrap(),
+        other => panic!("no sealed copy written: {other:?}"),
+    };
+    assert!(sealed.drive_consent, "and in the protected copy");
+    h.act(UiAction::ChooseStartMode { mode: "drive".into() });
+    let modes: Vec<String> = h.rec.borrow().drivers.iter().map(|d| d.plan_mode.clone()).collect();
+    assert_eq!(modes, vec!["drive"], "no second session for the same OK");
+    assert!(h.ctl.view().notices.is_empty(), "{:?}", h.ctl.view().notices);
 
-    // "Do it for real" on the Dry-run result the panel shows.
-    let mut h = Harness::connected(migrated);
+    // "Do it for real" on a Dry-run result still opens Drive.
+    let mut h = Harness::connected(Settings {
+        mode: "dry-run".into(),
+        ..migrated
+    });
     dry_task(&mut h, 1, "open Notepad and write hello", Some("user"));
     assert!(h.ctl.view().dry_run.is_some());
     h.act(real_click("s1/1"));
@@ -8866,8 +8919,8 @@ fn the_start_mode_migration_decides_from_the_sealed_copy_only() {
     let stored = sealed_mode(&h);
     assert_eq!(
         (stored.mode.as_str(), stored.drive_consent, stored.disclosure_accepted),
-        ("drive", false, false),
-        "the protected mode moved; the OK still comes from setup"
+        ("drive", true, false),
+        "the protected mode moved; Drive carries its OK"
     );
 
     // The seal says setup finished and kept Background: the file flag is
@@ -10352,6 +10405,7 @@ fn harness_at_own(dir: std::path::PathBuf, rec: Shared, own: OwnWindows) -> Harn
             inbound,
             events,
             plan_mode: plan.cfg.mode.as_str().into(),
+            plan_drive_consent: plan.cfg.drive_consent,
             open_launch: plan.cfg.open_launch,
             owner: owner.is_some(),
             url: plan.url.clone(),
