@@ -4,13 +4,22 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import re
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 GATE_PATH = ROOT / "scripts" / "ci" / "gate.py"
+OLD_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z][\w.-]*")
+AT = chr(64)  # built at runtime so the leak scan does not flag this test file
+
+
+def mail(text):
+    return text.replace("<at>", AT)
+
 
 pytestmark = pytest.mark.skipif(sys.version_info < (3, 11), reason="gate.py needs tomllib")
 
@@ -99,10 +108,94 @@ def test_leak_patterns(gate):
     assert gate.MACHINE_PATH.search("/" + "home/" + "someone")
     assert not gate.MACHINE_PATH.search("/" + "Users/" + "Shared/x")
     mail = "someone" + "@" + "mail.test"
-    assert gate.EMAIL.search(mail) and not gate.EMAIL_OK.search(mail)
+    matches = gate.find_emails(mail)
+    assert matches == [mail] and not gate.EMAIL_OK.search(matches[0])
     for ok in ("a" + "@" + "example.com", "1+a" + "@" + "users.noreply.github.com"):
-        assert gate.EMAIL_OK.search(gate.EMAIL.search(ok).group(0))
-    assert not gate.EMAIL.search("cargo-deny" + "@" + "0.22.1")  # a version, not an address
+        matches = gate.find_emails(ok)
+        assert matches == [ok]
+        assert gate.EMAIL_OK.search(matches[0])
+    assert gate.find_emails("cargo-deny" + "@" + "0.22.1") == []  # a version, not an address
+
+
+def test_the_linear_email_scan_agrees_with_the_old_regex(gate):
+    existing = [
+        mail("a<at>example.com"),
+        mail("1+a<at>users.noreply.github.com"),
+        mail("someone<at>mail.test"),
+        mail("cargo-deny<at>0.22.1"),
+        mail("x a<at>b.com y"),
+    ]
+    new_cases = [
+        mail("contact: alice<at>example.org,"),
+        mail("mailto:bob.smith<at>company.co.uk"),
+        mail("first.last+tag<at>sub.domain.example.net"),
+        mail("dash-user<at>my-host.example.com"),
+        mail("digits123<at>123.example.com"),
+        mail("under_score<at>example.com"),
+        mail("two emails a<at>example.com and b<at>example.org"),
+        mail("parens (user<at>example.com)"),
+        mail("angle <user<at>example.com>"),
+        mail('quote "user<at>example.com"'),
+        mail("semicolon user<at>example.com; next"),
+        mail("colon user<at>example.com:8080"),
+        mail("slash http://user<at>example.com/path"),
+        mail("question user<at>example.com?"),
+        mail("bracket [user<at>example.com]"),
+        mail("apostrophe user<at>example.com's"),
+        mail("no local <at>example.com"),
+        mail("no dot user<at>localhost"),
+        mail("numeric tld user<at>example.12"),
+        mail("empty domain user<at>.com"),
+    ]
+    assert len(new_cases) == 20
+    for line in existing + new_cases:
+        old = [m.group(0) for m in OLD_EMAIL.finditer(line)]
+        assert gate.find_emails(line) == old, line
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        (mail("a<at>b.co"), [mail("a<at>b.co")]),
+        (mail("a<at>b.c"), []),
+        (mail("a<at>b.c1"), []),
+        (mail("a<at>b.12"), []),
+        (mail("a<at>b.com-"), []),
+        (mail("foo%bar<at>baz.com"), [mail("foo%bar<at>baz.com")]),
+        (mail("a<at>b_c.com"), []),
+        (mail("a<at>b..com"), []),
+        (mail("a<at>.com"), []),
+        (mail("a<at>b.com."), [mail("a<at>b.com.")]),
+        ("\u00fc" + mail("<at>b\u00fc.com"), []),
+    ],
+)
+def test_the_linear_email_scan_uses_the_ascii_classes_and_a_real_tld(gate, line, expected):
+    assert gate.find_emails(line) == expected
+
+
+def test_the_email_allowlist_filters_only_placeholder_and_noreply_addresses(gate, tmp_path, monkeypatch):
+    path = tmp_path / "notes.txt"
+    path.write_text("write " + mail("a<at>example.com") + " or " + mail("b<at>mail.test") + "\n", encoding="utf-8")
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    monkeypatch.setattr(gate, "tracked_text_files", lambda skip=gate.SKIP_DIRS: [path])
+    problems = gate.leaks()
+    assert len(problems) == 1
+    assert problems[0].startswith("notes.txt:1: email:")
+
+
+def test_a_one_megabyte_line_of_a_at_scan_finishes_under_a_second(gate):
+    line = mail("a<at>") * (1024 * 1024 // 2)
+    started = time.perf_counter()
+    assert gate.find_emails(line) == []
+    assert time.perf_counter() - started < 1.0
+
+
+def test_pytest_recipes_make_and_remove_their_own_temp_dir():
+    makefile = (ROOT / "Makefile").read_text()
+    assert "$(shell mktemp" not in makefile
+    setup = "tmp=$$(mktemp -d) && trap 'rm -rf \"$$tmp\"' EXIT"
+    assert makefile.count(setup) == 2
+    assert makefile.count('--basetemp "$$tmp"') == 2
 
 
 def test_the_leak_allowlist_skips_only_the_exact_reviewed_line(gate, tmp_path, monkeypatch):

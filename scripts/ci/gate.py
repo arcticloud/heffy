@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
+import string
 import subprocess
 import sys
 import tomllib
@@ -58,12 +59,9 @@ def pins(out: Path | None) -> list[str]:
 MACHINE_PATH = re.compile(
     r"/Users/(?!Shared\b)[A-Za-z0-9._-]+|/home/[a-z][a-z0-9._-]+|[A-Z]:\\{1,2}Users\\{1,2}(?!runneradmin\b)\w+"
 )
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z][\w.-]*")
 EMAIL_OK = re.compile(r"@(example\.(com|org|net)|users\.noreply\.github\.com)$")
-# Every character an email match can contain. Finding those runs first keeps
-# the EMAIL scan linear on a very long single-line fixture (a match cannot
-# span a character outside this class, so the matches are the same).
-EMAIL_RUN = re.compile(r"[\w.+\-@]+")
+EMAIL_LOCAL_CHARS = frozenset(string.ascii_letters + string.digits + "._%+-")
+EMAIL_DOMAIN_CHARS = frozenset(string.ascii_letters + string.digits + ".-")
 SKIP_DIRS = ("docs/",)  # the website: generated from a template the export already scanned
 
 # Exact reviewed lines whose two patterns above are known placeholders or public
@@ -220,6 +218,35 @@ def line_digest(line: str) -> str:
     return hashlib.sha256(line.strip().encode("utf-8")).hexdigest()[:16]
 
 
+def find_emails(line: str) -> list[str]:
+    """Find email-like strings with one linear scan of the line.
+
+    Around each "@" the local part expands left over [A-Za-z0-9._%+-] and the
+    domain expands right over [A-Za-z0-9.-]. The domain needs a dot and a
+    2+ letter TLD. Each character is visited at most twice, so a 1 MB line
+    finishes quickly.
+    """
+    matches = []
+    size = len(line)
+    at = line.find("@")
+    while at != -1:
+        start = at
+        while start > 0 and line[start - 1] in EMAIL_LOCAL_CHARS:
+            start -= 1
+        end = at + 1
+        while end < size and line[end] in EMAIL_DOMAIN_CHARS:
+            end += 1
+        if start < at and end > at + 1:
+            domain = line[at + 1 : end].rstrip(".")
+            dot = domain.rfind(".")
+            if dot > 0 and not domain.startswith(".") and ".." not in domain:
+                tld = domain[dot + 1 :]
+                if len(tld) >= 2 and tld.isalpha():
+                    matches.append(line[start:end])
+        at = line.find("@", at + 1)
+    return matches
+
+
 def tracked_text_files(skip: tuple[str, ...] = SKIP_DIRS) -> list[Path]:
     res = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True)
     files = []
@@ -247,12 +274,9 @@ def leaks() -> list[str]:
             if ("Users" in line or "/home/" in line) and MACHINE_PATH.search(line):
                 problems.append(f"{rel}:{i}: machine path: {line.strip()[:160]}")
             if "@" in line:
-                for run in EMAIL_RUN.finditer(line):
-                    if "@" not in run.group(0):
-                        continue
-                    for m in EMAIL.finditer(run.group(0)):
-                        if not EMAIL_OK.search(m.group(0)):
-                            problems.append(f"{rel}:{i}: email: {line.strip()[:160]}")
+                for email in find_emails(line):
+                    if not EMAIL_OK.search(email):
+                        problems.append(f"{rel}:{i}: email: {line.strip()[:160]}")
     return problems
 
 

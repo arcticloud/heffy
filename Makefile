@@ -177,10 +177,10 @@ COV_FAIL_UNDER := $(COV_FLOOR)
 else
 COV_FAIL_UNDER := 0
 endif
-# Own temp folder under the system temp dir, outside the checkout: the shared
-# system one is cleaned up by other pytest runs on the same machine, which
-# fails tests at setup, and a private key test must live outside the repository.
-PYTEST_ARGS := -p no:cacheprovider --basetemp $(shell mktemp -d 2>/dev/null || mktemp -d -t heffy-pytest)
+# Each pytest recipe makes its own temp folder under the system temp dir and
+# removes it on exit: the shared system one is cleaned up by other pytest runs
+# on the same machine, which fails tests at setup, and a private key test must
+# live outside the repository.
 # These scans only use the standard library. Prefer an existing project
 # interpreter, or the Python 3.11+ selected by the standalone CI job.
 GATE_PY = $(firstword $(wildcard $(PY)) $(wildcard $(TPY)/python) python3)
@@ -218,12 +218,11 @@ ci-types: tools-python venv
 # The protocol schema is valid JSON Schema and every example in it validates,
 # and the brain's frames match it (tests/test_protocol_spec.py).
 ci-schema: venv
-	@mkdir -p .scratch  # --basetemp's parent: a fresh checkout has no .scratch yet
-	$(PY) -m pytest $(PYTEST_ARGS) tests/test_protocol_spec.py
+	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && $(PY) -m pytest -p no:cacheprovider --basetemp "$$tmp" tests/test_protocol_spec.py
 
 ci-python: venv
-	@mkdir -p .scratch/coverage  # also --basetemp's parent (.scratch)
-	$(PY) -m coverage run -m pytest $(PYTEST_ARGS)
+	@mkdir -p .scratch/coverage  # coverage writes its data file here
+	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && $(PY) -m coverage run -m pytest -p no:cacheprovider --basetemp "$$tmp"
 	@echo "line coverage (%), floor $(COV_FAIL_UNDER):"
 	$(PY) -m coverage report --format=total --fail-under=$(COV_FAIL_UNDER)
 
