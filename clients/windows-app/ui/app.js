@@ -1710,6 +1710,7 @@
 
       /* 026-B1-messages start */
       const ns = [];
+      if (v.live_notice) ns.push({ hide: false, text: v.live_notice.text, action: v.live_notice.action || null, label: v.live_notice.label || '' });
       const ui = v.ui || {};
       const addNotice = (raw) => {
         const nv = noticeView(raw);

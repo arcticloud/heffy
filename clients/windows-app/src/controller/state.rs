@@ -3468,6 +3468,7 @@ impl Controller {
             return;
         }
         self.live_on = true;
+        self.view.live_notice = None;
         let speak = self.settings.voice_on;
         let provider = Some(self.settings.live_provider.clone()).filter(|p| !p.trim().is_empty());
         self.send_or_queue(Inbound::LiveStart { provider, speak });
@@ -3483,6 +3484,7 @@ impl Controller {
         self.stop_mic();
         self.pending.retain(|m| !matches!(m, Inbound::LiveStart { .. }));
         if notify {
+            self.view.live_notice = None;
             self.send(Inbound::LiveStop);
         }
         self.buddy(BuddyState::Idle, None);
@@ -4511,10 +4513,13 @@ impl Controller {
                 if let Some(e) = &l.error {
                     log(&format!("live error: {}", applog::kind(e)));
                     self.show_error(e);
-                    self.show_notice(e.clone());
+                    self.view.live_notice = Some(crate::contracts::live_notice(e));
                 }
                 if !l.on && self.live_on {
                     self.end_live(false);
+                }
+                if !l.on && l.error.is_none() {
+                    self.view.live_notice = None;
                 }
             }
             SessionEvent::LiveTranscript(t) => match t.role {
