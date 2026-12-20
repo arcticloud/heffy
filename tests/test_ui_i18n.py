@@ -235,6 +235,9 @@ def test_app_js_keeps_the_alias_and_the_four_sinks():
     assert "const TRANSLATED_ATTRS = new Set(['title', 'aria-label', 'placeholder', 'alt']);" in js
     assert "else if (k === 'text') el.textContent = LX.tr(v);" in js
     assert "else el.setAttribute(k, v === true ? '' : TRANSLATED_ATTRS.has(k) ? LX.tr(v) : v);" in js
-    assert "el.append(k instanceof Node ? k : document.createTextNode(typeof k === 'string' ? LX.tr(k) : String(k)));" in js
+    assert (
+        "el.append(k instanceof Node ? k : document.createTextNode(typeof k === 'string' ? LX.tr(k) : String(k)));"
+        in js
+    )
     assert "const setText = (el, t) => { const s = LX.tr(t); if (el.textContent !== s) el.textContent = s; };" in js
     assert "{{" not in load_layer_js()
