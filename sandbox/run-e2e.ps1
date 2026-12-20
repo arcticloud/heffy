@@ -403,6 +403,8 @@ public static class HeffyE2E {
   static IntPtr ProbeProcess = IntPtr.Zero;
   [StructLayout(LayoutKind.Sequential)]
   struct LUID_AND_ONE { public uint PrivilegeCount; public uint LowPart; public int HighPart; public uint Attributes; }
+  [StructLayout(LayoutKind.Sequential)]
+  struct SID_AND_ATTR { public IntPtr Sid; public uint Attributes; }
   [DllImport("advapi32.dll", SetLastError = true)]
   static extern bool CreateRestrictedToken(IntPtr existingToken, uint flags, uint disableSidCount, IntPtr sidsToDisable, uint deletePrivilegeCount, IntPtr privilegesToDelete, uint restrictedSidCount, IntPtr sidsToRestrict, out IntPtr newToken);
   [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -411,19 +413,80 @@ public static class HeffyE2E {
   static extern bool LookupPrivilegeValueW(string systemName, string name, out long luid);
   [DllImport("advapi32.dll", SetLastError = true)]
   static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAllPrivileges, ref LUID_AND_ONE newState, uint bufferLength, IntPtr previousState, IntPtr returnLength);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool ConvertStringSidToSidW(string sidString, out IntPtr sid);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr sidString);
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, uint length, out uint returned);
   [DllImport("kernel32.dll", SetLastError = true)]
   static extern bool TerminateProcess(IntPtr h, uint code);
+  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr h);
+
+  static string TokenInfo(IntPtr token) {
+    string info = "";
+    uint value, returned;
+    if (GetTokenInformation(token, 20, out value, 4, out returned)) { info += "elev=" + value; }
+    if (GetTokenInformation(token, 18, out value, 4, out returned)) { info += " type=" + value; }
+    if (GetTokenInformation(token, 8, out value, 4, out returned)) { info += " restricted=" + value; }
+    if (GetTokenInformation(token, 21, out value, 4, out returned)) { info += " hasrestrictions=" + value; }
+    uint need = 0;
+    GetTokenInformation(token, 25, IntPtr.Zero, 0, out need);
+    if (need > 0) {
+      IntPtr buf = Marshal.AllocHGlobal((int)need);
+      try {
+        if (GetTokenInformation(token, 25, buf, need, out returned)) {
+          IntPtr sid = Marshal.ReadIntPtr(buf);
+          IntPtr str;
+          if (ConvertSidToStringSidW(sid, out str)) {
+            info += " il=" + Marshal.PtrToStringUni(str);
+            LocalFree(str);
+          }
+        }
+      } finally { Marshal.FreeHGlobal(buf); }
+    }
+    info += " groups=[";
+    need = 0;
+    GetTokenInformation(token, 2, IntPtr.Zero, 0, out need);
+    if (need > 0) {
+      IntPtr buf = Marshal.AllocHGlobal((int)need);
+      try {
+        if (GetTokenInformation(token, 2, buf, need, out returned)) {
+          int count = Marshal.ReadInt32(buf);
+          for (int i = 0; i < count; i++) {
+            IntPtr pa = new IntPtr(buf.ToInt64() + 8 + i * IntPtr.Size + i * 4);
+            if (IntPtr.Size == 8) { pa = new IntPtr(buf.ToInt64() + 8 + i * 16); }
+            IntPtr sid = Marshal.ReadIntPtr(pa);
+            uint attr = (uint)Marshal.ReadInt32(new IntPtr(pa.ToInt64() + IntPtr.Size));
+            IntPtr str;
+            if (ConvertSidToStringSidW(sid, out str)) {
+              string ss = Marshal.PtrToStringUni(str);
+              LocalFree(str);
+              if (ss == "S-1-5-32-544" || ss == "S-1-5-4" || ss == "S-1-16-8192" || ss == "S-1-16-12288" || ss == "S-1-16-4096") {
+                info += ss + ":" + attr.ToString("x") + " ";
+              }
+            }
+          }
+        }
+      } finally { Marshal.FreeHGlobal(buf); }
+    }
+    info += "]";
+    return info;
+  }
 
   // Starts a program with a restricted copy of the current user's token
   // marked as a low-profile UAC token (CreateRestrictedToken, LUA_TOKEN):
   // the copy reports TokenElevation 0, runs on this desktop and keeps this
   // user's per-user services (Graphics Capture). Used on an elevated CI
   // runner (UAC off) when the caller is already the desktop user.
-  static int StartRestrictedInternal(uint logonFlags, string appName, string commandLine, out IntPtr process) {
+  static int StartRestrictedInternal(uint logonFlags, string appName, string commandLine, uint tokenFlags, bool disableAdmin, string desktop, out IntPtr process, out string tokenInfo) {
     StartRestrictedError = "";
     process = IntPtr.Zero;
+    tokenInfo = "";
     IntPtr token = IntPtr.Zero;
     IntPtr restricted = IntPtr.Zero;
+    IntPtr adminSid = IntPtr.Zero;
+    IntPtr sidArray = IntPtr.Zero;
     try {
       if (!OpenProcessToken(GetCurrentProcess(), 0x000F01FF, out token)) {
         StartRestrictedError = "OpenProcessToken error " + Marshal.GetLastWin32Error();
@@ -438,10 +501,24 @@ public static class HeffyE2E {
         tp.Attributes = 2; // SE_PRIVILEGE_ENABLED
         AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
       }
-      if (!CreateRestrictedToken(token, 0x00000004, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out restricted)) {
+      uint disableCount = 0;
+      if (disableAdmin) {
+        if (!ConvertStringSidToSidW("S-1-5-32-544", out adminSid)) {
+          StartRestrictedError = "ConvertStringSidToSidW error " + Marshal.GetLastWin32Error();
+          return -1;
+        }
+        sidArray = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(SID_AND_ATTR)));
+        SID_AND_ATTR saa = new SID_AND_ATTR();
+        saa.Sid = adminSid;
+        saa.Attributes = 0;
+        Marshal.StructureToPtr(saa, sidArray, false);
+        disableCount = 1;
+      }
+      if (!CreateRestrictedToken(token, tokenFlags, disableCount, sidArray, 0, IntPtr.Zero, 0, IntPtr.Zero, out restricted)) {
         StartRestrictedError = "CreateRestrictedToken error " + Marshal.GetLastWin32Error();
         return -1;
       }
+      tokenInfo = TokenInfo(restricted);
       uint value, returned;
       if (!GetTokenInformation(restricted, 20, out value, 4, out returned)) {
         StartRestrictedError = "TokenElevation query error " + Marshal.GetLastWin32Error();
@@ -453,6 +530,7 @@ public static class HeffyE2E {
       }
       STARTUPINFO si = new STARTUPINFO();
       si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+      if (desktop != null) { si.lpDesktop = desktop; }
       PROCESS_INFORMATION pi;
       StringBuilder cmd = new StringBuilder(commandLine);
       if (!CreateProcessWithTokenW(restricted, logonFlags, appName, cmd, 0x08000000, IntPtr.Zero, null, ref si, out pi)) {
@@ -463,21 +541,28 @@ public static class HeffyE2E {
       process = pi.hProcess;
       return pi.dwProcessId;
     } finally {
+      if (sidArray != IntPtr.Zero) { Marshal.FreeHGlobal(sidArray); }
+      if (adminSid != IntPtr.Zero) { LocalFree(adminSid); }
       if (restricted != IntPtr.Zero) { CloseHandle(restricted); }
       if (token != IntPtr.Zero) { CloseHandle(token); }
     }
   }
 
+  public static string LastTokenInfo = "";
   public static int StartAsRestricted(string appName, string commandLine) {
     IntPtr h;
-    int pid = StartRestrictedInternal(1, appName, commandLine, out h);
+    string ti;
+    int pid = StartRestrictedInternal(0, appName, commandLine, 4, false, "winsta0\\default", out h, out ti);
+    LastTokenInfo = ti;
     if (pid > 0) { ChildProcess = h; }
     return pid;
   }
 
-  public static int StartRestrictedProbe(string appName, string commandLine, uint logonFlags) {
+  public static int StartRestrictedProbe(string appName, string commandLine, uint logonFlags, uint tokenFlags, bool disableAdmin, string desktop) {
     IntPtr h;
-    int pid = StartRestrictedInternal(logonFlags, appName, commandLine, out h);
+    string ti;
+    int pid = StartRestrictedInternal(logonFlags, appName, commandLine, tokenFlags, disableAdmin, desktop, out h, out ti);
+    LastTokenInfo = ti;
     if (pid > 0) { ProbeProcess = h; }
     return pid;
   }
@@ -1009,26 +1094,35 @@ if ((Test-Elevated) -and -not $AsRestrictedToken) {
   if (-not (Test-Path -LiteralPath $heffyExe)) { throw "installed app not found: $heffyExe" }
 
   Write-EnvDiagnostics 'env-diag-parent'
-  # Diagnostic probe: does a restricted-token child run at all, with and
-  # without LOGON_WITH_PROFILE?
+  # Diagnostic probe: which restricted-token setup starts a child that runs?
   try {
     $cmdExe0 = Join-Path $env:WINDIR 'System32\cmd.exe'
-    foreach ($mode in @(@{ n = 'profile'; f = 1 }, @{ n = 'noprofile'; f = 0 })) {
-      $pf = Join-Path $LogsDir ("restricted-probe-{0}.txt" -f $mode.n)
-      $pc = Join-Path $LogsDir ("restricted-probe-{0}.cmd" -f $mode.n)
+    $variants = @(
+      @{ n = 'lua-inherit'; f = 4; d = $false; desk = '' },
+      @{ n = 'lua-desktop'; f = 4; d = $false; desk = 'winsta0\default' },
+      @{ n = 'lua-desktop-profile'; f = 4; d = $false; desk = 'winsta0\default'; lf = 1 },
+      @{ n = 'disable-admin-desktop'; f = 0; d = $true; desk = 'winsta0\default' }
+    )
+    foreach ($v in $variants) {
+      $pf = Join-Path $LogsDir ("restricted-probe-{0}.txt" -f $v.n)
+      $pc = Join-Path $LogsDir ("restricted-probe-{0}.cmd" -f $v.n)
       if (Test-Path -LiteralPath $pf) { Remove-Item -LiteralPath $pf -Force }
       $pt = '@echo off' + "`r`n" + 'echo probe-ok > "' + $pf + '"' + "`r`n" + 'exit /b 7' + "`r`n"
       [System.IO.File]::WriteAllText($pc, $pt, (New-Object System.Text.ASCIIEncoding))
       $pline = '"' + $cmdExe0 + '" /d /c "' + $pc + '"'
-      $ppid2 = [HeffyE2E]::StartRestrictedProbe($cmdExe0, $pline, [uint32]$mode.f)
-      if ($ppid2 -le 0) { Say ("probe " + $mode.n + ": could not start (" + [HeffyE2E]::StartRestrictedError + ")"); continue }
+      $lf = 0
+      if ($v.ContainsKey('lf')) { $lf = $v.lf }
+      $desk = $null
+      if ($v.desk -ne '') { $desk = $v.desk }
+      $ppid2 = [HeffyE2E]::StartRestrictedProbe($cmdExe0, $pline, [uint32]$lf, [uint32]$v.f, [bool]$v.d, $desk)
+      if ($ppid2 -le 0) { Say ("probe " + $v.n + ": could not start (" + [HeffyE2E]::StartRestrictedError + ") token " + [HeffyE2E]::LastTokenInfo); continue }
       $pw = -2
       for ($pi2 = 0; $pi2 -lt 5; $pi2++) { $pw = [HeffyE2E]::WaitProbe(2000); if ($pw -ne -2) { break } }
       if ($pw -eq -2) { [HeffyE2E]::KillProbe(); $pw = 'timeout (killed)' }
       $pex = Test-Path -LiteralPath $pf
       $ptxt = ''
       if ($pex) { try { $ptxt = (Read-SharedText $pf).Trim() } catch {} }
-      Say ("probe " + $mode.n + ": pid " + $ppid2 + " exit " + $pw + " file " + $pex + " text '" + $ptxt + "'")
+      Say ("probe " + $v.n + ": pid " + $ppid2 + " exit " + $pw + " file " + $pex + " text '" + $ptxt + "' token " + [HeffyE2E]::LastTokenInfo)
     }
   } catch { Say ("probe error: " + $_.Exception.Message) }
   try {
@@ -1049,7 +1143,7 @@ if ((Test-Elevated) -and -not $AsRestrictedToken) {
     $cmdLine = '"' + $cmdExe + '" /d /c "' + $wrapper + '"'
     $childPid = [HeffyE2E]::StartAsRestricted($cmdExe, $cmdLine)
     if ($childPid -le 0) { throw ("could not start the check with a restricted token (" + [HeffyE2E]::StartRestrictedError + ")") }
-    Say ("running the check with a restricted token (TokenElevation 0); milestones go to logs\restricted-child.boot.log, console output to logs\restricted-child.out.log")
+    Say ("running the check with a restricted token (TokenElevation 0); milestones go to logs\restricted-child.boot.log, console output to logs\restricted-child.out.log; token " + [HeffyE2E]::LastTokenInfo)
     $deadline = (Get-Date).AddSeconds(300)
     $code = -2
     $t0c = Get-Date
