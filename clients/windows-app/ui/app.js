@@ -715,7 +715,7 @@
   }
   function listWords(a) {
     if (a.length <= 1) return a.join('');
-    return a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+    return LX.f('{0} and {1}', a.slice(0, -1).join(', '), a[a.length - 1]);
   }
   function recipients(s, live) {
     const out = [];
@@ -730,7 +730,7 @@
       const sv = sttVendor(s.stt);
       const svc = STT_SERVICES.find((x) => x.v === sv);
       if (svc) add(svc.v === 'gemini' ? 'Google' : svc.t);
-      else if (sv === CUSTOM_STT) add('your own speech server');
+      else if (sv === CUSTOM_STT) add(LX.tr('your own speech server'));
       else if (String(s.stt).startsWith('openai')) add('OpenAI');
     }
     if (live) add(String(s.live_provider).startsWith('gemini') ? 'Google' : 'OpenAI');
@@ -743,14 +743,15 @@
     const stays = s.voice_local ? '; your voice stays on this PC' : '';
     if (s.capture_mode === 'private') {
       const app = s.private_app;
-      if (!app) return 'Private mode: pick an app to share in Settings';
-      if (!r.length) return 'Private: only ' + app + ', and it stays on this PC';
-      return active ? 'Private: sending only ' + app + ' to ' + listWords(r) + stays
-        : 'Private: ' + app + ' only, shared with ' + listWords(r) + ' when you ask' + stays;
+      if (!app) return LX.f('Private mode: pick an app to share in Settings');
+      if (!r.length) return LX.f('Private: only {0}, and it stays on this PC', app);
+      return active ? LX.f('Private: sending only {0} to {1}', app, listWords(r)) + LX.tr(stays)
+        : LX.f('Private: {0} only, shared with {1} when you ask', app, listWords(r)) + LX.tr(stays);
     }
-    if (!r.length) return 'Your screen, voice and app text stay on this PC';
+    if (!r.length) return LX.f('Your screen, voice and app text stay on this PC');
     const what = s.voice_local ? 'your screen and app text' : 'your screen, voice and app text';
-    return active ? 'Sending ' + what + ' to ' + listWords(r) + stays : 'Shared with ' + listWords(r) + ' when you ask: ' + what + stays;
+    return active ? LX.f('Sending {0} to {1}', LX.tr(what), listWords(r)) + LX.tr(stays)
+      : LX.f('Shared with {0} when you ask: {1}', listWords(r), LX.tr(what)) + LX.tr(stays);
   }
   // The same, in a few words for the panel's foot; a click shows the sentence above.
   function goesText(v) {
@@ -758,12 +759,12 @@
     const r = recipients(s, v.live_on);
     const active = !!(v.task || v.listening || v.live_on);
     if (s.capture_mode === 'private') {
-      if (!s.private_app) return 'Private mode: pick an app in Settings';
-      if (!r.length) return 'Private: ' + s.private_app + ' only, on this PC';
-      return 'Private: ' + s.private_app + ' only, ' + (active ? 'sending' : 'goes') + ' to ' + listWords(r);
+      if (!s.private_app) return LX.f('Private mode: pick an app in Settings');
+      if (!r.length) return LX.f('Private: {0} only, on this PC', s.private_app);
+      return LX.f(active ? 'Private: {0} only, sending to {1}' : 'Private: {0} only, goes to {1}', s.private_app, listWords(r));
     }
-    if (!r.length) return 'Everything stays on this PC';
-    return (active ? 'Sending to ' : 'Goes to ') + listWords(r);
+    if (!r.length) return LX.f('Everything stays on this PC');
+    return LX.f(active ? 'Sending to {0}' : 'Goes to {0}', listWords(r));
   }
 
   const nowS = () => Date.now() / 1000;
@@ -882,7 +883,7 @@
       btns.forEach((b, i) => {
         b.setAttribute('aria-checked', String(options[i].v === cur));
         b.disabled = !!(isDisabled && isDisabled(options[i].v));
-        b.title = b.disabled ? (options[i].off || 'Turn on Allow Drive mode in Settings first') : (options[i].note || '');
+        b.title = LX.tr(b.disabled ? (options[i].off || 'Turn on Allow Drive mode in Settings first') : (options[i].note || ''));
       });
     });
     return el;
@@ -1391,7 +1392,7 @@
       cDetail.classList.toggle('read', readToEnd());
       show(cMore, scrolls && !readToEnd());
       cYes.classList.toggle('waits', !readToEnd());
-      cYes.title = readToEnd() ? '' : 'Read the whole text first';
+      cYes.title = readToEnd() ? '' : LX.tr('Read the whole text first');
     }
     cDetail.addEventListener('scroll', drawRead);
     let cState = { id: null, total: 1, deadline: 0 };
@@ -1692,9 +1693,9 @@
         setText(cSummary, c.summary);
         setText(cDetail, c.detail || '');
         show(cDetail, !!c.detail);
-        setText(cNote, c.voice && !c.detail
-          ? 'Say yes or no, or click.\nNo answer counts as No.'
-          : 'Click Allow. Voice can’t approve this.\nNo answer counts as No.');
+        setText(cNote, (c.voice && !c.detail
+          ? LX.tr('Say yes or no, or click.')
+          : LX.tr('Click Allow. Voice can’t approve this.')) + '\n' + LX.tr('No answer counts as No.'));
         drawConfirm();
       } else cState.id = null;
       // A question takes the whole panel: nothing else to read or press.
@@ -2339,7 +2340,7 @@
     const pvPanel = h('div', { class: 'pv-panel', 'aria-label': 'Preview of the panel' },
       h('div', { class: 'p-head' }, mark(28), h('span', { class: 'name' }, 'Heffy'), h('span', { class: 'p-status' }, 'Waiting for you'), h('span', { class: 'iconbtn' }, icon('gear'))),
       h('div', { class: 'p-confirm' }, h('div', { class: 'who' }, ringEl, h('span', { class: 'c-head' }, 'Heffy asks first')),
-        h('div', { class: 'c-sum' }, SAMPLE.q), h('div', { class: 'c-detail' }, SAMPLE.detail), pvActions, h('div', { class: 'c-note' }, 'Click Allow. Voice can’t approve this.\nNo answer counts as No.')));
+        h('div', { class: 'c-sum' }, SAMPLE.q), h('div', { class: 'c-detail' }, SAMPLE.detail), pvActions, h('div', { class: 'c-note' }, LX.tr('Click Allow. Voice can’t approve this.') + '\n' + LX.tr('No answer counts as No.'))));
     const preview = h('div', { class: 'preview' }, h('span', { class: 'pv-lab' }, 'Preview'), tabs, pvPanel);
     function draw() {
       preview.classList.toggle('dark', dark);
@@ -4040,10 +4041,10 @@
           const s = S();
           const r = recipients(s, false);
           let t;
-          if (!r.length) t = 'Heffy reads your screen, your voice and the text of the app you are using on this PC only, while it is running.';
-          else if (s.voice_local) t = 'Heffy sends your screen and the text of the app you are using to ' + listWords(r) + ', while it is running. Your voice stays on this PC.';
-          else t = 'Heffy sends your screen, your voice and the text of the app you are using to ' + listWords(r) + ', while it is running.';
-          if (s.memory_enabled) t += r.length ? ' A short summary of your recent tasks goes along with each request.' : ' Your recent tasks are remembered on this PC.';
+          if (!r.length) t = LX.tr('Heffy reads your screen, your voice and the text of the app you are using on this PC only, while it is running.');
+          else if (s.voice_local) t = LX.f('Heffy sends your screen and the text of the app you are using to {0}, while it is running. Your voice stays on this PC.', listWords(r));
+          else t = LX.f('Heffy sends your screen, your voice and the text of the app you are using to {0}, while it is running.', listWords(r));
+          if (s.memory_enabled) t += LX.tr(r.length ? ' A short summary of your recent tasks goes along with each request.' : ' Your recent tasks are remembered on this PC.');
           return t;
         };
         // The permissions sit on the same step: Windows has no switch for
