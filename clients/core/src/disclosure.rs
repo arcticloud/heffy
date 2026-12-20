@@ -34,7 +34,7 @@ fn company(vendor: &str) -> Option<&'static str> {
         "openai" | "openai-responses" | "openai-realtime" | "realtime" | "openai-decisions" | "decisions"
         | "chatgpt" | "codex" => "OpenAI",
         "anthropic" | "claude" => "Anthropic",
-        "gemini" | "google" | "gemini-live" | "gemini-computer-use" => "Google",
+        "gemini" | "google" | "gemini-live" | "gemini-duplex" | "gemini-computer-use" => "Google",
         "deepseek" => "DeepSeek",
         "dashscope" | "qwen" | "qwen-omni" => "Alibaba Cloud",
         "vercel" => "Vercel",
@@ -304,6 +304,10 @@ mod tests {
         assert_eq!(
             recipient("structured:openrouter:google/gemini-2.5-flash", &none).as_deref(),
             Some("OpenRouter (Google model)")
+        );
+        assert_eq!(
+            recipient("gemini-duplex:gemini-live-duplex-1", &none).as_deref(),
+            Some("Google")
         );
         assert_eq!(
             recipient("jev:openrouter:typesafe/jev-1.14", &none).as_deref(),
