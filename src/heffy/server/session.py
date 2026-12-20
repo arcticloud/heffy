@@ -43,6 +43,7 @@ from ..tasks.routines import Recording
 from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
+from .early_act import EarlyActing
 from .wake_listen import WakeListening
 from .. import disclosure
 from ..audio.wake import is_filler, strip_name
@@ -305,7 +306,7 @@ AX_AT_S = 1.0
 MAX_TALK_S = 120
 
 
-class Session(WakeListening):
+class Session(EarlyActing, WakeListening):
     def __init__(self, cfg, ws=None, task_ids=None):
         self.ws = ws
         self.local = ws is None
@@ -332,6 +333,7 @@ class Session(WakeListening):
         # Push to talk ran past MAX_TALK_S: the rest is dropped and input.audio.end says so.
         self.audio_overflow = False
         self.init_wake()  # wake word listening (wake_listen.py): off until wake.start
+        self.init_early_act()  # push to talk acts while the keys are held (early_act.py)
         self.job = None
         # A Live `act` or `draw` batch holds the turn (live_turn). idle()
         # watches this as well as `job`: Live does not use `job`, and a second
@@ -673,6 +675,7 @@ class Session(WakeListening):
                 return
             self.audio.extend(payload)
             self.feed_early(payload)
+            self.early_act_feed(payload)
             return
         if kind != 1 or (self.ring.newest() and seq <= self.ring.seq):
             raise ValueError("invalid frame kind or sequence")
@@ -733,6 +736,9 @@ class Session(WakeListening):
     def drop_audio(self):
         """Discard the push to talk recording so far, and its early transcription."""
         self.audio.clear()
+        if self.transcription is None or self.transcription.done():
+            # (while the last recording is still being transcribed, its act waits for that final transcript)
+            self.early_act_drop("recording dropped")
         if self.early is not None:
             self.early.cancel()
             self.early = None
@@ -799,6 +805,14 @@ class Session(WakeListening):
                     # clients that advertise `open.launch.direct`; an older client
                     # needs the stripped request as the exact title for a launch.
                     text = strip_name(text, wake_word)
+                if not wake_word and text and not is_stop(text):
+                    # Push to talk may have started this request while the keys were held (early_act.py): the
+                    # rest of the sentence then joins that task, and no second task starts.
+                    failure = "Speech recognized. Task did not start."
+                    if await self.early_act_final(text):
+                        return
+                if not wake_word and not text and self.early_act is not None:
+                    self.early_act_drop("empty final")
                 if wake_word and not text:
                     # B4: the name alone (or only noise) is not the request: the
                     # recording opens again for the real one (wake_listen.py).
@@ -928,6 +942,7 @@ class Session(WakeListening):
         `fallback`: this computer's speech-to-text could not transcribe the
         recording, so the app may transcribe its own copy on device
         (`speech_fallback`, Apple's on-device speech on macOS)."""
+        self.early_act_drop("no transcript")
         self.last_error = detail
         log(f"push to talk: {short} {redact(detail)}" if detail != short else f"push to talk: {short}")
         await self.emit("error", code="audio", message=short, **({"speech_fallback": True} if fallback else {}))
@@ -1002,6 +1017,7 @@ class Session(WakeListening):
                 # its capture time is known (_settle, ring.shows_after).
                 self.ring.notify()
             case "input.audio.end":
+                self.early_act_boundary()  # the next recording may have an act of its own
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.drop_audio()
@@ -1468,7 +1484,18 @@ class Session(WakeListening):
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0])
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False, origin=None, voice=False):
+    async def start(
+        self,
+        text,
+        mode=None,
+        provider=None,
+        decider=None,
+        key=None,
+        user=False,
+        origin=None,
+        voice=False,
+        extra_hints=(),
+    ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not.
@@ -1583,6 +1610,8 @@ class Session(WakeListening):
         except Exception:
             self.mode = previous
             raise
+        for hint in extra_hints:
+            b.hints.append(hint)  # no user words in it: not a private hint
         if followup:
             # The answer continues the same task: the planner is told what
             # the original request and question were (private, never in the
@@ -1732,8 +1761,10 @@ class Session(WakeListening):
                 await self.fresh(allow_held=True)
                 self.planning = b
                 try:
+                    self.early_act_bind(t, b)
                     if routine is None:
                         result = await b.run(t.title)
+                        b, result = await self.early_act_finish(b, t, result)
                     else:
                         result = await routines.replay(b, routine)
                         if result is None:
@@ -1746,6 +1777,7 @@ class Session(WakeListening):
                             result = await b.run(routine.request)
                 finally:
                     self.planning = None
+                    self.early_act_ended(t)
             waiting = bool(getattr(b, "awaiting_answer", False))
             if b.cfg.guide:
                 shown = "; ".join(b.confirmed)
@@ -2367,6 +2399,7 @@ class Session(WakeListening):
         try:
             cancelled = []
             tools = []
+            self.early_act_drop("stop")  # before any job is cancelled
             self.drop_audio()
             self.audio_overflow = False
             dropped_wake = self.wake_request is not None or self.wake_episode_active()

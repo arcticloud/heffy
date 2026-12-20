@@ -1,0 +1,672 @@
+"""Push to talk acts while the person is still speaking (server/early_act.py).
+
+No microphone, no model, no OS input: a real Session with a recording socket,
+a speech-to-text that returns the first words of a fixed sentence (more of them
+as the recording grows) and a scripted planner brain.
+"""
+
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from heffy.audio.partials import PartialTicker
+from heffy.brain.loop import RunResult
+from heffy.config import Config
+from heffy.server import early_act as early_mod
+from heffy.server import session as session_mod
+from heffy.server.early_act import EARLY_START_HINT
+from heffy.server.session import HEADER, Session
+
+RATE = 24000
+WORD = RATE * 2 * 3 // 10  # bytes of 300 ms: one word of the fake speaker
+CHUNK_MS = 100
+LAUNCH = ("open", "open.launch", "open.launch.direct")
+
+SENTENCE = "find cat pictures on pinterest and save the best one"
+OPEN_SENTENCE = "open Chrome and go to pinterest and find cat pictures"
+
+
+def voiced(ms):
+    # A square wave at about -18 dBFS: speech to any energy check.
+    return b"\x00\x10\x00\xf0" * (RATE * ms // 1000 // 2)
+
+
+class Recorder:
+    def __init__(self):
+        self.events = []
+
+    async def send(self, raw):
+        if isinstance(raw, str):
+            self.events.append(json.loads(raw))
+
+    def of(self, kind):
+        return [e["data"] for e in self.events if e["type"] == kind]
+
+
+class WordsSTT:
+    """The first N words of a sentence, N growing with the recording; `final`
+    (when set) is what the whole recording says."""
+
+    name = "fake:words"
+
+    def __init__(self, sentence=SENTENCE, final=None, static=None):
+        self.words = sentence.split()
+        self.final, self.static = final, static
+        self.total = None  # length of the whole recording, set by the rig on release
+        self.fail_final = False
+        self.hold_final = None  # an Event the whole recording's transcription waits for
+        self.calls = []
+
+    async def transcribe(self, pcm, rate):
+        self.calls.append(len(pcm))
+        whole = self.total is not None and len(pcm) >= self.total
+        if whole and self.hold_final is not None:
+            await self.hold_final.wait()
+        if whole and self.fail_final:
+            raise RuntimeError("speech down")
+        if whole and self.final is not None:
+            return self.final
+        if self.static is not None:
+            return self.static
+        return " ".join(self.words[: max(1, len(pcm) // WORD)])
+
+
+class FakeBrain:
+    def __init__(self, rig, origin, request):
+        self.rig, self.origin, self.request = rig, origin, request
+        self.index = len(rig.brains)
+        self.hints, self.private_hints, self.said, self.confirmed = [], [], [], []
+        self.awaiting_answer = False
+        self.cfg = SimpleNamespace(guide=False, dry_run=False)
+        self._amended = False
+        self.runs, self.amends, self.cancelled = [], [], False
+
+    def amend_request(self, request, note):
+        self.amends.append((request, note))
+        self._amended = True
+
+    async def run(self, task):
+        self.runs.append(task)
+        try:
+            if self.index == 0 and self.rig.gate is not None:
+                await self.rig.gate.wait()
+            elif self.index in self.rig.gates:
+                await self.rig.gates[self.index].wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        self._amended = False  # the next prompt carried the amendment
+        return self.rig.results.get(self.index, RunResult("done", "did it"))
+
+
+class Rig:
+    def __init__(self, s, ws, stt):
+        self.s, self.ws, self.stt = s, ws, stt
+        self.starts = []  # (text, kwargs) of every Session.start
+        self.brains = []
+        self.gate = None  # the first brain's run waits for it
+        self.gates = {}
+        self.results = {}
+        self.instants = []
+        self.audio_bytes = 0
+        self.seq = 0
+
+    async def audio(self, ms):
+        for _ in range(ms // CHUNK_MS):
+            self.seq += 1
+            await self.s.receive(HEADER.pack(2, 0, self.seq) + voiced(CHUNK_MS))
+            self.audio_bytes += len(voiced(CHUNK_MS))
+            await asyncio.sleep(0.01)
+
+    async def release(self):
+        self.stt.total = self.audio_bytes
+        await self.s.receive(json.dumps({"type": "input.audio.end", "data": {}}))
+        if self.s.transcription is not None:
+            await self.s.transcription
+        await asyncio.sleep(0.02)
+
+    async def stop_like_esc_twice(self):
+        nack = {"scope": "escape", "cmd_ids": [], "released": []}
+        await self.s.receive(json.dumps({"type": "computer.input.nack", "data": nack}))
+
+    async def settle(self, n=20):
+        for _ in range(n):
+            await asyncio.sleep(0.005)
+
+    def started(self):
+        return [t for t, _ in self.starts]
+
+
+def make_rig(monkeypatch, stt=None, *, caps=(), mode="drive", early="on", stt_spec="fake"):
+    ws = Recorder()
+    cfg = Config(provider="fake", decider="fake", stt=stt_spec)
+    s = Session(cfg, ws=ws)
+    s.capabilities = set(caps)
+    s.modes = {"dry-run", "background", "drive"}
+    s.consent = True
+    s.mode = mode
+    s.cfg.stt_early = early
+    stt = stt or WordsSTT()
+    rig = Rig(s, ws, stt)
+    monkeypatch.setattr(session_mod, "make_stt", lambda *a, **k: stt)
+    monkeypatch.setattr(early_mod, "make_stt", lambda *a, **k: stt)
+    monkeypatch.setattr(early_mod, "PartialTicker", lambda **kw: PartialTicker(every_s=0.0, min_new_s=0.25, **kw))
+    monkeypatch.setattr(session_mod, "scripted", lambda *_: False)
+    monkeypatch.setattr(s, "require_key", lambda *_: None)
+
+    def brain(provider=None, decider=None, planning=False, model=None, origin="model", request=""):
+        b = FakeBrain(rig, origin, request)
+        rig.brains.append(b)
+        return b
+
+    monkeypatch.setattr(s, "brain", brain)
+    real_start = s.start
+
+    async def start(text, **kw):
+        rig.starts.append((text, kw))
+        if rig.slow_start is not None:
+            await rig.slow_start.wait()
+        return await real_start(text, **kw)
+
+    rig.slow_start = None
+    monkeypatch.setattr(s, "start", start)
+
+    async def run_instant(t, intent, decider=None, pointer=None, saved=None, origin="model", request="", launch=False):
+        rig.instants.append((intent.kind, intent.text, launch))
+        if rig.instant_gate is not None:
+            await rig.instant_gate.wait()
+        s.tasks.done(t.id)
+        s.current = None
+        await s.publish_tasks(t.id)
+
+    rig.instant_gate = None
+    monkeypatch.setattr(s, "run_instant", run_instant)
+    return rig
+
+
+def run(coro):
+    asyncio.run(coro)
+
+
+async def finish(rig):
+    """Let everything that still runs end, then close the session."""
+    s = rig.s
+    for job in (s.job, s.transcription):
+        if job is not None and not job.done():
+            await job
+    await s.close()
+
+
+def task_rows(rig):
+    return [e for e in rig.ws.events if e["type"] == "task.updated"]
+
+
+def test_the_task_starts_before_the_keys_are_released(monkeypatch):
+    async def go():
+        stt = WordsSTT(OPEN_SENTENCE)
+        rig = make_rig(monkeypatch, stt, caps=LAUNCH)
+        await rig.audio(1500)
+        assert rig.started() == ["open Chrome"], rig.started()
+        _, kw = rig.starts[0]
+        assert kw["user"] is True and kw["voice"] is True
+        assert EARLY_START_HINT in kw["extra_hints"]
+        assert rig.ws.of("task.updated"), "the task row is already published"
+        assert not rig.s.audio == b""  # the keys are still held: nothing was released
+        await rig.audio(1500)
+        await rig.release()
+        await finish(rig)
+
+    run(go())
+
+
+def test_the_rest_of_the_sentence_reaches_the_running_task(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.gate = asyncio.Event()
+        await rig.audio(1500)
+        assert rig.started() == ["find cat"]
+        assert len(rig.brains) == 1
+        assert EARLY_START_HINT in rig.brains[0].hints
+        assert EARLY_START_HINT not in rig.brains[0].private_hints  # it holds no user words
+        await rig.audio(1500)
+        await rig.release()
+        b = rig.brains[0]
+        assert [r for r, _ in b.amends] == [SENTENCE]
+        assert "kept talking" in b.amends[0][1]
+        rig.gate.set()
+        await finish(rig)
+        assert len(rig.starts) == 1 and len(rig.brains) == 1 and b.runs == ["find cat"]
+        assert [r["state"] for r in rig.ws.of("task.updated")][-1] == "done"
+
+    run(go())
+
+
+def test_the_rest_after_the_first_run_finished_continues_in_the_same_plan(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        await rig.audio(1500)  # the first run ends at once and plan() waits for the final
+        assert rig.started() == ["find cat"]
+        assert rig.s.early_act is not None and rig.s.early_act.run_state == "holding"
+        assert rig.s.job is not None and not rig.s.job.done()
+        assert rig.s.status == "Thinking"  # never "Listening" while the task is still going
+        await rig.audio(1500)
+        await rig.release()
+        await finish(rig)
+        assert len(rig.starts) == 1 and len(rig.brains) == 2
+        second = rig.brains[1]
+        assert second.runs == [SENTENCE]
+        assert any("continues the same task" in h and "find cat" in h for h in second.hints)
+        assert all(h in second.private_hints for h in second.hints if "continues" in h)
+        rows = task_rows(rig)
+        assert len({r["data"]["task_id"] for r in rows}) == 1
+        assert [r["data"]["state"] for r in rows if r["data"]["state"] == "done"] == ["done"]
+        assert rig.s.early_act is None
+
+    run(go())
+
+
+def test_a_final_without_new_words_changes_nothing(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT("find cat"))
+        rig.gate = asyncio.Event()
+        await rig.audio(1500)
+        assert rig.started() == ["find cat"]
+        await rig.release()
+        rig.gate.set()
+        await finish(rig)
+        b = rig.brains[0]
+        assert b.amends == [] and len(rig.brains) == 1 and len(rig.starts) == 1
+        assert [r["state"] for r in rig.ws.of("task.updated")][-1] == "done"
+
+    run(go())
+
+
+def test_a_final_that_contradicts_the_start_is_delivered_as_a_correction(monkeypatch):
+    async def go():
+        final = "search dog videos on youtube right now"
+        rig = make_rig(monkeypatch, WordsSTT(SENTENCE, final=final))
+        rig.gate = asyncio.Event()
+        await rig.audio(1500)
+        assert rig.started() == ["find cat"]
+        await rig.audio(600)
+        await rig.release()
+        b = rig.brains[0]
+        assert [r for r, _ in b.amends] == [final]
+        assert "misheard" in b.amends[0][1]
+        rig.gate.set()
+        await finish(rig)
+        assert len(rig.starts) == 1
+
+    run(go())
+
+
+def test_a_correction_after_the_first_run_finished_runs_the_whole_final(monkeypatch):
+    async def go():
+        final = "search dog videos on youtube right now"
+        rig = make_rig(monkeypatch, WordsSTT(SENTENCE, final=final))
+        await rig.audio(1500)
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert len(rig.starts) == 1 and len(rig.brains) == 2
+        assert rig.brains[1].runs == [final]
+
+    run(go())
+
+
+def test_stop_mid_speech_ends_everything(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.gate = asyncio.Event()
+        await rig.audio(1500)
+        assert rig.started() == ["find cat"]
+        job = rig.s.job
+        await rig.stop_like_esc_twice()
+        assert job.done() and rig.brains[0].cancelled
+        assert rig.s.early_act is None
+        await rig.audio(2000)  # the keys are still held: nothing of this starts a task
+        assert len(rig.starts) == 1 and rig.s.early_act is None and rig.s.current is None
+        await rig.s.close()
+
+    run(go())
+
+
+def test_stop_before_any_partial_starts_nothing(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        await rig.audio(200)
+        await rig.stop_like_esc_twice()
+        await rig.audio(2500)
+        assert rig.starts == [] and rig.s.early_act is None and rig.brains == []
+        assert rig.stt.calls == []
+        await rig.s.close()
+
+    run(go())
+
+
+@pytest.mark.parametrize("said", ["um okay so", "stop stop", "Heffy", "send the email to my boss now"])
+def test_filler_stop_word_name_and_risky_partials_never_start(monkeypatch, said):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT(static=said))
+        await rig.audio(2000)
+        assert rig.starts == [] and rig.brains == []
+        assert rig.stt.calls, "the partials did run"
+        await rig.s.close()
+
+    run(go())
+
+
+def test_a_dangerous_rest_stops_only_the_early_task_and_takes_todays_path(monkeypatch):
+    async def go():
+        final = "find the old messages and delete them all"
+        rig = make_rig(monkeypatch, WordsSTT(final, final=final))
+        rig.gate = asyncio.Event()  # the early task is still running when the final comes
+        await rig.audio(1500)
+        assert rig.started() == ["find the"]
+        first = rig.brains[0]
+        await rig.audio(900)
+        await rig.release()
+        await finish(rig)
+        assert first.cancelled and first.amends == []
+        assert rig.started() == ["find the", final]
+        _, kw = rig.starts[1]
+        assert "extra_hints" not in kw  # today's path, no early hint
+        assert rig.brains[1].runs == [final]
+
+    run(go())
+
+
+def test_a_non_open_instant_command_does_not_start_early(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT(static="scroll down"), caps=LAUNCH)
+        await rig.audio(2000)
+        assert rig.starts == [], "a scroll cannot take a rest: it waits for the release"
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["scroll down"]
+        assert [i[0] for i in rig.instants] == ["scroll"]
+
+    run(go())
+
+
+def test_an_instant_open_starts_early_and_the_rest_is_a_normal_task(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT(OPEN_SENTENCE), caps=LAUNCH)
+        rig.instant_gate = asyncio.Event()  # the open is still going when the keys are released
+        await rig.audio(1500)
+        assert rig.started() == ["open Chrome"]
+        assert rig.s.early_act is not None and rig.s.early_act.state == "instant"
+        await rig.audio(1500)
+        release = asyncio.create_task(rig.release())
+        await rig.settle()
+        assert rig.started() == ["open Chrome"], "the rest waits until the open is done"
+        rig.instant_gate.set()
+        await release
+        await finish(rig)
+        assert rig.started() == ["open Chrome", "go to pinterest and find cat pictures"]
+        assert [i[1] for i in rig.instants] == ["Chrome"], "the open ran once"
+        assert rig.brains[0].runs == ["go to pinterest and find cat pictures"]
+        assert rig.s.early_act is None
+
+    run(go())
+
+
+def test_an_instant_open_with_nothing_after_it_starts_no_second_task(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT("open Chrome"), caps=LAUNCH)
+        await rig.audio(1500)
+        assert rig.started() == ["open Chrome"]
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["open Chrome"] and rig.brains == []
+
+    run(go())
+
+
+def test_an_older_client_gets_no_early_open(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT("open Chrome"), caps=("open", "open.launch"))
+        await rig.audio(2000)
+        assert rig.starts == [], "that client wants a confirmed transcript before a spoken open"
+        await rig.s.close()
+
+    run(go())
+
+
+def test_cloud_speech_is_not_called_for_partials(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, early="auto", stt_spec="openai:gpt-4o-mini-transcribe")
+        await rig.audio(3000)
+        assert rig.starts == [] and rig.s.early_act is None
+        await rig.release()
+        await finish(rig)
+        assert len(rig.stt.calls) == 1
+        assert rig.started() == [SENTENCE]
+
+    run(go())
+
+
+def test_a_dry_run_session_keeps_todays_behaviour(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, mode="dry-run")
+        await rig.audio(3000)
+        assert rig.starts == [] and rig.stt.calls == []
+        await rig.s.close()
+
+    run(go())
+
+
+def test_a_busy_session_makes_no_partials(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.gate = asyncio.Event()
+        await rig.s.start("do the first thing", user=True)
+        assert rig.s.turn_busy()
+        await rig.audio(3000)
+        assert rig.stt.calls == [] and rig.s.early_act is None
+        rig.gate.set()
+        await finish(rig)
+
+    run(go())
+
+
+def test_a_question_window_makes_no_partials(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.s.followup_window = {"question_id": "q"}
+        await rig.audio(3000)
+        assert rig.stt.calls == [] and rig.s.early_act is None
+        rig.s.followup_window = None
+        await rig.s.close()
+
+    run(go())
+
+
+def test_a_start_in_flight_when_the_keys_are_released_is_not_doubled(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.slow_start = asyncio.Event()
+        rig.gate = asyncio.Event()
+        await rig.audio(1500)
+        assert rig.started() == ["find cat"] and rig.s.early_act.state == "starting"
+        await rig.audio(1500)
+        release = asyncio.create_task(rig.release())
+        await rig.settle()
+        assert not release.done(), "the final waits for the start in flight"
+        assert len(rig.starts) == 1
+        rig.slow_start.set()
+        await release
+        assert len(rig.starts) == 1 and len(rig.brains) == 1
+        assert [r for r, _ in rig.brains[0].amends] == [SENTENCE]
+        rig.gate.set()
+        await finish(rig)
+        assert len(rig.starts) == 1
+
+    run(go())
+
+
+def test_a_failed_early_start_gives_the_whole_final_to_a_normal_task(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        calls = []
+        real = rig.s.start
+
+        async def start(text, **kw):
+            calls.append(text)
+            if len(calls) == 1:
+                raise ValueError("busy")
+            return await real(text, **kw)
+
+        monkeypatch.setattr(rig.s, "start", start)
+        await rig.audio(3000)
+        assert calls == ["find cat"] and rig.s.early_act.state == "failed"
+        await rig.release()
+        await finish(rig)
+        assert calls == ["find cat", SENTENCE]
+
+    run(go())
+
+
+def test_a_failed_early_run_gives_the_whole_final_to_a_normal_task(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.results[0] = RunResult("error", error="the model broke")
+        await rig.audio(1500)
+        await rig.settle()
+        assert rig.started() == ["find cat"]
+        assert rig.s.early_act is None and rig.s.current is None  # the run is over
+        await rig.audio(1500)  # more of the same recording starts nothing again
+        assert len(rig.starts) == 1
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["find cat", SENTENCE]
+        assert rig.brains[1].runs == [SENTENCE]
+
+    run(go())
+
+
+def test_final_failure_leaves_the_early_task_running(monkeypatch):
+    async def go():
+        stt = WordsSTT()
+        stt.fail_final = True
+        rig = make_rig(monkeypatch, stt)
+        await rig.audio(1500)  # the first run ends and plan() waits for the final
+        assert rig.s.early_act is not None and rig.s.early_act.run_state == "holding"
+        await rig.audio(1500)
+        await rig.release()
+        await finish(rig)
+        assert [e["code"] for e in rig.ws.of("error")] == ["audio"]
+        assert not rig.brains[0].cancelled and len(rig.brains) == 1
+        assert [r["state"] for r in rig.ws.of("task.updated")][-1] == "done"
+        assert rig.s.early_act is None
+
+    run(go())
+
+
+def test_a_spoken_stop_in_the_final_stops_the_early_task(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT(SENTENCE, final="stop"))
+        rig.gate = asyncio.Event()
+        await rig.audio(1500)
+        job = rig.s.job
+        await rig.audio(600)
+        await rig.release()
+        assert job.done() and rig.brains[0].cancelled and rig.brains[0].amends == []
+        assert rig.s.early_act is None and len(rig.starts) == 1
+        await rig.s.close()
+
+    run(go())
+
+
+def test_a_dropped_recording_ends_the_wait_but_not_the_task(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        await rig.audio(1500)
+        assert rig.s.early_act is not None and rig.s.early_act.run_state == "holding"
+        rig.s.drop_audio()  # invalid or too long: the recording is gone
+        assert rig.s.early_act is None
+        await finish(rig)
+        assert not rig.brains[0].cancelled and len(rig.brains) == 1
+        assert [r["state"] for r in rig.ws.of("task.updated")][-1] == "done"
+
+    run(go())
+
+
+def test_a_second_recording_gets_its_own_act(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT("find cat"))
+        await rig.audio(1500)
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["find cat"]
+        rig.audio_bytes = 0
+        rig.stt.total = None
+        await rig.audio(1500)
+        assert rig.started() == ["find cat", "find cat"]
+        await rig.release()
+        await finish(rig)
+
+    run(go())
+
+
+def test_the_drop_of_another_kind_leaves_a_talk_act(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.gate = asyncio.Event()
+        await rig.audio(1500)
+        act = rig.s.early_act
+        rig.s.early_act_drop("wake went off", kind="wake")
+        assert rig.s.early_act is act
+        rig.gate.set()
+        await rig.audio(1500)
+        await rig.release()
+        await finish(rig)
+
+    run(go())
+
+
+def test_a_second_press_while_the_first_final_is_pending_does_not_lose_it(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.gate = asyncio.Event()
+        rig.stt.hold_final = asyncio.Event()
+        await rig.audio(1500)
+        await rig.audio(1500)
+        first = asyncio.create_task(rig.release())
+        await rig.settle()
+        # The keys go down and up again while the first final is still being transcribed.
+        await rig.audio(300)
+        await rig.s.receive(json.dumps({"type": "input.audio.end", "data": {}}))
+        assert [e["code"] for e in rig.ws.of("error")] == ["audio_busy"]
+        assert rig.s.early_act is not None
+        rig.stt.hold_final.set()
+        await first
+        assert [r for r, _ in rig.brains[0].amends] == [SENTENCE]
+        rig.gate.set()
+        await finish(rig)
+
+    run(go())
+
+
+def test_the_next_request_is_not_taken_for_the_end_of_the_last_one(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.gate = asyncio.Event()
+        await rig.audio(1500)
+        await rig.audio(1500)
+        await rig.release()
+        assert len(rig.brains[0].amends) == 1
+        # The task still runs; the person asks for something else.
+        rig.audio_bytes = 0
+        rig.stt.total = None
+        rig.stt.words = "scroll down and click it".split()
+        await rig.audio(2000)
+        assert len(rig.starts) == 1, "nothing starts while a task runs"
+        await rig.release()
+        assert len(rig.brains[0].amends) == 1, "it is not an amendment of the running task"
+        rig.gate.set()
+        await finish(rig)
+
+    run(go())
