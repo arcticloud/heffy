@@ -10,6 +10,7 @@
 
 pub mod geom;
 pub mod icon;
+pub mod lang;
 pub mod page;
 pub mod shield;
 

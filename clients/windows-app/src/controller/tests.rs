@@ -2267,6 +2267,30 @@ fn the_text_size_and_font_apply_at_once_and_only_known_ones() {
     );
 }
 
+/// Settings > System > App language: `ru` is saved, and a value the app
+/// does not know keeps the current one (a page cannot save "klingon").
+#[test]
+fn the_app_language_saves_and_an_unknown_one_keeps_the_current() {
+    let mut h = Harness::connected(accepted());
+    let n = h.rec.borrow().brain.len();
+    let mut s = h.ctl.settings().clone();
+    assert_eq!(s.ui_language, "auto");
+    s.ui_language = "ru".into();
+    h.act(UiAction::SaveSettings { settings: s });
+    assert_eq!(h.rec.borrow().brain.len(), n, "a language change keeps the session");
+    assert_eq!(h.ctl.settings().ui_language, "ru");
+    assert_eq!(crate::settings::load_from(&h.dir).ui_language, "ru");
+    let mut s = h.ctl.settings().clone();
+    s.ui_language = "klingon".into();
+    h.act(UiAction::SaveSettings { settings: s });
+    assert_eq!(h.ctl.settings().ui_language, "ru");
+    assert_eq!(
+        crate::settings::load_from(&h.dir).ui_language,
+        "ru",
+        "an unknown value is not saved"
+    );
+}
+
 /// U3-15: text a peer sends into the view is bounded.
 #[test]
 fn brain_text_in_the_view_is_bounded() {

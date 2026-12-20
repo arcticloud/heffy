@@ -2703,6 +2703,11 @@ impl Controller {
         if crate::overlay::theme::FontChoice::parse(&new.font).is_none() {
             new.font = self.settings.font.clone();
         }
+        // The app language: a value the app does not know keeps the current
+        // one (a page cannot save "klingon").
+        if crate::ui::lang::known_or_auto(&new.ui_language) != new.ui_language {
+            new.ui_language = self.settings.ui_language.clone();
+        }
         let old = std::mem::replace(&mut self.settings, new);
         // 026-L8-crash-client: revocation takes effect immediately, before
         // any protected write is attempted: the switch turns off, an
