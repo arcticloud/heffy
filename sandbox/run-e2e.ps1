@@ -400,6 +400,7 @@ public static class HeffyE2E {
 
   public static string StartRestrictedError = "";
   static IntPtr ChildProcess = IntPtr.Zero;
+  static IntPtr ProbeProcess = IntPtr.Zero;
   [StructLayout(LayoutKind.Sequential)]
   struct LUID_AND_ONE { public uint PrivilegeCount; public uint LowPart; public int HighPart; public uint Attributes; }
   [DllImport("advapi32.dll", SetLastError = true)]
@@ -410,14 +411,17 @@ public static class HeffyE2E {
   static extern bool LookupPrivilegeValueW(string systemName, string name, out long luid);
   [DllImport("advapi32.dll", SetLastError = true)]
   static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAllPrivileges, ref LUID_AND_ONE newState, uint bufferLength, IntPtr previousState, IntPtr returnLength);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool TerminateProcess(IntPtr h, uint code);
 
   // Starts a program with a restricted copy of the current user's token
   // marked as a low-profile UAC token (CreateRestrictedToken, LUA_TOKEN):
   // the copy reports TokenElevation 0, runs on this desktop and keeps this
   // user's per-user services (Graphics Capture). Used on an elevated CI
   // runner (UAC off) when the caller is already the desktop user.
-  public static int StartAsRestricted(string appName, string commandLine) {
+  static int StartRestrictedInternal(uint logonFlags, string appName, string commandLine, out IntPtr process) {
     StartRestrictedError = "";
+    process = IntPtr.Zero;
     IntPtr token = IntPtr.Zero;
     IntPtr restricted = IntPtr.Zero;
     try {
@@ -451,12 +455,12 @@ public static class HeffyE2E {
       si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
       PROCESS_INFORMATION pi;
       StringBuilder cmd = new StringBuilder(commandLine);
-      if (!CreateProcessWithTokenW(restricted, 1, appName, cmd, 0x08000000, IntPtr.Zero, null, ref si, out pi)) {
+      if (!CreateProcessWithTokenW(restricted, logonFlags, appName, cmd, 0x08000000, IntPtr.Zero, null, ref si, out pi)) {
         StartRestrictedError = "CreateProcessWithTokenW error " + Marshal.GetLastWin32Error();
         return -1;
       }
       CloseHandle(pi.hThread);
-      ChildProcess = pi.hProcess;
+      process = pi.hProcess;
       return pi.dwProcessId;
     } finally {
       if (restricted != IntPtr.Zero) { CloseHandle(restricted); }
@@ -464,16 +468,46 @@ public static class HeffyE2E {
     }
   }
 
-  // Returns the exit code, or -2 if the process did not end within timeoutMs.
-  public static int WaitRestricted(uint timeoutMs) {
-    if (ChildProcess == IntPtr.Zero) { return -1; }
-    uint waited = WaitForSingleObject(ChildProcess, timeoutMs);
+  public static int StartAsRestricted(string appName, string commandLine) {
+    IntPtr h;
+    int pid = StartRestrictedInternal(1, appName, commandLine, out h);
+    if (pid > 0) { ChildProcess = h; }
+    return pid;
+  }
+
+  public static int StartRestrictedProbe(string appName, string commandLine, uint logonFlags) {
+    IntPtr h;
+    int pid = StartRestrictedInternal(logonFlags, appName, commandLine, out h);
+    if (pid > 0) { ProbeProcess = h; }
+    return pid;
+  }
+
+  static int WaitAndClose(ref IntPtr process, uint timeoutMs) {
+    if (process == IntPtr.Zero) { return -1; }
+    uint waited = WaitForSingleObject(process, timeoutMs);
     if (waited == 0x102) { return -2; } // WAIT_TIMEOUT
     uint code = 0;
-    GetExitCodeProcess(ChildProcess, out code);
-    CloseHandle(ChildProcess);
-    ChildProcess = IntPtr.Zero;
+    GetExitCodeProcess(process, out code);
+    CloseHandle(process);
+    process = IntPtr.Zero;
     return (int)code;
+  }
+
+  // Returns the exit code, or -2 if the process did not end within timeoutMs.
+  public static int WaitRestricted(uint timeoutMs) {
+    return WaitAndClose(ref ChildProcess, timeoutMs);
+  }
+
+  public static int WaitProbe(uint timeoutMs) {
+    return WaitAndClose(ref ProbeProcess, timeoutMs);
+  }
+
+  public static void KillProbe() {
+    if (ProbeProcess != IntPtr.Zero) {
+      TerminateProcess(ProbeProcess, 1);
+      CloseHandle(ProbeProcess);
+      ProbeProcess = IntPtr.Zero;
+    }
   }
 
   // TokenElevation (info class 20) of a running process: 0 normal, 1 elevated, negative on error.
@@ -975,6 +1009,28 @@ if ((Test-Elevated) -and -not $AsRestrictedToken) {
   if (-not (Test-Path -LiteralPath $heffyExe)) { throw "installed app not found: $heffyExe" }
 
   Write-EnvDiagnostics 'env-diag-parent'
+  # Diagnostic probe: does a restricted-token child run at all, with and
+  # without LOGON_WITH_PROFILE?
+  try {
+    $cmdExe0 = Join-Path $env:WINDIR 'System32\cmd.exe'
+    foreach ($mode in @(@{ n = 'profile'; f = 1 }, @{ n = 'noprofile'; f = 0 })) {
+      $pf = Join-Path $LogsDir ("restricted-probe-{0}.txt" -f $mode.n)
+      $pc = Join-Path $LogsDir ("restricted-probe-{0}.cmd" -f $mode.n)
+      if (Test-Path -LiteralPath $pf) { Remove-Item -LiteralPath $pf -Force }
+      $pt = '@echo off' + "`r`n" + 'echo probe-ok > "' + $pf + '"' + "`r`n" + 'exit /b 7' + "`r`n"
+      [System.IO.File]::WriteAllText($pc, $pt, (New-Object System.Text.ASCIIEncoding))
+      $pline = '"' + $cmdExe0 + '" /d /c "' + $pc + '"'
+      $ppid2 = [HeffyE2E]::StartRestrictedProbe($cmdExe0, $pline, [uint32]$mode.f)
+      if ($ppid2 -le 0) { Say ("probe " + $mode.n + ": could not start (" + [HeffyE2E]::StartRestrictedError + ")"); continue }
+      $pw = -2
+      for ($pi2 = 0; $pi2 -lt 5; $pi2++) { $pw = [HeffyE2E]::WaitProbe(2000); if ($pw -ne -2) { break } }
+      if ($pw -eq -2) { [HeffyE2E]::KillProbe(); $pw = 'timeout (killed)' }
+      $pex = Test-Path -LiteralPath $pf
+      $ptxt = ''
+      if ($pex) { try { $ptxt = (Read-SharedText $pf).Trim() } catch {} }
+      Say ("probe " + $mode.n + ": pid " + $ppid2 + " exit " + $pw + " file " + $pex + " text '" + $ptxt + "'")
+    }
+  } catch { Say ("probe error: " + $_.Exception.Message) }
   try {
     $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $scriptPath = $PSCommandPath
@@ -994,16 +1050,38 @@ if ((Test-Elevated) -and -not $AsRestrictedToken) {
     $childPid = [HeffyE2E]::StartAsRestricted($cmdExe, $cmdLine)
     if ($childPid -le 0) { throw ("could not start the check with a restricted token (" + [HeffyE2E]::StartRestrictedError + ")") }
     Say ("running the check with a restricted token (TokenElevation 0); milestones go to logs\restricted-child.boot.log, console output to logs\restricted-child.out.log")
-    $deadline = (Get-Date).AddSeconds(540)
+    $deadline = (Get-Date).AddSeconds(300)
     $code = -2
+    $t0c = Get-Date
+    $loggedState = $false
     while ((Get-Date) -lt $deadline) {
-      $w = [HeffyE2E]::WaitRestricted(10000)
+      $w = [HeffyE2E]::WaitRestricted(5000)
+      if ((-not $loggedState) -and ((Get-Date) - $t0c).TotalSeconds -ge 10) {
+        $loggedState = $true
+        try {
+          $info = @(Get-CimInstance Win32_Process -Filter ("ProcessId = " + $childPid + " OR ParentProcessId = " + $childPid))
+          foreach ($p in $info) {
+            $own = ''
+            try { $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop; $own = $o.Domain + '\' + $o.User } catch {}
+            Say ("child state: {0} pid {1} ppid {2} session {3} owner {4} threads {5} cmd {6}" -f $p.Name, $p.ProcessId, $p.ParentProcessId, $p.SessionId, $own, $p.ThreadCount, $p.CommandLine)
+          }
+          $fs = @(Get-ChildItem -LiteralPath $LogsDir -Filter 'restricted-child*' | ForEach-Object { $_.Name + ':' + $_.Length })
+          Say ("child files: " + ($fs -join ', '))
+        } catch { Say ("child state error: " + $_.Exception.Message) }
+      }
       if ($w -ne -2) { $code = $w; break }
     }
     if ($code -eq -2) {
       try { $boot = (Read-SharedText $bootLog).Trim() } catch { $boot = '' }
       Say ("the restricted-token child has not finished; boot markers: " + ($boot -replace "`r?`n", ' | '))
-      throw 'the restricted-token child did not finish within 9 minutes (see logs\restricted-child.boot.log and logs\restricted-child.out.log)'
+      try {
+        foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe' OR Name = 'powershell.exe' OR Name = 'conhost.exe' OR Name = 'heffy.exe' OR Name = 'python.exe'")) {
+          $own = ''
+          try { $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop; $own = $o.Domain + '\' + $o.User } catch {}
+          Say ("process: {0} pid {1} ppid {2} session {3} owner {4} cmd {5}" -f $p.Name, $p.ProcessId, $p.ParentProcessId, $p.SessionId, $own, $p.CommandLine)
+        }
+      } catch { Say ("process list error: " + $_.Exception.Message) }
+      throw 'the restricted-token child did not finish within 5 minutes (see logs\restricted-child.boot.log and logs\restricted-child.out.log)'
     }
     # Not Say: the child already wrote the final E2E line to the shared log.
     Write-Host ("[{0}] the restricted-token child ended with exit code {1}" -f (Get-Date -Format 'HH:mm:ss'), $code)
