@@ -1,1 +1,6 @@
-{}
+{
+  "App language": "Язык приложения",
+  "Language of Heffy’s windows": "Язык окон Heffy",
+  "Automatic follows the display language of Windows. A change applies to every open window at once.": "Вариант «Как в Windows» берёт язык из Windows. Новый язык сразу применяется ко всем открытым окнам.",
+  "Automatic (as in Windows)": "Как в Windows"
+}

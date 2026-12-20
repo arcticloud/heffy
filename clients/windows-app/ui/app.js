@@ -2260,8 +2260,18 @@
     updates.dataset.anchor = 'updates';
     const setup = group('Setup',
       row('Setup', 'Runs the first-run setup again. Your settings and consent stay.', button('Run setup again', 'small', () => send({ type: 'open_onboarding' })), { icon: 'play' }));
-    return h('div', null, Appearance(), Shortcuts(), updates, About(), setup);
+    return h('div', null, LanguageGroup(), Appearance(), Shortcuts(), updates, About(), setup);
   }
+
+  /* 027-i18n-lang start */
+  // Settings > System > App language. The names are the languages' own, so they are never translated.
+  function LanguageGroup() {
+    const choices = () => [['auto', 'Automatic (as in Windows)'], ['en', LX.raw('English')], ['ru', LX.raw('Русский')]];
+    return group('App language',
+      row('Language of Heffy’s windows', 'Automatic follows the display language of Windows. A change applies to every open window at once.',
+        selectEl('App language', choices, () => S().ui_language || 'auto', (x) => save({ ui_language: x }))));
+  }
+  /* 027-i18n-lang end */
 
   // Settings > Appearance: the text size and the font of the panel and the
   // question pill, with the panel itself as the preview. A pick saves at once.
