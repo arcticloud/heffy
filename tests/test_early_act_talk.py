@@ -83,6 +83,9 @@ class FakeBrain:
         self._amended = False
         self.runs, self.amends, self.cancelled = [], [], False
 
+    def mark_spoken(self):
+        self.spoken = True
+
     def amend_request(self, request, note):
         self.amends.append((request, note))
         self._amended = True

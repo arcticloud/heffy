@@ -255,6 +255,7 @@ class EarlyActing:
         if act is not None and act.state in ("starting", "started") and self.current == t.id:
             act.brain = b
             act.task_id = t.id
+            b.mark_spoken()  # the session log keeps no words of a spoken request
             ft = act.final.result() if act.final.done() else None
             if ft is not None and ft.rest != "" and not act.amended:
                 # The final arrived while the task still waited for its first frame: the first turn must already
@@ -294,6 +295,7 @@ class EarlyActing:
             "Check the screen, then do only what is still missing."
         )
         b2 = self.brain(planning=True, origin=b.origin, request=ft.text)
+        b2.mark_spoken()
         b2.hints.append(hint)
         b2.private_hints.append(hint)
         self.planning = b2  # draw.event feedback goes to the live brain; plan()'s finally resets it
