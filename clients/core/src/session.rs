@@ -174,6 +174,10 @@ pub enum SessionEvent {
         code: String,
         message: String,
     },
+    /// The brain could not turn the push to talk recording into text and
+    /// says the app may help (`speech_fallback` on an `audio` error). Always
+    /// sent right after the matching `Error`, which carries the words.
+    SpeechFallback,
     /// Commands withdrawn because the user took over or stopped.
     Nack {
         scope: NackScope,
@@ -1819,6 +1823,9 @@ impl<T: Transport> Client<T> {
                     code: e.code.clone(),
                     message: e.message.clone(),
                 });
+                if e.code == "audio" && e.speech_fallback == Some(true) {
+                    self.emit(SessionEvent::SpeechFallback);
+                }
             }
             BrainEvent::Commands(c) => {
                 self.note_received_steps(&c.cmds);
