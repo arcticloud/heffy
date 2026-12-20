@@ -1539,3 +1539,61 @@ def test_a_follow_on_phrase_after_an_open_is_a_new_step_not_a_longer_name(monkey
         assert [i[0] for i in rig.instants] == ["open"], "the open ran once"
 
     run(go())
+
+
+# ---------------------------------------------------------------- final transcript review fixes, round 4
+
+
+def test_ascii_single_quoted_titles_are_kept(monkeypatch):
+    from heffy.audio.early_words import rest_after
+
+    assert rest_after("Find the song", "Find the song 'Thank You'") == "'Thank You'"
+    assert rest_after("Find the song", "Find the song 'Okay'") == "'Okay'"
+    assert rest_after("Find the song", "Find the song don't stop me now") == "don't stop me now"
+
+    async def go():
+        final = "Find the song 'Thank You'"
+        rig = make_rig(monkeypatch, WordsSTT(static="Find the song", final=final))
+        await rig.audio(1500)
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert [b.runs for b in rig.brains] == [["Find the song"], [final]]
+
+    run(go())
+
+
+def test_a_quoted_conjunction_is_not_a_dangerous_split():
+    from heffy.server.early_act import _dangerous_anywhere
+
+    assert not _dangerous_anywhere('search for "Files and Delete documents"')
+    assert not _dangerous_anywhere('search for "Files then Delete documents"')
+    assert _dangerous_anywhere('search for "files" and delete documents')
+
+
+def test_a_recognized_command_after_an_open_stays_whole(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT(static="open Chrome", final="Open Chrome then next tab"), caps=LAUNCH)
+        await rig.audio(1500)
+        assert rig.started() == ["open Chrome"]
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["open Chrome", "next tab"]
+
+    run(go())
+
+
+def test_a_stop_word_that_ends_a_noun_phrase_is_not_a_stop(monkeypatch):
+    async def go():
+        final = "Find the song Stop"
+        rig = make_rig(monkeypatch, WordsSTT(static="Find the song", final=final))
+        stops = count_stops(rig)
+        await rig.audio(1500)
+        await rig.audio(600)
+        await rig.release()
+        assert stops == []
+        await finish(rig)
+        assert [b.runs for b in rig.brains] == [["Find the song"], [final]]
+
+    run(go())
