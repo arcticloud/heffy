@@ -108,7 +108,7 @@ heffy-cli --brain ws://127.0.0.1:8799/v1/session --text "open Notepad"
 
 ## 它是如何组成的
 
-![Heffy 架构：Windows 应用、内置的本地大脑和 Rust 客户端](../../docs/assets/heffy-architecture.png)
+![Heffy 架构：Windows 应用、内置的本地大脑和 Rust 客户端](../../docs/assets/drawn/architecture.webp)
 
 Windows 应用（`heffy.exe`）在回环地址上运行一个内置的 Python 大脑，并通过同一个 WebSocket 协议与它通信。Rust 客户端负责截取屏幕、读取 UI Automation 并执行步骤；大脑负责规划、运行安全检查，并与你选择的模型和语音服务商通信。不会向我们发送任何内容。
 

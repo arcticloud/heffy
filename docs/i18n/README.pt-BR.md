@@ -108,7 +108,7 @@ O `heffy-cli` roda em Dry-run, a não ser que você peça outro modo. As opçõe
 
 ## Como ele é montado
 
-![Arquitetura do Heffy: o aplicativo do Windows, o cérebro local incluído e os clientes em Rust](../../docs/assets/heffy-architecture.png)
+![Arquitetura do Heffy: o aplicativo do Windows, o cérebro local incluído e os clientes em Rust](../../docs/assets/drawn/architecture.webp)
 
 O aplicativo do Windows (`heffy.exe`) roda um cérebro Python incluído em loopback e fala com ele por um protocolo WebSocket. O cliente em Rust captura a tela, lê o UI Automation e executa os passos; o cérebro planeja, aplica a barreira de segurança e fala com os provedores de modelo e voz que você escolher. Nada é enviado para nós.
 

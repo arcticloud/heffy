@@ -2433,6 +2433,39 @@ mod tests {
         assert!(contracts.contains("    RepairInstallation {"));
     }
 
+    /// 026-update-glow: a new version lights up in three places. The panel's
+    /// header pill says `Update {version}` (a ready update restarts with a
+    /// real click, anything else opens Settings > System), Settings > System
+    /// gets a dot, and both show only for the same cases as the tray.
+    #[test]
+    fn a_new_version_lights_up_the_panel_pill_and_the_settings_dot() {
+        assert!(JS.contains("/* 026-update-glow start */") && JS.contains("/* 026-update-glow end */"));
+        assert!(CSS.contains("/* 026-update-glow start */") && CSS.contains("/* 026-update-glow end */"));
+        // The one rule: downloading, verifying or ready with a version, or an
+        // idle view with a newer version found; never admin, never an error.
+        let rule = js_part("  const updateGlow = (u) => {", "  /* 026-update-glow end */");
+        assert!(rule.contains("if (!u || u.admin) return null;"));
+        assert!(rule.contains("u.phase === 'downloading' || u.phase === 'verifying' || u.phase === 'ready'"));
+        assert!(rule.contains("u.phase === 'idle' && u.available"));
+        assert!(!rule.contains("u.error"));
+        // The pill's words and its two clicks.
+        assert!(JS.contains("const text = g ? 'Update ' + g.version : '';"));
+        assert!(JS.contains("{ base: 'upd-pill', attrs: { title: 'Restart Heffy to install the update' } }"));
+        assert!(JS.contains("(pillA.label, '', () => ({ type: 'restart_to_update' }),"));
+        assert!(JS.contains("send({ type: 'open_settings_at', tab: 'system:updates' })"));
+        assert!(JS.contains("const restart = !!g && g.ready && !!v.update.can_install;"));
+        assert!(JS.contains("show(pillRestart, restart);") && JS.contains("show(pillOpen, !!g && !restart);"));
+        // The Settings dot sits on the System tab, which holds Updates.
+        assert!(JS.contains("navs.system.append(navDot);"));
+        assert!(JS.contains("on((v) => show(navDot, !!updateGlow(v.update)));"));
+        // A pulsing dot that stops for people who ask for less motion.
+        assert!(CSS.contains("animation: updglow") && CSS.contains("@keyframes updglow"));
+        assert!(CSS.contains("@media (prefers-reduced-motion: reduce) { .upd-dot { animation: none; } }"));
+        // The view carries the version a check found, and old views still parse.
+        let contracts = lf(include_str!("../contracts.rs"));
+        assert!(contracts.contains("pub available: String"));
+    }
+
     /// Fix round 1: Repair installation can start the installer, so the
     /// Windows shell checks a native physical click in Settings while the
     /// button is offered, like Restart and Check now; a failed result with
