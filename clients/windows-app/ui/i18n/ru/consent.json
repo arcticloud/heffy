@@ -108,5 +108,7 @@
   "Startup and memory": "Запуск и память",
   "Remember my recent tasks and preferences": "Запоминать мои последние задачи и предпочтения",
   "Kept on this PC. A short summary goes to your model with each request.": "Хранится на этом компьютере. Короткая сводка уходит вашей модели с каждым запросом.",
-  "Turn on Allow Drive mode in Settings first": "Сначала включите режим «Управление» в Настройках"
+  "Turn on Allow Drive mode in Settings first": "Сначала включите режим «Управление» в Настройках",
+  "Say yes or no, or click.": "Скажите «да» или «нет» или нажмите кнопку.",
+  "Click Allow. Voice can’t approve this.": "Нажмите «Разрешить». Голосом это подтвердить нельзя."
 }

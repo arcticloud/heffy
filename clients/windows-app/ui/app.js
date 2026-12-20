@@ -1693,9 +1693,9 @@
         setText(cSummary, c.summary);
         setText(cDetail, c.detail || '');
         show(cDetail, !!c.detail);
-        setText(cNote, c.voice && !c.detail
-          ? 'Say yes or no, or click.\nNo answer counts as No.'
-          : 'Click Allow. Voice can’t approve this.\nNo answer counts as No.');
+        setText(cNote, (c.voice && !c.detail
+          ? LX.tr('Say yes or no, or click.')
+          : LX.tr('Click Allow. Voice can’t approve this.')) + '\n' + LX.tr('No answer counts as No.'));
         drawConfirm();
       } else cState.id = null;
       // A question takes the whole panel: nothing else to read or press.
@@ -2340,7 +2340,7 @@
     const pvPanel = h('div', { class: 'pv-panel', 'aria-label': 'Preview of the panel' },
       h('div', { class: 'p-head' }, mark(28), h('span', { class: 'name' }, 'Heffy'), h('span', { class: 'p-status' }, 'Waiting for you'), h('span', { class: 'iconbtn' }, icon('gear'))),
       h('div', { class: 'p-confirm' }, h('div', { class: 'who' }, ringEl, h('span', { class: 'c-head' }, 'Heffy asks first')),
-        h('div', { class: 'c-sum' }, SAMPLE.q), h('div', { class: 'c-detail' }, SAMPLE.detail), pvActions, h('div', { class: 'c-note' }, 'Click Allow. Voice can’t approve this.\nNo answer counts as No.')));
+        h('div', { class: 'c-sum' }, SAMPLE.q), h('div', { class: 'c-detail' }, SAMPLE.detail), pvActions, h('div', { class: 'c-note' }, LX.tr('Click Allow. Voice can’t approve this.') + '\n' + LX.tr('No answer counts as No.'))));
     const preview = h('div', { class: 'preview' }, h('span', { class: 'pv-lab' }, 'Preview'), tabs, pvPanel);
     function draw() {
       preview.classList.toggle('dark', dark);

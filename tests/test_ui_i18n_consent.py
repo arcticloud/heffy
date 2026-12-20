@@ -253,6 +253,18 @@ process.stdout.write('ok');
     assert run_node(script, tmp_path) == "ok"
 
 
+SUMMARY_NOTE_KEYS = {
+    "Say yes or no, or click.": "Скажите «да» или «нет» или нажмите кнопку.",
+    "Click Allow. Voice can’t approve this.": "Нажмите «Разрешить». Голосом это подтвердить нельзя.",
+}
+
+
+def test_the_confirmation_note_lines_are_translated():
+    table = ru_files()["consent"]
+    for key, value in SUMMARY_NOTE_KEYS.items():
+        assert table.get(key) == value
+
+
 def test_the_table_merges_without_clashing_with_common():
     files = ru_files()
     assert len(files["consent"]) > 0
