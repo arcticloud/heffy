@@ -599,9 +599,9 @@ function Get-ImageStats([string]$Path) {
   } finally { $bmp.Dispose() }
 }
 
-function Save-HeffyUiDump {
-  # On failure: what Heffy's windows show (the panel shows the error text that
-  # app.log keeps as only its length) and the files the app left in its data.
+function Save-HeffyUiDump([string]$Name = 'heffy-ui') {
+  # What Heffy's windows show (the panel shows the error text that app.log
+  # keeps as only its length) and the files the app left in its data.
   try {
     $lines = @()
     $wins = @(Get-TopWindows)
@@ -633,7 +633,7 @@ function Save-HeffyUiDump {
         }
       } catch { $lines += ("  uia failed: " + $_.Exception.Message) }
     }
-    [System.IO.File]::WriteAllLines((Join-Path $LogsDir 'heffy-ui.txt'), [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
+    [System.IO.File]::WriteAllLines((Join-Path $LogsDir ($Name + '.txt')), [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
   } catch {}
   try {
     $src = Join-Path $env:LOCALAPPDATA 'Heffy'
@@ -1161,6 +1161,7 @@ try {
   else { Say ("brain ready; session mode " + $result.launch.session_mode + "; connected") }
   Start-Sleep -Milliseconds 800
   Save-Screen '02b-panel-ready'
+  Save-HeffyUiDump 'heffy-ui-02b'
 
   # ---------------------------------------------------------------- 7. English layout and the Ask Heffy input
   $panelWin = Get-HeffyWindow 'Heffy'
@@ -1364,6 +1365,7 @@ try {
   }
   Update-DialogWatch
   Save-Screen '08-final'
+  Save-HeffyUiDump 'heffy-ui-final'
 } catch {
   $err = $_.Exception.Message
   $script:FailStep = $script:Step
@@ -1372,7 +1374,7 @@ try {
   $result.errors += $err
   try { Update-DialogWatch } catch {}
   try { Save-Screen '99-on-error' } catch {}
-  try { Save-HeffyUiDump } catch {}
+  try { Save-HeffyUiDump 'heffy-ui-error' } catch {}
 } finally {
   # ------------------------------------------------------------------ collect logs, write result
   try {
