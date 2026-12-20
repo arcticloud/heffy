@@ -759,7 +759,7 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
 }
 
 public enum Heffy {
-    public static let version = "0.2.5"
+    public static let version = "0.2.6"
     public static let clientName = "Heffy.app/0.2"
     /// Value put in kCGEventSourceUserData on every event Heffy posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.
