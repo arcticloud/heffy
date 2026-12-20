@@ -313,8 +313,12 @@ public static class HeffyE2E {
   static extern bool SaferCreateLevel(uint scope, uint level, uint openFlags, out IntPtr levelHandle, IntPtr reserved);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferComputeTokenFromLevel(IntPtr levelHandle, IntPtr inToken, out IntPtr outToken, uint flags, IntPtr reserved);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferCloseLevel(IntPtr levelHandle);
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern bool DuplicateTokenEx(IntPtr existingToken, uint access, IntPtr tokenAttributes, int impersonationLevel, int tokenType, out IntPtr newToken);
   [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
   static extern bool CreateProcessAsUserW(IntPtr token, string appName, StringBuilder cmdLine, IntPtr procAttr, IntPtr threadAttr, bool inherit, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
 
   static int EnablePrivilege(IntPtr token, string name) {
     LUID luid;
@@ -331,36 +335,53 @@ public static class HeffyE2E {
   // Starts a program as the same user with a SAFER normal-user restricted
   // token (what `runas /trustlevel:0x20000` uses): TokenElevation is 0, while
   // the profile, Credential Manager, desktop and environment stay the caller's.
-  // Returns the new process id, or a negative code naming the failing call.
+  // Returns the new process id, or a negative code; StartUnelevatedError says
+  // which call failed and with what Windows error.
+  public static string StartUnelevatedError = "";
   public static int StartUnelevated(string commandLine) {
+    StartUnelevatedError = "";
     IntPtr procToken = IntPtr.Zero;
     IntPtr privToken = IntPtr.Zero;
     IntPtr level = IntPtr.Zero;
-    IntPtr newToken = IntPtr.Zero;
+    IntPtr saferToken = IntPtr.Zero;
+    IntPtr primaryToken = IntPtr.Zero;
     try {
-      if (!OpenProcessToken(GetCurrentProcess(), 0x0028, out privToken)) { return -1000 - Marshal.GetLastWin32Error(); }
-      int p1 = EnablePrivilege(privToken, "SeAssignPrimaryTokenPrivilege");
-      if (p1 != 0) { return -1100 + p1; }
-      int p2 = EnablePrivilege(privToken, "SeIncreaseQuotaPrivilege");
-      if (p2 != 0) { return -1200 + p2; }
-      if (!OpenProcessToken(GetCurrentProcess(), 0x0008, out procToken)) { return -2000 - Marshal.GetLastWin32Error(); }
+      // TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, and TOKEN_QUERY
+      if (!OpenProcessToken(GetCurrentProcess(), 0x0028, out privToken)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "OpenProcessToken(priv) error " + e; return -1000 - e; }
+      if (!OpenProcessToken(GetCurrentProcess(), 0x0008, out procToken)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "OpenProcessToken error " + e; return -2000 - e; }
       // SAFER_SCOPEID_USER = 2, SAFER_LEVELID_NORMALUSER = 0x20000, SAFER_LEVEL_OPEN = 1
-      if (!SaferCreateLevel(2, 0x20000, 1, out level, IntPtr.Zero)) { return -3000 - Marshal.GetLastWin32Error(); }
-      if (!SaferComputeTokenFromLevel(level, procToken, out newToken, 0, IntPtr.Zero)) { return -4000 - Marshal.GetLastWin32Error(); }
+      if (!SaferCreateLevel(2, 0x20000, 1, out level, IntPtr.Zero)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "SaferCreateLevel error " + e; return -3000 - e; }
+      if (!SaferComputeTokenFromLevel(level, procToken, out saferToken, 0, IntPtr.Zero)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "SaferComputeTokenFromLevel error " + e; return -4000 - e; }
+      // MAXIMUM_ALLOWED, SecurityImpersonation, TokenPrimary
+      if (!DuplicateTokenEx(saferToken, 0x02000000, IntPtr.Zero, 2, 1, out primaryToken)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "DuplicateTokenEx error " + e; return -4500 - e; }
+      // Administrators do not hold SeAssignPrimaryTokenPrivilege, but
+      // CreateProcessAsUser does not need it for a restricted token derived
+      // from the caller's own token. SeIncreaseQuotaPrivilege is still tried.
+      int quota = EnablePrivilege(privToken, "SeIncreaseQuotaPrivilege");
       STARTUPINFO si = new STARTUPINFO();
       si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
       si.lpDesktop = "winsta0\\default";
       PROCESS_INFORMATION pi;
       StringBuilder cmd = new StringBuilder(commandLine);
-      if (!CreateProcessAsUserW(newToken, null, cmd, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, null, ref si, out pi)) {
-        return -5000 - Marshal.GetLastWin32Error();
+      if (!CreateProcessAsUserW(primaryToken, null, cmd, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, null, ref si, out pi)) {
+        int e1 = Marshal.GetLastWin32Error();
+        StringBuilder cmd2 = new StringBuilder(commandLine);
+        STARTUPINFO si2 = new STARTUPINFO();
+        si2.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+        si2.lpDesktop = "winsta0\\default";
+        if (!CreateProcessWithTokenW(primaryToken, 0, null, cmd2, 0, IntPtr.Zero, null, ref si2, out pi)) {
+          int e2 = Marshal.GetLastWin32Error();
+          StartUnelevatedError = "CreateProcessAsUser error " + e1 + " (SeIncreaseQuotaPrivilege " + quota + "); CreateProcessWithToken error " + e2;
+          return -5000 - e2;
+        }
       }
       int started = pi.dwProcessId;
       CloseHandle(pi.hThread);
       CloseHandle(pi.hProcess);
       return started;
     } finally {
-      if (newToken != IntPtr.Zero) { CloseHandle(newToken); }
+      if (primaryToken != IntPtr.Zero) { CloseHandle(primaryToken); }
+      if (saferToken != IntPtr.Zero) { CloseHandle(saferToken); }
       if (level != IntPtr.Zero) { SaferCloseLevel(level); }
       if (procToken != IntPtr.Zero) { CloseHandle(procToken); }
       if (privToken != IntPtr.Zero) { CloseHandle(privToken); }
@@ -504,6 +525,16 @@ function Update-DialogWatch([switch]$Baseline) {
       if ($isDlg) {
         $key = "{0}|{1}|{2}" -f $w.Process, $w.Class, $w.Title
         $detail = "{0} [{1}] '{2}' rect {3}" -f $w.Process, $w.Class, $w.Title, ($w.Rect -join ',')
+        if ($w.Process -eq 'SystemPropertiesPerformance') {
+          # The windows-latest image opens Performance Options by itself; it is
+          # not Heffy's window and must not fail the walk.
+          if (-not $script:DlgSeen.ContainsKey($key)) {
+            $script:DlgSeen[$key] = $true
+            [void]$script:PreexistingDialogs.Add([ordered]@{ time = (Get-Date).ToString('o'); kind = 'environment'; detail = $detail; key = $key })
+            Say ("environment window ignored (not Heffy): [$kind] $detail")
+          }
+          continue
+        }
         if ($Baseline) {
           # Already open before Heffy starts (e.g. a window the clean VM image
           # left behind): record it as preexisting, never as Heffy's question.
@@ -701,7 +732,7 @@ function Start-HeffyApp([string]$Exe, [string]$Arguments = '') {
     # normal-user restricted token of the same user instead; its profile,
     # Credential Manager and desktop stay the caller's.
     $started = [HeffyE2E]::StartUnelevated($line)
-    if ($started -le 0) { throw ("could not start Heffy with a non-admin token (error " + $started + "): " + $line) }
+    if ($started -le 0) { throw ("could not start Heffy with a non-admin token (error " + $started + "; " + [HeffyE2E]::StartUnelevatedError + "): " + $line) }
     $elevation = [HeffyE2E]::ProcessElevation($started)
     Say ("launched with a normal-user restricted token (current shell is elevated): pid {0} token elevation {1}: {2}" -f $started, $elevation, $line)
   } else {
