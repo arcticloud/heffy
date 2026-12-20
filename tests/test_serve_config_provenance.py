@@ -123,3 +123,37 @@ def test_a_local_planner_with_a_remote_decider_names_only_the_decider(isolated):
         '[base_urls]\nollama = "http://127.0.0.1:11434/v1"\n'
     )
     assert disclosure.recipients(load_config()) == ["OpenAI"]
+
+
+def test_a_toml_base_url_override_for_openai_names_the_other_server(isolated):
+    isolated(
+        'provider = "openai:gpt-6-luna"\ndecider = "local"\nstt = "off"\n'
+        '[base_urls]\nopenai = "https://other.example/v1"\n'
+    )
+    assert disclosure.recipient("openai:gpt-6-luna", load_config()) == "the OpenAI-compatible server at other.example"
+
+
+def test_an_openai_base_url_equal_to_the_official_one_is_still_openai(isolated):
+    isolated(
+        'provider = "openai:gpt-6-luna"\ndecider = "local"\nstt = "off"\n'
+        '[base_urls]\nopenai = "https://api.openai.com/v1"\n'
+    )
+    assert disclosure.recipients(load_config()) == ["OpenAI"]
+
+
+def test_a_loopback_base_url_override_for_openai_stays_on_this_computer(isolated):
+    isolated(
+        'provider = "openai:gpt-6-luna"\ndecider = "local"\nstt = "off"\n'
+        '[base_urls]\nopenai = "http://127.0.0.1:1234/v1"\n'
+    )
+    assert disclosure.recipient("openai:gpt-6-luna", load_config()) is None
+
+
+def test_an_env_base_url_override_for_openai_behaves_like_toml(isolated, monkeypatch):
+    isolated('provider = "openai:gpt-6-luna"\ndecider = "local"\nstt = "off"\n')
+    monkeypatch.setenv("HEFFY_OPENAI_BASE_URL", "https://other.example/v1")
+    assert disclosure.recipient("openai:gpt-6-luna", load_config()) == "the OpenAI-compatible server at other.example"
+    monkeypatch.setenv("HEFFY_OPENAI_BASE_URL", "https://api.openai.com/v1")
+    assert disclosure.recipient("openai:gpt-6-luna", load_config()) == "OpenAI"
+    monkeypatch.setenv("HEFFY_OPENAI_BASE_URL", "http://127.0.0.1:1234/v1")
+    assert disclosure.recipient("openai:gpt-6-luna", load_config()) is None
