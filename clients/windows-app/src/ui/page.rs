@@ -1397,7 +1397,9 @@ mod tests {
         // S20: the open microphone takes the header's words and its red dot.
         assert!(panel.contains("const micOpen = !!wk.listening || !!v.listening;"));
         assert!(panel.contains("statusText.classList.toggle('hot', micOpen);"));
-        assert!(panel.contains("word = wk.heard ? 'Listening to you' : 'Listening for \u{201C}' + name + '\u{201D}';"));
+        assert!(
+            panel.contains("word = wk.heard ? 'Listening to you' : LX.f('Listening for \u{201C}{0}\u{201D}', name);")
+        );
         assert!(CSS.contains(".p-status.hot .rec-dot { display: inline-block; }"));
         let head = &panel[..panel.find("const head").unwrap()];
         assert!(head.contains("role: 'status'"), "the header's words are read out");
@@ -1968,8 +1970,8 @@ mod tests {
             "the id only as small text"
         );
         assert!(
-            JS.contains("text: 'Live talk needs ' + article + vendor + ' key.'")
-                && JS.contains("button: 'Add ' + vendor + ' key'")
+            JS.contains("const template = /^[AEIOU]/.test(vendor) ? 'Live talk needs an {0} key.' : 'Live talk needs a {0} key.';")
+                && JS.contains("text: LX.f(template, vendor), button: LX.f('Add {0} key', vendor)")
         );
         assert!(JS.contains("text: 'Live talk is ready.'"));
         assert!(JS.contains("const LIVE_KEY = { 'gemini-live': ['GEMINI_API_KEY', 'Gemini'], 'gemini-duplex': ['GEMINI_API_KEY', 'Gemini'], 'openai-realtime': ['OPENAI_API_KEY', 'OpenAI'] };"));
