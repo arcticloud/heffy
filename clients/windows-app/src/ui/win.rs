@@ -553,7 +553,8 @@ fn refresh_webview(controller: &ICoreWebView2Controller, hwnd: HWND) -> bool {
 /// not stop the following ones: the bounds are restored even when the
 /// notify or the nudge was refused, so an earlier failed refresh cannot
 /// leave the host undersized forever. The refresh only counts as done when
-/// the notify AND the real bounds restore went through.
+/// the notify, the required nudge (for a normal rect), and the real bounds
+/// restore all went through.
 fn refresh_flow(
     mut notify: impl FnMut() -> bool,
     mut nudge: impl FnMut(RECT) -> bool,
@@ -570,8 +571,11 @@ fn refresh_flow(
             right: r.right - 1,
             bottom: r.bottom - 1,
         };
-        let _ = nudge(shifted);
-        restore(r)
+        let nudged = nudge(shifted);
+        // The restore always runs, even when the nudge was refused, so an
+        // earlier failed refresh cannot leave the host undersized forever.
+        let restored = restore(r);
+        nudged && restored
     } else {
         restore(r)
     };
@@ -3043,18 +3047,22 @@ mod panel_tests {
         assert_eq!(*tries.borrow(), vec![10, 20, 10, 10, 20, 10]);
     }
 
-    /// Review round 2, finding 3: a refused position notify must not stop
-    /// the bounds restoration, so a host left undersized by an earlier
-    /// failed refresh is still given its real rect; the refresh only counts
-    /// as done when the notify AND the real bounds went through.
-    #[test]
-    fn a_refused_notify_still_restores_the_bounds() {
-        let rect = RECT {
+    fn normal_rect() -> RECT {
+        RECT {
             left: 0,
             top: 0,
             right: 400,
             bottom: 300,
-        };
+        }
+    }
+
+    /// Review round 2, finding 3: a refused position notify must not stop
+    /// the bounds restoration, so a host left undersized by an earlier
+    /// failed refresh is still given its real rect; the refresh only counts
+    /// as done when the notify, the nudge and the real bounds went through.
+    #[test]
+    fn a_refused_notify_still_restores_the_bounds() {
+        let rect = normal_rect();
         let bounds = std::rc::Rc::new(std::cell::RefCell::new(Vec::<RECT>::new()));
         // Notify refused: the nudge and the real bounds are still set, but
         // the refresh is not done and will be retried.
@@ -3072,9 +3080,40 @@ mod panel_tests {
         assert!(!super::refresh_flow(&mut notify, &mut nudge, &mut restore, rect));
         assert_eq!(bounds.borrow().len(), 2, "nudge and restore were attempted");
         assert_eq!(bounds.borrow()[1], rect, "the real rect was restored");
-        // Nudge refused: the restore still runs and the refresh succeeds.
-        bounds.borrow_mut().clear();
-        let mut nudge = |_: RECT| false;
+    }
+
+    /// Review round 2, finding 2: a refused bounds nudge is not a successful
+    /// refresh, so the queue retries the host, but the real bounds are still
+    /// restored.
+    #[test]
+    fn a_refused_nudge_is_not_done_and_still_restores_the_bounds() {
+        let rect = normal_rect();
+        let bounds = std::rc::Rc::new(std::cell::RefCell::new(Vec::<RECT>::new()));
+        let pushed = bounds.clone();
+        let mut nudge = move |n: RECT| {
+            pushed.borrow_mut().push(n);
+            false
+        };
+        let pushed = bounds.clone();
+        let mut restore = move |b: RECT| {
+            pushed.borrow_mut().push(b);
+            true
+        };
+        let mut notify = || true;
+        assert!(!super::refresh_flow(&mut notify, &mut nudge, &mut restore, rect));
+        assert_eq!(bounds.borrow().len(), 2, "nudge and restore were attempted");
+        assert_eq!(bounds.borrow()[1], rect, "the real rect was restored");
+    }
+
+    #[test]
+    fn a_successful_nudge_and_restore_counts_as_done() {
+        let rect = normal_rect();
+        let bounds = std::rc::Rc::new(std::cell::RefCell::new(Vec::<RECT>::new()));
+        let pushed = bounds.clone();
+        let mut nudge = move |n: RECT| {
+            pushed.borrow_mut().push(n);
+            true
+        };
         let pushed = bounds.clone();
         let mut restore = move |b: RECT| {
             pushed.borrow_mut().push(b);
@@ -3082,9 +3121,22 @@ mod panel_tests {
         };
         let mut notify = || true;
         assert!(super::refresh_flow(&mut notify, &mut nudge, &mut restore, rect));
-        assert_eq!(bounds.borrow().len(), 1);
-        assert_eq!(bounds.borrow()[0], rect);
-        // A tiny rect is only restored, never nudged.
+        assert_eq!(bounds.borrow().len(), 2, "nudge and restore were attempted");
+        assert_eq!(
+            bounds.borrow()[0],
+            RECT {
+                left: rect.left,
+                top: rect.top,
+                right: rect.right - 1,
+                bottom: rect.bottom - 1,
+            },
+            "the nudge shifted the rect by one pixel"
+        );
+        assert_eq!(bounds.borrow()[1], rect, "the real rect was restored");
+    }
+
+    #[test]
+    fn a_tiny_rect_is_restored_without_a_nudge() {
         let tiny = RECT {
             left: 0,
             top: 0,
@@ -3107,8 +3159,11 @@ mod panel_tests {
         ));
         assert_eq!(nudged, 0);
         assert_eq!(restored, vec![tiny]);
-        // A refused restore is not done.
-        assert!(!super::refresh_flow(|| true, |_| true, |_| false, rect));
+    }
+
+    #[test]
+    fn a_refused_restore_is_not_done() {
+        assert!(!super::refresh_flow(|| true, |_| true, |_| false, normal_rect()));
     }
 
     fn fake(
