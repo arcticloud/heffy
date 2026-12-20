@@ -22,7 +22,6 @@
   "I need to hear, see and act. Windows lets desktop apps see the screen and act. Only the microphone has a switch.": "Мне нужно слышать, видеть и действовать. Windows разрешает обычным приложениям смотреть на экран и нажимать кнопки без отдельного разрешения. Свой переключатель есть только у микрофона.",
   "Hears you while you hold the talk keys, and listens on this PC for its name while the wake word is on.": "Слышит вас, пока вы держите клавиши разговора. Когда включено имя для вызова, ждёт своё имя прямо на этом компьютере.",
   "Turn on “Let desktop apps access your microphone” in Windows Settings.": "Включите в Параметрах Windows пункт «Разрешить классическим приложениям доступ к микрофону».",
-  "Open Settings": "Открыть Параметры",
   "See the screen": "Видеть экран",
   "Sees your screen so it knows where to click. Windows needs no switch for this; you agreed to what is sent on this step.": "Смотрит на ваш экран, чтобы понимать, куда нажимать. Для этого Windows не нужен отдельный переключатель, а на этом шаге вы соглашаетесь с тем, что отправляется.",
   "Press buttons and type": "Нажимать кнопки и печатать",
