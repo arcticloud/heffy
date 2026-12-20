@@ -242,3 +242,58 @@ def test_the_session_brain_knows_a_request_the_early_act_started(tmp_path):
         assert b2.is_spoken()
     finally:
         s.tasks.close()
+
+
+# ------------------------------------------- round 2: echoed words in commands, and lines an old prompt queued
+DICTATED = "zebra quartz marmalade"
+
+
+def test_a_spoken_runs_commands_keep_their_text_out_of_the_log(tmp_path):
+    brain, provider, backend, _ = make(
+        [f'type "{DICTATED}"\nopen "https://example.com/search?q=zebra"\n', 'done "ok"\n']
+    )
+    brain.mark_spoken()
+    result, log = logged_run(tmp_path, brain)
+    assert result.status == "done"
+    assert DICTATED not in log and "zebra" not in log
+    assert "<text: " in log and "type" in log  # the verb stays, the argument does not
+    # The action itself is unchanged: it ran, and the model is told what it did, with the real text.
+    assert [t.command for t in result.timings][0] == f'type "{DICTATED}"'
+    assert f'type "{DICTATED}"' in told(provider, 1)
+
+
+def test_a_typed_runs_commands_are_logged_as_before(tmp_path):
+    brain, _, _, _ = make([f'type "{DICTATED}"\n', 'done "ok"\n'])
+    _, log = logged_run(tmp_path, brain)
+    assert DICTATED in log
+
+
+class AmendMidReply(FakeProvider):
+    """The person's final words arrive while the reply is still streaming: after the first line, before the second."""
+
+    def __init__(self, script):
+        super().__init__(script=script, chunk=5)
+        self.brain = None
+        self.done = False
+
+    async def stream(self, *args, **kwargs):
+        text = ""
+        async for piece in super().stream(*args, **kwargs):
+            text += piece if isinstance(piece, str) else getattr(piece, "text", "")
+            yield piece
+            if len(self.calls) == 1 and not self.done and "click 10 10\n" in text:
+                self.done = True
+                await asyncio.sleep(0.2)  # the dispatcher sends the first line
+                self.brain.amend_request(NEW, NOTE)
+
+
+def test_lines_an_obsolete_prompt_queued_are_not_sent_after_the_amend():
+    brain, _, backend, _ = make(["x"])
+    provider = AmendMidReply(["click 10 10\nclick 20 20\nclick 30 30\n", 'done "ok"\n'])
+    provider.brain = brain
+    brain.provider = provider
+    result = asyncio.run(brain.run("open Chrome"))
+    downs = [(round(e.x), round(e.y)) for e in backend.posted if e.kind == "mouse_down"]
+    assert len(downs) == 1  # the line already sent stays sent, the ones planned for the old request do not run
+    assert result.status == "done" and len(provider.calls) == 2
+    assert f"Task: {NEW}" in told(provider, 1)  # and the amended request is planned again
