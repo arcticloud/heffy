@@ -666,8 +666,10 @@
     if (!spec) return { ready: false, name, vendor: null, text: 'Live talk needs a model.', button: null };
     if (need && !keySaved(need[0])) {
       const vendor = need[1];
-      const article = /^[AEIOU]/.test(vendor) ? 'an ' : 'a ';
-      return { ready: false, name, vendor, text: 'Live talk needs ' + article + vendor + ' key.', button: 'Add ' + vendor + ' key' };
+      /* 027-ru-panel start */
+      const template = /^[AEIOU]/.test(vendor) ? 'Live talk needs an {0} key.' : 'Live talk needs a {0} key.';
+      return { ready: false, name, vendor, text: LX.f(template, vendor), button: LX.f('Add {0} key', vendor) };
+      /* 027-ru-panel end */
     }
     return { ready: true, name, text: 'Live talk is ready.', button: null };
   }
@@ -770,15 +772,15 @@
   const pad = (n) => String(n).padStart(2, '0');
   const elapsed = (s) => Math.floor(s / 60) + ':' + pad(Math.floor(s % 60));
   function duration(s) {
-    if (s < 10) return s.toFixed(1) + ' s';
-    if (s < 60) return Math.round(s) + ' s';
-    if (s < 3600) return Math.round(s / 60) + ' min';
-    return Math.round(s / 3600) + ' h';
+    if (s < 10) return LX.f('{0} s', s.toFixed(1));
+    if (s < 60) return LX.f('{0} s', Math.round(s));
+    if (s < 3600) return LX.f('{0} min', Math.round(s / 60));
+    return LX.f('{0} h', Math.round(s / 3600));
   }
   function ago(t) {
     const s = nowS() - t;
-    if (s < 3600) return Math.max(1, Math.floor(s / 60)) + ' m';
-    if (s < 86400) return Math.floor(s / 3600) + ' h';
+    if (s < 3600) return LX.f('{0} m', Math.max(1, Math.floor(s / 60)));
+    if (s < 86400) return LX.f('{0} h', Math.floor(s / 3600));
     return new Date(t * 1000).toLocaleDateString(undefined, { weekday: 'short' });
   }
   const clock = (t) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -1151,11 +1153,14 @@
   // before the first automatic check, or a downloaded update with Restart.
   // Settings > About > Updates has the rest.
   const UP = () => (V && V.update) || {};
-  const mb = (bytes) => Math.max(1, Math.round((bytes || 0) / 1048576)) + ' MB';
+  const mb = (bytes) => LX.f('{0} MB', Math.max(1, Math.round((bytes || 0) / 1048576)));
   function lastChecked(t) {
-    if (!t) return 'Heffy has not checked for updates yet.';
+    if (!t) return LX.tr('Heffy has not checked for updates yet.');
     const d = dayOf(t);
-    return 'Last checked ' + (d === 'Today' || d === 'Yesterday' ? d.toLowerCase() + ' at ' + clock(t) : 'on ' + d.replace(/\.$/, '')) + '.';
+    /* 027-ru-panel start */
+    if (d === 'Today' || d === 'Yesterday') return LX.f('Last checked {0} at {1}.', LX.tr(d).toLowerCase(), clock(t));
+    return LX.f('Last checked on {0}.', d.replace(/\.$/, ''));
+    /* 027-ru-panel end */
   }
   function UpdateCard() {
     // "Later" folds the ready card into one line for this version.
@@ -1204,8 +1209,8 @@
       setText(pfAct, u.refusal_action || '');
       show(refusedCard, !asking && refused);
       /* 026-L4-preflight end */
-      setText(rTitle, 'Heffy ' + (u.version || '') + ' is ready to install');
-      setText(lineText, 'Heffy ' + (u.version || '') + (u.declined ? ' installs when you press Restart.' : ' installs when you quit.'));
+      setText(rTitle, LX.f('Heffy {0} is ready to install', u.version || ''));
+      setText(lineText, LX.f(u.declined ? 'Heffy {0} installs when you press Restart.' : 'Heffy {0} installs when you quit.', u.version || ''));
       setText(rText, u.declined
         ? 'Windows asked for permission last time and did not get it, so Heffy waits until you press Restart.'
         : 'It installs when you quit Heffy. If you want it now, press Restart. Windows asks for permission first, and your settings stay as they are.');
@@ -1235,7 +1240,7 @@
     const statusWord = h('span', { class: 'ell' });
     const statusText = h('span', { class: 'p-status', role: 'status' }, h('span', { class: 'rec-dot', 'aria-hidden': 'true' }), statusWord);
     const headArt = h('span', { class: 'head-art' }, mark(28));
-    const head = h('div', { class: 'p-head' }, headArt, h('span', { class: 'name' }, 'Heffy'), statusText,
+    const head = h('div', { class: 'p-head' }, headArt, h('span', { class: 'name' }, LX.raw('Heffy')), statusText,
       h('button', { class: 'iconbtn', type: 'button', title: 'Settings', 'aria-label': 'Settings', onclick: () => send({ type: 'open_settings' }) }, icon('gear')));
 
     // No model, one that is starting or failed, or one Heffy did not start.
@@ -1273,7 +1278,7 @@
     const release = () => { if (holding) { holding = false; send({ type: 'talk_up' }); } };
     mic.addEventListener('pointerup', release);
     mic.addEventListener('pointercancel', release);
-    const askKeys = h('span', { class: 'kbd', title: 'Hold to talk from any app. Instant commands need no model: ' + INSTANT.join(', ') + '.' });
+    const askKeys = h('span', { class: 'kbd', title: LX.f('Hold to talk from any app. Instant commands need no model: {0}.', INSTANT.join(', ')) });
     // What Heffy heard, in the bar itself while you talk, with the level.
     const heardText = h('span', { class: 'said', 'aria-label': 'Heard' });
     const wave = h('span', { class: 'wave', 'aria-hidden': 'true' }, [0, 1, 2, 3, 4].map(() => h('i')));
@@ -1289,7 +1294,7 @@
       const ls = liveState(V.settings);
       if (!V.live_on && !ls.ready) return;
       send({ type: 'live', on: !V.live_on });
-    } }, h('span', { class: 'ldot', 'aria-hidden': 'true' }), 'Live');
+    } }, h('span', { class: 'ldot', 'aria-hidden': 'true' }), LX.raw('Live'));
     /* 026-B1-messages end */
     // UX-3a: the panel keeps the two everyday choices in front (Show me,
     // Do it) and folds Drive and Guide into More modes. The values sent to
@@ -1507,14 +1512,16 @@
       show(realBtn, !!d && !why && !v.background_hint && !s.background_hint_dismissed);
       show(workBtn, !!(o && o.button));
       setText(workBtn, (o && o.button) || '');
-      workBtn.title = o && o.button ? 'Lets me act inside ' + o.name + ' while you keep working. Settings → General changes it.' : '';
+      workBtn.title = o && o.button ? LX.f('Lets me act inside {0} while you keep working. Settings → General changes it.', o.name) : '';
       show(outNext, !!why);
       if (why) {
-        setText(outWhy, why[0] + ' ');
+        /* 027-ru-panel start */
+        setText(outWhy, LX.tr(why[0]) + ' ');
+        /* 027-ru-panel end */
         setText(outFix, why[1]);
         outFix.onclick = why[2];
       }
-      realBtn.title = 'Switches to Do it and does it on your screen';
+      realBtn.title = LX.tr('Switches to Do it and does it on your screen');
       show(outActs, !!(o ? o.button : d));
       settleOut();
     }
@@ -1579,8 +1586,8 @@
         const last = i === shown.length - 1;
         const kind = !last ? 'done' : waiting ? 'waiting' : 'active';
         let when = '';
-        if (kind === 'done') when = ((s.t1 - s.t0) || 0).toFixed(1) + ' s';
-        if (kind === 'waiting') when = 'in ' + Math.max(0, Math.ceil(v.settings.countdown - (nowS() - log.waitFrom))) + ' s';
+        if (kind === 'done') when = LX.f('{0} s', ((s.t1 - s.t0) || 0).toFixed(1));
+        if (kind === 'waiting') when = LX.f('in {0} s', Math.max(0, Math.ceil(v.settings.countdown - (nowS() - log.waitFrom))));
         return h('div', { class: 'step ' + kind }, glyph(kind), h('span', { class: 't' }, s.text), h('span', { class: 'when' }, when));
       });
       steps.replaceChildren(...rows);
@@ -1608,24 +1615,32 @@
       let full = word;
       if (wt.on) {
         word = 'Testing the name';
-        full = word + '. Microphone on: listening for \u201C' + (wt.word || name) + '\u201D, nothing is kept.';
+        /* 027-ru-panel start */
+        full = LX.f('{0}. Microphone on: listening for “{1}”, nothing is kept.', LX.tr(word), wt.word || name);
+        /* 027-ru-panel end */
       } else if (wk.listening) {
-        full = word + '. Microphone on: ' + (wk.heard ? 'heard the name, listening to the request.' : 'listening for “' + name + '”.');
-        word = wk.heard ? 'Listening to you' : 'Listening for “' + name + '”';
+        /* 027-ru-panel start */
+        full = LX.f('{0}. Microphone on: {1}', LX.tr(word), wk.heard
+          ? LX.tr('heard the name, listening to the request.')
+          : LX.f('listening for “{0}”', name));
+        word = wk.heard ? 'Listening to you' : LX.f('Listening for “{0}”', name);
+        /* 027-ru-panel end */
       } else if (v.listening) {
         word = 'Listening';
         full = 'Microphone on: listening while you hold the talk key.';
       } else if (wk.off && (!ready || word === 'Ready')) {
         // On in Settings, not listening: the short reason, never the name.
-        full = wk.off + '. ' + word;
+        /* 027-ru-panel start */
+        full = LX.tr(wk.off) + '. ' + LX.tr(word);
+        /* 027-ru-panel end */
         word = wk.off;
       }
       statusText.classList.toggle('hot', micOpen);
       // The test of the name holds the microphone too: the same red dot.
       if (wt.on) statusText.classList.add('hot');
       setText(statusWord, word);
-      statusText.title = full;
-      statusText.setAttribute('aria-label', full);
+      statusText.title = LX.tr(full);
+      statusText.setAttribute('aria-label', LX.tr(full));
 
       // S7b: a model Heffy did not start cannot prove whose it is.
       const unverified = ready && !!v.brain_unverified;
@@ -1708,7 +1723,7 @@
       const canLive = !!(ls.ready || v.live_on);
       show(live, ready && !asking && !busy && canLive);
       live.setAttribute('aria-checked', String(!!v.live_on));
-      live.title = v.live_on ? 'Live is on: talk while it watches and acts. Click to stop.' : 'Live: talk while it watches and acts';
+      live.title = v.live_on ? LX.tr('Live is on: talk while it watches and acts. Click to stop.') : LX.tr('Live: talk while it watches and acts');
       live.classList.toggle('unset', !v.live_on && !ls.ready);
       /* 026-B1-messages end */
       show(goes, ready);
@@ -1718,10 +1733,10 @@
       } else show(goesFull, false);
       if (!ready) goes.setAttribute('aria-expanded', 'false');
       const talk = (v.ui && v.ui.talk) || fmtShortcut(v.settings.talk_shortcut);
-      setText(askKeys, talk);
+      setText(askKeys, LX.raw(talk));
       mic.classList.toggle('on', !!v.listening);
       ask.classList.toggle('rec', !!v.listening);
-      mic.setAttribute('aria-label', v.listening ? 'Listening' : 'Talk: hold ' + talk);
+      mic.setAttribute('aria-label', v.listening ? LX.tr('Listening') : LX.f('Talk: hold {0}', talk));
       ring.style.transform = 'scale(' + (1 + Math.min(1, v.mic_level || 0) * 0.6).toFixed(3) + ')';
       const heard = !asking && !!v.transcript && (v.listening || v.buddy === 'thinking');
       show(heardText, heard);
@@ -1763,7 +1778,7 @@
         answerText.classList.toggle('list', !!list);
       }
       setText(answerHead, v.answer_local ? 'From Heffy' : 'Answer from the AI model');
-      answerHead.title = v.answer_local ? 'Heffy wrote this on this PC. No AI model was asked.' : 'Written by the AI model, not by Heffy';
+      answerHead.title = v.answer_local ? LX.tr('Heffy wrote this on this PC. No AI model was asked.') : LX.tr('Written by the AI model, not by Heffy');
       answerText.classList.toggle('full', !!v.answer_local);
       show(insertBtn, !v.answer_local);
 
@@ -2926,15 +2941,15 @@
       setText(pfSent, u.refusal_sentence || '');
       setText(pfBtn, u.refusal_action || '');
       /* 026-L4-preflight end */
-      setText(title, 'Heffy ' + (v.version || ''));
+      setText(title, LX.raw('Heffy ' + (v.version || '')));
       const busy = u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'verifying' || u.phase === 'installing';
       let line;
       if (u.phase === 'checking') line = 'Checking GitHub for a new version…';
-      else if (u.phase === 'downloading') line = 'Downloading Heffy ' + u.version + ' (' + mb(u.size) + '). You can keep working.';
+      else if (u.phase === 'downloading') line = LX.f('Downloading Heffy {0} ({1}). You can keep working.', u.version, mb(u.size));
       else if (u.phase === 'verifying') line = 'Checking the downloaded update again…';
-      else if (u.phase === 'ready' && u.declined) line = 'Heffy ' + u.version + ' is downloaded and checked. It installs when you press Restart.';
-      else if (u.phase === 'ready') line = 'Heffy ' + u.version + ' is downloaded and checked. It installs when you quit Heffy.';
-      else if (u.phase === 'installing') line = 'Installing Heffy ' + u.version + '.';
+      else if (u.phase === 'ready' && u.declined) line = LX.f('Heffy {0} is downloaded and checked. It installs when you press Restart.', u.version);
+      else if (u.phase === 'ready') line = LX.f('Heffy {0} is downloaded and checked. It installs when you quit Heffy.', u.version);
+      else if (u.phase === 'installing') line = LX.f('Installing Heffy {0}.', u.version);
       else line = lastChecked(u.last_check);
       setText(state, line);
       const pct = Math.round((u.progress || 0) * 100);
