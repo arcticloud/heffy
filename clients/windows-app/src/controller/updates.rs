@@ -122,6 +122,9 @@ pub(super) struct Updates {
     /// The answer is “there is a release, but not for this copy”: the one
     /// action is the releases page, never Check again.
     release_only: bool,
+    /// The newer version a check found and this copy does not download
+    /// (empty when none): the panel, Settings and the tray light up for it.
+    available: String,
     /// The waiter's last refusal, shown in the UI until dismissed.
     refusal: Option<crate::preflight::Code>,
     /// The last update result read back from `update-result.json`.
@@ -139,6 +142,7 @@ impl Controller {
         self.upd.started = Some(Instant::now());
         self.upd.result_attempts = 0;
         self.upd.release_only = false;
+        self.upd.available.clear();
         self.upd.last = None;
         self.upd.repairing = false;
         if self.ports.updates.elevated() {
@@ -226,6 +230,7 @@ impl Controller {
         self.upd.message.clear();
         self.upd.error = false;
         self.upd.release_only = false;
+        self.upd.available.clear();
         self.upd.result_started = now_unix();
         self.upd.result_version.clear();
         self.upd.result_attempts = 0;
@@ -296,6 +301,7 @@ impl Controller {
                 if !self.ports.updates.can_install() {
                     self.upd.message = format!("Heffy {} is out. Get it from the releases page.", offer.version);
                     self.upd.release_only = true;
+                    self.upd.available = offer.version.clone();
                     return;
                 }
                 if waiting
@@ -702,6 +708,7 @@ impl Controller {
         self.upd.message.clear();
         self.upd.error = false;
         self.upd.release_only = false;
+        self.upd.available.clear();
         self.upd.phase = Phase::Verifying;
         self.upd.result_started = now_unix();
         self.upd.result_version = target;
@@ -854,6 +861,11 @@ impl Controller {
             last_result,
             last_result_ok,
             repair,
+            available: if self.ports.updates.elevated() {
+                String::new()
+            } else {
+                u.available.clone()
+            },
         }
     }
 }

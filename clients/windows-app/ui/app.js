@@ -1127,6 +1127,17 @@
   // Settings > About > Updates has the rest.
   const UP = () => (V && V.update) || {};
   const mb = (bytes) => Math.max(1, Math.round((bytes || 0) / 1048576)) + ' MB';
+  /* 026-update-glow start */
+  // A new Heffy is available: being downloaded or ready, or found by a check
+  // on a copy that only reports it. Never for an error alone, never while
+  // Heffy runs as administrator (the tray tooltip follows the same rule).
+  const updateGlow = (u) => {
+    if (!u || u.admin) return null;
+    if ((u.phase === 'downloading' || u.phase === 'verifying' || u.phase === 'ready') && u.version) return { version: u.version, ready: u.phase === 'ready' };
+    if (u.phase === 'idle' && u.available) return { version: u.available, ready: false };
+    return null;
+  };
+  /* 026-update-glow end */
   function lastChecked(t) {
     if (!t) return 'Heffy has not checked for updates yet.';
     const d = dayOf(t);
@@ -1210,7 +1221,31 @@
     const statusWord = h('span', { class: 'ell' });
     const statusText = h('span', { class: 'p-status', role: 'status' }, h('span', { class: 'rec-dot', 'aria-hidden': 'true' }), statusWord);
     const headArt = h('span', { class: 'head-art' }, mark(28));
-    const head = h('div', { class: 'p-head' }, headArt, h('span', { class: 'name' }, 'Heffy'), statusText,
+    /* 026-update-glow start */
+    // The pill after the name: a downloaded update restarts Heffy with a real
+    // click (like the Restart button); anything else opens Settings > System.
+    const pillPart = () => {
+      const t = h('span', { class: 'ell' });
+      return { t, label: h('span', { class: 'upd-pill-in' }, h('span', { class: 'upd-dot', 'aria-hidden': 'true' }), t) };
+    };
+    const pillA = pillPart();
+    const pillB = pillPart();
+    const pillRestart = answerButtons(() => 0, () => true)(pillA.label, '', () => ({ type: 'restart_to_update' }),
+      { base: 'upd-pill', attrs: { title: 'Restart Heffy to install the update' } });
+    const pillOpen = h('button', { class: 'upd-pill', type: 'button', title: 'See the update in Settings',
+      onclick: () => send({ type: 'open_settings_at', tab: 'system:updates' }) }, pillB.label);
+    on((v) => {
+      const g = updateGlow(v.update);
+      const text = g ? 'Update ' + g.version : '';
+      setText(pillA.t, text);
+      setText(pillB.t, text);
+      const restart = !!g && g.ready && !!v.update.can_install;
+      show(pillRestart, restart);
+      show(pillOpen, !!g && !restart);
+    });
+    /* 026-update-glow end */
+    const head = h('div', { class: 'p-head' }, headArt, h('span', { class: 'name' }, 'Heffy'),
+      /* 026-update-glow start */ pillRestart, pillOpen, /* 026-update-glow end */ statusText,
       h('button', { class: 'iconbtn', type: 'button', title: 'Settings', 'aria-label': 'Settings', onclick: () => send({ type: 'open_settings' }) }, icon('gear')));
 
     // No model, one that is starting or failed, or one Heffy did not start.
@@ -1899,6 +1934,11 @@
       navs[t.id] = h('button', { class: 'nav', type: 'button', role: 'tab', onclick: () => go(t.id) }, icon(t.icon), t.t);
       side.append(navs[t.id]);
     }
+    /* 026-update-glow start */
+    const navDot = h('span', { class: 'upd-dot nav-dot', 'aria-hidden': 'true', title: 'A new version of Heffy is available' });
+    navs.system.append(navDot);
+    on((v) => show(navDot, !!updateGlow(v.update)));
+    /* 026-update-glow end */
     const title = h('div', { class: 'main-head', role: 'heading', 'aria-level': '1' });
     const body = h('div', { class: 'main-body' });
     const panes = {

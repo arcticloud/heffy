@@ -1302,7 +1302,11 @@ impl Shell {
                 }
             }
         }
-        let tip = if self.view.wake.listening {
+        /* 026-update-glow start */
+        let tip = if let Some(t) = tray_update_tip(&self.view.update) {
+            t
+        } else if self.view.wake.listening {
+            /* 026-update-glow end */
             // Wake word on: the tray says the microphone is open for the name.
             format!(
                 "Heffy: {state}. Microphone on: listening for \u{201C}{}\u{201D}, or hold {} to talk.",
@@ -2494,12 +2498,44 @@ fn tray_can_stop(v: &AppView) -> bool {
 /// The updates item is shown only while something is actually happening or
 /// an update waits; an idle "Check for updates..." lives in Settings.
 fn tray_update_visible(u: &UpdateView) -> bool {
-    u.error
+    update_glow(u).is_some()
+        || u.error
         || matches!(
             u.phase.as_str(),
             "checking" | "verifying" | "downloading" | "ready" | "installing"
         )
 }
+
+/* 026-update-glow start */
+/// The newer version the person should notice, and whether it is downloaded
+/// and ready: a download in progress or ready, or a newer release this copy
+/// only reports. Never for an error alone and never while Heffy runs as
+/// administrator.
+fn update_glow(u: &UpdateView) -> Option<(&str, bool)> {
+    if u.admin {
+        return None;
+    }
+    let ready = u.phase == "ready";
+    if matches!(u.phase.as_str(), "downloading" | "verifying" | "ready") && !u.version.is_empty() {
+        return Some((u.version.as_str(), ready));
+    }
+    if u.phase == "idle" && !u.available.is_empty() {
+        return Some((u.available.as_str(), false));
+    }
+    None
+}
+
+/// The tray tooltip while a new version is available, `None` otherwise.
+pub(super) fn tray_update_tip(u: &UpdateView) -> Option<String> {
+    update_glow(u).map(|(version, ready)| {
+        if ready {
+            format!("Heffy \u{2013} update {version} ready")
+        } else {
+            format!("Heffy \u{2013} version {version} is out")
+        }
+    })
+}
+/* 026-update-glow end */
 
 /// The tray menu's items in order: status, what needs an answer now (fix,
 /// question, Stop), then the everyday items that are current, then Quit.
@@ -2545,6 +2581,9 @@ pub(super) fn tray_update_item(u: &crate::contracts::UpdateView) -> (String, boo
         },
         "ready" => (format!("Restart to update to {}...", u.version), true),
         "installing" => ("Installing the update...".into(), false),
+        /* 026-update-glow start */
+        _ if update_glow(u).is_some() => (format!("Heffy {} is out...", u.available), true),
+        /* 026-update-glow end */
         _ => ("Check for updates...".into(), true),
     }
 }
@@ -2594,6 +2633,56 @@ mod tray_tests {
         });
         assert_eq!(asked, vec![[100, 200, 300, 230]; 2]);
     }
+
+    /* 026-update-glow start */
+    #[test]
+    fn the_tray_tooltip_and_item_say_a_new_version_is_available() {
+        let glow = |phase: &str, version: &str, available: &str| UpdateView {
+            phase: phase.into(),
+            version: version.into(),
+            available: available.into(),
+            ..UpdateView::default()
+        };
+        assert_eq!(
+            super::tray_update_tip(&glow("ready", "0.2.7", "")).as_deref(),
+            Some("Heffy \u{2013} update 0.2.7 ready")
+        );
+        assert_eq!(
+            super::tray_update_tip(&glow("downloading", "0.2.7", "")).as_deref(),
+            Some("Heffy \u{2013} version 0.2.7 is out")
+        );
+        assert_eq!(
+            super::tray_update_tip(&glow("idle", "", "0.2.7")).as_deref(),
+            Some("Heffy \u{2013} version 0.2.7 is out")
+        );
+        assert_eq!(super::tray_update_tip(&glow("idle", "", "")), None);
+        assert_eq!(super::tray_update_tip(&glow("checking", "", "")), None);
+        let mut err = glow("idle", "", "");
+        err.error = true;
+        assert_eq!(super::tray_update_tip(&err), None, "an error alone does not light up");
+        let mut admin = glow("ready", "0.2.7", "0.2.7");
+        admin.admin = true;
+        assert_eq!(
+            super::tray_update_tip(&admin),
+            None,
+            "not while Heffy runs as administrator"
+        );
+
+        // The menu shows the item for an idle view with a newer version.
+        assert!(super::tray_update_visible(&glow("idle", "", "0.2.7")));
+        assert!(!super::tray_update_visible(&glow("idle", "", "")));
+        assert_eq!(
+            super::tray_update_item(&glow("idle", "", "0.2.7")),
+            ("Heffy 0.2.7 is out...".into(), true)
+        );
+        let mut v = ready_view();
+        v.update = glow("idle", "", "0.2.7");
+        assert!(super::tray_items(&v).contains(&TrayItem::Update {
+            label: "Heffy 0.2.7 is out...".into(),
+            enabled: true,
+        }));
+    }
+    /* 026-update-glow end */
 
     #[test]
     fn the_tray_item_follows_the_update() {
