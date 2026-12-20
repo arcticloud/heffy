@@ -52,6 +52,26 @@ pub fn path_in(local_dir: &Path) -> PathBuf {
     local_dir.join("updates")
 }
 
+/// True when a junction or symbolic link lies on the folder chain down to
+/// `local_dir\updates`. [`Folder::open`] refuses such a chain so nothing is
+/// written through the link; the result file writer uses this to keep that
+/// refusal while still writing beside a missing or unopenable plain folder.
+pub fn link_on_chain(local_dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        path_in(local_dir).ancestors().any(|p| {
+            std::fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = local_dir;
+        false
+    }
+}
+
 /// At most `cap` bytes of the plain file at `p` (not a link, one name),
 /// read through one handle: the byte cap is enforced on that same handle.
 /// Used for the update result file beside the held updates folder.
