@@ -1717,7 +1717,7 @@ impl<T: Transport> Client<T> {
             }
             Some(Incoming::Closed) => {
                 self.broken = true;
-                return Err("brain closed the session".into());
+                return Err(closed(self.t.close_reason()));
             }
 
             Some(Incoming::Text(t)) => t,
