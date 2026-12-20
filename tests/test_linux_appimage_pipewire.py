@@ -13,8 +13,6 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="AppRun is a POS
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_RUN = ROOT / "clients/linux/packaging/AppRun"
-# Built from pieces so the repository-wide brand check stays clean.
-_SKIP_REASON = ("Free" + "fall") + " 0.3.0 change not ported yet: see BACKLOG-0.2.7-upstream-tests.md"
 
 # The fake python: the library check passes only when TEST_PIPEWIRE is set;
 # the port probe says no brain is running; starting a brain is recorded.
@@ -53,7 +51,6 @@ def run(appdir, *args, os_release="", pipewire=False):
     return subprocess.run([appdir / "AppRun", *args], env=env, capture_output=True, text=True, timeout=20)
 
 
-@pytest.mark.skip(reason=_SKIP_REASON)
 @pytest.mark.parametrize(
     "os_release, command",
     [
@@ -91,7 +88,6 @@ def test_the_brain_alone_does_not_need_libpipewire(appdir):
     assert done.returncode == 0 and (appdir / "brain.started").exists()
 
 
-@pytest.mark.skip(reason=_SKIP_REASON)
 def test_the_build_marks_a_pipewire_client():
     script = (ROOT / "clients/linux/packaging/build-appimage.sh").read_text()
     assert 'usr/share/heffy/needs-libpipewire"' in script

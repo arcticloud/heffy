@@ -63,6 +63,12 @@ install -m 0755 "$CARGO_TARGET_DIR/release/heffy-linux" "$APPDIR/usr/bin/heffy-l
 install -m 0755 "$ROOT/clients/linux/packaging/AppRun" "$APPDIR/AppRun"
 install -m 0644 "$ROOT/clients/linux/packaging/heffy.desktop" "$APPDIR/heffy.desktop"
 install -m 0644 "$ROOT/clients/linux/packaging/heffy.svg" "$APPDIR/heffy.svg"
+if [ -n "$FEATURES" ]; then
+  # AppRun checks for the host's libpipewire before it starts the client
+  # and prints the install command when it is missing.
+  mkdir -p "$APPDIR/usr/share/heffy"
+  : >"$APPDIR/usr/share/heffy/needs-libpipewire"
+fi
 
 echo "3/6 standalone CPython"
 tar -xzf "$(fetch "$PYTHON")" -C "$APPDIR"   # extracts python/
