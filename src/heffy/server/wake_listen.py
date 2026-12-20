@@ -762,6 +762,7 @@ class WakeListening:
         if self.wake_request is not None:
             self.wake_request = None
             self.audio.clear()
+        self.early_act_drop("wake off", kind="wake")  # no final will come: a plan() holding for one ends
         self.wake = None
         self._wake_clear_episode()
         self._wake_sound_open = False
@@ -779,6 +780,7 @@ class WakeListening:
         """Stop() dropped the request after the name itself (it sends the
         terminal wake.ended): nothing of the episode is kept."""
         self.wake_request = None
+        self.early_act_drop("stop", kind="wake")
         self._wake_clear_episode()
         self._wake_terminal = True
 
@@ -834,6 +836,8 @@ class WakeListening:
                     await asyncio.to_thread(det.reset)
                     if self.wake is det and self.wake_request is req:
                         self.wake_finish(pcm)
+                else:
+                    self.early_act_feed_wake(req)  # early_act.py: the request may start while it is still said
                 return
             if self._voice_reset_pending:
                 self._voice_reset_pending = False
@@ -1269,6 +1273,7 @@ class WakeListening:
         self._wake_spawn(self.emit("wake.detected", word=hit.word, at=self.clock.now()))
 
     def wake_finish(self, pcm: bytes) -> None:
+        early = self.early_act_wake_started(self.wake_request)  # its wake.ended and sound report already went
         req, self.wake_request = self.wake_request, None
         self.audio.clear()
         heard = bool(pcm)
@@ -1281,15 +1286,18 @@ class WakeListening:
             # sent only once a real request is transcribed.
             self._wake_relisten = req.word if req else None
             self._wake_tail.clear()
-            self.wake_sound = None
-            self._wake_sound_seen.clear()
+            if not early:
+                self.wake_sound = None
+                self._wake_sound_seen.clear()
             self._wake_sound_open = True
             if self.transcription and not self.transcription.done():
+                self.early_act_drop("busy", kind="wake")
                 self._wake_spawn(self._wake_busy())
                 return
             self.request_pointer = None
             word = req.word if req else ""
-            self.transcription = asyncio.create_task(self.listen(pcm, None, wake_word=word))
+            number = self.early_act_wake_number(req)
+            self.transcription = asyncio.create_task(self.listen(pcm, None, wake_word=word, recording=number))
         else:
             self._wake_relisten = None
             self._wake_tail.clear()
@@ -1435,7 +1443,9 @@ class WakeListening:
         finally:
             self._task_title = None
 
-    async def wake_heard_request(self, text: str, *, title: str | None = None, origin: str = "wake") -> None:
+    async def wake_heard_request(
+        self, text: str, *, title: str | None = None, origin: str = "wake", ask: bool = False, **start_kw
+    ) -> None:
         """A request transcribed after the name (not a stop), or the answer
         to the model's question (origin "follow_up"): it is asked first when
         the request itself names something dangerous (the gate's own word
@@ -1454,10 +1464,15 @@ class WakeListening:
         await self.withdraw_wake_question()
         # Older `open.launch` clients get a question before every spoken
         # direct open; clients with `open.launch.direct` start it in silence.
-        if (not risky(text) or harmless_lead(text)) and (self.launch_direct() or not self.launch_request(text)):
+        # `ask`: early_act.py found a dangerous clause the whole-text check may not see.
+        if (
+            not ask
+            and (not risky(text) or harmless_lead(text))
+            and (self.launch_direct() or not self.launch_request(text))
+        ):
             self._wake_sound_open = False
             log_wake(f"request heard: started (origin {origin}, {len(text)} characters)")
-            await self._start_with_title(text, title, origin=origin)
+            await self._start_with_title(text, title, origin=origin, **start_kw)
             return
         sound = "unknown" if origin == "follow_up" else await self.wake_sound_report()
         self._wake_sound_open = False

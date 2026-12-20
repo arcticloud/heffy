@@ -808,11 +808,11 @@ class Session(EarlyActing, WakeListening):
                     # clients that advertise `open.launch.direct`; an older client
                     # needs the stripped request as the exact title for a launch.
                     text = strip_name(text, wake_word)
-                if not wake_word and text and not is_stop(text):
-                    # Push to talk may have started this request while the keys were held (early_act.py): the
-                    # rest of the sentence then joins that task, and no second task starts.
-                    failure = "Speech recognized. Task did not start."
-                    if await self.early_act_final(text, recording=recording):
+                if (text or wake_word) and not is_stop(text):
+                    # Push to talk or the request after the name may have started while it was still said
+                    # (early_act.py): the rest of the sentence then joins that task, and no second task starts.
+                    failure = "Speech recognized. Task did not start." if text else failure
+                    if await self.early_act_final(text, wake_word=wake_word or "", recording=recording):
                         return
                 if not wake_word and not text and self.early_act is not None and self.early_act.recording == recording:
                     self.early_act_drop("empty final")
@@ -1432,6 +1432,8 @@ class Session(EarlyActing, WakeListening):
             ),
         )
         b.origin = origin
+        if origin in ("wake", "follow_up"):
+            b.mark_spoken()  # heard, not typed: the session log keeps none of its words
         if planning and origin == "wake":
             b.hints.append(WAKE_HINT)
         if planning and origin == "follow_up":

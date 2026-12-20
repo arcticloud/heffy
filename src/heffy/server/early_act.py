@@ -10,6 +10,13 @@ goes to the SAME running task (Brain.amend_request), or, when that run
 already finished, to a continuation run inside the same `plan()` job and the
 same task id. There is never a second task row and never a double run.
 
+The wake word does the same (task 4): the request recorded after the name
+gets the same ticker, and the early task is a normal wake task (origin
+"wake", confirmations on, its one terminal `wake.ended {heard: true}` sent
+first). It gets no talk-key launch authority: an early open goes through the
+wake launch rules the client already has. The recording after the name goes
+on until its own pause ends it, and its final joins that task.
+
 Cloud speech-to-text keeps today's behaviour (no partials): this uses the
 same `stt_early` switch as audio/early.py.
 
@@ -28,6 +35,7 @@ from ..audio.early_words import StableRequest, has_quote, rest_after, words
 from ..audio.partials import PartialTicker
 from ..audio.stt import make_stt
 from ..audio.utterance import is_stop
+from ..audio.wake import is_filler
 from ..decide.local import harmless_lead, imperative, risky
 from . import routines
 
@@ -123,6 +131,19 @@ def _talk_number(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 < value < 2**53 else None
 
 
+def _heard_title(raw: str, word: str, candidate: str) -> str:
+    """The words heard for `candidate`, the name included: the raw partial cut after the candidate's last word (a
+    direct launch matches the task title against the open)."""
+    from ..audio.wake import strip_name
+
+    tokens = raw.split()
+    for k in range(1, len(tokens) + 1):
+        head = " ".join(tokens[:k])
+        if words(strip_name(head, word)) == words(candidate):
+            return head.rstrip(",.;:!?")
+    return candidate
+
+
 def log_early(line: str) -> None:
     from .session import log
 
@@ -139,8 +160,8 @@ class FinalText:
 
 @dataclass
 class EarlyAct:
-    kind: str  # "talk" now; "wake" in task 4
-    recording: int  # number of the push to talk recording it belongs to (a final is matched by it)
+    kind: str  # "talk" (push to talk) or "wake" (the request after the name)
+    recording: int  # number of the recording it belongs to (a final is matched by it); wake numbers are negative
     ticker: PartialTicker | None
     judge: StableRequest
     state: str = "listening"  # listening | starting | started | instant | failed | closed
@@ -155,6 +176,8 @@ class EarlyAct:
     summary: str = ""  # what the first run said it did (for a correction that comes after plan() ended)
     starting: asyncio.Task | None = None
     talk_number: int | None = None  # the client's number of its recording (talk_recording), taken at the start
+    request: object | None = None  # kind "wake": the WakeRequest recording it belongs to
+    raw: str = ""  # kind "wake": the last raw partial, name included (the title of a direct launch)
     final: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
 
 
@@ -174,10 +197,12 @@ class EarlyActing:
         # task and its launch open carry it, and the client spends its hold authority only on that open.
         self.talk_launch_recording: tuple[int | None, str] | None = None  # (act.talk_number, the started words)
         self.task_recordings: dict[int, int] = {}
+        self._early_wake_seq = 0  # wake recordings are numbered -1, -2, ...: never a push to talk number
 
     # ------------------------------------------------------------ the gate
-    def _early_ok(self) -> bool:
-        """Everything that must hold for a partial transcript to start a task (not counting an existing act)."""
+    def _early_ok(self, wake: bool = False) -> bool:
+        """Everything that must hold for a partial transcript to start a task (not counting an existing act).
+        `wake`: the request after the name, which withdraws a leftover question itself (as wake_heard_request)."""
         try:
             return bool(
                 early_enabled(self.cfg)
@@ -187,11 +212,23 @@ class EarlyActing:
                 and self.current is None
                 and self.followup_window is None
                 and not self.guard_tripped()
-                and self.wake_question is None
+                and (wake or self.wake_question is None)
                 and (self.transcription is None or self.transcription.done())
             )
         except Exception:
             return False  # a bad setting falls back to today's path
+
+    def _early_wake_ok(self, req) -> bool:
+        """The request after the name may still start early: it is the one being recorded, the first try of its
+        detection, and its terminal wake.ended has not been sent."""
+        return bool(
+            req is not None
+            and self.wake_request is req
+            and self.wake is not None
+            and not self._wake_terminal
+            and req.attempt == 0
+            and self._early_ok(wake=True)
+        )
 
     def early_act_allowed(self) -> bool:
         try:
@@ -249,6 +286,57 @@ class EarlyActing:
         except Exception:
             return
 
+    def early_act_feed_wake(self, req) -> None:
+        """Every chunk of the request recorded after the name while it is still open. Sync, never raises."""
+        try:
+            act = self.early_act
+            if act is not None and act.kind == "wake" and act.request is not req and act.state == "listening":
+                self.early_act_drop("new try", kind="wake")
+                act = None
+            if act is None:
+                # Not before the chime hold is released and speech began: earlier audio still has the chime in it.
+                if not (req.chime_done and req.started_at is not None) or not self._early_wake_ok(req):
+                    return
+                number = getattr(req, "early_number", None)
+                if number is None:
+                    self._early_wake_seq += 1
+                    number = req.early_number = -self._early_wake_seq
+                act = EarlyAct(kind="wake", recording=number, ticker=None, judge=StableRequest(req.word), request=req)
+                act.ticker = PartialTicker(
+                    stt=make_stt(self.cfg.stt, self.cfg),
+                    rate=24000,
+                    snapshot=lambda: self._wake_partial_pcm(req),
+                    on_partial=lambda text, act=act: self.early_act_partial(act, text),
+                )
+                self.early_act = act
+            if act.kind == "wake" and act.request is req and act.state == "listening" and act.ticker is not None:
+                act.ticker.poke(req.fed)
+        except Exception:
+            return
+
+    def _wake_partial_pcm(self, req) -> bytes | None:
+        """The request after the name so far (a copy), as wake_listen builds it at the end; None before speech."""
+        from .wake_listen import JOINED_S, RATE
+
+        if self.wake_request is not req or not req.chime_done or req.started_at is None:
+            return None
+        pcm = req.vad.utterance()
+        if not pcm:
+            return None
+        joined = req.started_at <= JOINED_S * RATE * 2
+        return (req.prefix if joined else b"") + pcm
+
+    def early_act_wake_number(self, req) -> int | None:
+        """The number of the request recording `req` (wake_finish passes it to listen), None when it had no act."""
+        return getattr(req, "early_number", None)
+
+    def early_act_wake_started(self, req) -> bool:
+        """An early start of this request recording already sent its terminal wake.ended."""
+        act = self.early_act
+        return (
+            act is not None and act.kind == "wake" and act.request is req and act.state not in ("listening", "closed")
+        )
+
     def _early_close_ticker(self, act: EarlyAct) -> None:
         if act.ticker is not None:
             act.ticker.close()
@@ -257,10 +345,13 @@ class EarlyActing:
     async def early_act_partial(self, act: EarlyAct, raw: str) -> None:
         if act is not self.early_act or act.state != "listening":
             return
+        wake = act.kind == "wake"
+        if wake:
+            act.raw = raw
         candidate = act.judge.feed(raw)
         if not candidate:
             return
-        if not self._early_ok():
+        if not (self._early_wake_ok(act.request) if wake else self._early_ok()):
             # The session got busy (a typed task, a question): this recording takes today's path.
             self._early_close_ticker(act)
             act.state = "closed"
@@ -274,7 +365,19 @@ class EarlyActing:
         intent = instant.match(
             candidate, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
         )
-        if intent is not None:
+        if wake and self.launch_request(candidate) and not self.launch_direct():
+            return  # an older client asks "Heard: open X?" first, as for the whole request
+        if intent is not None and wake:
+            # After the name only a direct open may start early, under the wake launch rules the client already has
+            # (its wake.ended, sound report and fresh frame): never the talk keys' hold authority.
+            if not (
+                intent.kind == "open"
+                and instant.launchable(intent.text)
+                and self.launch_stage()
+                and self.launch_direct()
+            ):
+                return
+        elif intent is not None:
             # Only a launch can start early: Chrome opens at once. Scroll, click, routines and answers cannot take a
             # rest, so they wait for the final as today. An older client wants a confirmed transcript for an open,
             # and only a client with `open.launch.early` holds the talk-key launch authority before the release.
@@ -290,9 +393,11 @@ class EarlyActing:
         act.state = "starting"
         act.started_text = candidate
         # Taken now: when the start runs, the keys may be released and another recording held.
-        act.talk_number = _talk_number(self.state.get("talk_recording"))
-        log_early(f"early act: starting ({len(candidate)} characters)")
-        act.starting = asyncio.create_task(self._early_start(act, candidate))
+        act.talk_number = None if wake else _talk_number(self.state.get("talk_recording"))
+        log_early(f"early act: starting ({len(candidate)} characters{', after the name' if wake else ''})")
+        act.starting = asyncio.create_task(
+            self._early_wake_start(act, candidate) if wake else self._early_start(act, candidate)
+        )
         self._early_close_ticker(act)
 
     async def _early_start(self, act: EarlyAct, candidate: str) -> None:
@@ -312,6 +417,41 @@ class EarlyActing:
                 act.task_id = self.current
                 act.state = "instant" if self.local_tasks.get(self.current) == "command" else "started"
                 log_early(f"early act: {act.state}")
+        except Exception as exc:
+            if act.state == "starting":
+                act.state = "failed"
+            log_early(f"early act: not started ({type(exc).__name__})")
+
+    async def _early_wake_start(self, act: EarlyAct, candidate: str) -> None:
+        """The request after the name starts early as a normal wake task. Its terminal wake.ended goes first (the
+        client takes its fresh frame and sends its sound report for this request); the recording goes on."""
+
+        def current() -> bool:
+            return act is self.early_act and act.state == "starting" and self._early_wake_ok(act.request)
+
+        if not current():
+            return  # dropped, stopped or closed before this task ran: nothing is sent, nothing starts
+        try:
+            # The client's wake.sound after this wake.ended is kept for the final: a dangerous one is asked with it.
+            self.wake_sound = None
+            self._wake_sound_seen.clear()
+            self._wake_sound_open = True
+            await self.wake_request_heard()
+            if act is not self.early_act or act.state != "starting":
+                return
+            if self.guard_tripped():
+                raise ValueError("capture stopped")
+            self.idle()
+            await self.withdraw_wake_question()
+            if act is not self.early_act or act.state != "starting":
+                return
+            self.request_pointer = None
+            title = _heard_title(act.raw, act.request.word, candidate) if self.launch_direct() else None
+            await self._start_with_title(candidate, title, origin="wake", extra_hints=(EARLY_START_HINT,))
+            if act.state == "starting":
+                act.task_id = self.current
+                act.state = "instant" if self.local_tasks.get(self.current) == "command" else "started"
+                log_early(f"early act: {act.state} (after the name)")
         except Exception as exc:
             if act.state == "starting":
                 act.state = "failed"
@@ -399,13 +539,13 @@ class EarlyActing:
                 # The final came while plan() still waited for its first frame, and plan() failed or ran out of time
                 # there: nothing of the request ran. The whole final takes today's path once this task is over.
                 self._early_act_clear(act)
-                self._early_late = asyncio.get_running_loop().create_task(self._early_late_final(ft.text))
+                self._early_late = asyncio.get_running_loop().create_task(self._early_late_final(ft.text, act.kind))
                 return
             self._early_act_settle(act)
 
-    async def _early_late_final(self, text: str) -> None:
+    async def _early_late_final(self, text: str, kind: str = "talk") -> None:
         try:
-            await self._early_rest_task(text)
+            await self._early_rest_task(text, kind=kind)
         except Exception as exc:
             log_early(f"early act: the final did not start ({type(exc).__name__})")
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]
@@ -416,9 +556,17 @@ class EarlyActing:
         """True when this handled the transcript (listen() returns), False when listen() runs today's path.
         `recording`: the push to talk recording the transcript is of; only the act of that same recording takes it."""
         act = self.early_act
-        if act is None or act.kind != "talk" or wake_word or act.heard or act.recording != recording:
+        kind = "wake" if wake_word else "talk"
+        if act is None or act.kind != kind or act.heard or act.recording != recording:
             return False  # (a heard final: this is the next request, not the end of the one that started the task)
         act.heard = True
+        handled = await self._early_final(act, text)
+        if handled and kind == "wake":
+            self._wake_sound_open = False  # handled here: no later part of this request waits for a sound report
+        return handled
+
+    async def _early_final(self, act: EarlyAct, text: str) -> bool:
+        wake = act.kind == "wake"
         if act.starting is not None:
             await asyncio.wait({act.starting})  # a start in flight finishes first: never a second task
         if act is not self.early_act or act.state in ("listening", "failed", "closed"):
@@ -426,12 +574,16 @@ class EarlyActing:
                 self._early_act_clear(act)
             return False  # nothing was started: today's path with the full text
         rest = rest_after(act.started_text, text)
-        if not text.strip() or (rest and _only_polite(rest)):
-            rest = ""  # noise, empty or only "please": keep what runs
+        if not text.strip() or (rest and _only_polite(rest)) or (wake and is_filler(text)):
+            rest = ""  # noise, empty, only "please" (or after the name only filler words): keep what runs
         ft = FinalText(text, rest)
         if rest != "" and (_stops(text) or (rest and act.state == "instant" and _stops(rest))):
             # "Open Chrome. Cancel.": an explicit stop is never a task. The same Stop as saying "stop".
             await self.stop()
+            if wake:
+                sound = await self.wake_sound_report()
+                self._wake_sound_open = False
+                await self.wake_stop_heard(sound)
             return True
         if act.run_state == "over":
             # plan() of the finished prefix already ended (it timed out holding for the final, or this is the app's
@@ -439,7 +591,7 @@ class EarlyActing:
             # today's path (no early hint, the gate asks per action).
             self._early_act_clear(act)
             if rest:
-                await self._early_rest_task(rest)
+                await self._early_rest_task(rest, kind=act.kind)
             elif rest is None:
                 # A correction ("find cat", then "find car photos ..."): the whole final, told what already ran.
                 hint = (
@@ -447,7 +599,7 @@ class EarlyActing:
                     f"and finished with: {act.summary!r}. The person's complete request is {text!r}. Check the "
                     "screen, then do what the complete request says; do not repeat steps that are already done."
                 )
-                await self._early_rest_task(text, hints=(hint,))
+                await self._early_rest_task(text, hints=(hint,), kind=act.kind)
             return True
         if _dangerous_anywhere(text) or (rest and _dangerous_anywhere(rest)):
             # The final is dangerous (also where the words started were allowed only by a harmless lead): nothing
@@ -457,6 +609,10 @@ class EarlyActing:
                 await self._early_act_abort(act)
             else:
                 self._early_act_clear(act)  # the open is over: nothing of it is running
+            if wake:
+                # After the name the whole final is asked first ("Heard: ..."), with the client's sound report.
+                await self.wake_heard_request(text, title=None, origin="wake", ask=True)
+                return True
             return False
         if act.state == "instant":
             # An instant open has no planner to amend: the words after it are a normal new task, started once that
@@ -473,7 +629,7 @@ class EarlyActing:
                 rest = text  # the final contradicts the open: do the whole final request
             self._early_act_clear(act)
             if rest:
-                await self._early_rest_task(rest)
+                await self._early_rest_task(rest, kind=act.kind)
             return True
         if act.run_state == "running" and act.brain is not None and rest != "":
             act.brain.amend_request(text, _amend_note(act, text, rest))
@@ -517,12 +673,17 @@ class EarlyActing:
             return words(clause) != words(act.started_text)
         return now != began  # a different or longer target: the final names another app
 
-    async def _early_rest_task(self, rest: str, hints: tuple[str, ...] = ()) -> None:
+    async def _early_rest_task(self, rest: str, hints: tuple[str, ...] = (), kind: str = "talk") -> None:
         """The words after an instant open: a normal request, once the open is done. `hints` hold the person's
-        words: private hints of the new task."""
+        words: private hints of the new task. After the name (`kind` "wake") it is a wake request: asked first when
+        any clause of it is dangerous, with the client's sound report."""
         async with asyncio.timeout(REST_WAIT_S):
             while self.turn_busy():
                 await asyncio.sleep(0.05)
+        if kind == "wake":
+            extra = {"private_hints": hints} if hints else {}
+            await self.wake_heard_request(rest, title=None, origin="wake", ask=_dangerous_anywhere(rest), **extra)
+            return
         if hints:
             await self.start(rest, user=True, voice=True, private_hints=hints)
         else:
@@ -549,8 +710,8 @@ class EarlyActing:
     def early_act_drop(self, why: str, kind: str | None = None) -> None:
         """The recording is gone (Stop, invalid audio, no transcript). Sync, idempotent, never cancels a job:
         a task that already started keeps running (Stop cancels jobs itself)."""
-        if not self._early_ending:
-            self._early_spent = True  # the rest of this recording starts nothing
+        if kind != "wake" and not self._early_ending:
+            self._early_spent = True  # the rest of this push to talk recording starts nothing
         act = self.early_act
         if act is None or (kind is not None and act.kind != kind):
             return
