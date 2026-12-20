@@ -237,7 +237,16 @@ def wire(cfg, body, monkeypatch):
 
 
 def local(lang):
-    return Config(provider="fake:scripted", decider="local", stt="whisper-local", stt_language=lang, max_seconds=20)
+    # These tests count the speech-to-text calls: the request is transcribed once, at the release. Acting while the
+    # keys are held (server/early_act.py) transcribes partials on purpose and is tested in test_early_act_talk.py.
+    return Config(
+        provider="fake:scripted",
+        decider="local",
+        stt="whisper-local",
+        stt_language=lang,
+        stt_early="off",
+        max_seconds=20,
+    )
 
 
 @pytest.mark.parametrize("lang", ["en", "fr", "ar"])
