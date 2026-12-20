@@ -73,7 +73,6 @@ def _test_clients_send_one_frame(request: pytest.FixtureRequest, monkeypatch: py
     monkeypatch.setattr(dispatch, "FRAME_MAX_AGE_S", 1e9)
 
 
-
 @pytest.fixture(autouse=True)
 def _no_real_speech_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
     """Push to talk falls back to a speech model downloaded on this computer:

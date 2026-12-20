@@ -35,7 +35,9 @@ def test_existing_data_and_control_clients_use_heffy_on_macos_and_linux():
     assert home.home_dir() / acting.FILE_NAME == Path.home() / ".heffy" / "acting.lock"
     if sys.platform != "win32":
         assert home.legacy_dir() is None
-    build_script = (Path(__file__).resolve().parents[1] / "clients/windows/packaging/build-msi.ps1").read_text(encoding="utf-8")
+    build_script = (Path(__file__).resolve().parents[1] / "clients/windows/packaging/build-msi.ps1").read_text(
+        encoding="utf-8"
+    )
     assert "brain\\python" in build_script and '"python.exe"' in build_script
 
 
@@ -344,6 +346,7 @@ def test_windows_existing_home_acl_is_checked_and_a_broad_acl_fails(tmp_path):
     directory = tmp_path / ".heffy"
     directory.mkdir()
     icacls = ["icacls", str(directory)]
+
     def run(args):
         return subprocess.run(icacls + args, check=True, capture_output=True)
 

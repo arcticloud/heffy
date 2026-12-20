@@ -20,9 +20,7 @@ from .audio.stt import voice_stays_local
 from .config import Config, _is_loopback, split_spec
 
 # Specs that send nothing anywhere.
-OFFLINE = frozenset(
-    {"local", "heuristic", "none", "fake", "off", "whisper-local", "parakeet", "canary", "whisper"}
-)
+OFFLINE = frozenset({"local", "heuristic", "none", "fake", "off", "whisper-local", "parakeet", "canary", "whisper"})
 
 _SELF_HOSTED = {
     "ollama": "Ollama",

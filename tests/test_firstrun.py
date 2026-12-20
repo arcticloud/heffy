@@ -155,7 +155,9 @@ def test_serve_says_where_the_key_came_from(monkeypatch, platform, where):
     assert notes == [f"model openrouter:x/y uses OPENROUTER_API_KEY, {where}"]
     assert not any("sk-or" in n for n in notes)
     monkeypatch.delenv("HEFFY_APP_KEYS")
-    assert serve_notes(Config(provider="openrouter:x/y", decider="local", stt="off"))[0].endswith("from this environment")
+    assert serve_notes(Config(provider="openrouter:x/y", decider="local", stt="off"))[0].endswith(
+        "from this environment"
+    )
 
 
 @pytest.mark.parametrize(

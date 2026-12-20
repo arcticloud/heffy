@@ -2820,7 +2820,10 @@ mod tests {
         let err = "partially_applied: typing stopped after a prefix was posted: bad_command: release Shift";
         assert!(!failure_is_no_effect(err));
         assert_eq!(ledger_outcome::<()>(&Err(err.into())), LedgerOutcome::Uncertain);
-        assert_eq!(ledger_outcome::<()>(&Err("bad_command: release Shift".into())), LedgerOutcome::Failed);
+        assert_eq!(
+            ledger_outcome::<()>(&Err("bad_command: release Shift".into())),
+            LedgerOutcome::Failed
+        );
     }
 
     #[test]

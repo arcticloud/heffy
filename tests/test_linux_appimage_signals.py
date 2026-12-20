@@ -49,7 +49,7 @@ def appdir(tmp_path):
     # The Python stand-in: the brain, a fixed owner token, or the port probe.
     brain_case = f"*heffy.cli*) {command} brain ;;"
     token_case = f"*secrets*) echo {'0' * 64} ;;"
-    python = f'case "$*" in {brain_case} {token_case} *) {command} probe ;; esac'
+    _python = f'case "$*" in {brain_case} {token_case} *) {command} probe ;; esac'
     for name, script in (
         ("python/bin/python3", f'case "$*" in *heffy.cli*) {command} brain ;; *) {command} probe ;; esac'),
         ("usr/bin/heffy-linux", f'{command} client "$@"'),

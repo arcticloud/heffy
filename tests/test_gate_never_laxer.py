@@ -88,9 +88,5 @@ def test_the_windows_check_is_never_laxer_than_mains_except_reviewed():
     stays hard-denied, never a confirmation the person can turn off."""
     fx = json.loads(FIXTURE.read_text(encoding="utf-8"))
     corpus = {t[0] for k in ("texts", "probes") for t in fx[k]} | {t[0] for t in fx["fuzz"]["cases"]}
-    laxer = [
-        t
-        for t in sorted(corpus)
-        if windows_deny_v1(t) and not windows_deny(t) and not prose_start(t)
-    ]
+    laxer = [t for t in sorted(corpus) if windows_deny_v1(t) and not windows_deny(t) and not prose_start(t)]
     assert not laxer, laxer[:20]

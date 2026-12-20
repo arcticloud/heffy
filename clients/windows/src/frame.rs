@@ -238,7 +238,8 @@ pub fn capture_unavailable(session: Option<u32>, supported: Result<bool, String>
         Err(e) => Some(format!(
             "capture: the Windows.Graphics.Capture check failed: {e}. Run heffy-windows from the signed-in \
              desktop of this PC, and include this line if you report it"
-        )),    }
+        )),
+    }
 }
 
 #[cfg(test)]

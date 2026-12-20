@@ -868,7 +868,9 @@ pub fn ensure_with(url: &str, exe: &Path, wait: Duration, launcher: Option<Strin
         return Ok(unverified());
     };
     #[cfg(windows)]
-    let _held = (!dev_run()).then(|| crate::trust::pin_program(&python, true)).transpose()?;
+    let _held = (!dev_run())
+        .then(|| crate::trust::pin_program(&python, true))
+        .transpose()?;
     match owner::place(addr, &|a| owner::listener(a, PROBE_WAIT))? {
         Place::Use(_) => Ok(unverified()),
         Place::Start { addr, moved } => {

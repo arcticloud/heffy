@@ -10311,9 +10311,11 @@ fn harness_at_own(dir: std::path::PathBuf, rec: Shared, own: OwnWindows) -> Harn
     let sessions: SessionFactory = Box::new(move |plan: SessionPlan, owner: Option<OwnerSource>| {
         let (tx, inbound) = channel();
         let (events, rx) = channel();
-        r2.borrow_mut()
-            .plans
-            .push((plan.cfg.extra_capabilities.clone(), plan.line_hook.is_some(), plan.ledger_hook.is_some()));
+        r2.borrow_mut().plans.push((
+            plan.cfg.extra_capabilities.clone(),
+            plan.line_hook.is_some(),
+            plan.ledger_hook.is_some(),
+        ));
         r2.borrow_mut().drivers.push(Driver {
             inbound,
             events,

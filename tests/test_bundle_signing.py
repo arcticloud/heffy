@@ -39,7 +39,7 @@ def shims(tmp_path: Path) -> Path:
     security.write_text(
         "#!/bin/sh\n"
         'printf \'%s\\n\' "$*" >> "$SECURITY_LOG"\n'
-        "case \"$1\" in\n"
+        'case "$1" in\n'
         "  find-certificate) printf '  SHA-1 hash: %s\\n' \"$SECURITY_ID\" ;;\n"
         "esac\n",
         encoding="ascii",
@@ -49,9 +49,9 @@ def shims(tmp_path: Path) -> Path:
         "#!/bin/sh\n"
         'printf \'%s\\n\' "$*" >> "$OPENSSL_LOG"\n'
         "prev=\n"
-        "for a in \"$@\"; do\n"
-        "  case \"$prev\" in -keyout|-out) : > \"$a\" ;; esac\n"
-        "  case \"$a\" in -keyout|-out) prev=$a ;; *) prev= ;; esac\n"
+        'for a in "$@"; do\n'
+        '  case "$prev" in -keyout|-out) : > "$a" ;; esac\n'
+        '  case "$a" in -keyout|-out) prev=$a ;; *) prev= ;; esac\n'
         "done\n"
         'case "$1 $2" in "rand -hex") echo 0123456789abcdef0123456789abcdef ;; esac\n',
         encoding="ascii",
@@ -77,9 +77,7 @@ def run_local_identity(home: Path, shims_dir: Path, env: dict | None = None) -> 
     }
     if env:
         environment.update(env)
-    return subprocess.run(
-        ["sh", str(LOCAL_IDENTITY)], env=environment, capture_output=True, text=True, timeout=60
-    )
+    return subprocess.run(["sh", str(LOCAL_IDENTITY)], env=environment, capture_output=True, text=True, timeout=60)
 
 
 def test_the_local_identity_is_created_in_its_own_keychain_once(tmp_path):

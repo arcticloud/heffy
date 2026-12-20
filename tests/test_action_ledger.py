@@ -140,9 +140,7 @@ def test_uncertain_keeps_its_id_on_the_old_frame_and_needs_a_fresh_capture():
     earlier.seq = 20
     assert w.begin_step(click, 20, earlier) == sid
     # A stamp without the attempt never unlocks (fail closed).
-    no_attempt = Frame(
-        b"\xff\xd8jpeg", 64, 40, 100.3, meta={"after_task": w.step_task, "after_step": sid}
-    )
+    no_attempt = Frame(b"\xff\xd8jpeg", 64, 40, 100.3, meta={"after_task": w.step_task, "after_step": sid})
     no_attempt.seq = 23
     assert w.begin_step(click, 23, no_attempt) == sid
     # A frame with no stamp and no capture metadata never unlocks either,
@@ -205,9 +203,7 @@ def test_uncertain_recovery_waits_for_a_capture_after_dispatch_not_an_older_buff
             # client had not received the step when the capture started), so
             # it must not unlock recovery or a repeat.
             now = s.clock.now()
-            s.ring.push(
-                Frame(b"\xff\xd8jpeg", 64, 40, now + 0.05, meta={"client_ts": now, "captured": now - 0.02})
-            )
+            s.ring.push(Frame(b"\xff\xd8jpeg", 64, 40, now + 0.05, meta={"client_ts": now, "captured": now - 0.02}))
             await asyncio.sleep(0.1)
             # A frame stamped for another task never unlocks either.
             s.ring.push(
@@ -300,7 +296,11 @@ def test_lost_ack_with_a_buffered_pre_dispatch_frame_never_repeats(monkeypatch):
             # math put it 30 ms after dispatch, and it carries no stamp (the
             # client had not received the step when its capture started).
             stale = Frame(
-                b"\xff\xd8jpeg", 64, 40, dispatched + 0.05, meta={"client_ts": dispatched, "captured": dispatched - 0.02}
+                b"\xff\xd8jpeg",
+                64,
+                40,
+                dispatched + 0.05,
+                meta={"client_ts": dispatched, "captured": dispatched - 0.02},
             )
             s.ring.push(stale)
             await asyncio.sleep(0.15)
@@ -400,11 +400,13 @@ def test_a_pre_retry_frame_never_unlocks_recovery_after_a_partially_applied_retr
     # retry's attempt 2 unlocks recovery, and then the repeat is a new s2.
     async def run():
         sent = []
-        replies = iter([
-            {"ok": False, "error": "background_focus: focus was refused"},
-            {"ok": False, "error": "partially_applied: typing stopped after a prefix was posted"},
-            {"ok": True},
-        ])
+        replies = iter(
+            [
+                {"ok": False, "error": "background_focus: focus was refused"},
+                {"ok": False, "error": "partially_applied: typing stopped after a prefix was posted"},
+                {"ok": True},
+            ]
+        )
 
         async def request(cmd_id, event, timeout, *, cmds):
             sent.extend(cmds)
@@ -471,8 +473,7 @@ def test_a_pre_retry_frame_never_unlocks_recovery_after_a_partially_applied_retr
         # The pre-retry capture (attempt 1) is below the latest dispatched
         # attempt 2: recovery does not unlock.
         assert (
-            await ring.wait_after_step(sink.uncertain_task, sink.uncertain_step, sink.uncertain_attempt, 0.05)
-            is None
+            await ring.wait_after_step(sink.uncertain_task, sink.uncertain_step, sink.uncertain_attempt, 0.05) is None
         )
         sink.begin_turn(prior.seq)
         third = command()
@@ -818,6 +819,7 @@ def test_an_already_applied_answer_stops_the_step_within_and_across_turns(monkey
 
     async def run():
         async with client("background", **app_create()) as (ws, s):
+
             def respond(info, n):
                 if info["line"] == "click 4 6":
                     return {"observed": {"via": "ledger", "status": "already_applied", "step_id": info["step_id"]}}
@@ -839,6 +841,7 @@ def test_a_failed_step_is_resent_with_retry_and_the_same_ids(monkeypatch):
 
     async def run():
         async with client("background", **app_create()) as (ws, s):
+
             def respond(info, n):
                 if n == 1:
                     # Confirmed no-effect failure from the client.
@@ -888,8 +891,14 @@ def test_uncertain_recovers_in_either_mode_and_needs_a_fresh_capture(monkeypatch
             await send(
                 ws,
                 "computer.command.results",
-                results=[dict(cmd_id=first["cmd_id"], at=1, ok=True,
-                              observed={"via": "ledger", "status": "uncertain", "step_id": first["step_id"]})],
+                results=[
+                    dict(
+                        cmd_id=first["cmd_id"],
+                        at=1,
+                        ok=True,
+                        observed={"via": "ledger", "status": "uncertain", "step_id": first["step_id"]},
+                    )
+                ],
             )
             assert first["attempt"] == 1
             # No fresh capture yet: the run must wait, neither ending nor
@@ -936,10 +945,13 @@ def test_uncertain_repeat_after_a_fresh_capture_is_a_new_step(monkeypatch):
 
     async def run():
         async with client("background", **app_create()) as (ws, s):
+
             def respond(info, n):
                 if n == 1:
-                    return {"observed": {"via": "ledger", "status": "uncertain", "step_id": info["step_id"]},
-                            "fresh_frame": 18}
+                    return {
+                        "observed": {"via": "ledger", "status": "uncertain", "step_id": info["step_id"]},
+                        "fresh_frame": 18,
+                    }
                 return {}
 
             lines = await finish(ws, s, respond)
@@ -996,7 +1008,10 @@ def test_uncertain_feedback_does_not_say_the_action_did_not_run(monkeypatch):
             await b._dispatch(cmd_line, t, f)
             text = "\n".join(b.feedback)
             assert "unknown outcome" in text and "did not run" not in text, (
-                text, b.confirmed, [(t.command, t.extra) for t in b.timings], sent
+                text,
+                b.confirmed,
+                [(t.command, t.extra) for t in b.timings],
+                sent,
             )
 
     asyncio.run(run())

@@ -312,12 +312,7 @@ mod tests {
     #[test]
     fn stays_fast_at_the_type_cap() {
         let _ = starts_heffy_agent("heffy run");
-        for unit in [
-            "'a/heffy' run ",
-            "heffy run ",
-            "'heffy' run ",
-            "\u{2028}heffy run x ",
-        ] {
+        for unit in ["'a/heffy' run ", "heffy run ", "'heffy' run ", "\u{2028}heffy run x "] {
             let lead = if unit.starts_with("'a/") {
                 "\u{2028}".repeat(1_333)
             } else {

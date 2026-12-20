@@ -1178,4 +1178,3 @@ mod shell_tests {
         assert!(ax_windows(&[]).is_empty());
     }
 }
-

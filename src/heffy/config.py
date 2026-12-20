@@ -735,7 +735,6 @@ def _app_provider(cfg: Config, app: str, user_named: bool) -> None:
     cfg.provider = app
 
 
-
 def load_config(
     path: str | Path | None = None,
     overrides: dict[str, Any] | None = None,

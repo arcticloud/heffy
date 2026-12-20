@@ -321,6 +321,8 @@ def test_a_subprocess_with_a_temporary_profile_never_touches_another_home(tmp_pa
         "assert home.migrate_legacy() == []; "
         "assert not (Path(sys.argv[1]) / home.LEGACY_NAME).exists()"
     )
-    done = subprocess.run([sys.executable, "-c", code, str(tmp_path)], env=env, capture_output=True, text=True, timeout=30)
+    done = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path)], env=env, capture_output=True, text=True, timeout=30
+    )
     if sys.platform == "win32":
         assert done.returncode == 0, done.stderr
