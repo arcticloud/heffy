@@ -4261,7 +4261,7 @@ fn a_custom_endpoint_is_checked_saved_and_used() {
     let mut h = Harness::connected(accepted());
     for bad in [
         "http://api.example.com/v1",
-        "https://u:p@x.example/v1",
+        "https://u:p@example.com/v1",
         "https://x.example/v1?key=abc",
     ] {
         h.act(UiAction::ConnectCheck {
@@ -5365,7 +5365,7 @@ fn repairing_home_access_waits_for_windows_and_restarts_the_brain_on_success() {
             .any(|r| matches!(r, BrainReq::RepairHomeAccess { .. }))
     );
 
-    let why = r"Heffy could not write to C:\Users\User\.heffy. Access is denied.";
+    let why = r"Heffy could not write to C:\Users\<user>\.heffy. Access is denied.";
     brain_result(&mut h, BrainState::HomeAccessDenied, why, None);
     h.act(UiAction::RepairHomeAccess { injected: true });
     assert_eq!(h.ctl.view().brain.state, BrainState::HomeAccessDenied);

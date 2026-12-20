@@ -125,6 +125,7 @@ where = ["src"]
 # not a request after the wake name (src/heffy/server/wake_listen.py, B4).
 # safety/egress_hosts.json: the shared crash-report host allowlist
 # (src/heffy/safety/egress.py, read at import time).
+# brain/progress_phrases.txt: filler lines on the way to an answer (loop.py).
 heffy = [
     "tested_models.json",
     "update_keys.json",
@@ -132,6 +133,7 @@ heffy = [
     "instant_phrases/*.json",
     "audio/fillers.txt",
     "safety/egress_hosts.json",
+    "brain/progress_phrases.txt",
 ]
 
 [tool.pytest.ini_options]

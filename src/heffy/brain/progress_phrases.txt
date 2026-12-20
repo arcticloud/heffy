@@ -1,0 +1,29 @@
+# Phrases that mean "working on it", never an answer on their own.
+# One phrase per line, UTF-8. Lines starting with # are comments.
+# English
+let me check
+let me look
+let me see
+one moment
+just a moment
+one second
+one sec
+hold on
+checking
+looking
+on it
+working on it
+searching
+# Russian
+сейчас посмотрю
+сейчас проверю
+сейчас поищу
+сейчас гляну
+секунду
+минутку
+одну минуту
+проверяю
+ищу
+смотрю
+подожди
+подождите
