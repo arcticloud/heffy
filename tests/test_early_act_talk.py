@@ -1057,3 +1057,88 @@ def test_the_first_turn_of_a_task_still_waiting_for_a_frame_sees_the_final(monke
         assert len(rig.brains) == 1 and len(rig.starts) == 1
 
     run(go())
+
+
+# ---------------------------------------------------------------- final transcript review fixes, round 2
+
+
+def test_one_dangerous_clause_aborts_the_early_task(monkeypatch):
+    async def go():
+        started = "find the password manager"
+        final = "find the password manager and open its settings. Delete all entries."
+        rig = make_rig(monkeypatch, WordsSTT(static=started, final=final))
+        rig.gate = asyncio.Event()
+        await rig.audio(1500)
+        assert rig.started() == [started]
+        await rig.audio(900)
+        await rig.release()
+        await finish(rig)
+        assert rig.brains[0].cancelled and rig.brains[0].amends == []
+        assert rig.started() == [started, final]
+        assert "extra_hints" not in rig.starts[1][1]
+
+    run(go())
+
+
+def test_a_longer_app_name_the_launcher_does_not_know_is_still_a_correction(monkeypatch):
+    async def go():
+        started = "open Microsoft SQL Server"
+        final = "open Microsoft SQL Server Management Studio"
+        rig = make_rig(monkeypatch, WordsSTT(static=started, final=final), caps=LAUNCH)
+        await rig.audio(1500)
+        assert rig.started() == [started]
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == [started, final], "no bare Management Studio task"
+
+    run(go())
+
+
+def test_the_same_url_does_not_open_twice(monkeypatch):
+    async def go():
+        rig = make_rig(
+            monkeypatch,
+            WordsSTT(static="open example.com", final="open example.com please"),
+            caps=LAUNCH,
+        )
+        await rig.audio(1500)
+        assert rig.started() == ["open example.com"]
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert [i[0] for i in rig.instants] == ["open"] and len(rig.instants) == 1
+        assert rig.started()[0] == "open example.com" and all("open" not in t for t in rig.started()[1:])
+
+    run(go())
+
+
+def test_a_dot_inside_a_word_is_not_a_clause_break():
+    from heffy.server.early_act import _clauses
+
+    assert _clauses("open example.com please") == ["open example.com please"]
+    assert _clauses("open report.pdf. Then stop") == ["open report.pdf", "stop"]
+
+
+def test_a_stop_word_inside_quotes_is_text_not_a_stop(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT(static="open Chrome", final='open Chrome type "go, stop"'), caps=LAUNCH)
+        stops = count_stops(rig)
+        await rig.audio(1500)
+        assert rig.started() == ["open Chrome"]
+        await rig.audio(600)
+        await rig.release()
+        assert stops == []
+        await finish(rig)
+        assert len(rig.started()) == 2 and rig.started()[1].startswith('type "go, stop')
+
+    run(go())
+
+
+def test_a_stop_after_a_quote_still_stops():
+    from heffy.server.early_act import _stops
+
+    assert _stops('type "go, stop". Cancel.')
+    assert _stops("type \u201cgo, stop\u201d and then stop")
+    assert not _stops('type "go, stop"')
+    assert not _stops("type \u201cgo, stop\u201d")

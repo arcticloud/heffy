@@ -28,7 +28,7 @@ from ..audio.early_words import StableRequest, rest_after, words
 from ..audio.partials import PartialTicker
 from ..audio.stt import make_stt
 from ..audio.utterance import is_stop
-from ..decide.local import harmless_lead, risky
+from ..decide.local import harmless_lead, imperative, risky
 from . import routines
 
 EARLY_START_HINT = (
@@ -41,7 +41,13 @@ EARLY_START_HINT = (
 REST_WAIT_S = 10.0
 
 # Where one clause of a spoken request ends: a stop or an app name is judged per clause.
-_CLAUSE_BREAK = re.compile(r"[.,;!?]+|(?:\s(?:and|then|и|потом|затем))+\s", re.I)
+# A dot between word characters is part of a name ("example.com", "report.pdf"), not the end of a clause.
+_CLAUSE_BREAK = re.compile(r"[,;!?]+|\.+(?!\w)|(?:\s(?:and|then|и|потом|затем))+\s", re.I)
+# Quoted words are text to type or search, never a command ("type \"go, stop\"").
+_QUOTED = re.compile(
+    r"\"[^\"]*\"|\u201c[^\u201d]*\u201d|\u201e[^\u201c\u201d]*[\u201c\u201d]|\u00ab[^\u00bb]*\u00bb"
+    r"|\u2018[^\u2019]*\u2019|(?<!\w)'[^']*'(?!\w)"
+)
 
 
 def _clauses(text: str) -> list[str]:
@@ -49,13 +55,33 @@ def _clauses(text: str) -> list[str]:
 
 
 def _stops(text: str) -> bool:
-    """The words ask to stop: all of them, or the last clause ("open Chrome. Cancel.")."""
+    """The words ask to stop: all of them, or the last clause ("open Chrome. Cancel."), outside quotes."""
+    text = _QUOTED.sub(" x ", text)
     parts = _clauses(text)
     return is_stop(text) or bool(parts) and is_stop(parts[-1])
 
 
+_POLITE_WORDS = frozenset(("please", "thanks", "thank", "you", "now", "пожалуйста", "спасибо", "сейчас"))
+
+
+def _only_polite(text: str) -> bool:
+    """ "please" after "open example.com" asks for nothing more."""
+    spoken = words(text)
+    return bool(spoken) and all(w in _POLITE_WORDS for w in spoken)
+
+
 def _dangerous(text: str) -> bool:
     return risky(text) and not harmless_lead(text)
+
+
+def _dangerous_anywhere(text: str) -> bool:
+    """The whole text or any one clause of it is dangerous: one is enough."""
+    return _dangerous(text) or any(_dangerous(c) for c in _clauses(text))
+
+
+def _launch_key(target: str) -> str:
+    """One spelling of a launch target: lower case, no scheme, no trailing slash."""
+    return re.sub(r"^https?://", "", " ".join(target.lower().split())).rstrip("/")
 
 
 def _amend_note(act: "EarlyAct", text: str, rest: str | None) -> str:
@@ -331,10 +357,10 @@ class EarlyActing:
                 self._early_act_clear(act)
             return False  # nothing was started: today's path with the full text
         rest = rest_after(act.started_text, text)
-        if not text.strip():
-            rest = ""  # noise or empty: keep what runs
+        if not text.strip() or (rest and _only_polite(rest)):
+            rest = ""  # noise, empty or only "please": keep what runs
         ft = FinalText(text, rest)
-        if rest != "" and _stops(text if rest is None else rest):
+        if rest != "" and _stops(text):
             # "Open Chrome. Cancel.": an explicit stop is never a task. The same Stop as saying "stop".
             await self.stop()
             return True
@@ -348,7 +374,7 @@ class EarlyActing:
             elif rest is None:
                 log_early("early act: the final contradicts a task that already ended; nothing more runs")
             return True
-        if _dangerous(text) or (rest and _dangerous(rest)):
+        if _dangerous_anywhere(text) or (rest and _dangerous_anywhere(rest)):
             # The final is dangerous (also where the words started were allowed only by a harmless lead): nothing
             # dangerous runs on the strength of a partial. Stop only this task, then today's path (the gate asks
             # per action).
@@ -360,7 +386,7 @@ class EarlyActing:
         if act.state == "instant":
             # An instant open has no planner to amend: the words after it are a normal new task, started once that
             # open is done.
-            if rest and self._open_target_changed(act, text):
+            if rest and self._open_target_changed(act, text, rest):
                 rest = None  # "open Google Chrome" then "Canary": the final names another app
             if rest is None:
                 rest = text  # the final contradicts the open: do the whole final request
@@ -375,7 +401,7 @@ class EarlyActing:
             act.final.set_result(ft)
         return True
 
-    def _open_target_changed(self, act: EarlyAct, text: str) -> bool:
+    def _open_target_changed(self, act: EarlyAct, text: str, rest: str) -> bool:
         """The instant open began with some words; the final's first clause opens a different app or place."""
         front = self.state.get("frontmost_app")
         app = self.target_app or (front if isinstance(front, str) else None)
@@ -384,11 +410,24 @@ class EarlyActing:
             intent = instant.match(
                 said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
             )
-            return words(intent.text) if intent is not None and intent.kind == "open" else None
+            if intent is None or intent.kind != "open":
+                return None
+            return _launch_key(intent.text)
 
         parts = _clauses(text)
-        began, now = target(act.started_text), target(parts[0] if parts else text)
-        return began is not None and now is not None and began != now
+        clause = parts[0] if parts else text
+        began = target(act.started_text)
+        if began is None:
+            return False
+        now = target(clause)
+        if now is None:
+            # The launcher does not read the whole first clause as an open ("open Microsoft SQL Server Management
+            # Studio" is too long for it): the words themselves must still be the ones that were started.
+            first = _clauses(rest)
+            if first and imperative(first[0]):
+                return False  # the words after the open start a new step ("open Chrome type ..."), not a longer name
+            return words(clause) != words(act.started_text)
+        return now != began  # a different or longer target: the final names another app
 
     async def _early_rest_task(self, rest: str) -> None:
         """The words after an instant open: a normal request, once the open is done."""
