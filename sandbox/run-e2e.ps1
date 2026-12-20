@@ -340,18 +340,19 @@ public static class HeffyE2E {
   public static string StartUnelevatedError = "";
   public static int StartUnelevated(string commandLine) {
     StartUnelevatedError = "";
-    IntPtr procToken = IntPtr.Zero;
     IntPtr privToken = IntPtr.Zero;
     IntPtr level = IntPtr.Zero;
     IntPtr saferToken = IntPtr.Zero;
     IntPtr primaryToken = IntPtr.Zero;
     try {
-      // TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, and TOKEN_QUERY
-      if (!OpenProcessToken(GetCurrentProcess(), 0x0028, out privToken)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "OpenProcessToken(priv) error " + e; return -1000 - e; }
-      if (!OpenProcessToken(GetCurrentProcess(), 0x0008, out procToken)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "OpenProcessToken error " + e; return -2000 - e; }
-      // SAFER_SCOPEID_USER = 2, SAFER_LEVELID_NORMALUSER = 0x20000, SAFER_LEVEL_OPEN = 1
+      // TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, for SeIncreaseQuotaPrivilege.
+      if (!OpenProcessToken(GetCurrentProcess(), 0x0028, out privToken)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "OpenProcessToken error " + e; return -1000 - e; }
+      // SAFER_SCOPEID_USER = 2, SAFER_LEVELID_NORMALUSER = 0x20000, SAFER_LEVEL_OPEN = 1.
       if (!SaferCreateLevel(2, 0x20000, 1, out level, IntPtr.Zero)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "SaferCreateLevel error " + e; return -3000 - e; }
-      if (!SaferComputeTokenFromLevel(level, procToken, out saferToken, 0, IntPtr.Zero)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "SaferComputeTokenFromLevel error " + e; return -4000 - e; }
+      // NULL input token: the calling process's own token. (A caller-opened
+      // handle needs TOKEN_ALL_ACCESS here, not TOKEN_QUERY: TOKEN_QUERY alone
+      // makes the call fail with a bare "general failure".)
+      if (!SaferComputeTokenFromLevel(level, IntPtr.Zero, out saferToken, 0, IntPtr.Zero)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "SaferComputeTokenFromLevel error " + e; return -4000 - e; }
       // MAXIMUM_ALLOWED, SecurityImpersonation, TokenPrimary
       if (!DuplicateTokenEx(saferToken, 0x02000000, IntPtr.Zero, 2, 1, out primaryToken)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "DuplicateTokenEx error " + e; return -4500 - e; }
       // Administrators do not hold SeAssignPrimaryTokenPrivilege, but
@@ -383,7 +384,6 @@ public static class HeffyE2E {
       if (primaryToken != IntPtr.Zero) { CloseHandle(primaryToken); }
       if (saferToken != IntPtr.Zero) { CloseHandle(saferToken); }
       if (level != IntPtr.Zero) { SaferCloseLevel(level); }
-      if (procToken != IntPtr.Zero) { CloseHandle(procToken); }
       if (privToken != IntPtr.Zero) { CloseHandle(privToken); }
     }
   }
