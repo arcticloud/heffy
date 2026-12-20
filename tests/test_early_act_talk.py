@@ -687,3 +687,223 @@ def test_the_next_request_is_not_taken_for_the_end_of_the_last_one(monkeypatch):
         await finish(rig)
 
     run(go())
+
+
+# ------------------------------------------------------------ one recording's lifecycle (Sol review of PR #105)
+
+
+def test_stop_while_the_keys_are_held_discards_the_rest_of_that_recording(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.gate = asyncio.Event()
+        await rig.audio(1500)
+        assert rig.started() == ["find cat"]
+        await rig.stop_like_esc_twice()
+        calls = len(rig.stt.calls)
+        await rig.audio(2000)  # the person keeps speaking after Esc, then lets go
+        await rig.release()
+        assert rig.started() == ["find cat"], "nothing of the stopped recording starts a task"
+        assert len(rig.brains) == 1 and rig.s.current is None and rig.s.early_act is None
+        assert rig.s.audio == bytearray()
+        assert [e["code"] for e in rig.ws.of("error")] == ["audio_empty"]  # the release ends as an empty one
+        assert len(rig.stt.calls) == calls, "nothing after Esc is transcribed"
+        # The next press is a new recording and acts as usual.
+        rig.gate.set()
+        rig.audio_bytes = 0
+        rig.stt.total = None
+        await rig.audio(1500)
+        assert rig.started() == ["find cat", "find cat"]
+        await rig.release()
+        await finish(rig)
+        assert len(rig.starts) == 2
+
+    run(go())
+
+
+def test_invalid_audio_while_the_early_start_is_queued_starts_nothing(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.slow_start = asyncio.Event()  # the start is queued, not dispatched yet
+        await rig.audio(1500)
+        assert rig.s.early_act is not None and rig.s.early_act.state == "starting"
+        with pytest.raises(ValueError):
+            await rig.s.receive(HEADER.pack(2, 0, rig.seq + 1) + b"\x00")  # odd length: invalid PCM16
+        rig.slow_start.set()
+        await rig.settle()
+        assert rig.brains == [] and rig.s.current is None and rig.s.job is None
+        assert not task_rows(rig)
+        await rig.s.close()
+
+    run(go())
+
+
+def test_closing_while_the_early_start_is_queued_starts_nothing(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.slow_start = asyncio.Event()
+        await rig.audio(1500)
+        act = rig.s.early_act
+        assert act is not None and act.state == "starting"
+        await rig.s.close()
+        rig.slow_start.set()
+        await rig.settle()
+        assert rig.brains == [] and rig.s.job is None
+        assert act.starting.done()
+
+    run(go())
+
+
+def test_the_early_start_rechecks_its_act_before_it_dispatches(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.slow_start = asyncio.Event()
+        await rig.audio(1500)
+        act = rig.s.early_act
+        # A start task that only begins after its act was dropped dispatches nothing.
+        rig.s.early_act_drop("recording dropped")
+        rig.slow_start.set()
+        await rig.s._early_start(act, "find cat")
+        await rig.settle()
+        assert rig.brains == [] and rig.s.job is None
+        await rig.s.close()
+
+    run(go())
+
+
+def test_a_timeout_while_holding_for_the_final_never_runs_the_prefix_again(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.s.cfg.max_seconds = 0.4
+        await rig.audio(1500)
+        assert rig.s.early_act is not None and rig.s.early_act.run_state == "holding"
+        job = rig.s.job
+        await asyncio.wait_for(job, 5)  # plan() times out while it holds for the final
+        assert [e["code"] for e in rig.ws.of("error")] == ["timeout"]
+        await rig.audio(1500)
+        await rig.release()
+        await finish(rig)
+        assert SENTENCE not in rig.started(), "the whole utterance must not start again"
+        assert rig.started() == ["find cat", "pictures on pinterest and save the best one"]
+        assert all(SENTENCE not in b.runs for b in rig.brains)
+
+    run(go())
+
+
+def test_the_apps_transcript_after_a_failed_final_reaches_the_finished_prefix(monkeypatch):
+    async def go():
+        stt = WordsSTT()
+        stt.fail_final = True
+        rig = make_rig(monkeypatch, stt)
+        await rig.audio(1500)  # the first run ends and plan() holds for the final
+        await rig.audio(1500)
+        await rig.release()
+        errors = rig.ws.of("error")
+        assert [e["code"] for e in errors] == ["audio"] and errors[0].get("speech_fallback") is True
+        # The app transcribes its own copy on device and sends it (speech_fallback).
+        await rig.s.receive(json.dumps({"type": "input.text.append", "data": {"text": SENTENCE, "spoken": True}}))
+        await finish(rig)
+        assert SENTENCE not in rig.started()
+        assert rig.started() == ["find cat", "pictures on pinterest and save the best one"]
+
+    run(go())
+
+
+def test_the_apps_transcript_after_a_failed_final_reaches_the_running_prefix(monkeypatch):
+    async def go():
+        stt = WordsSTT()
+        stt.fail_final = True
+        rig = make_rig(monkeypatch, stt)
+        rig.gate = asyncio.Event()  # the prefix still runs
+        await rig.audio(1500)
+        await rig.audio(1500)
+        await rig.release()
+        assert [e["code"] for e in rig.ws.of("error")] == ["audio"]
+        await rig.s.receive(json.dumps({"type": "input.text.append", "data": {"text": SENTENCE, "spoken": True}}))
+        assert rig.started() == ["find cat"]
+        assert [r for r, _ in rig.brains[0].amends] == [SENTENCE]
+        rig.gate.set()
+        await finish(rig)
+        assert rig.started() == ["find cat"] and len(rig.brains) == 1
+        assert [e["code"] for e in rig.ws.of("error")] == ["audio"]
+
+    run(go())
+
+
+def test_no_app_transcript_after_a_failed_final_leaves_the_next_recording_free(monkeypatch):
+    async def go():
+        stt = WordsSTT("find cat")
+        stt.fail_final = True
+        rig = make_rig(monkeypatch, stt)
+        await rig.audio(1500)
+        await rig.release()  # no fallback transcript ever comes (this app has no on-device speech)
+        await finish_jobs(rig)
+        assert rig.s.current is None and not rig.s.turn_busy()
+        stt.fail_final = False
+        rig.audio_bytes = 0
+        stt.total = None
+        await rig.audio(1500)
+        assert rig.started() == ["find cat", "find cat"], "the next press acts early again"
+        await rig.release()
+        await finish(rig)
+
+    run(go())
+
+
+def test_a_fresh_frame_failure_does_not_strand_the_recording(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        real_fresh = rig.s.fresh
+        calls = []
+
+        async def fresh(**kw):
+            calls.append(kw)
+            if len(calls) == 1:
+                raise ValueError("waiting for a fresh frame")
+            return await real_fresh(**kw)
+
+        monkeypatch.setattr(rig.s, "fresh", fresh)
+        await rig.audio(1500)
+        await rig.settle()
+        assert rig.started() == ["find cat"]
+        assert rig.s.job.done() and rig.s.current is None
+        assert rig.s.early_act is None, "the failed task's act must not outlive its plan()"
+        await rig.audio(1500)
+        await rig.release()
+        await finish(rig)
+        # The prefix never ran: the whole final is a normal task, as after any failed early run.
+        assert rig.started() == ["find cat", SENTENCE]
+        assert rig.brains[-1].runs == [SENTENCE]
+        rig.audio_bytes = 0
+        rig.stt.total = None
+        await rig.audio(1500)
+        assert rig.started()[-1] == "find cat", "the next recording can act early again"
+        await rig.release()
+        await finish(rig)
+
+    run(go())
+
+
+async def finish_jobs(rig):
+    s = rig.s
+    for job in (s.job, s.transcription):
+        if job is not None and not job.done():
+            await job
+    await rig.settle()
+
+
+def test_a_dangerous_rest_after_the_held_prefix_timed_out_runs_only_the_rest(monkeypatch):
+    async def go():
+        final = "find cat pictures and delete them all"
+        rig = make_rig(monkeypatch, WordsSTT(final, final=final))
+        rig.s.cfg.max_seconds = 0.4
+        await rig.audio(1500)
+        assert rig.started() == ["find cat"]
+        await asyncio.wait_for(rig.s.job, 5)
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["find cat", "pictures and delete them all"], "the finished prefix never runs again"
+        _, kw = rig.starts[1]
+        assert "extra_hints" not in kw  # today's path: no early hint, the gate asks per action
+
+    run(go())
