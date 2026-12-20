@@ -1550,6 +1550,131 @@ fn a_talk_key_open_needs_actual_audio() {
 }
 
 #[test]
+fn a_talk_key_open_starts_while_the_keys_are_still_held() {
+    // "Open Chrome and go to Pinterest": the brain starts the open from a
+    // stable partial transcript while the person is still talking.
+    let (mut c, mut brain, h, create, _) = launch_session(true);
+    assert!(
+        create["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("open.launch.early"))
+    );
+    c.send_audio(&[1, 2]).unwrap();
+    brain.expect("media");
+    task(&mut brain, &mut c, "t1", "active", "user", "builtin");
+    c.send_audio(&[1, 2]).unwrap();
+    brain.expect("media");
+    assert_eq!(command(&mut brain, &mut c, launch_cmd("Notepad"))[0]["ok"], false);
+    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], true);
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false,
+        "one use"
+    );
+    task(&mut brain, &mut c, "t1", "done", "user", "builtin");
+    // Another task during the same hold gets nothing: the hold authority is spent.
+    task(&mut brain, &mut c, "t2", "active", "user", "builtin");
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
+    task(&mut brain, &mut c, "t2", "done", "user", "builtin");
+    // The release still re-arms the authority for the final transcript.
+    c.end_audio(None).unwrap();
+    brain.expect(ev::INPUT_AUDIO_END);
+    task(&mut brain, &mut c, "t3", "active", "user", "builtin");
+    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], true);
+    assert_eq!(h.opened.borrow().len(), 2);
+}
+
+#[test]
+fn an_open_matched_during_the_hold_survives_the_release() {
+    // The task row came while the keys were held, the open command only after
+    // the release: the release does not take the open away.
+    let (mut c, mut brain, h, _, _) = launch_session(true);
+    c.send_audio(&[1, 2]).unwrap();
+    brain.expect("media");
+    task(&mut brain, &mut c, "t1", "active", "user", "builtin");
+    c.end_audio(None).unwrap();
+    brain.expect(ev::INPUT_AUDIO_END);
+    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], true);
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
+    assert_eq!(h.opened.borrow().len(), 1);
+}
+
+#[test]
+fn a_stopped_talk_recording_has_no_launch_authority() {
+    let (mut c, mut brain, h, _, _) = launch_session(true);
+    c.send_audio(&[1, 2]).unwrap();
+    brain.expect("media");
+    c.user_stop().unwrap();
+    while !brain.idle() {}
+    c.resume();
+    while !brain.idle() {}
+    task(&mut brain, &mut c, "t1", "active", "user", "builtin");
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
+    assert!(h.opened.borrow().is_empty());
+}
+
+#[test]
+fn wake_live_and_follow_up_audio_get_no_hold_authority() {
+    use heffy_client_core::protocol::WakeStart;
+    // A follow-up answer (media kind 4) is never push to talk.
+    let (mut c, mut brain, h, _, _) = launch_session(true);
+    c.start_followup(1, "q1", "r1").unwrap();
+    brain.expect(ev::INPUT_FOLLOWUP_START);
+    c.send_followup_audio_at(&media::CapturedAudio::from_pcm_now(vec![1, 2]))
+        .unwrap();
+    brain.expect("media");
+    task(&mut brain, &mut c, "t1", "active", "user", "builtin");
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
+    assert!(h.opened.borrow().is_empty());
+    // Audio streamed while listening for the name.
+    let (mut c, mut brain, h, _, _) = launch_session(true);
+    c.start_wake(&WakeStart {
+        words: vec!["Heffy".into()],
+        sensitivity: None,
+    })
+    .unwrap();
+    brain.expect(ev::WAKE_START);
+    brain.say("wake.state", json!({"on":true,"word":"Heffy"}));
+    c.pump(T).unwrap();
+    c.send_wake_audio(&[1, 2]).unwrap();
+    brain.expect("media");
+    task(&mut brain, &mut c, "t1", "active", "user", "builtin");
+    task(&mut brain, &mut c, "t1", "active", "wake", "builtin");
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
+    assert!(h.opened.borrow().is_empty());
+    // Live audio.
+    let (mut c, mut brain, h, _, _) = launch_session(true);
+    c.start_live(None, false).unwrap();
+    brain.expect(ev::LIVE_START);
+    brain.say(ev::LIVE_STATE, json!({"on": true}));
+    c.pump(T).unwrap();
+    c.send_audio(&[1, 2]).unwrap();
+    brain.expect("media");
+    task(&mut brain, &mut c, "t1", "active", "user", "builtin");
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
+    assert!(h.opened.borrow().is_empty());
+}
+
+#[test]
 fn a_wake_launch_during_playback_still_needs_a_physical_yes() {
     use heffy_client_core::protocol::WakeStart;
     let (mut c, mut brain, h, _, _) = launch_session(true);

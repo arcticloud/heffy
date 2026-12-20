@@ -160,12 +160,14 @@ class EarlyActing:
         )
         if intent is not None:
             # Only a launch can start early: Chrome opens at once. Scroll, click, routines and answers cannot take a
-            # rest, so they wait for the final as today. An older client wants a confirmed transcript for an open.
+            # rest, so they wait for the final as today. An older client wants a confirmed transcript for an open,
+            # and only a client with `open.launch.early` holds the talk-key launch authority before the release.
             if not (
                 intent.kind == "open"
                 and instant.launchable(intent.text)
                 and self.launch_stage()
                 and self.launch_direct()
+                and "open.launch.early" in self.capabilities
             ):
                 return
         act.state = "starting"

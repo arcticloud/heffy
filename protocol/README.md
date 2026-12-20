@@ -301,7 +301,10 @@ permission on the first open. `open.launch` alone keeps the older contract:
 a spoken open waits for the person's confirmed transcript, and that transcript
 (stripped of the wake name) is the exact task title. With `open.launch.direct`,
 a silent paired wake open and a talk-key open start without a question, and a
-wake task title keeps the words as heard, name included.
+wake task title keeps the words as heard, name included. With
+`open.launch.early` as well, the client already holds the talk-key authority
+while the keys are held, so the brain may start that open from a stable partial
+transcript before the release; without it the open waits for the release.
 The launcher accepts installed apps, home folders and HTTP(S) links. Model
 commands, saved routines, History replays, MCP and Live still use the
 session's normal mode and scope. A replay the person explicitly starts from

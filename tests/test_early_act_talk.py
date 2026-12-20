@@ -22,7 +22,7 @@ from heffy.server.session import HEADER, Session
 RATE = 24000
 WORD = RATE * 2 * 3 // 10  # bytes of 300 ms: one word of the fake speaker
 CHUNK_MS = 100
-LAUNCH = ("open", "open.launch", "open.launch.direct")
+LAUNCH = ("open", "open.launch", "open.launch.direct", "open.launch.early")
 
 SENTENCE = "find cat pictures on pinterest and save the best one"
 OPEN_SENTENCE = "open Chrome and go to pinterest and find cat pictures"
@@ -431,6 +431,23 @@ def test_an_older_client_gets_no_early_open(monkeypatch):
         await rig.audio(2000)
         assert rig.starts == [], "that client wants a confirmed transcript before a spoken open"
         await rig.s.close()
+
+    run(go())
+
+
+def test_a_client_without_hold_authority_opens_on_the_final_once(monkeypatch):
+    # A 0.2.5 Windows client grants the talk-key launch only on release: an early open would be refused there and
+    # its final then swallowed. It gets no early open, and the final opens Chrome once, as a launch.
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT("open Chrome"), caps=("open", "open.launch", "open.launch.direct"))
+        await rig.audio(2000)
+        assert rig.starts == [], "no open before the release"
+        assert rig.instants == []
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["open Chrome"]
+        assert rig.instants == [("open", "Chrome", True)], "the final opened Chrome once"
+        assert rig.brains == []
 
     run(go())
 

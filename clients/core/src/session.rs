@@ -544,6 +544,9 @@ pub struct Client<T: Transport> {
     launch_voice: Option<(&'static str, Instant, bool)>,
     launch_heard: Option<(String, String, &'static str)>,
     talk_audio: bool,
+    /// `launch_task` was matched by the talk-key authority of the recording
+    /// still held: its release does not take that open away.
+    talk_launch: bool,
     /// The transport failed: the connection is gone, not just one command.
     broken: bool,
     /// The last command run (not withdrawn), and when it finished: a focus
@@ -638,6 +641,7 @@ impl<T: Transport> Client<T> {
             launch_voice: None,
             launch_heard: None,
             talk_audio: false,
+            talk_launch: false,
             broken: false,
             last_ran: None,
             state_sent: None,
@@ -954,6 +958,7 @@ impl<T: Transport> Client<T> {
             if self.launch_step() {
                 capabilities.push(CAP_OPEN_LAUNCH.to_string());
                 capabilities.push(CAP_OPEN_LAUNCH_DIRECT.to_string());
+                capabilities.push(CAP_OPEN_LAUNCH_EARLY.to_string());
             }
         }
         if self.b.ax.names_points() {
@@ -1154,9 +1159,20 @@ impl<T: Transport> Client<T> {
         if pcm.is_empty() {
             return Ok(());
         }
-        if !self.wake_listen && !self.live_on() && !self.talk_audio {
-            self.clear_launch();
-            self.talk_audio = true;
+        if !self.wake_listen && !self.wake_test_on && !self.live_on() {
+            // Holding the talk keys is the same proof of intent as releasing
+            // them: the brain may start an open while the person still speaks.
+            if !self.talk_audio {
+                self.clear_launch();
+                self.talk_audio = true;
+                if self.launch_step() || self.voice_act_now() {
+                    self.launch_voice = Some(("user", Instant::now() + VOICE_REQUEST_WINDOW, true));
+                }
+            } else if let Some((origin, until, true)) = self.launch_voice.as_mut()
+                && *origin == "user"
+            {
+                *until = Instant::now() + VOICE_REQUEST_WINDOW;
+            }
         }
         self.audio_seq = self.audio_seq.wrapping_add(1);
         // B2: an unreliable capture clock must not fall inside a measured
@@ -1176,8 +1192,16 @@ impl<T: Transport> Client<T> {
     /// end. `pointer` (global points) is where a spoken "click" lands.
     pub fn end_audio(&mut self, pointer: Option<Point>) -> Result<(), String> {
         self.resume();
+        let talk = std::mem::take(&mut self.talk_audio);
+        // An open this recording's hold already matched to its task stays.
+        let held = if talk && self.talk_launch {
+            self.launch_task.take()
+        } else {
+            None
+        };
         self.clear_launch();
-        if std::mem::take(&mut self.talk_audio) && (self.launch_step() || self.voice_act_now()) && !self.live_on() {
+        self.launch_task = held;
+        if talk && (self.launch_step() || self.voice_act_now()) && !self.live_on() {
             self.launch_voice = Some(("user", Instant::now() + VOICE_REQUEST_WINDOW, true));
         }
         self.send(ev::INPUT_AUDIO_END, &InputAudioEnd { pointer })
@@ -1996,10 +2020,12 @@ impl<T: Transport> Client<T> {
                     if direct {
                         let (origin, _, _) = self.launch_voice.take().unwrap();
                         self.launch_task = Some((key.clone(), t.title.clone(), origin));
+                        self.talk_launch = self.talk_audio && origin == "user";
                     } else if let Some((request, origin, _)) = self.launch_request.take() {
                         let matches =
                             builtin && t.origin.as_deref() == Some(origin) && (t.title == request || heard == request);
                         self.launch_task = matches.then_some((key.clone(), t.title.clone(), origin));
+                        self.talk_launch = false;
                     } else if !builtin
                         || self.launch_task.as_ref().is_some_and(|(id, title, origin)| {
                             id != &key || title != &t.title || t.origin.as_deref() != Some(*origin)
@@ -2462,6 +2488,7 @@ impl<T: Transport> Client<T> {
         self.launch_task = None;
         self.launch_voice = None;
         self.launch_heard = None;
+        self.talk_launch = false;
     }
 
     /// A real open with one-use authority tied to the person's own request.
