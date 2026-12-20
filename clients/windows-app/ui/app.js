@@ -996,6 +996,7 @@
     { "re": "^Unknown mode|^Unknown start mode", "text": "That choice is not available.", "action": null },
     { "re": "^Wait for the speech model being downloaded or removed first\\.$", "text": "Wait for the speech model to finish first.", "action": null },
     { "re": "^There is no speech model left on this PC", "text": "Heffy cannot hear you until you download a speech model.", "action": "settings:voice:models", "label": "Download a speech model" },
+    { "re": "^Speech to text did not work, and no speech model is on this PC", "text": "Speech to text did not work, and Heffy has no speech model on this PC to use instead.", "action": "settings:voice:models", "label": "Download a speech model" },
     { "re": "^I can\u2019t hear you yet: .+ is still downloading\\.$", "text": "The speech model is still downloading. Heffy will hear you when it is ready.", "action": null },
     { "re": "^I can\u2019t hear you yet: the speech model (.+) is not on this PC", "text": "Heffy cannot hear you yet because the speech model $1 is not on this PC.", "action": "settings:voice:models", "label": "Choose a speech model" },
     { "re": "^Settings were not saved", "text": "Heffy could not save the settings. Try again.", "action": null },

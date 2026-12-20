@@ -2325,7 +2325,7 @@ mod tests {
             h ^= u64::from(*b);
             h = h.wrapping_mul(0x100000001b3);
         }
-        assert_eq!((rows.len(), h), (104, 0x5251be990c7d3873), "snapshot: 104 rows");
+        assert_eq!((rows.len(), h), (105, 0xbea4cb2f9b113364), "snapshot: 105 rows");
         // Where a button goes: the tabs and anchors the pages build. A
         // button aimed at a screen that does not exist would leave the
         // person on the page they were on.
