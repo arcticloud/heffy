@@ -31,7 +31,10 @@ param(
   [int]$Port = 8787,
   [switch]$DryRun,
   [switch]$SkipInstall,
-  [int]$TaskTimeoutSec = 120
+  [int]$TaskTimeoutSec = 120,
+  # Set by the elevated bootstrap when it re-runs this script as the
+  # temporary standard user; not meant to be passed by hand.
+  [switch]$AsTestUser
 )
 
 $ErrorActionPreference = 'Stop'
@@ -304,89 +307,43 @@ public static class HeffyE2E {
   [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int infoClass, out uint value, uint length, out uint returned);
-  [StructLayout(LayoutKind.Sequential)] struct LUID { public uint LowPart; public int HighPart; }
-  [StructLayout(LayoutKind.Sequential)] struct LUID_AND_ATTRIBUTES { public LUID Luid; public uint Attributes; }
-  [StructLayout(LayoutKind.Sequential)] struct TOKEN_PRIVILEGES_ONE { public uint Count; public LUID_AND_ATTRIBUTES Priv; }
-  [DllImport("advapi32.dll", SetLastError = true)] static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TOKEN_PRIVILEGES_ONE newState, uint bufferLength, IntPtr prev, IntPtr retLen);
-  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool LookupPrivilegeValueW(string system, string name, out LUID luid);
   [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern bool SaferCreateLevel(uint scope, uint level, uint openFlags, out IntPtr levelHandle, IntPtr reserved);
-  [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferComputeTokenFromLevel(IntPtr levelHandle, IntPtr inToken, out IntPtr outToken, uint flags, IntPtr reserved);
-  [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferCloseLevel(IntPtr levelHandle);
-  [DllImport("advapi32.dll", SetLastError = true)]
-  static extern bool DuplicateTokenEx(IntPtr existingToken, uint access, IntPtr tokenAttributes, int impersonationLevel, int tokenType, out IntPtr newToken);
-  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern bool CreateProcessAsUserW(IntPtr token, string appName, StringBuilder cmdLine, IntPtr procAttr, IntPtr threadAttr, bool inherit, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
-  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+  static extern bool CreateProcessWithLogonW(string user, string domain, string password, uint logonFlags, string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
 
-  static int EnablePrivilege(IntPtr token, string name) {
-    LUID luid;
-    if (!LookupPrivilegeValueW(null, name, out luid)) { return -1; }
-    TOKEN_PRIVILEGES_ONE tp = new TOKEN_PRIVILEGES_ONE();
-    tp.Count = 1;
-    tp.Priv.Luid = luid;
-    tp.Priv.Attributes = 0x00000002; // SE_PRIVILEGE_ENABLED
-    if (!AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero)) { return -2; }
-    if (Marshal.GetLastWin32Error() == 1300) { return -3; } // ERROR_NOT_ALL_ASSIGNED
-    return 0;
-  }
-
-  // Starts a program as the same user with a SAFER normal-user restricted
-  // token (what `runas /trustlevel:0x20000` uses): TokenElevation is 0, while
-  // the profile, Credential Manager, desktop and environment stay the caller's.
-  // Returns the new process id, or a negative code; StartUnelevatedError says
-  // which call failed and with what Windows error.
-  public static string StartUnelevatedError = "";
-  public static int StartUnelevated(string commandLine) {
-    StartUnelevatedError = "";
-    IntPtr privToken = IntPtr.Zero;
-    IntPtr level = IntPtr.Zero;
-    IntPtr saferToken = IntPtr.Zero;
-    IntPtr primaryToken = IntPtr.Zero;
-    try {
-      // TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, for SeIncreaseQuotaPrivilege.
-      if (!OpenProcessToken(GetCurrentProcess(), 0x0028, out privToken)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "OpenProcessToken error " + e; return -1000 - e; }
-      // SAFER_SCOPEID_USER = 2, SAFER_LEVELID_NORMALUSER = 0x20000, SAFER_LEVEL_OPEN = 1.
-      if (!SaferCreateLevel(2, 0x20000, 1, out level, IntPtr.Zero)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "SaferCreateLevel error " + e; return -3000 - e; }
-      // NULL input token: the calling process's own token. (A caller-opened
-      // handle needs TOKEN_ALL_ACCESS here, not TOKEN_QUERY: TOKEN_QUERY alone
-      // makes the call fail with a bare "general failure".)
-      if (!SaferComputeTokenFromLevel(level, IntPtr.Zero, out saferToken, 0, IntPtr.Zero)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "SaferComputeTokenFromLevel error " + e; return -4000 - e; }
-      // MAXIMUM_ALLOWED, SecurityImpersonation, TokenPrimary
-      if (!DuplicateTokenEx(saferToken, 0x02000000, IntPtr.Zero, 2, 1, out primaryToken)) { int e = Marshal.GetLastWin32Error(); StartUnelevatedError = "DuplicateTokenEx error " + e; return -4500 - e; }
-      // Administrators do not hold SeAssignPrimaryTokenPrivilege, but
-      // CreateProcessAsUser does not need it for a restricted token derived
-      // from the caller's own token. SeIncreaseQuotaPrivilege is still tried.
-      int quota = EnablePrivilege(privToken, "SeIncreaseQuotaPrivilege");
-      STARTUPINFO si = new STARTUPINFO();
-      si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-      si.lpDesktop = "winsta0\\default";
-      PROCESS_INFORMATION pi;
-      StringBuilder cmd = new StringBuilder(commandLine);
-      if (!CreateProcessAsUserW(primaryToken, null, cmd, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, null, ref si, out pi)) {
-        int e1 = Marshal.GetLastWin32Error();
-        StringBuilder cmd2 = new StringBuilder(commandLine);
-        STARTUPINFO si2 = new STARTUPINFO();
-        si2.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-        si2.lpDesktop = "winsta0\\default";
-        if (!CreateProcessWithTokenW(primaryToken, 0, null, cmd2, 0, IntPtr.Zero, null, ref si2, out pi)) {
-          int e2 = Marshal.GetLastWin32Error();
-          StartUnelevatedError = "CreateProcessAsUser error " + e1 + " (SeIncreaseQuotaPrivilege " + quota + "); CreateProcessWithToken error " + e2;
-          return -5000 - e2;
-        }
-      }
-      int started = pi.dwProcessId;
-      CloseHandle(pi.hThread);
-      CloseHandle(pi.hProcess);
-      return started;
-    } finally {
-      if (primaryToken != IntPtr.Zero) { CloseHandle(primaryToken); }
-      if (saferToken != IntPtr.Zero) { CloseHandle(saferToken); }
-      if (level != IntPtr.Zero) { SaferCloseLevel(level); }
-      if (privToken != IntPtr.Zero) { CloseHandle(privToken); }
+  // Starts a program as another local user with that user's profile loaded
+  // (CreateProcessWithLogonW, LOGON_WITH_PROFILE, CREATE_NO_WINDOW). Used on
+  // an elevated CI runner (UAC off) to run the check as a temporary standard
+  // user, so Heffy starts with TokenElevation 0.
+  public static string StartAsUserError = "";
+  static IntPtr UserProcess = IntPtr.Zero;
+  public static int StartAsUser(string user, string password, string appName, string commandLine) {
+    StartAsUserError = "";
+    STARTUPINFO si = new STARTUPINFO();
+    si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+    si.lpDesktop = "winsta0\\default";
+    PROCESS_INFORMATION pi;
+    StringBuilder cmd = new StringBuilder(commandLine);
+    if (!CreateProcessWithLogonW(user, null, password, 1, appName, cmd, 0x08000000, IntPtr.Zero, null, ref si, out pi)) {
+      int e = Marshal.GetLastWin32Error();
+      StartAsUserError = "CreateProcessWithLogonW error " + e;
+      return -e;
     }
+    CloseHandle(pi.hThread);
+    UserProcess = pi.hProcess;
+    return pi.dwProcessId;
   }
+  public static int WaitAsUser() {
+    if (UserProcess == IntPtr.Zero) { return -1; }
+    WaitForSingleObject(UserProcess, 0xFFFFFFFF);
+    uint code = 0;
+    GetExitCodeProcess(UserProcess, out code);
+    CloseHandle(UserProcess);
+    UserProcess = IntPtr.Zero;
+    return (int)code;
+  }
+
   // TokenElevation (info class 20) of a running process: 0 normal, 1 elevated, negative on error.
   public static int ProcessElevation(int pid) {
     IntPtr proc = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
@@ -724,26 +681,132 @@ function Wait-For([scriptblock]$Condition, [int]$TimeoutSec, [int]$IntervalMs = 
 }
 
 function Start-HeffyApp([string]$Exe, [string]$Arguments = '') {
-  $line = '"' + $Exe + '"'
-  if ($Arguments) { $line = $line + ' ' + $Arguments }
-  if (Test-Elevated) {
-    # On an elevated shell (a CI runner with UAC off) explorer.exe is elevated
-    # too, so Heffy would refuse to run as administrator. Start it with a
-    # normal-user restricted token of the same user instead; its profile,
-    # Credential Manager and desktop stay the caller's.
-    $started = [HeffyE2E]::StartUnelevated($line)
-    if ($started -le 0) { throw ("could not start Heffy with a non-admin token (error " + $started + "; " + [HeffyE2E]::StartUnelevatedError + "): " + $line) }
-    $elevation = [HeffyE2E]::ProcessElevation($started)
-    Say ("launched with a normal-user restricted token (current shell is elevated): pid {0} token elevation {1}: {2}" -f $started, $elevation, $line)
-  } else {
-    if ($Arguments) { Start-Process -FilePath $Exe -ArgumentList $Arguments }
-    else { Start-Process -FilePath $Exe }
-    Say ("launched: " + $Exe + ' ' + $Arguments)
+  if ($Arguments) { $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru }
+  else { $p = Start-Process -FilePath $Exe -PassThru }
+  $procId = 0
+  $elevation = -1
+  if ($p) {
+    $procId = $p.Id
+    $elevation = [HeffyE2E]::ProcessElevation($p.Id)
   }
+  Say ("launched: {0} {1} (pid {2}, token elevation {3})" -f $Exe, $Arguments, $procId, $elevation)
 }
 
 function Get-AppLogPath { return (Join-Path $env:LOCALAPPDATA 'Heffy\logs\app.log') }
 function Get-BrainLogPath { return (Join-Path $env:LOCALAPPDATA 'Heffy\logs\brain.log') }
+
+function New-StandardTestUser {
+  $name = 'hf' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+  $alphabet = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  $bytes = New-Object byte[] 12
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  $password = 'Hf!' + (-join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] }))
+  $net = Join-Path $env:SystemRoot 'System32\net.exe'
+  $created = & $net user $name $password /add 2>&1
+  if ($LASTEXITCODE -ne 0) { throw ("could not create the temporary standard user (net user exit " + $LASTEXITCODE + "): " + ($created -join ' ')) }
+  $sid = $null
+  for ($i = 0; $i -lt 5 -and -not $sid; $i++) {
+    try { $sid = (New-Object System.Security.Principal.NTAccount($name)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { Start-Sleep -Milliseconds 300 }
+  }
+  return @{ name = $name; password = $password; sid = $sid }
+}
+
+function Grant-TestUserRoot([string]$UserName, [string]$Path) {
+  $acl = Get-Acl -LiteralPath $Path
+  $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($UserName, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+  $acl.AddAccessRule($rule)
+  Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
+function Remove-StandardTestUser($Info) {
+  if (-not $Info) { return }
+  # End Heffy and its brain before the account and profile go away.
+  $installDir = Join-Path $env:ProgramFiles 'Heffy'
+  $procs = @(Get-CimInstance Win32_Process -Filter "Name = 'heffy.exe' OR Name = 'python.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installDir + '\', [StringComparison]::OrdinalIgnoreCase) })
+  foreach ($p in $procs) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {} }
+  # Also end anything else the temporary user started (the Notepad Heffy
+  # opened, the fake server's python), so the profile is no longer loaded.
+  try {
+    foreach ($p in @(Get-CimInstance Win32_Process)) {
+      $owner = $null
+      try { $owner = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop } catch {}
+      if ($owner -and $owner.ReturnValue -eq 0 -and $owner.User -ieq $Info.name) {
+        try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {}
+      }
+    }
+  } catch {}
+  Start-Sleep -Milliseconds 600
+  $sid = $Info.sid
+  if ($sid) {
+    $deadline = (Get-Date).AddSeconds(10)
+    while ($true) {
+      $profiles = @(Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid })
+      if ($profiles.Count -eq 0) { break }
+      foreach ($profile in $profiles) { try { Remove-CimInstance -InputObject $profile -Confirm:$false -ErrorAction Stop } catch {} }
+      Start-Sleep -Milliseconds 500
+      if (@(Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid }).Count -eq 0) { break }
+      if ((Get-Date) -ge $deadline) { break }
+    }
+  }
+  $net = Join-Path $env:SystemRoot 'System32\net.exe'
+  try { [void](& $net user $Info.name /delete 2>&1) } catch {}
+}
+
+if ((Test-Elevated) -and -not $AsTestUser) {
+  # On an elevated shell (a CI runner with UAC off, or an admin sandbox)
+  # explorer.exe is elevated too and Heffy refuses administrator rights by
+  # design. Even a restricted token derived from the elevated runner token
+  # still reports TokenElevation 1, so the check installs as the administrator
+  # and re-runs itself as a temporary standard user, whose profile, Credential
+  # Manager and desktop are its own and whose Heffy starts with elevation 0.
+  $testUser = $null
+  try {
+    $script:Phase = 'install'
+    $script:Step = 'bootstrap'
+    $msi = Get-ChildItem -LiteralPath $Root -Filter '*.msi' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $msi) { throw "no *.msi in $Root" }
+    Say ("MSI: {0} sha256 {1}" -f $msi.FullName, (Get-FileHash -Algorithm SHA256 -LiteralPath $msi.FullName).Hash)
+    Save-Screen '00-before-install'
+    if (-not $SkipInstall) {
+      $msiLog = Join-Path $LogsDir 'msi-install.log'
+      if (Test-Path -LiteralPath $msiLog) { Remove-Item -LiteralPath $msiLog -Force }
+      $msiArgs = '/i "{0}" /qn /norestart /l*v "{1}"' -f $msi.FullName, $msiLog
+      $p = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\msiexec.exe') -ArgumentList $msiArgs -Wait -PassThru
+      Say ("msiexec exit code " + $p.ExitCode)
+      if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw ("msiexec failed with exit code " + $p.ExitCode + "; see " + $msiLog) }
+    } else {
+      Say 'SkipInstall: msiexec not run'
+    }
+    Save-Screen '01-installed-desktop'
+    $heffyExe = Join-Path $env:ProgramFiles 'Heffy\bin\heffy.exe'
+    if (-not (Test-Path -LiteralPath $heffyExe)) { throw "installed app not found: $heffyExe" }
+
+    $testUser = New-StandardTestUser
+    Grant-TestUserRoot $testUser.name $Root
+    $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $scriptPath = $PSCommandPath
+    if (-not $scriptPath) { $scriptPath = Join-Path $Root 'run-e2e.ps1' }
+    $outLog = Join-Path $LogsDir 'test-user.out.log'
+    $wrapper = Join-Path $LogsDir 'run-as-test-user.cmd'
+    $childLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $scriptPath + '" -Root "' + $Root + '" -Port ' + $Port + ' -SkipInstall -AsTestUser -TaskTimeoutSec ' + $TaskTimeoutSec
+    $wrapperText = '@echo off' + "`r`n" + '"' + $ps + '" ' + $childLine + ' > "' + $outLog + '" 2>&1' + "`r`n"
+    [System.IO.File]::WriteAllText($wrapper, $wrapperText, (New-Object System.Text.ASCIIEncoding))
+    $cmdExe = Join-Path $env:WINDIR 'System32\cmd.exe'
+    $cmdLine = '"' + $cmdExe + '" /d /c "' + $wrapper + '"'
+    $childPid = [HeffyE2E]::StartAsUser($testUser.name, $testUser.password, $cmdExe, $cmdLine)
+    if ($childPid -le 0) { throw ("could not start the check as the temporary standard user (" + [HeffyE2E]::StartAsUserError + ")") }
+    Say ("running the check as temporary standard user {0} (pid {1}); its console output goes to logs\test-user.out.log" -f $testUser.name, $childPid)
+    $code = [HeffyE2E]::WaitAsUser()
+    exit $code
+  } catch {
+    Say ("ERROR: " + $_.Exception.Message)
+    try { [void](Save-Screen '99-on-error') } catch {}
+    Write-E2EOutcome $false 'bootstrap' $_.Exception.Message
+    exit 1
+  } finally {
+    try { Remove-StandardTestUser $testUser } catch { Write-Host ("cleanup warning: " + $_.Exception.Message) }
+  }
+}
 
 # ------------------------------------------------------------------ result skeleton
 $result = [ordered]@{
@@ -756,7 +819,7 @@ $result = [ordered]@{
   install = [ordered]@{ exit_code = $null; installed = $false; installed_exe = $false; bundled_python = $false }
   fake_server = [ordered]@{ port = $Port; pid = $null; health = $null; requests = @() }
   config = [ordered]@{ settings_path = $null; safety_blob_bytes = 0; key_env = $null; safety_roundtrip = $false; key_roundtrip = $false; see_heffy_initial = $null }
-  launch = [ordered]@{ elevated = (Test-Elevated); panel_opened = $false; brain_ready = $false; session_mode = $null; layout_before = $null; layout_after = $null }
+  launch = [ordered]@{ elevated = (Test-Elevated); via_test_user = [bool]$AsTestUser; panel_opened = $false; brain_ready = $false; session_mode = $null; layout_before = $null; layout_after = $null }
   request = [ordered]@{ text = 'open Notepad and write hello'; typed = $false; elapsed_s = $null; task_log_lines = @(); notepad = $null; hello_found = $false }
   voice_file = [ordered]@{ wav_generated = $false; wav_path = $null; supported = $false; ran = $false; shot = $null; note = '' }
   b3 = [ordered]@{ see_heffy_on_setting = $null; see_heffy_on_shot = $null; see_heffy_on_stats = $null; panel_renders_on = $false; see_heffy_off_setting = $null; see_heffy_off_shot = $null; see_heffy_off_stats = $null; panel_renders_off = $false; toggle_method = @() }

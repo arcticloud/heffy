@@ -71,13 +71,18 @@ runs `run-e2e.ps1 -Root $env:RUNNER_TEMP\sbx`, then always uploads `shots\`,
 fails unless the last line of `logs\run-e2e.log` is `E2E: PASS`.
 
 The `windows-latest` runner shell is elevated with UAC off, so `explorer.exe`
-is elevated too and Heffy refuses to run with administrator rights. When the
-script's own shell is elevated, it starts Heffy with a normal-user restricted
-token of the same Windows user (the `SAFER` normal-user level that
-`runas /trustlevel:0x20000` uses): the token is not elevated, while the
-profile, Credential Manager, desktop and environment stay the runner user's.
-The step log records the new process id and its token elevation, which must be
-0.
+is elevated too, and Heffy refuses administrator rights by design. A restricted
+token derived from the elevated token still reports `TokenElevation = 1`, so
+when `run-e2e.ps1` finds its own shell elevated it installs the MSI as the
+administrator and re-runs the check as a temporary standard user
+(`net user ... /add`, `CreateProcessWithLogonW` with `LOGON_WITH_PROFILE`):
+that user's profile, settings, Credential Manager, DPAPI key and desktop are
+its own, and its `heffy.exe` starts with `TokenElevation = 0`. The bootstrap
+grants the temporary user modify rights on `-Root` (for `logs\`, `shots\` and
+`result.json`), waits for the child run, removes the temporary account and its
+profile, and exits with the child's exit code. The step log records the
+temporary user name and each launched `heffy.exe` process id with its token
+elevation, which must be 0.
 
 ### In Windows Sandbox (by hand)
 
