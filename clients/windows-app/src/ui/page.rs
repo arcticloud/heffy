@@ -1972,7 +1972,7 @@ mod tests {
                 && JS.contains("button: 'Add ' + vendor + ' key'")
         );
         assert!(JS.contains("text: 'Live talk is ready.'"));
-        assert!(JS.contains("const LIVE_KEY = { 'gemini-live': ['GEMINI_API_KEY', 'Gemini'], 'openai-realtime': ['OPENAI_API_KEY', 'OpenAI'] };"));
+        assert!(JS.contains("const LIVE_KEY = { 'gemini-live': ['GEMINI_API_KEY', 'Gemini'], 'gemini-duplex': ['GEMINI_API_KEY', 'Gemini'], 'openai-realtime': ['OPENAI_API_KEY', 'OpenAI'] };"));
         // The brain in words.
         assert!(
             models.contains("h('span', null, brainSays, ' It plans every step")
@@ -2016,6 +2016,31 @@ mod tests {
             JS.contains("const el = h('div', { class: 'r key-r', 'data-anchor': env }")
                 && JS.contains("wantKey === env ||")
         );
+    }
+
+    /// 027-live-picker: the Live picker offers the faster Gemini Live model
+    /// first, the full-duplex one, the older model and OpenAI Realtime, and
+    /// every Gemini family asks for the Gemini key.
+    #[test]
+    fn the_live_picker_offers_the_faster_and_the_duplex_gemini_models() {
+        let live = js_part("  const LIVE = [", "\n  ];");
+        let ids: Vec<&str> = live
+            .split('\'')
+            .filter(|p| p.contains(':') && !p.contains(' ') && !p.contains('['))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "gemini-live:gemini-live-1",
+                "gemini-duplex:gemini-live-duplex-1",
+                "gemini-live:gemini-4-live",
+                "openai-realtime:gpt-realtime",
+            ],
+            "the first entry is the faster default"
+        );
+        assert!(JS.contains("'gemini-duplex': ['GEMINI_API_KEY', 'Gemini']"));
+        assert!(JS.contains("const LIVE_NOTE = {"));
+        assert!(JS.contains("setText(liveNote, LIVE_NOTE[S().live_provider] || '');"));
     }
 
     /// Merge 6 seam: every message a page sends has a handler with that

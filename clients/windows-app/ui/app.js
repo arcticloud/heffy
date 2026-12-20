@@ -605,7 +605,19 @@
     ['pt', 'Portuguese (Brazil)'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['ko', 'Korean'], ['ru', 'Russian'],
   ];
   const CLOUD_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
-  const LIVE = [['gemini-live:gemini-4-live', 'Gemini Live'], ['openai-realtime:gpt-realtime', 'OpenAI Realtime']];
+  /* 027-live-picker start */
+  const LIVE = [
+    ['gemini-live:gemini-live-1', 'Gemini Live'],
+    ['gemini-duplex:gemini-live-duplex-1', 'Gemini Live, talks and listens at once'],
+    ['gemini-live:gemini-4-live', 'Gemini Live (older model)'],
+    ['openai-realtime:gpt-realtime', 'OpenAI Realtime'],
+  ];
+  // One plain sentence under the picker for the choices that need it.
+  const LIVE_NOTE = {
+    'gemini-duplex:gemini-live-duplex-1': 'It keeps listening while it talks, so you can cut in at any moment. Google bills it by the minute, not by the word.',
+    'gemini-live:gemini-4-live': 'The older Gemini Live model. Heffy uses it by itself when the newer one cannot connect.',
+  };
+  /* 027-live-picker end */
   const INSTANT = ['scroll down', 'next tab', 'zoom in', 'open Edge', 'again'];
 
   const providerOf = (spec) => {
@@ -642,7 +654,9 @@
   }
   const modeLine = (s) => runsAs(s).why || (MODES.find((m) => m.v === s.mode) || { note: '' }).note;
   // Live mode streams to its own model, with its own key.
-  const LIVE_KEY = { 'gemini-live': ['GEMINI_API_KEY', 'Gemini'], 'openai-realtime': ['OPENAI_API_KEY', 'OpenAI'] };
+  /* 027-live-picker start */
+  const LIVE_KEY = { 'gemini-live': ['GEMINI_API_KEY', 'Gemini'], 'gemini-duplex': ['GEMINI_API_KEY', 'Gemini'], 'openai-realtime': ['OPENAI_API_KEY', 'OpenAI'] };
+  /* 027-live-picker end */
   /* 026-B1-messages start */
   // Live talk is its own extra, never a sign that another model is needed.
   function liveState(s) {
@@ -2108,7 +2122,10 @@
     const liveKey = button('', 'small', () => window.dispatchEvent(new CustomEvent('ff-nav', { detail: 'models:' + (LIVE_KEY[providerOf(S().live_provider || '').vendor] || ['', ''])[0] })));
     /* 026-B1-messages end */
     const liveId = h('span', { class: 'mono live-id sel' });
-    const liveModelRow = row('Live model', h('span', null, 'The model I talk with while Live is on.', liveId), liveSel);
+    /* 027-live-picker start */
+    const liveNote = h('div', { class: 'd' });
+    /* 027-live-picker end */
+    const liveModelRow = row('Live model', h('span', null, 'The model I talk with while Live is on.', liveId, liveNote), liveSel);
     on(() => {
       /* 026-B1-messages start */
       const ls = liveState(S());
@@ -2121,6 +2138,10 @@
       // The model selector stays reachable even while the key of the chosen
       // Live model is missing: another Live model may already have its key.
       setText(liveId, S().live_provider || '');
+      /* 027-live-picker start */
+      setText(liveNote, LIVE_NOTE[S().live_provider] || '');
+      show(liveNote, !!LIVE_NOTE[S().live_provider]);
+      /* 027-live-picker end */
       /* 026-B1-messages end */
     });
     const live = h('div', { class: 'group live-group' }, h('h3', null, 'Live mode'), h('div', { class: 'rows' },
