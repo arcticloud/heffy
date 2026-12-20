@@ -1134,42 +1134,34 @@ if ((Test-Elevated) -and -not $AsRestrictedToken) {
   if (-not (Test-Path -LiteralPath $heffyExe)) { throw "installed app not found: $heffyExe" }
 
   Write-EnvDiagnostics 'env-diag-parent'
-  # Diagnostic probe: which restricted-token launch makes a child actually run?
+  # Diagnostic probe: does runas /trustlevel:0x20000 (a Safer restricted
+  # token) start a child from this elevated runner, and what elevation does it report?
   try {
-    $cmdExe0 = Join-Path $env:WINDIR 'System32\cmd.exe'
-    $wsExe0 = Join-Path $env:WINDIR 'System32\wscript.exe'
-    $q = [string][char]39
-    $probes = @(
-      @{ n = 'cmd-with'; exe = $cmdExe0; kind = 'cmd'; flags = [uint32]0x08000000; asuser = $false },
-      @{ n = 'cmd-detached'; exe = $cmdExe0; kind = 'cmd'; flags = [uint32]0x00000008; asuser = $false },
-      @{ n = 'cmd-asuser'; exe = $cmdExe0; kind = 'cmd'; flags = [uint32]0x08000000; asuser = $true },
-      @{ n = 'gui-wscript'; exe = $wsExe0; kind = 'vbs'; flags = [uint32]0; asuser = $false }
-    )
-    foreach ($v in $probes) {
-      $pf = Join-Path $LogsDir ("restricted-probe-{0}.txt" -f $v.n)
-      if (Test-Path -LiteralPath $pf) { Remove-Item -LiteralPath $pf -Force }
-      if ($v.kind -eq 'cmd') {
-        $pc = Join-Path $LogsDir ("restricted-probe-{0}.cmd" -f $v.n)
-        $pt = '@echo off' + "`r`n" + 'whoami /groups > "' + $pf + '" 2>&1' + "`r`n" + 'echo probe-ok >> "' + $pf + '"' + "`r`n" + 'exit /b 7' + "`r`n"
-        [System.IO.File]::WriteAllText($pc, $pt, (New-Object System.Text.ASCIIEncoding))
-        $pline = '"' + $v.exe + '" /d /c "' + $pc + '"'
-      } else {
-        $pc = Join-Path $LogsDir ("restricted-probe-{0}.vbs" -f $v.n)
-        $pt = 'Set f = CreateObject("Scripting.FileSystemObject").CreateTextFile("' + $pf + '", True)' + "`r`n" + 'f.WriteLine "vbs-ok"' + "`r`n" + 'f.Close' + "`r`n" + 'WScript.Quit 7' + "`r`n"
-        [System.IO.File]::WriteAllText($pc, $pt, (New-Object System.Text.ASCIIEncoding))
-        $pline = '"' + $v.exe + '" "' + $pc + '"'
+    $pf = Join-Path $LogsDir 'safer-probe.txt'
+    $pc = Join-Path $LogsDir 'safer-probe.cmd'
+    if (Test-Path -LiteralPath $pf) { Remove-Item -LiteralPath $pf -Force }
+    $pt = '@echo off' + "`r`n" + 'whoami /groups > "' + $pf + '" 2>&1' + "`r`n" + 'echo probe-ok >> "' + $pf + '"' + "`r`n"
+    [System.IO.File]::WriteAllText($pc, $pt, (New-Object System.Text.ASCIIEncoding))
+    $runas = Join-Path $env:WINDIR 'System32\runas.exe'
+    $rp = Start-Process -FilePath $runas -ArgumentList ('/trustlevel:0x20000 "' + $pc + '"') -PassThru -WindowStyle Hidden
+    $rp.WaitForExit(15000) | Out-Null
+    for ($si = 0; $si -lt 20; $si++) { if (Test-Path -LiteralPath $pf) { break }; Start-Sleep -Milliseconds 500 }
+    $ex = Test-Path -LiteralPath $pf
+    $txt = ''
+    if ($ex) { try { $txt = (Read-SharedText $pf).Trim() } catch {} }
+    $sel = @()
+    if ($txt -ne '') { $sel = @($txt -split "`r?`n" | Where-Object { $_ -match 'S-1-5-32-544|S-1-16|probe-ok' } | Select-Object -First 4) }
+    $el = 'no-process'
+    try {
+      $saw = 0
+      foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { $_.CommandLine -like '*safer-probe.cmd*' })) {
+        $saw++
+        $el = 'pid ' + $p.ProcessId + ' elev ' + [HeffyE2E]::ProcessElevation($p.ProcessId) + ' session ' + $p.SessionId
       }
-      $ppid2 = [HeffyE2E]::StartRestrictedProbe($v.exe, $pline, [uint32]1, [uint32]4, [bool]$true, 'winsta0\default', $v.flags, [bool]$v.asuser)
-      if ($ppid2 -le 0) { Say ("probe " + $v.n + ": could not start (" + [HeffyE2E]::StartRestrictedError + ")"); continue }
-      $pw = -2
-      for ($pi2 = 0; $pi2 -lt 5; $pi2++) { $pw = [HeffyE2E]::WaitProbe(2000); if ($pw -ne -2) { break } }
-      if ($pw -eq -2) { [HeffyE2E]::KillProbe(); $pw = 'timeout (killed)' }
-      $pex = Test-Path -LiteralPath $pf
-      $ptxt = ''
-      if ($pex) { try { $ptxt = (Read-SharedText $pf).Trim() } catch {} }
-      Say ("probe " + $v.n + ": pid " + $ppid2 + " exit " + $pw + " file " + $pex + " text '" + ($ptxt -replace "`r?`n", ' | ') + "'")
-    }
-  } catch { Say ("probe error: " + $_.Exception.Message) }
+      if ($saw -eq 0) { $el = 'no-process' }
+    } catch { $el = 'err ' + $_.Exception.Message }
+    Say ("safer probe: runas exit " + $rp.ExitCode + " file " + $ex + " elev " + $el + " text '" + ($sel -join ' | ') + "'")
+  } catch { Say ("safer probe error: " + $_.Exception.Message) }
   try {
     $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $scriptPath = $PSCommandPath
@@ -1189,7 +1181,7 @@ if ((Test-Elevated) -and -not $AsRestrictedToken) {
     $childPid = [HeffyE2E]::StartAsRestricted($cmdExe, $cmdLine)
     if ($childPid -le 0) { throw ("could not start the check with a restricted token (" + [HeffyE2E]::StartRestrictedError + ")") }
     Say ("running the check with a restricted token (TokenElevation 0); milestones go to logs\restricted-child.boot.log, console output to logs\restricted-child.out.log; token " + [HeffyE2E]::LastTokenInfo)
-    $deadline = (Get-Date).AddSeconds(300)
+    $deadline = (Get-Date).AddSeconds(45)
     $code = -2
     $t0c = Get-Date
     $loggedState = $false
