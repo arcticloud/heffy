@@ -21,7 +21,7 @@ from heffy.commands import parse_line
 from heffy.server import session as session_mod
 from heffy.server import wake_listen
 from heffy.server.session import history_hint
-from test_wake import QUIET, SPEECH, ScriptedDetector, mic, new_session, settle
+from test_wake import END, QUIET, SPEECH, ScriptedDetector, mic, new_session, settle
 from test_server import ack, client, until
 from test_background_recovery import planner
 from brain_host import as_brain_host
@@ -67,7 +67,7 @@ def say_after_name(monkeypatch, said, sound, *, answer=None, recorded=None, plan
         monkeypatch.setattr(s, "stop", stop)
         await s.receive(json.dumps({"type": "wake.start", "data": {"words": ["Heffy"]}}))
         await s.receive(mic(ScriptedDetector.NAME))
-        for c in [SPEECH] * 20 + [QUIET] * 65:
+        for c in [SPEECH] * 20 + [QUIET] * END:
             await s.receive(mic(c))
         await settle()
         if sound is not None:
@@ -155,7 +155,7 @@ def test_sound_belongs_to_one_pending_transcription(monkeypatch):
 
         monkeypatch.setattr(session_mod, "make_stt", lambda *_: SimpleNamespace(transcribe=transcribe))
         await s.receive(mic(ScriptedDetector.NAME))
-        for chunk in [SPEECH] * 20 + [QUIET] * 65:
+        for chunk in [SPEECH] * 20 + [QUIET] * END:
             await s.receive(mic(chunk))
         s.wake_sound_reported({"sound": "playing"})
         await s.receive(mic(ScriptedDetector.NAME))
