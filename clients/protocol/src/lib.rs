@@ -711,6 +711,11 @@ pub struct VoiceActNow {
 pub struct ErrorEvent {
     pub code: String,
     pub message: String,
+    /// Only on `audio` errors: the brain could not turn this recording into
+    /// text with the speech service and speech models it has, so the app may
+    /// try what it has on this computer (`speech_fallback` in the protocol).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_fallback: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
