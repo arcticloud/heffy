@@ -32,21 +32,21 @@ param(
   [switch]$DryRun,
   [switch]$SkipInstall,
   [int]$TaskTimeoutSec = 120,
-  # Set by the elevated bootstrap when it re-runs this script as the
-  # temporary standard user; not meant to be passed by hand.
-  [switch]$AsTestUser
+  # Set by the elevated bootstrap when it re-runs this script with a
+  # restricted token (TokenElevation 0); not meant to be passed by hand.
+  [switch]$AsRestrictedToken
 )
 
 $ErrorActionPreference = 'Stop'
 
-# First line the temporary-user child writes: proves Windows PowerShell
+# First line the restricted-token child writes: proves Windows PowerShell
 # started this script. Runs before anything else, so a hang before the first
 # log line can be told apart from a hang inside the script.
-if ($AsTestUser) {
+if ($AsRestrictedToken) {
   try {
     $earlyDir = Join-Path $Root 'logs'
     if (-not (Test-Path -LiteralPath $earlyDir)) { New-Item -ItemType Directory -Force -Path $earlyDir | Out-Null }
-    [System.IO.File]::AppendAllText((Join-Path $earlyDir 'test-user.boot.log'), ((Get-Date -Format 'HH:mm:ss') + ' script-enter' + "`r`n"))
+    [System.IO.File]::AppendAllText((Join-Path $earlyDir 'restricted-child.boot.log'), ((Get-Date -Format 'HH:mm:ss') + ' script-enter' + "`r`n"))
   } catch {}
 }
 
@@ -93,10 +93,10 @@ New-Item -ItemType Directory -Force -Path $LogsDir, $ShotsDir | Out-Null
 
 $script:RunLog = Join-Path $LogsDir 'run-e2e.log'
 function Boot([string]$Message) {
-  # Early markers of the child run (the temporary standard user): written
+  # Early markers of the restricted-token child run: written
   # directly and unbuffered, so a hang before the first log line is visible.
-  if (-not $AsTestUser) { return }
-  try { [System.IO.File]::AppendAllText((Join-Path $LogsDir 'test-user.boot.log'), ((Get-Date -Format 'HH:mm:ss') + ' ' + $Message + "`r`n"), (New-Object System.Text.UTF8Encoding($false))) } catch {}
+  if (-not $AsRestrictedToken) { return }
+  try { [System.IO.File]::AppendAllText((Join-Path $LogsDir 'restricted-child.boot.log'), ((Get-Date -Format 'HH:mm:ss') + ' ' + $Message + "`r`n"), (New-Object System.Text.UTF8Encoding($false))) } catch {}
 }
 function Say([string]$Message) {
   # Write-Host keeps logs off the pipeline: functions that Say and then return
@@ -104,7 +104,7 @@ function Say([string]$Message) {
   $line = "[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message
   Write-Host $line
   try { Add-Content -LiteralPath $script:RunLog -Value $line -Encoding UTF8 } catch {
-    if ($AsTestUser) { try { [System.IO.File]::AppendAllText((Join-Path $LogsDir 'test-user.boot.log'), ("say-write-failed: " + $line + "`r`n")) } catch {} }
+    if ($AsRestrictedToken) { try { [System.IO.File]::AppendAllText((Join-Path $LogsDir 'restricted-child.boot.log'), ("say-write-failed: " + $line + "`r`n")) } catch {} }
   }
 }
 Boot 'script parsed, folders ready'
@@ -330,8 +330,6 @@ public static class HeffyE2E {
   [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int infoClass, out uint value, uint length, out uint returned);
-  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern bool CreateProcessWithLogonW(string user, string domain, string password, uint logonFlags, string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
   [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr h, uint ms);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
   [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr VirtualQueryEx(IntPtr process, IntPtr addr, out MEMORY_BASIC_INFORMATION info, IntPtr length);
@@ -400,37 +398,81 @@ public static class HeffyE2E {
     return found.ToArray();
   }
 
-  // Starts a program as another local user with that user's profile loaded
-  // (CreateProcessWithLogonW, LOGON_WITH_PROFILE, CREATE_NO_WINDOW), the same
-  // call check-msi.ps1 uses for its temporary self-test user. Used on an
-  // elevated CI runner (UAC off) to run the check as a temporary standard
-  // user, so Heffy starts with TokenElevation 0.
-  public static string StartAsUserError = "";
-  static IntPtr UserProcess = IntPtr.Zero;
-  public static int StartAsUser(string user, string password, string appName, string commandLine) {
-    StartAsUserError = "";
-    STARTUPINFO si = new STARTUPINFO();
-    si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-    PROCESS_INFORMATION pi;
-    StringBuilder cmd = new StringBuilder(commandLine);
-    if (!CreateProcessWithLogonW(user, null, password, 1, appName, cmd, 0x08000000, IntPtr.Zero, null, ref si, out pi)) {
-      int e = Marshal.GetLastWin32Error();
-      StartAsUserError = "CreateProcessWithLogonW error " + e;
-      return -e;
+  public static string StartRestrictedError = "";
+  static IntPtr ChildProcess = IntPtr.Zero;
+  [StructLayout(LayoutKind.Sequential)]
+  struct LUID_AND_ONE { public uint PrivilegeCount; public uint LowPart; public int HighPart; public uint Attributes; }
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern bool CreateRestrictedToken(IntPtr existingToken, uint flags, uint disableSidCount, IntPtr sidsToDisable, uint deletePrivilegeCount, IntPtr privilegesToDelete, uint restrictedSidCount, IntPtr sidsToRestrict, out IntPtr newToken);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool LookupPrivilegeValueW(string systemName, string name, out long luid);
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAllPrivileges, ref LUID_AND_ONE newState, uint bufferLength, IntPtr previousState, IntPtr returnLength);
+
+  // Starts a program with a restricted copy of the current user's token
+  // marked as a low-profile UAC token (CreateRestrictedToken, LUA_TOKEN):
+  // the copy reports TokenElevation 0, runs on this desktop and keeps this
+  // user's per-user services (Graphics Capture). Used on an elevated CI
+  // runner (UAC off) when the caller is already the desktop user.
+  public static int StartAsRestricted(string appName, string commandLine) {
+    StartRestrictedError = "";
+    IntPtr token = IntPtr.Zero;
+    IntPtr restricted = IntPtr.Zero;
+    try {
+      if (!OpenProcessToken(GetCurrentProcess(), 0x000F01FF, out token)) {
+        StartRestrictedError = "OpenProcessToken error " + Marshal.GetLastWin32Error();
+        return -1;
+      }
+      long luid;
+      if (LookupPrivilegeValueW(null, "SeImpersonatePrivilege", out luid)) {
+        LUID_AND_ONE tp = new LUID_AND_ONE();
+        tp.PrivilegeCount = 1;
+        tp.LowPart = (uint)(luid & 0xFFFFFFFFL);
+        tp.HighPart = (int)(luid >> 32);
+        tp.Attributes = 2; // SE_PRIVILEGE_ENABLED
+        AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+      }
+      if (!CreateRestrictedToken(token, 0x00000004, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out restricted)) {
+        StartRestrictedError = "CreateRestrictedToken error " + Marshal.GetLastWin32Error();
+        return -1;
+      }
+      uint value, returned;
+      if (!GetTokenInformation(restricted, 20, out value, 4, out returned)) {
+        StartRestrictedError = "TokenElevation query error " + Marshal.GetLastWin32Error();
+        return -1;
+      }
+      if (value != 0) {
+        StartRestrictedError = "the restricted token still reports TokenElevation " + value;
+        return -1;
+      }
+      STARTUPINFO si = new STARTUPINFO();
+      si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+      PROCESS_INFORMATION pi;
+      StringBuilder cmd = new StringBuilder(commandLine);
+      if (!CreateProcessWithTokenW(restricted, 1, appName, cmd, 0x08000000, IntPtr.Zero, null, ref si, out pi)) {
+        StartRestrictedError = "CreateProcessWithTokenW error " + Marshal.GetLastWin32Error();
+        return -1;
+      }
+      CloseHandle(pi.hThread);
+      ChildProcess = pi.hProcess;
+      return pi.dwProcessId;
+    } finally {
+      if (restricted != IntPtr.Zero) { CloseHandle(restricted); }
+      if (token != IntPtr.Zero) { CloseHandle(token); }
     }
-    CloseHandle(pi.hThread);
-    UserProcess = pi.hProcess;
-    return pi.dwProcessId;
   }
+
   // Returns the exit code, or -2 if the process did not end within timeoutMs.
-  public static int WaitAsUser(uint timeoutMs) {
-    if (UserProcess == IntPtr.Zero) { return -1; }
-    uint waited = WaitForSingleObject(UserProcess, timeoutMs);
+  public static int WaitRestricted(uint timeoutMs) {
+    if (ChildProcess == IntPtr.Zero) { return -1; }
+    uint waited = WaitForSingleObject(ChildProcess, timeoutMs);
     if (waited == 0x102) { return -2; } // WAIT_TIMEOUT
     uint code = 0;
-    GetExitCodeProcess(UserProcess, out code);
-    CloseHandle(UserProcess);
-    UserProcess = IntPtr.Zero;
+    GetExitCodeProcess(ChildProcess, out code);
+    CloseHandle(ChildProcess);
+    ChildProcess = IntPtr.Zero;
     return (int)code;
   }
 
@@ -903,158 +945,68 @@ function Start-HeffyApp([string]$Exe, [string]$Arguments = '') {
 function Get-AppLogPath { return (Join-Path $env:LOCALAPPDATA 'Heffy\logs\app.log') }
 function Get-BrainLogPath { return (Join-Path $env:LOCALAPPDATA 'Heffy\logs\brain.log') }
 
-function New-StandardTestUser {
-  $name = 'hf' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
-  $alphabet = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  # 13 characters: net user prompts for confirmation above 14.
-  $bytes = New-Object byte[] 10
-  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-  $password = 'Hf!' + (-join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] }))
-  $net = Join-Path $env:SystemRoot 'System32\net.exe'
-  # Run net.exe without PowerShell's stderr handling: with $ErrorActionPreference
-  # = Stop a redirected native error line becomes a terminating error.
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = $net
-  $psi.Arguments = 'user ' + $name + ' ' + $password + ' /add'
-  $psi.UseShellExecute = $false
-  $psi.RedirectStandardOutput = $true
-  $psi.RedirectStandardError = $true
-  $psi.CreateNoWindow = $true
-  $proc = [System.Diagnostics.Process]::Start($psi)
-  $out = $proc.StandardOutput.ReadToEnd()
-  $err = $proc.StandardError.ReadToEnd()
-  $proc.WaitForExit()
-  if ($proc.ExitCode -ne 0) { throw ("could not create the temporary standard user (net user exit " + $proc.ExitCode + "): " + ($out + ' ' + $err).Trim()) }
-  $sid = $null
-  for ($i = 0; $i -lt 10 -and -not $sid; $i++) {
-    try { $sid = (New-Object System.Security.Principal.NTAccount($name)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { Start-Sleep -Milliseconds 400 }
-  }
-  Say ("created temporary standard user {0} (sid {1})" -f $name, $sid)
-  return @{ name = $name; password = $password; sid = $sid }
-}
-
-function Grant-TestUserRoot([string]$UserName, [string]$Path) {
-  # icacls with well-known SIDs, never a fresh account's name (Set-Acl on a
-  # just-created account failed with a bare Windows error, "No valid response
-  # was provided."). The temporary standard user is a member of BUILTIN\Users;
-  # /T also stamps the files that already exist (the MSI, logs, screenshots).
-  $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
-  & $icacls $Path /grant '*S-1-5-32-545:(OI)(CI)M' /T /Q | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw ("could not grant Users modify rights on {0} (icacls exit {1})" -f $Path, $LASTEXITCODE) }
-}
-
-function Remove-StandardTestUser($Info) {
-  if (-not $Info) { return }
-  # End Heffy and its brain before the account and profile go away.
-  $installDir = Join-Path $env:ProgramFiles 'Heffy'
-  $procs = @(Get-CimInstance Win32_Process -Filter "Name = 'heffy.exe' OR Name = 'python.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installDir + '\', [StringComparison]::OrdinalIgnoreCase) })
-  foreach ($p in $procs) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {} }
-  # Also end anything else the temporary user started (the Notepad Heffy
-  # opened, the fake server's python), so the profile is no longer loaded.
-  try {
-    foreach ($p in @(Get-CimInstance Win32_Process)) {
-      $owner = $null
-      try { $owner = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop } catch {}
-      if ($owner -and $owner.ReturnValue -eq 0 -and $owner.User -ieq $Info.name) {
-        try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {}
-      }
-    }
-  } catch {}
-  Start-Sleep -Milliseconds 600
-  $sid = $Info.sid
-  if ($sid) {
-    $deadline = (Get-Date).AddSeconds(10)
-    while ($true) {
-      $profiles = @(Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid })
-      if ($profiles.Count -eq 0) { break }
-      foreach ($profile in $profiles) { try { Remove-CimInstance -InputObject $profile -Confirm:$false -ErrorAction Stop } catch {} }
-      Start-Sleep -Milliseconds 500
-      if (@(Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid }).Count -eq 0) { break }
-      if ((Get-Date) -ge $deadline) { break }
-    }
-  }
-  $net = Join-Path $env:SystemRoot 'System32\net.exe'
-  try { [void](& $net user $Info.name /delete 2>&1) } catch {}
-}
-
-if ((Test-Elevated) -and -not $AsTestUser) {
+if ((Test-Elevated) -and -not $AsRestrictedToken) {
   # On an elevated shell (a CI runner with UAC off, or an admin sandbox)
   # explorer.exe is elevated too and Heffy refuses administrator rights by
-  # design. Even a restricted token derived from the elevated runner token
-  # still reports TokenElevation 1, so the check installs as the administrator
-  # and re-runs itself as a temporary standard user, whose profile, Credential
-  # Manager and desktop are its own and whose Heffy starts with elevation 0.
-  $testUser = $null
-  try {
-    $script:Phase = 'install'
-    $script:Step = 'bootstrap'
-    $msi = Get-ChildItem -LiteralPath $Root -Filter '*.msi' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if (-not $msi) { throw "no *.msi in $Root" }
-    Say ("MSI: {0} sha256 {1}" -f $msi.FullName, (Get-FileHash -Algorithm SHA256 -LiteralPath $msi.FullName).Hash)
-    Save-Screen '00-before-install'
-    if (-not $SkipInstall) {
-      $msiLog = Join-Path $LogsDir 'msi-install.log'
-      if (Test-Path -LiteralPath $msiLog) { Remove-Item -LiteralPath $msiLog -Force }
-      $msiArgs = '/i "{0}" /qn /norestart /l*v "{1}"' -f $msi.FullName, $msiLog
-      $p = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\msiexec.exe') -ArgumentList $msiArgs -Wait -PassThru
-      Say ("msiexec exit code " + $p.ExitCode)
-      if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw ("msiexec failed with exit code " + $p.ExitCode + "; see " + $msiLog) }
-    } else {
-      Say 'SkipInstall: msiexec not run'
-    }
-    Save-Screen '01-installed-desktop'
-    $heffyExe = Join-Path $env:ProgramFiles 'Heffy\bin\heffy.exe'
-    if (-not (Test-Path -LiteralPath $heffyExe)) { throw "installed app not found: $heffyExe" }
+  # design. The check installs the MSI as the administrator, then re-runs
+  # itself with a restricted copy of its own token marked as a low-profile
+  # UAC token (CreateRestrictedToken, LUA_TOKEN). The child reports
+  # TokenElevation 0 and stays the same user: same profile, Credential
+  # Manager and desktop, and the same per-user Graphics Capture service, so
+  # Heffy starts as a normal user and can capture the screen.
+  $script:Phase = 'install'
+  $script:Step = 'bootstrap'
+  $msi = Get-ChildItem -LiteralPath $Root -Filter '*.msi' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if (-not $msi) { throw "no *.msi in $Root" }
+  Say ("MSI: {0} sha256 {1}" -f $msi.FullName, (Get-FileHash -Algorithm SHA256 -LiteralPath $msi.FullName).Hash)
+  Save-Screen '00-before-install'
+  if (-not $SkipInstall) {
+    $msiLog = Join-Path $LogsDir 'msi-install.log'
+    if (Test-Path -LiteralPath $msiLog) { Remove-Item -LiteralPath $msiLog -Force }
+    $msiArgs = '/i "{0}" /qn /norestart /l*v "{1}"' -f $msi.FullName, $msiLog
+    $p = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\msiexec.exe') -ArgumentList $msiArgs -Wait -PassThru
+    Say ("msiexec exit code " + $p.ExitCode)
+    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw ("msiexec failed with exit code " + $p.ExitCode + "; see " + $msiLog) }
+  } else {
+    Say 'SkipInstall: msiexec not run'
+  }
+  Save-Screen '01-installed-desktop'
+  $heffyExe = Join-Path $env:ProgramFiles 'Heffy\bin\heffy.exe'
+  if (-not (Test-Path -LiteralPath $heffyExe)) { throw "installed app not found: $heffyExe" }
 
-    Write-EnvDiagnostics 'env-diag-parent'
-    $testUser = New-StandardTestUser
-    $script:TestUserSid = $testUser.sid
-    Say ("granting {0} modify rights on {1}" -f $testUser.name, $Root)
-    Grant-TestUserRoot $testUser.name $Root
+  Write-EnvDiagnostics 'env-diag-parent'
+  try {
     $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $scriptPath = $PSCommandPath
     if (-not $scriptPath) { $scriptPath = Join-Path $Root 'run-e2e.ps1' }
-    $outLog = Join-Path $LogsDir 'test-user.out.log'
-    $bootLog = Join-Path $LogsDir 'test-user.boot.log'
+    $outLog = Join-Path $LogsDir 'restricted-child.out.log'
+    $bootLog = Join-Path $LogsDir 'restricted-child.boot.log'
     foreach ($old in @($outLog, $bootLog)) { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } }
-    $scriptLiteral = $scriptPath.Replace("'", "''")
-    $rootLiteral = $Root.Replace("'", "''")
-    $bootLiteral = $bootLog.Replace("'", "''")
-    $outLiteral = $outLog.Replace("'", "''")
     # cmd.exe wrapper, the same way check-msi.ps1 starts its temporary-user
-    # check: the wrapper leaves milestones in logs\test-user.boot.log, and the
-    # child script's console output goes to logs\test-user.out.log.
-    $wrapper = Join-Path $LogsDir 'run-as-test-user.cmd'
-    $childLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $scriptPath + '" -Root "' + $Root + '" -Port ' + $Port + ' -SkipInstall -AsTestUser -TaskTimeoutSec ' + $TaskTimeoutSec
+    # check: the wrapper leaves milestones in the boot log, and the child
+    # script's console output goes to the .out.log file.
+    $wrapper = Join-Path $LogsDir 'run-restricted.cmd'
+    $childLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $scriptPath + '" -Root "' + $Root + '" -Port ' + $Port + ' -SkipInstall -AsRestrictedToken -TaskTimeoutSec ' + $TaskTimeoutSec
     $wrapperText = '@echo off' + "`r`n" + 'echo cmd-start >> "' + $bootLog + '"' + "`r`n" + '"' + $ps + '" ' + $childLine + ' > "' + $outLog + '" 2>&1' + "`r`n" + 'set HEFFY_E2E_RC=%ERRORLEVEL%' + "`r`n" + 'echo cmd-exit %HEFFY_E2E_RC% >> "' + $bootLog + '"' + "`r`n" + 'exit /b %HEFFY_E2E_RC%' + "`r`n"
     [System.IO.File]::WriteAllText($wrapper, $wrapperText, (New-Object System.Text.ASCIIEncoding))
     $cmdExe = Join-Path $env:WINDIR 'System32\cmd.exe'
     $cmdLine = '"' + $cmdExe + '" /d /c "' + $wrapper + '"'
-    $childPid = [HeffyE2E]::StartAsUser($testUser.name, $testUser.password, $cmdExe, $cmdLine)
-    if ($childPid -le 0) { throw ("could not start the check as the temporary standard user (" + [HeffyE2E]::StartAsUserError + ")") }
-    Say ("running the check as temporary standard user {0} (pid {1}); milestones go to logs\test-user.boot.log, console output to logs\test-user.out.log" -f $testUser.name, $childPid)
+    $childPid = [HeffyE2E]::StartAsRestricted($cmdExe, $cmdLine)
+    if ($childPid -le 0) { throw ("could not start the check with a restricted token (" + [HeffyE2E]::StartRestrictedError + ")") }
+    Say ("running the check with a restricted token (TokenElevation 0); milestones go to logs\restricted-child.boot.log, console output to logs\restricted-child.out.log")
     $deadline = (Get-Date).AddSeconds(540)
     $code = -2
     while ((Get-Date) -lt $deadline) {
-      $w = [HeffyE2E]::WaitAsUser(10000)
+      $w = [HeffyE2E]::WaitRestricted(10000)
       if ($w -ne -2) { $code = $w; break }
     }
     if ($code -eq -2) {
       try { $boot = (Read-SharedText $bootLog).Trim() } catch { $boot = '' }
-      Say ("the check as temporary standard user has not finished; boot markers: " + ($boot -replace "`r?`n", ' | '))
-      try {
-        foreach ($p in @(Get-CimInstance Win32_Process)) {
-          $own = $null
-          try { $own = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop } catch {}
-          if ($own -and $own.ReturnValue -eq 0 -and $own.User -ieq $testUser.name) {
-            Say ("temp-user process: {0} pid {1} ppid {2} {3}" -f $p.Name, $p.ProcessId, $p.ParentProcessId, $p.CommandLine)
-          }
-        }
-      } catch { Say ("could not list temp-user processes: " + $_.Exception.Message) }
-      throw 'the check as the temporary standard user did not finish within 9 minutes (see logs\test-user.boot.log and logs\test-user.out.log)'
+      Say ("the restricted-token child has not finished; boot markers: " + ($boot -replace "`r?`n", ' | '))
+      throw 'the restricted-token child did not finish within 9 minutes (see logs\restricted-child.boot.log and logs\restricted-child.out.log)'
     }
     # Not Say: the child already wrote the final E2E line to the shared log.
-    Write-Host ("[{0}] the check as temporary standard user ended with exit code {1}" -f (Get-Date -Format 'HH:mm:ss'), $code)
+    Write-Host ("[{0}] the restricted-token child ended with exit code {1}" -f (Get-Date -Format 'HH:mm:ss'), $code)
     exit $code
   } catch {
     $where = ''
@@ -1063,8 +1015,6 @@ if ((Test-Elevated) -and -not $AsTestUser) {
     try { [void](Save-Screen '99-on-error') } catch {}
     Write-E2EOutcome $false 'bootstrap' $_.Exception.Message
     exit 1
-  } finally {
-    try { Remove-StandardTestUser $testUser } catch { Write-Host ("cleanup warning: " + $_.Exception.Message) }
   }
 }
 
@@ -1079,7 +1029,7 @@ $result = [ordered]@{
   install = [ordered]@{ exit_code = $null; installed = $false; installed_exe = $false; bundled_python = $false }
   fake_server = [ordered]@{ port = $Port; pid = $null; health = $null; requests = @() }
   config = [ordered]@{ settings_path = $null; safety_blob_bytes = 0; key_env = $null; safety_roundtrip = $false; key_roundtrip = $false; see_heffy_initial = $null }
-  launch = [ordered]@{ elevated = (Test-Elevated); via_test_user = [bool]$AsTestUser; panel_opened = $false; brain_ready = $false; session_mode = $null; layout_before = $null; layout_after = $null }
+  launch = [ordered]@{ elevated = (Test-Elevated); restricted_token = [bool]$AsRestrictedToken; panel_opened = $false; brain_ready = $false; session_mode = $null; layout_before = $null; layout_after = $null }
   request = [ordered]@{ text = 'open Notepad and write hello'; typed = $false; elapsed_s = $null; task_log_lines = @(); notepad = $null; hello_found = $false }
   voice_file = [ordered]@{ wav_generated = $false; wav_path = $null; supported = $false; ran = $false; shot = $null; note = '' }
   b3 = [ordered]@{ see_heffy_on_setting = $null; see_heffy_on_shot = $null; see_heffy_on_stats = $null; panel_renders_on = $false; see_heffy_off_setting = $null; see_heffy_off_shot = $null; see_heffy_off_stats = $null; panel_renders_off = $false; toggle_method = @() }
@@ -1094,7 +1044,7 @@ $result = [ordered]@{
 }
 
 try {
-  if ($AsTestUser) { Write-EnvDiagnostics 'env-diag-child' }
+  if ($AsRestrictedToken) { Write-EnvDiagnostics 'env-diag-child' }
   # ---------------------------------------------------------------- 1. MSI
   $script:Phase = 'install'
   $script:Step = 'install'

@@ -71,18 +71,19 @@ runs `run-e2e.ps1 -Root $env:RUNNER_TEMP\sbx`, then always uploads `shots\`,
 fails unless the last line of `logs\run-e2e.log` is `E2E: PASS`.
 
 The `windows-latest` runner shell is elevated with UAC off, so `explorer.exe`
-is elevated too, and Heffy refuses administrator rights by design. A restricted
-token derived from the elevated token still reports `TokenElevation = 1`, so
-when `run-e2e.ps1` finds its own shell elevated it installs the MSI as the
-administrator and re-runs the check as a temporary standard user
-(`net user ... /add`, `CreateProcessWithLogonW` with `LOGON_WITH_PROFILE`):
-that user's profile, settings, Credential Manager, DPAPI key and desktop are
-its own, and its `heffy.exe` starts with `TokenElevation = 0`. The bootstrap
-grants the temporary user modify rights on `-Root` (for `logs\`, `shots\` and
-`result.json`), waits for the child run, removes the temporary account and its
-profile, and exits with the child's exit code. The step log records the
-temporary user name and each launched `heffy.exe` process id with its token
-elevation, which must be 0.
+is elevated too, and Heffy refuses administrator rights by design. A plain
+restricted token still reports `TokenElevation = 1`, and a freshly created
+temporary standard user has no per-user Graphics Capture service
+(`GraphicsCaptureSession::IsSupported` fails with 0x80070424), so when
+`run-e2e.ps1` finds its own shell elevated it installs the MSI as the
+administrator and re-runs the check with a restricted copy of its own token
+marked as a low-profile UAC token (`CreateRestrictedToken`, `LUA_TOKEN`,
+started with `CreateProcessWithTokenW` and `LOGON_WITH_PROFILE`): the child
+reports `TokenElevation = 0` and stays the same user, with the same profile,
+settings, Credential Manager, DPAPI key, desktop and per-user Graphics Capture
+service, so its `heffy.exe` starts as a normal user and the real screen
+capture backends come up. The step log records each launched `heffy.exe`
+process id with its token elevation, which must be 0.
 
 ### In Windows Sandbox (by hand)
 
