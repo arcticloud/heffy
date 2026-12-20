@@ -1,10 +1,12 @@
 """Brain.amend_request: a running planner run takes a changed request (026-early-act-2)."""
 
 import asyncio
+from types import SimpleNamespace
 
 from test_app_notes import session
-from test_brain import make
+from test_brain import _screen_moves_after_each_action, make
 
+from heffy.decide.fake import FakeDecider
 from heffy.providers.fake import FakeProvider
 from heffy.server.dispatch import WireSink
 
@@ -127,3 +129,116 @@ def test_the_gate_sees_the_new_request():
     assert result.status == "done"
     assert contexts[0].startswith("Task: open Chrome")
     assert any(c.startswith(f"Task: {NEW}") for c in contexts[1:])
+
+
+# ---------------------------------------------------------------- a stale completion verdict (review finding 2)
+class AmendingDecider(FakeDecider):
+    """The early step_done is in flight when the person's final words arrive: the verdict it returns was judged on
+    the old request."""
+
+    def __init__(self, brain_box, **kw):
+        super().__init__({"risk": 0, "step_done": 0.9}, **kw)
+        self.box = brain_box
+
+    async def decide(self, questions, **kwargs):
+        if questions[0].name == "step_done" and not self.box.get("done"):
+            self.box["done"] = True
+            self.box["brain"].amend_request(NEW, NOTE)
+            await asyncio.sleep(0.2)  # the amended prompt is read and cleared _amended meanwhile
+        return await super().decide(questions, **kwargs)
+
+
+def test_a_done_verdict_judged_before_the_amend_does_not_cancel_the_amended_turn():
+    box = {}
+    decider = AmendingDecider(box)
+    brain, provider, backend, _ = make(
+        ["click 10 10\n", 'click 20 20\ndone "all of it"\n'], decider=decider, app_response_timeout_s=0.05
+    )
+    box["brain"] = brain
+    brain.cfg.dry_run = False
+    _screen_moves_after_each_action(brain)
+    result = asyncio.run(brain.run("open Chrome"))
+    assert f"Task: {NEW}" in told(provider, 1)  # the second turn did carry the amended request
+    assert len(provider.calls) == 2
+    assert len([e for e in backend.posted if e.kind == "mouse_down"]) == 2  # and it acted
+    assert "early" not in result.summary
+    assert result.summary == "all of it"
+
+
+def test_a_verdict_after_done_judged_before_the_amend_is_ignored():
+    box = {}
+
+    class LateAmend(FakeDecider):
+        async def decide(self, questions, **kwargs):
+            if questions[0].name == "step_done" and not box.get("done"):
+                box["done"] = True
+                box["brain"].amend_request(NEW, NOTE)
+            return await super().decide(questions, **kwargs)
+
+    brain, provider, _, _ = make(
+        ['done "first"\n', 'done "second"\n'],
+        decider=LateAmend({"risk": 0, "step_done": 0.9}),
+        early_done_threshold=None,
+    )
+    box["brain"] = brain
+    result = asyncio.run(brain.run("open Chrome"))
+    assert len(provider.calls) == 2 and f"Task: {NEW}" in told(provider, 1)
+    assert result.summary == "second"
+
+
+# ------------------------------------------------ what the person said never reaches the session log (finding 1)
+def logged_run(tmp_path, brain):
+    from heffy.telemetry import Telemetry
+
+    brain.telemetry = Telemetry(tmp_path / "runs", brain.clock, session_id="s")
+    try:
+        result = asyncio.run(brain.run("open Chrome"))
+    finally:
+        brain.telemetry.close()
+    return result, (tmp_path / "runs" / "s.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_voice_request_and_its_amendment_are_not_in_the_session_log(tmp_path):
+    brain, provider, _, _ = make(["click 10 10\n", 'done "ok"\n'])
+    brain.mark_spoken()  # the talk key started this task from a partial transcript
+    amend_before_turn(brain, 2)
+    result, log = logged_run(tmp_path, brain)
+    assert result.status == "done"
+    # The model got the real words ...
+    assert "Task: open Chrome" in told(provider, 0)
+    assert f"Task: {NEW}" in told(provider, 1) and NOTE in told(provider, 1)
+    # ... the log did not.
+    for word in ("Chrome", "cats", "search", "kept talking"):
+        assert word not in log
+    assert "<speech: " in log
+
+
+def test_an_amendment_alone_is_speech_and_stays_out_of_the_log(tmp_path):
+    brain, provider, _, _ = make(["click 10 10\n", 'done "ok"\n'])
+    amend_before_turn(brain, 2)
+    _, log = logged_run(tmp_path, brain)
+    assert f"Task: {NEW}" in told(provider, 1)
+    assert "cats" not in log and "kept talking" not in log
+    assert "Chrome" in log  # the typed first request is logged as before
+
+
+def test_a_typed_request_is_logged_as_before(tmp_path):
+    brain, _, _, _ = make(['done "ok"\n'])
+    _, log = logged_run(tmp_path, brain)
+    assert "open Chrome" in log and "<speech" not in log
+
+
+def test_the_session_brain_knows_a_request_the_early_act_started(tmp_path):
+    s = session(tmp_path)
+    try:
+        b = s.brain()
+        assert not b.is_spoken()
+        s.early_act = SimpleNamespace(brain=b, kind="talk")
+        assert b.is_spoken()
+        s.early_act = None
+        assert b.is_spoken()  # and stays so when the act is cleared
+        b2 = s.brain()
+        b2.private_hints.append("This continues the same task. The person's whole spoken request was: 'x'.")
+        assert b2.is_spoken()
+    finally:
+        s.tasks.close()

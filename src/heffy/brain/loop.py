@@ -562,6 +562,13 @@ class Brain:
         self.confirmed: list[str] = []
         self.feedback: list[str] = []
         self._amended = False  # an amend_request the next prompt has not yet carried
+        # Counts amend_request calls. A completion verdict records the revision it judged and is dropped when
+        # this moved while it was in flight (_amended alone is cleared by the next prompt).
+        self._request_rev = 0
+        # What the person said never goes to the session log (telemetry): the task text once the request came from
+        # speech, the notes built from the transcript and the transcript itself are logged as "<speech: N chars>".
+        self._spoken = False
+        self._speech_notes: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
         # Hints that go to the model but stay out of run logs (the user's memory).
@@ -676,10 +683,13 @@ class Brain:
     def add_utterance(self, text: str) -> None:
         """Final transcript. If the task started from a partial, upgrade it."""
         self.transcript.append(text)
+        self._spoken = True
         if self.task_from_partial and getattr(self, "task", None):
             self.task_from_partial = False
             if text.strip() != self.task.strip():
-                self.feedback.append(f"The user finished speaking; full request: {text!r}")
+                note = f"The user finished speaking; full request: {text!r}"
+                self.feedback.append(note)
+                self._speech_notes.append(note)
                 self.task = text
 
     def amend_request(self, request: str, note: str) -> None:
@@ -688,6 +698,20 @@ class Brain:
         self.task = request
         self.feedback.append(note)
         self._amended = True
+        self._request_rev += 1
+        self._spoken = True  # only a transcript amends a running request
+        self._speech_notes.append(note)
+
+    def mark_spoken(self) -> None:
+        """The request came from speech: the session log keeps no words of it."""
+        self._spoken = True
+
+    def is_spoken(self) -> bool:
+        return self._spoken
+
+    @staticmethod
+    def _speech_mark(text: str) -> str:
+        return f"<speech: {len(text)} chars>"
 
     def _cursor_px(self, frame: Frame) -> tuple[int, int] | None:
         if not self.cursor or frame.display is None:
@@ -1982,9 +2006,20 @@ class Brain:
         )
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
-        logged = build_context(
-            **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
-        )
+        logged = {**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
+        if self.is_spoken():
+            logged["task"] = self._speech_mark(self.task)
+            logged["feedback"] = [self._speech_mark(f) if f in self._speech_notes else f for f in self.feedback]
+            # The task list carries the request as the task's title.
+            logged["tasks_summary"] = re.sub(
+                r"(?m)^(#\d+ \[[^\]]*\] )(.*?)(?=\n#\d+ \[|\Z)",
+                lambda m: m.group(1) + self._speech_mark(m.group(2)),
+                self.tasks.summary(),
+                flags=re.S,
+            )
+        # An utterance is speech by definition; a typed task has none.
+        logged["transcript"] = [self._speech_mark(u) for u in self.transcript]
+        logged = build_context(**logged)
         self.feedback = []
         images = list(frames) + self.extra_images
         self.extra_images = []
@@ -2750,6 +2785,7 @@ class Brain:
                 # Overlap: the planner starts on the same frame while step_done
                 # judges it; the planner's commands wait for the answer.
                 self._hold = asyncio.Event()
+                judged_rev = self._request_rev
                 early = asyncio.create_task(self._early_done())
             self._turn_mutated = False
             self._inspected = self._showed = self._refused_turn = False
@@ -2773,7 +2809,12 @@ class Brain:
                     turn_task.cancel()
                     await asyncio.gather(turn_task, return_exceptions=True)
                     raise
-                if p is not None and p >= self.cfg.early_done_threshold and not self._amended:
+                if (
+                    p is not None
+                    and p >= self.cfg.early_done_threshold
+                    and not self._amended
+                    and self._request_rev == judged_rev  # a verdict on the old request is not a verdict
+                ):
                     turn_task.cancel()
                     await asyncio.gather(turn_task, return_exceptions=True)
                     self._hold = None
@@ -2876,6 +2917,7 @@ class Brain:
                     self._log("amend_not_done", turn=turn)
                     continue
                 summary = self._done_summary
+                judged_rev = self._request_rev
                 acted = self._last_mutating_cmd is not None
                 if (self.cfg.verify_done or acted) and await self._settle():
                     # The done turn's own action changed nothing on screen
@@ -2896,6 +2938,11 @@ class Brain:
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
                     break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
+                if self._request_rev != judged_rev and turn < self.cfg.max_turns:
+                    # The request changed while the verifier judged the old one: its verdict does not count.
+                    self._done_summary = None
+                    self._log("amend_not_done", turn=turn)
+                    continue
                 result.verified_p = p
                 if self.cfg.verify_done and not self.cfg.dry_run and p is None:
                     # The action may have succeeded. A missing verdict is no reason to repeat it.

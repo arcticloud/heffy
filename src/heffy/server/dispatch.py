@@ -1214,6 +1214,21 @@ class SessionBrain(Brain):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
 
+    # The sentence early_act.py puts in the private hint of a continuation run: that run's request is the person's
+    # whole spoken request.
+    SPOKEN_HINT = "The person's whole spoken request was"
+
+    def is_spoken(self) -> bool:
+        """Was this request started from speech (a push to talk run that began on a partial transcript, or its
+        continuation)? Once true it stays true: the act that says so is cleared when the final transcript comes."""
+        if not self._spoken:
+            act = getattr(self.executor.s, "early_act", None) if isinstance(self.executor, WireSink) else None
+            if (act is not None and getattr(act, "brain", None) is self) or any(
+                self.SPOKEN_HINT in h for h in self.private_hints
+            ):
+                self._spoken = True
+        return self._spoken
+
     def amend_request(self, request: str, note: str) -> None:
         super().amend_request(request, note)
         if isinstance(self.executor, WireSink):
