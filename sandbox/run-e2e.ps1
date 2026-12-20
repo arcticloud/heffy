@@ -702,20 +702,37 @@ function New-StandardTestUser {
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   $password = 'Hf!' + (-join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] }))
   $net = Join-Path $env:SystemRoot 'System32\net.exe'
-  $created = & $net user $name $password /add 2>&1
-  if ($LASTEXITCODE -ne 0) { throw ("could not create the temporary standard user (net user exit " + $LASTEXITCODE + "): " + ($created -join ' ')) }
+  # Run net.exe without PowerShell's stderr handling: with $ErrorActionPreference
+  # = Stop a redirected native error line becomes a terminating error.
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $net
+  $psi.Arguments = 'user ' + $name + ' ' + $password + ' /add'
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $proc = [System.Diagnostics.Process]::Start($psi)
+  $out = $proc.StandardOutput.ReadToEnd()
+  $err = $proc.StandardError.ReadToEnd()
+  $proc.WaitForExit()
+  if ($proc.ExitCode -ne 0) { throw ("could not create the temporary standard user (net user exit " + $proc.ExitCode + "): " + ($out + ' ' + $err).Trim()) }
   $sid = $null
-  for ($i = 0; $i -lt 5 -and -not $sid; $i++) {
-    try { $sid = (New-Object System.Security.Principal.NTAccount($name)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { Start-Sleep -Milliseconds 300 }
+  for ($i = 0; $i -lt 10 -and -not $sid; $i++) {
+    try { $sid = (New-Object System.Security.Principal.NTAccount($name)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { Start-Sleep -Milliseconds 400 }
   }
+  Say ("created temporary standard user {0} (sid {1})" -f $name, $sid)
   return @{ name = $name; password = $password; sid = $sid }
 }
 
 function Grant-TestUserRoot([string]$UserName, [string]$Path) {
-  $acl = Get-Acl -LiteralPath $Path
-  $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($UserName, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
-  $acl.AddAccessRule($rule)
-  Set-Acl -LiteralPath $Path -AclObject $acl
+  # icacls with the SID, the same way check-msi.ps1 grants its self-test
+  # account: Set-Acl on a just-created account failed with a bare Windows
+  # error ("No valid response was provided.").
+  $grant = $UserName + ':(OI)(CI)M'
+  if ($script:TestUserSid) { $grant = '*' + $script:TestUserSid + ':(OI)(CI)M' }
+  $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
+  & $icacls $Path /grant $grant /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw ("could not grant {0} modify rights on {1} (icacls exit {2})" -f $UserName, $Path, $LASTEXITCODE) }
 }
 
 function Remove-StandardTestUser($Info) {
@@ -782,6 +799,8 @@ if ((Test-Elevated) -and -not $AsTestUser) {
     if (-not (Test-Path -LiteralPath $heffyExe)) { throw "installed app not found: $heffyExe" }
 
     $testUser = New-StandardTestUser
+    $script:TestUserSid = $testUser.sid
+    Say ("granting {0} modify rights on {1}" -f $testUser.name, $Root)
     Grant-TestUserRoot $testUser.name $Root
     $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $scriptPath = $PSCommandPath
@@ -799,7 +818,9 @@ if ((Test-Elevated) -and -not $AsTestUser) {
     $code = [HeffyE2E]::WaitAsUser()
     exit $code
   } catch {
-    Say ("ERROR: " + $_.Exception.Message)
+    $where = ''
+    try { $where = " (line " + $_.InvocationInfo.ScriptLineNumber + ": " + $_.InvocationInfo.Line.Trim() + ")" } catch {}
+    Say ("ERROR: " + $_.Exception.Message + " [" + $_.Exception.GetType().FullName + "]" + $where)
     try { [void](Save-Screen '99-on-error') } catch {}
     Write-E2EOutcome $false 'bootstrap' $_.Exception.Message
     exit 1
