@@ -1102,8 +1102,15 @@ function Wait-For([scriptblock]$Condition, [int]$TimeoutSec, [int]$IntervalMs = 
 }
 
 function Start-HeffyApp([string]$Exe, [string]$Arguments = '') {
-  if ($Arguments) { $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru }
-  else { $p = Start-Process -FilePath $Exe -PassThru }
+  # Start the app directly (UseShellExecute = false), not through the shell:
+  # on a runner with UAC off the shell would elevate it back to administrator
+  # rights, and Heffy refuses to run elevated.
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $Exe
+  if ($Arguments) { $psi.Arguments = $Arguments }
+  $psi.UseShellExecute = $false
+  $psi.WorkingDirectory = Split-Path -Parent $Exe
+  $p = [System.Diagnostics.Process]::Start($psi)
   $procId = 0
   $elevation = -1
   if ($p) {
