@@ -57,11 +57,17 @@ impl Capture for Desk {
     }
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         self.grabbed.set(display);
-        // The real backend downscales to frame::MAX_WIDTH.
+        // The real backend caps the frame's longer edge at frame::MAX_EDGE.
         let w = plan.region[2] as u32;
         let h = plan.region[3] as u32;
-        let (fw, fh) = if w > frame::MAX_WIDTH {
-            (frame::MAX_WIDTH, (h as u64 * frame::MAX_WIDTH as u64 / w as u64) as u32)
+        let edge = w.max(h);
+        let (fw, fh) = if edge > frame::MAX_EDGE {
+            if h >= w {
+                let fw = ((w as u64 * frame::MAX_EDGE as u64) / h as u64).max(1) as u32;
+                (fw, frame::MAX_EDGE)
+            } else {
+                (frame::MAX_EDGE, (h as u64 * frame::MAX_EDGE as u64 / w as u64) as u32)
+            }
         } else {
             (w, h)
         };

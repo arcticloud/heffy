@@ -461,6 +461,11 @@ pub struct AxElement {
     /// `Some(false)` for a disabled element; omitted when enabled.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// Title and text of the dialog, sheet or alert the element sits in
+    /// (`Delete "Report 12"? This cannot be undone.`), for the brain's
+    /// safety gate; omitted outside a dialog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialog: Option<String>,
     pub x: i64,
     pub y: i64,
     pub w: i64,
@@ -517,9 +522,17 @@ pub struct SessionCreated {
     /// Without it the client never sends `wake.test.start` (S20).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake_test: Option<bool>,
+    /// The brain's speech-to-text spec. Absent from older brains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stt: Option<String>,
     /// Speech-to-text runs on this computer; Live is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_local: Option<bool>,
+    /// The hosted services the brain's resolved config sends the screen,
+    /// text or audio to (planner, safety check, speech-to-text). Empty when
+    /// all stay on this computer; absent from older brains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipients: Option<Vec<String>>,
     /// The brain's half of the owner proof; the app compares it before it
     /// sends anything else.
     #[serde(default, skip_serializing_if = "Option::is_none")]

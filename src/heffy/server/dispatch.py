@@ -1086,12 +1086,19 @@ class WireSink(Executor):
         client_t = self.dispatch_client_t
         result = ExecResult(cmd, posted_t=s.clock.now(), posted_client_t=client_t)
         observed = reply.get("observed")
+        # What the client saw the `open` open (upstream 0.3.0): the brain tells
+        # the model when a Background open stays behind the window in front.
+        if cmd.verb == "open" and isinstance(observed, dict) and observed.get("open") in OPEN_KINDS:
+            result.opened_kind = observed["open"]
         if cmd.verb == "open" and s.mode == "drive" and isinstance(observed, dict):
             display = observed.get("opened_app")
             if isinstance(display, str) and display.isprintable() and len(display) <= 256:
                 result.opened_app = display
         return result
 
+
+# What a client's `observed.open` may say an `open` opened (docs/PROTOCOL.md).
+OPEN_KINDS = frozenset({"app", "folder", "url", "draft"})
 
 # Client refusals the planner can work around. Nothing was posted for any of
 # them, so another turn is safe. A safety denial, a failed post or anything
@@ -1468,10 +1475,18 @@ class SessionBrain(Brain):
         return True
 
     async def report(self, timing):
+        cmd_id = timing.extra.get("cmd_id")
+        if cmd_id is None:
+            # Refused in the brain before it got a command id (a system
+            # shortcut in Background mode, guide mode, a drawing past its
+            # limit): the client never ran it, so there is nothing to time.
+            # Outside dry-run such a line still gets an app-response watcher,
+            # and report_updates used to crash the task here (public #1226).
+            return
         c = timing.clocks()
         await self.executor.s.emit(
             "clock.report",
-            cmd_id=timing.extra["cmd_id"],
+            cmd_id=cmd_id,
             obs=c["observation"],
             net=c["transport"],
             inf=c["inference"],
@@ -1518,16 +1533,41 @@ class SessionBrain(Brain):
         frame = self.ring.newest()
         if not frame or not lines:
             raise ValueError("need a frame and at least one command")
-        table = self.elements.for_frame(frame.width, frame.height) if self.elements else None
+        if any("\n" in line or "\r" in line for line in lines):
+            raise ValueError("invalid command batch")
+        # The table read for this frame, as a planner turn waits for it
+        # (BrainLoop._turn): the client sends it just after the frame.
+        table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
         commands = [parse_line(line, width=frame.width, height=frame.height, elements=table) for line in lines]
-        if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
+        if any(not isinstance(c, Command) for c in commands):
             raise ValueError("invalid command batch")
         self.task = task
+        # Keys an earlier act holds down turn these lines into chords, as in a turn.
+        self._planned_held = set(self.gate.held)
         async with self.acting():
             try:
-                for i, cmd in enumerate(commands, 1):
+                for i, line in enumerate(lines, 1):
+                    # One frame and one table for this line's parsing, safety
+                    # check and dispatch: an earlier line of the batch may have
+                    # opened a dialog or resized the screen, and the newest
+                    # frame and its matching table must describe the same
+                    # controls the line is assessed and sent against.
+                    current = self.ring.newest() or frame
+                    self.table = (
+                        await self.elements.wait_for(current.seq, current.width, current.height)
+                        if self.elements
+                        else None
+                    )
+                    # The gate names what a pixel click lands on from this
+                    # table (`_plan`, then the name and dialog floors). A
+                    # direct command has no task words for the offline
+                    # decider to score, so without it a click on Send ran as
+                    # an ordinary click (public #1573).
+                    cmd = parse_line(line, width=current.width, height=current.height, elements=self.table)
+                    if not isinstance(cmd, Command):
+                        raise ValueError("invalid command batch")
                     t = self.clock.now()
-                    await self._dispatch(cmd, ActionTiming(1, i, cmd.raw, frame.t, t, t, t, t), frame)
+                    await self._dispatch(cmd, ActionTiming(1, i, cmd.raw, current.t, t, t, t, t), current)
                     last = self.timings[-1].extra
                     if self.interrupted.is_set() or last["verdict"] == "deny" and not last.get("soft"):
                         break

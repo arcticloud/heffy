@@ -20,6 +20,7 @@ use crate::backend::{AxAction, Backends};
 use crate::lines::{self, Line};
 use crate::media::{self, CapturedAudio, MediaKind};
 use crate::open;
+use crate::owner;
 use crate::plan::{self, Mapping};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::brain::{AnswerInsert, LiveStart, LocalRoutine, LocalRoutinesSet, MemorySet, TaskAction};
@@ -352,8 +353,14 @@ pub struct ClientConfig {
     pub app_notes: Option<bool>,
     /// The longest an asked confirmation waits before it denies, in seconds.
     pub confirm_countdown: f64,
-    /// The owner proof for the next connection (see [`OwnerAuth`]).
+    /// The owner proof for the next connection (see [`OwnerAuth`]). The
+    /// desktop app's driver builds it from the token it gave the brain.
     pub owner: Option<OwnerAuth>,
+    /// The token the launcher started the brain with. Set (and `owner`
+    /// unset): `start` computes the proofs itself (the owner module) and
+    /// fails unless the brain proves the same token, so nothing is captured
+    /// for a program that only holds the port.
+    pub owner_token: Option<String>,
     /// Offer the one-use launcher for the person's own open requests.
     /// Only a connection with owner proof and a backend that can open.
     pub open_launch: bool,
@@ -373,8 +380,39 @@ impl ClientConfig {
             app_notes: None,
             confirm_countdown: 12.0,
             owner: None,
+            owner_token: None,
             open_launch: false,
         }
+    }
+}
+
+/// `start` with an owner token, when the brain did not prove it holds it.
+pub const NOT_OURS: &str = "brain not verified: the program at the brain's address did not prove it is the brain \
+     this launch started, so nothing was sent. Another program may hold the port; close Heffy and start it again";
+
+/// The brain's close reason when it serves only the app that started it
+/// (in the brain's server/__init__.py).
+const OWNER_ONLY_REASON: &str = "serves only the app that started it";
+
+/// Said instead of a bare close when another Heffy's brain holds the port.
+pub const ANOTHER_HEFFY: &str = "another Heffy is running, and its brain serves only the Heffy that started it, \
+     so this run sent nothing. Close that Heffy first (on Windows, the \"Heffy brain\" window on the taskbar), \
+     then start Heffy again";
+
+fn closed(reason: Option<String>) -> String {
+    match reason {
+        Some(r) => format!("brain closed the session: {r}"),
+        None => "brain closed the session".into(),
+    }
+}
+
+/// A session refused because another Heffy started the brain gets the
+/// plain words; any other error stays as it is.
+fn another_running(error: String) -> String {
+    if error.contains(OWNER_ONLY_REASON) {
+        ANOTHER_HEFFY.into()
+    } else {
+        error
     }
 }
 
@@ -926,6 +964,20 @@ impl<T: Transport> Client<T> {
                 capabilities.push(c.clone());
             }
         }
+        // The launcher's token: core computes both HMACs itself (the owner
+        // module), the caller only passes the token through. An OwnerAuth the
+        // caller built (the desktop app's driver) still wins.
+        if self.cfg.owner.is_none()
+            && let Some(token) = &self.cfg.owner_token
+        {
+            let nonce = owner::random_hex()?;
+            self.cfg.owner = Some(OwnerAuth {
+                nonce: nonce.clone(),
+                app_proof: owner::proof(token, owner::Role::App, &nonce),
+                expected_brain_proof: owner::proof(token, owner::Role::Brain, &nonce),
+            });
+        }
+        let from_token = self.cfg.owner_token.is_some();
         let owner = self.cfg.owner.as_ref();
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -955,13 +1007,69 @@ impl<T: Transport> Client<T> {
             owner_nonce: owner.map(|o| o.nonce.clone()),
             owner_proof: owner.map(|o| o.app_proof.clone()),
         };
+        let expected = owner.map(|o| o.expected_brain_proof.clone());
         self.send(ev::SESSION_CREATE, &create)?;
         let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            if let Some(BrainEvent::SessionCreated(c)) = self.pump(deadline - Instant::now())? {
-                return Ok(c);
+        if expected.is_none() {
+            while Instant::now() < deadline {
+                let event = self.pump(deadline - Instant::now()).map_err(another_running)?;
+                if let Some(BrainEvent::SessionCreated(c)) = event {
+                    return Ok(c);
+                }
             }
+            return Err("no session.created from the brain".into());
         }
+        let Some(expected) = expected else { unreachable!() };
+        // Until the brain proves the token, nothing it sends is acted on:
+        // only session.created is read and every other event is dropped (no
+        // command runs, no element table or confirmation reply goes out), as
+        // in the Mac app. A brain started with a token closes a session that
+        // does not prove it; one that does not answer is no more ours.
+        while Instant::now() < deadline {
+            let text = match self.t.recv(deadline - Instant::now()) {
+                Ok(None) | Ok(Some(Incoming::Binary(_))) => continue,
+                Ok(Some(Incoming::Text(t))) => t,
+                Ok(Some(Incoming::Closed)) => {
+                    if from_token {
+                        let why = closed(self.t.close_reason());
+                        return Err(another_running(format!("{NOT_OURS} ({why})")));
+                    }
+                    self.broken = true;
+                    self.t.close();
+                    return Err("brain closed the session".into());
+                }
+                Err(e) => {
+                    if from_token {
+                        return Err(format!("{NOT_OURS} ({e})"));
+                    }
+                    self.broken = true;
+                    return Err(e);
+                }
+            };
+            let Ok(BrainEvent::SessionCreated(c)) = BrainEvent::parse(&text) else {
+                if from_token {
+                    // The launcher's brain is only asked for session.created;
+                    // anything else is dropped until the proof lands.
+                    continue;
+                }
+                // Anything else from a peer that has not proven it is our
+                // brain cuts the link off (S5); none of it is acted on.
+                return self.cut_off();
+            };
+            if !c.owner_proof.as_deref().is_some_and(|p| owner::matches(p, &expected)) {
+                if from_token {
+                    return Err(NOT_OURS.into());
+                }
+                return self.cut_off();
+            }
+            self.handle(&BrainEvent::SessionCreated(c.clone()))?;
+            return Ok(c);
+        }
+        if from_token {
+            return Err(format!("{NOT_OURS} (no session.created from the brain)"));
+        }
+        self.broken = true;
+        self.t.close();
         Err("no session.created from the brain".into())
     }
 
@@ -1609,8 +1717,9 @@ impl<T: Transport> Client<T> {
             }
             Some(Incoming::Closed) => {
                 self.broken = true;
-                return Err("brain closed the session".into());
+                return Err(closed(self.t.close_reason()));
             }
+
             Some(Incoming::Text(t)) => t,
         };
         let event = BrainEvent::parse(&text);

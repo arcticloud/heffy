@@ -18,11 +18,13 @@ from PIL import Image
 from .. import draw, instant, instant_lang
 from ..app_notes import AppNotes
 from ..brand import preview_only, words
+from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
+from ..brain.loop import REFUSED_STUCK
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS, element_names
 from ..config import split_spec
@@ -42,6 +44,7 @@ from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from .wake_listen import WakeListening
+from .. import disclosure
 from ..audio.wake import is_filler, strip_name
 from . import local_routines, routines
 
@@ -213,6 +216,34 @@ def log(line: str) -> None:
     print(line, file=sys.stderr, flush=True)
 
 
+def slow_local_hint(cfg, platform) -> str:
+    """What helps when a model on this computer timed out (public #1225): it is
+    usually slow on a large screenshot. "" for a hosted model."""
+    from ..safety.egress import is_local
+
+    try:
+        local = is_local("provider", cfg.provider, cfg)
+    except Exception:
+        local = False
+    if not local:
+        return ""
+    if platform == "linux":
+        return (
+            " The model on this computer is too slow for this screenshot size: start the Linux client "
+            "with --max-width 1280 to send smaller screenshots, or pick a smaller model."
+        )
+    return " The model on this computer is too slow: pick a smaller model."
+
+
+def with_hint(message: str, hint: str, limit: int = 300) -> str:
+    """`message` with `hint` at its end, the whole at most `limit` characters."""
+    return message[: limit - len(hint)] + hint if hint else message[:limit]
+
+
+def timed_out(text: str) -> bool:
+    return "Timeout" in text or "timed out" in text or "time limit" in text
+
+
 def failure_message(result) -> str:
     """What the user sees when a planned task ends without `done`: the
     status in plain words, plus the error when there is one (keys scrubbed,
@@ -230,6 +261,12 @@ def failure_message(result) -> str:
         text = f"Stopped after {result.turns} {unit} without finishing"
     elif result.status == "timeout":
         text = "Task exceeded its time limit"
+    elif result.status == "stuck" and (result.error or "").startswith(REFUSED_STUCK):
+        # No model text in it: the reason only counts turns (public #1226).
+        text = (
+            "Stopped: every planned line was refused for several turns, so nothing ran "
+            "(for example a system shortcut, which Background and Private mode never send)"
+        )
     elif result.status == "stuck":
         # The repeat guard's reason quotes the repeated lines, which can hold
         # text the model typed: never echoed to the overlay, History or log.
@@ -305,6 +342,9 @@ class Session(WakeListening):
         self.current = None
         self.stopping = False
         self.stopped = set()
+        # Tasks whose last run ended on a question to the user (public #1164):
+        # MCP reports them as needing input, not completed.
+        self.asked = set()
         self.state = {}
         # The current line's computer.safety.started, still to go out
         # (cmd_id, target or None, frame_seq), and the cmd_id whose target was
@@ -338,6 +378,9 @@ class Session(WakeListening):
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.display = 0
         self.live = None
+        # Live start attempts so far: a late stop of an older Live reports its
+        # end only when no newer attempt came since (live_stop, public #1374).
+        self.live_starts = 0
         # Set from session.create: the app the client aims input at, if any.
         self.target_app = None
         # What the client's frames show: "screen" (the whole display, the
@@ -553,9 +596,16 @@ class Session(WakeListening):
             brain="heffy/0.2",
             provider=self.cfg.provider,
             decider=self.cfg.decider,
+            # The app names every company these send data to in its disclosure,
+            # including for a brain it did not start (public #1250).
+            stt=self.cfg.stt,
             # Speech-to-text runs on this Mac (whisper-local): the app says
             # "your voice stays on this Mac" only when its brain reports this.
             voice_local=voice_stays_local(self.cfg),
+            # The brain's resolved recipients: what its provider, decider and
+            # speech-to-text send to, including a server set only in its
+            # config file (the client asks consent for exactly these names).
+            recipients=disclosure.recipients(self.cfg),
             **({"routines": True} if "routines" in self.capabilities else {}),
             # The app may send its saved routines of instant commands.
             local_routines=True,
@@ -697,12 +747,40 @@ class Session(WakeListening):
                 return  # a bad setting or STT: transcribe at release as before
         self.early.feed(payload, self.audio)
 
-    async def listen(self, pcm, early=None, wake_word=None):
+    async def transcribe(self, pcm: bytes) -> str:
+        """The configured speech-to-text. When it cannot transcribe (no key,
+        voice kept local, model not ready, or it failed), a speech model
+        downloaded on this computer is tried next. If that fails too, the
+        error tells the app (`speech_fallback`), which can use the system's
+        on-device speech. Nothing is sent anywhere on the fallback path."""
+        try:
+            return await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000)
+        except AudioTooLong:
+            raise
+        except Exception as exc:
+            spec = local_speech.downloaded(exclude=self.cfg.stt)
+            if spec is None:
+                raise
+            log(
+                f"push to talk: {self.cfg.stt} could not transcribe ({type(exc).__name__}); using {spec} on this computer"
+            )
+            try:
+                return await make_stt(spec, self.cfg).transcribe(pcm, 24000)
+            except Exception:
+                raise exc from None
+
+    async def heard(self, text: str) -> None:
+        """A transcript the app made on device after this brain could not
+        transcribe the recording: the same path as this brain's own (noise
+        tags dropped, a stop word stops, anything else is the user's task)."""
+        await self.listen(b"", transcript=text)
+
+    async def listen(self, pcm, early=None, wake_word=None, transcript: str | None = None):
         try:
             failure = None
+            text = transcript
             while True:
-                text = None
-                if early is not None:
+                if text is None and early is not None:
                     # Started in the pause before release; None when they spoke
                     # again after it, or it failed: then transcribe it all.
                     text = await early.take()
@@ -710,11 +788,7 @@ class Session(WakeListening):
                         self.telemetry.event("stt_early", wait_ms=round(early.stats.wait_ms, 1))
                 if text is None:
                     # Silence is never transcribed (nor sent to a cloud speech service).
-                    text = (
-                        await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000)
-                        if heard_speech(pcm, 24000)
-                        else ""
-                    )
+                    text = await self.transcribe(pcm) if heard_speech(pcm, 24000) else ""
                 # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
                 # those are not a request, so nothing is planned for them.
                 text = clean_transcript(text)
@@ -732,6 +806,7 @@ class Session(WakeListening):
                     if pcm is None:
                         return
                     early = None
+                    text = None
                     continue
                 if not text:
                     # Nothing was said: end the push to talk quietly, with no
@@ -759,6 +834,7 @@ class Session(WakeListening):
                     if pcm is None:
                         return
                     early = None
+                    text = None
                     continue
                 if is_stop(text):
                     if wake_word:
@@ -794,26 +870,6 @@ class Session(WakeListening):
                     else:
                         await self.start(text, user=True, voice=True)
                 return
-                if wake_word:
-                    # The real request: its one terminal wake.ended carries the
-                    # fresh frame, the sound report and the launch authority.
-                    # Not a key the person pressed: origin "wake". It starts at
-                    # once unless the request itself names something dangerous
-                    # (wake_listen.py).
-                    await self.wake_request_heard()
-                    await self.wake_heard_request(text, title=title if self.launch_direct() else None)
-                    return
-                if not self.guard_tripped():
-                    if self.launch_request(text) and not self.launch_direct():
-                        # An older client requires a confirmed transcript before a
-                        # spoken direct open, and its task title must be exactly
-                        # the confirmed words.
-                        self.idle()
-                        await self.withdraw_wake_question()
-                        self.wake_question = asyncio.create_task(self.wake_ask(text, "talk key", user=True))
-                    else:
-                        await self.start(text, user=True, voice=True)
-                return
         except MissingSTTKey as exc:
             await self.audio_error(
                 _fit(
@@ -823,6 +879,7 @@ class Session(WakeListening):
                 ),
                 f"No key for {exc.vendor_label} speech to text. Add it in Settings > Models, or pick "
                 "a speech model on this computer in Settings > Voice. You can still type.",
+                fallback=True,
             )
         except SpeechOff:
             # public #1220: a local planner sends no voice to a hosted service.
@@ -831,6 +888,7 @@ class Session(WakeListening):
                 "Your model runs on this computer, so push to talk does not send your voice to a hosted "
                 "speech service. Pick a speech model on this computer in Settings > Voice, or set stt to "
                 "choose one. Nothing was sent. You can still type.",
+                fallback=True,
             )
         except AudioTooLong as exc:
             # DeepSeek takes 120 s at most: say so instead of failing silently.
@@ -840,7 +898,7 @@ class Session(WakeListening):
                 f"{exc.limit_s:.0f} s at a time. Nothing was sent. Say it in shorter parts, or type it.",
             )
         except LocalSpeechError as exc:
-            await self.audio_error(_fit(str(exc), "Speech model not ready. See Settings."), exc.detail)
+            await self.audio_error(_fit(str(exc), "Speech model not ready. See Settings."), exc.detail, fallback=True)
         except MissingKey as exc:
             # Speech was recognized; the model has no key. Same code and words
             # as a typed request, so the app can send the user to Settings.
@@ -848,7 +906,9 @@ class Session(WakeListening):
             await self.emit("error", code="missing_key", message=str(exc))
         except Exception as exc:
             await self.audio_error(
-                failure or _transcription_error(self.cfg.stt, exc), f"{type(exc).__name__}: {exc}"[:300]
+                failure or _transcription_error(self.cfg.stt, exc),
+                f"{type(exc).__name__}: {exc}"[:300],
+                fallback=failure is None,  # only when transcription itself failed
             )
 
     async def wake_stop_heard(self, sound: str) -> None:
@@ -862,12 +922,15 @@ class Session(WakeListening):
         log(f"wake: a spoken stop was heard (sound {sound})")
         await self.emit("error", code="wake_stop", message=f"Stopped: \u201cstop\u201d was heard after the name.{why}")
 
-    async def audio_error(self, short: str, detail: str) -> None:
+    async def audio_error(self, short: str, detail: str, fallback: bool = False) -> None:
         """A push-to-talk failure: `short` is the whole line the app's overlay
-        shows (at most OVERLAY_CHARS), `detail` the reason, kept for brain.log."""
+        shows (at most OVERLAY_CHARS), `detail` the reason, kept for brain.log.
+        `fallback`: this computer's speech-to-text could not transcribe the
+        recording, so the app may transcribe its own copy on device
+        (`speech_fallback`, Apple's on-device speech on macOS)."""
         self.last_error = detail
         log(f"push to talk: {short} {redact(detail)}" if detail != short else f"push to talk: {short}")
-        await self.emit("error", code="audio", message=short)
+        await self.emit("error", code="audio", message=short, **({"speech_fallback": True} if fallback else {}))
 
     async def receive(self, msg):
         if isinstance(msg, bytes):
@@ -996,13 +1059,15 @@ class Session(WakeListening):
                         raise ValueError("invalid follow-up cancel")
                     self.followup_cancel(task_id, question_id, recording_id, why=reason or "cancelled")
             case "input.text.append":
-                self.request_pointer = _point(d.get("pointer"))
                 replay = d.get("replay", False)
                 if not isinstance(replay, bool):
                     raise ValueError("invalid replay flag")
+                spoken = d.get("spoken", False)
+                if not isinstance(spoken, bool) or (spoken and replay):
+                    raise ValueError("invalid spoken flag")
                 required = d.get("routine_only", False)
                 if not isinstance(required, bool) or (
-                    required and (replay or not routines.match(self.routines, d["text"], exact=True))
+                    required and (replay or spoken or not routines.match(self.routines, d["text"], exact=True))
                 ):
                     raise ValueError("unknown routine")
                 # A replay of a request heard after the name ("Do it for real"
@@ -1012,9 +1077,16 @@ class Session(WakeListening):
                 wake = d.get("wake", False)
                 if not isinstance(wake, bool) or (wake and not replay):
                     raise ValueError("invalid wake flag")
-                # Typed by the user, unless it is a History replay: a replayed
-                # title may be model text, so it never becomes a user task.
-                await self.start(d["text"], user=not replay, origin="wake" if wake else None)
+                if spoken:
+                    # The app's on-device transcript of the push to talk this
+                    # brain could not transcribe (`speech_fallback`): handled
+                    # as speech, with the pointer from its input.audio.end.
+                    await self.heard(d["text"])
+                else:
+                    self.request_pointer = _point(d.get("pointer"))
+                    # Typed by the user, unless it is a History replay: a replayed
+                    # title may be model text, so it never becomes a user task.
+                    await self.start(d["text"], user=not replay, origin="wake" if wake else None)
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
@@ -1039,8 +1111,11 @@ class Session(WakeListening):
                         self.mode = "dry-run"
             case "computer.command.results":
                 for r in d["results"]:
-                    if r["cmd_id"] == getattr(self, "cmd_id", None):
-                        self.resolve(r["cmd_id"], r)
+                    # A result without a command id answers nothing this
+                    # session sent: skip it, keep the others (public #1226).
+                    current = getattr(self, "cmd_id", None)
+                    if current is not None and isinstance(r, dict) and r.get("cmd_id") == current:
+                        self.resolve(current, r)
             case "confirm.reply":
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
@@ -1108,6 +1183,7 @@ class Session(WakeListening):
                     )
                 else:
                     self.tasks.done(key)
+                    self.asked.discard(key)  # the user closed it: no longer waiting
                     if event["type"] == "task.dismiss":
                         self.stopped.add(key)
                     else:
@@ -1157,6 +1233,22 @@ class Session(WakeListening):
         if task_id in self.user_tasks:
             return "user"
         return "wake" if task_id in self.wake_tasks else "model"
+
+    def describe_mcp(self, t):
+        """`describe` plus `outcome`, for MCP clients only (the app's
+        task.updated schema stays as it is): how a finished task ended.
+        "needs_input" when its last run ended on a question to the user (a
+        say line, public #1164): the caller should bring the question back,
+        not read the task as done. "completed", "stopped", and None while it
+        is active or queued. state, notes and task_id are unchanged."""
+        d = self.describe(t)
+        if d["state"] == "stopped":
+            d["outcome"] = "stopped"
+        elif d["state"] == "done":
+            d["outcome"] = "needs_input" if t.id in self.asked else "completed"
+        else:
+            d["outcome"] = None
+        return d
 
     async def publish_tasks(self, completed=None, candidate=None):
         if self.ws is None:
@@ -1525,6 +1617,7 @@ class Session(WakeListening):
         if follow_up:
             log(f"task {t.id} origin follow_up: answer to the model's question, confirmations on")
         self.stopped.discard(t.id)
+        self.asked.discard(t.id)
         self.current = t.id
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
@@ -1679,16 +1772,20 @@ class Session(WakeListening):
                     else result.summary or result.status
                 )
                 self.tasks.note(summary, t.id)
+                if result.status == "asked":
+                    self.asked.add(t.id)
                 if getattr(b, "recording", None) is not None:
                     candidate = b.recording.candidate(result.status)
             else:
                 message = failure_message(result)
+                if result.status == "timeout" or timed_out(result.error or ""):
+                    message = with_hint(message, slow_local_hint(self.cfg, self.platform))
                 self.tasks.note(failure_note(result, message), t.id)
                 self.stopped.add(t.id)
                 log(f"task {t.id} {result.status}: {message}")
                 await self.emit("error", code=result.status, message=message)
         except TimeoutError:
-            message = "Task exceeded its time limit"
+            message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg, self.platform))
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             log(f"task {t.id} timeout: {message}")
@@ -1713,6 +1810,8 @@ class Session(WakeListening):
     async def task_crashed(self, t, exc: Exception) -> None:
         """An unexpected exception ended the task: name it instead of a bare "Task failed"."""
         message = f"Task failed: {error_text(exc)}"[:300]
+        if timed_out(type(exc).__name__):  # httpx ReadTimeout, ConnectTimeout... (public #1225)
+            message = with_hint(message, slow_local_hint(self.cfg, getattr(self, "platform", None)))
         self.stopped.add(t.id)
         self.tasks.note(message, t.id)
         log(f"task {t.id} failed: {message}")
@@ -1728,6 +1827,11 @@ class Session(WakeListening):
         "frame_too_old": "the app has not sent the screen for a while; try again",
         "mode_unavailable": "that mode is not available",
         "guide_mode": "Guide mode never acts; switch to Background or Drive to run it",
+    }
+    # An instant scroll the app accepted, but the screen did not show it.
+    SCROLL_NOT_SEEN = {
+        "no_change": "scrolled, but nothing on screen moved. Point at what should scroll and say it again.",
+        "unchecked": "scroll sent, but no new screen frame came to check that anything moved.",
     }
 
     def start_instant(self, text, intent, mode=None, decider=None, user=False, pointer=None, saved=None, origin=None):
@@ -1759,6 +1863,7 @@ class Session(WakeListening):
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode, instant=intent.kind)
         self.stopped.discard(t.id)
+        self.asked.discard(t.id)
         self.current = t.id
         self.job = asyncio.create_task(
             self.run_instant(
@@ -1933,7 +2038,20 @@ class Session(WakeListening):
                         self.last_instant_scroll = self.last_scroll
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
             self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
-            if failed or cut_short or len(b.timings) < expected:
+            ran = not failed and not cut_short and len(b.timings) >= expected
+            # A scroll the client accepted can still move nothing (the
+            # point is over a part that does not scroll, or the app
+            # ignores the event): it is done only when the screen shows it.
+            moved = True
+            if ran and intent.kind in ("scroll", "repeat") and not b.cfg.dry_run:
+                moved = await b.screen_moved()
+            if ran and moved is not True:
+                self.stopped.add(t.id)
+                status = "no_change" if moved is False else "unchecked"
+                why = self.SCROLL_NOT_SEEN[status]
+                self.tasks.note(why, t.id)
+                await self.emit("error", code="instant", message=f"\u201c{t.title[:80]}\u201d: {why}"[:300])
+            elif not ran:
                 self.stopped.add(t.id)
                 why = (
                     failed[0].extra.get("error")
@@ -2000,10 +2118,11 @@ class Session(WakeListening):
         return self.owner or getattr(self.cfg, "drive_allowed", False) is True
 
     async def live_start(self, provider=None, speak=False):
-        from ..live import LiveAgent, ProviderGrounder, Resolver, make_backend
+        from ..live import LiveAgent, ProviderGrounder, Resolver, fallbacks, make_backend
 
         if self.live is not None or self.guard_tripped():
             return
+        self.live_starts += 1  # before any await or refusal: this attempt reports for itself
         if self.wake_asked or self.wake_test is not None:
             reason = "Stop wake listening before starting Live."
             await self.emit("live.state", on=False, provider=redact(self.cfg.live_provider), error=reason)
@@ -2028,42 +2147,61 @@ class Session(WakeListening):
             # Live streams the microphone to its model; "voice stays on this
             # Mac" (stt = whisper-local) rules that out, so refuse in code.
             here = words().computer
+            # A speech model the brain runs itself does too, with that switch
+            # off: name the model then (#1237).
+            why = f"{cfg.stt} is in use on {here}" if is_local(cfg.stt) else f"Voice stays on {here} is on"
             await self.emit(
                 "live.state",
                 on=False,
                 provider=spec,
-                error=f"Your voice stays on {here}: Live mode would stream your voice to its model",
+                error=f"{why}: Live mode would stream your voice to its model",
             )
             raise ValueError(f"live mode is off while voice stays on {here}")
-        backend = None
-        try:
-            backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms)
-            grounder = None
-            if cfg.grounder:
+        # The chosen model first, then the same company's fallbacks (a model
+        # out of quota or not served yet). A client other than the app gets a
+        # fallback only when the brain's config allows it too.
+        candidates = [spec]
+        for alt in fallbacks(spec):
+            if not self.owner:
                 try:
-                    grounder = ProviderGrounder(cfg.grounder, cfg)
-                except Exception:
-                    grounder = None
-            ax = self.ax_query if "ax.query" in self.capabilities else None
-            decider = get_decider(cfg.decider, cfg)
-            elements = self.elements if self.target_app and not self.local else None
-            resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements)
-            agent = LiveAgent(self, backend, resolver, decider, speak=speak)
-            await agent.start()
-        except Exception as exc:
-            # Say why (no key, a dead proxy) instead of a bare "cannot start".
-            # redact() scrubs URL credentials and the proxy passwords in use.
-            # Every Live failure leads with "Live could not start:", so the
-            # app's notice table can tell it from a task failure.
-            reason = " ".join(redact(f"{type(exc).__name__}: {exc}").split())[:277]
-            reason = f"Live could not start: {reason}"
-            print(f"Live startup failed: {reason}", file=sys.stderr, flush=True)
-            if backend is not None:
-                with suppress(Exception):  # keep the original startup error
-                    await backend.close()
-            name = backend.name if backend is not None else spec
-            await self.emit("live.state", on=False, provider=redact(name), error=reason)
-            raise LiveStartError(reason) from None
+                    egress.check("live provider", alt, cfg)
+                except ValueError:
+                    continue
+            candidates.append(alt)
+        first_reason = ""
+        for n, candidate in enumerate(candidates):
+            backend = None
+            try:
+                backend = make_backend(candidate, cfg, silence_ms=cfg.live_silence_ms)
+                grounder = None
+                if cfg.grounder:
+                    try:
+                        grounder = ProviderGrounder(cfg.grounder, cfg)
+                    except Exception:
+                        grounder = None
+                ax = self.ax_query if "ax.query" in self.capabilities else None
+                decider = get_decider(cfg.decider, cfg)
+                elements = self.elements if self.target_app and not self.local else None
+                resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
+                agent = LiveAgent(self, backend, resolver, decider, speak=speak)
+                await agent.start()
+                break
+            except Exception as exc:
+                # Say why (no key, a dead proxy) instead of a bare "cannot start".
+                # redact() scrubs URL credentials and the proxy passwords in use.
+                reason = " ".join(redact(f"{type(exc).__name__}: {exc}").split())[:300]
+                first_reason = first_reason or reason
+                print(f"Live startup failed ({redact(candidate)}): {reason}", file=sys.stderr, flush=True)
+                if backend is not None:
+                    with suppress(Exception):  # keep the original startup error
+                        await backend.close()
+                if n + 1 < len(candidates):
+                    continue
+                name = redact(spec)
+                await self.emit("live.state", on=False, provider=name, error=first_reason)
+                raise LiveStartError(first_reason) from None
+        if n:
+            log(f"Live: {redact(spec)} did not connect; using {backend.name} (same company)")
         self.live = agent
         self.drop_audio()
         self.audio_overflow = False
@@ -2076,11 +2214,14 @@ class Session(WakeListening):
         agent, self.live = self.live, None
         if agent is None:
             return
+        starts = self.live_starts
         try:
             await agent.close()
         finally:
-            # A replacement may have started while the old backend was closing.
-            if notify and self.live is None:
+            # A replacement may have started while the old backend was closing,
+            # and may even have stopped or been refused already (public #1374):
+            # then `self.live` is None again, but this old end is not news.
+            if notify and self.live is None and self.live_starts == starts:
                 detail = {"error": "live session closed"} if disconnected else {}
                 await self.emit("live.state", on=False, provider=agent.backend.name, **detail)
 
@@ -2332,7 +2473,7 @@ class Session(WakeListening):
                     tasks=await self.call("tasks"),
                 )
             case "tasks":
-                return [self.describe(t) for t in self.tasks.list()]
+                return [self.describe_mcp(t) for t in self.tasks.list()]
             case "health":
                 # `doctor --json`: read only, no key values (health.py).
                 from ..health import brain_health
@@ -2347,10 +2488,11 @@ class Session(WakeListening):
             case "task_status":
                 t = self.tasks.get(args["id"])
                 if t is None:
-                    # Ids are unique per brain, so this is an id from an
-                    # earlier app session (or none at all): never another task.
+                    # Ids are unique per brain, and each brain process starts
+                    # in its own block, so this is an id from an earlier app
+                    # session or brain process (or none at all): never another task.
                     raise ValueError("unknown task: not started in this app session")
-                return self.describe(t)
+                return self.describe_mcp(t)
             case "set_mode":
                 self.idle()
                 self.validate_mode(args["mode"])

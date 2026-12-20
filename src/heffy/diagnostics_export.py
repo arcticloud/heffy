@@ -1598,6 +1598,7 @@ def _load_config_bounded(
     overrides: dict[str, Any] | None = None,
     *,
     app_owned: bool = False,
+    app_provider: str | None = None,
 ):
     """Load config like config.load_config, but read files through the
     verified/root-bounded input path and a bounded size, so a symlink in the
@@ -1652,6 +1653,8 @@ def _load_config_bounded(
             named.add(name)
     if overrides:
         named |= config_module._apply(cfg, {k: v for k, v in overrides.items() if v is not None})
+    if app_provider and not (overrides or {}).get("provider"):
+        config_module._app_provider(cfg, app_provider, "provider" in named)
     cfg.named = frozenset(named)
     if not cfg.data_dir.strip():
         raise ConfigError("data_dir cannot be blank (check HEFFY_DATA_DIR or the config file)")
@@ -1689,9 +1692,10 @@ def load_config_bounded(
     overrides: dict[str, Any] | None = None,
     *,
     app_owned: bool = False,
+    app_provider: str | None = None,
 ):
     """Public entry point for CLI paths that must use bounded config reads."""
-    return _load_config_bounded(path, overrides, app_owned=app_owned)
+    return _load_config_bounded(path, overrides, app_owned=app_owned, app_provider=app_provider)
 
 
 def export_bundle(

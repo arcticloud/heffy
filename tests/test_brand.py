@@ -148,13 +148,13 @@ def test_the_brains_notes_name_heffy_and_credential_manager_on_windows(monkeypat
     assert (mac.app, mac.key_store, mac.computer) == ("Heffy.app", "the Keychain", "this Mac")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-" + "0" * 64)
     monkeypatch.setenv("HEFFY_APP_KEYS", "OPENROUTER_API_KEY")
-    seen = cli.serve_notes(Config(provider="openrouter:x/y", decider="local"))
+    seen = cli.serve_notes(Config(provider="openrouter:x/y", decider="local", stt="off"))
     assert seen == ["model openrouter:x/y uses OPENROUTER_API_KEY, from Heffy (Windows Credential Manager)"]
     monkeypatch.delenv("OPENROUTER_API_KEY")
-    seen += cli.serve_notes(Config(provider="openrouter:x/y", decider="local"))
+    seen += cli.serve_notes(Config(provider="openrouter:x/y", decider="local", stt="off"))
     assert "not saved in Heffy" in seen[-1]
     monkeypatch.delenv("HEFFY_APP_KEYS")
-    seen += cli.serve_notes(Config(provider="openrouter:x/y", decider="local"))
+    seen += cli.serve_notes(Config(provider="openrouter:x/y", decider="local", stt="off"))
     assert "Keys saved in Heffy reach only the brain the app starts" in seen[-1]
     seen += cli.serve_notes(Config(provider="fake:demo", decider="local", stt="whisper-local"))
     assert any("audio stays on this PC" in n for n in seen)

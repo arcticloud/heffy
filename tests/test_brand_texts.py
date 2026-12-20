@@ -214,7 +214,7 @@ def test_live_mode_refusal_says_this_pc(windows):
     texts = asyncio.run(run())
     assert texts == (
         "live mode is off while voice stays on this PC",
-        "Your voice stays on this PC: Live mode would stream your voice to its model",
+        "Voice stays on this PC is on: Live mode would stream your voice to its model",
     )
 
 
@@ -269,6 +269,16 @@ PY_ALLOW = [
         "the macOS and Linux command name of the brain (the package's console script)",
     ),
     ("src/heffy/cli.py", r"dev\.heffy\.app", "the macOS app's bundle id, read with `defaults` on macOS only"),
+    (
+        "src/heffy/cli.py",
+        r"(?s).*Heffy\.app.*",
+        "the macOS app's name in doctor's app section, the words a person on a Mac sees",
+    ),
+    (
+        "src/heffy/app_status.py",
+        r"(?s).*Heffy\.app.*",
+        "the macOS app's name and where it is looked up: the words a person on a Mac sees",
+    ),
     (
         "src/heffy/diagnostics_export.py",
         r"dev\.heffy\.app(?:/SETTINGS_SAFETY)?",

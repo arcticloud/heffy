@@ -25,7 +25,6 @@ WINDOWS_KNOWN_FAILURES: dict[str, str] = {
     # tests/test_data_dir.py
     "tests/test_data_dir.py::test_brain_still_refuses_a_dir_others_could_write": POSIX_MODES,
     "tests/test_data_dir.py::test_brain_tightens_a_dir_others_could_only_read": POSIX_MODES,
-    "tests/test_data_dir.py::test_cli_then_brain_works_on_a_fresh_home": "Path.home() on Windows ignores the HOME the test sets",
     "tests/test_data_dir.py::test_task_store_creates_a_private_data_dir": POSIX_MODES,
     # tests/test_elements.py
     "tests/test_elements.py::test_denied_element_text_never_reaches_the_client": TMP_PATH,
@@ -75,13 +74,40 @@ def _test_clients_send_one_frame(request: pytest.FixtureRequest, monkeypatch: py
 
 
 @pytest.fixture(autouse=True)
+def _no_real_speech_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
+    """Push to talk falls back to a speech model downloaded on this computer:
+    tests never see the real models folder, or a developer's downloaded model
+    would answer where the test expects an error. Tests that need one set
+    HEFFY_MODELS_DIR themselves."""
+    monkeypatch.setenv("HEFFY_MODELS_DIR", str(tmp_path_factory.mktemp("speech-models")))
+
+
+@pytest.fixture(autouse=True)
 def _acting_lock_per_test(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
-    """A live brain takes the acting lock (safety/acting.py): each test gets
-    its own, never the one in the real home folder."""
+    """A live brain takes the acting lock and its Windows compatibility lock
+    (safety/acting.py), and a start with an owner token moves the old folder
+    (home.migrate_legacy): each test gets its own locks under a temporary
+    profile, never the one in the real home folder."""
+    from heffy import home
     from heffy.safety import acting
 
     path = tmp_path_factory.mktemp("acting") / acting.FILE_NAME
+    legacy = tmp_path_factory.mktemp("acting-legacy") / acting.FILE_NAME
     monkeypatch.setattr(acting, "lock_path", lambda: path)
+    monkeypatch.setattr(acting, "legacy_lock_path", lambda: legacy)
+    monkeypatch.setattr(home, "migrate_legacy", lambda home=None: [])
+
+
+@pytest.fixture(autouse=True)
+def _no_installed_heffy_app(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
+    """`heffy doctor` looks for Heffy.app and its readiness.json: each test
+    sees an empty home and no /Applications copy, never this computer's."""
+    from heffy import app_status
+
+    home = tmp_path_factory.mktemp("app-home")
+    monkeypatch.setattr(app_status, "APP_PLACES", (home / "Applications/Heffy.app",))
+    real_check = app_status.check
+    monkeypatch.setattr(app_status, "check", lambda home_=None, now=None: real_check(home_ or home, now))
 
 
 @pytest.fixture(autouse=True)
