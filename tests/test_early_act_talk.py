@@ -718,7 +718,9 @@ def test_stop_while_the_keys_are_held_discards_the_rest_of_that_recording(monkey
         assert rig.started() == ["find cat", "find cat"]
         await rig.release()
         await finish(rig)
-        assert len(rig.starts) == 2
+        # (After Stop that task waits for a fresh frame, which this rig never sends: its final then takes
+        # today's path, never a second early start.)
+        assert rig.started()[:2] == ["find cat", "find cat"] and len(rig.starts) <= 3
 
     run(go())
 
@@ -1055,5 +1057,160 @@ def test_the_first_turn_of_a_task_still_waiting_for_a_frame_sees_the_final(monke
         first = rig.brains[0]
         assert first.runs[0] == final, "the first request planned is the corrected one"
         assert len(rig.brains) == 1 and len(rig.starts) == 1
+
+    run(go())
+
+
+# ------------------------------------------------------------ lifecycle, round 2 (Sol re-review of PR #105)
+
+END = json.dumps({"type": "input.audio.end", "data": {}})
+
+
+class TwoRecordingsSTT(WordsSTT):
+    """Recording A's final waits for a gate and then fails; recording B's final is another request."""
+
+    def __init__(self):
+        super().__init__(SENTENCE)
+        self.a_len = self.b_len = None
+        self.a_gate = asyncio.Event()
+        self.b_text = "search dog videos on youtube"
+
+    async def transcribe(self, pcm, rate):
+        if self.a_len is not None and len(pcm) == self.a_len:
+            self.calls.append(len(pcm))
+            await self.a_gate.wait()
+            raise RuntimeError("speech down")
+        if self.b_len is not None and len(pcm) == self.b_len:
+            self.calls.append(len(pcm))
+            return self.b_text
+        return await super().transcribe(pcm, rate)
+
+
+def test_a_failed_first_transcript_never_swallows_the_next_recording(monkeypatch):
+    async def go():
+        stt = TwoRecordingsSTT()
+        rig = make_rig(monkeypatch, stt)
+        await rig.audio(1500)  # recording A: "find cat" runs and plan() holds for the final
+        await rig.audio(1500)
+        stt.a_len = rig.audio_bytes
+        await rig.s.receive(END)
+        await rig.settle()
+        first = rig.s.transcription
+        assert not first.done(), "A's final is still being transcribed"
+        rig.audio_bytes = 0
+        await rig.audio(1200)  # recording B starts meanwhile
+        stt.b_len = rig.audio_bytes
+        stt.a_gate.set()
+        await first  # A's final fails after its prefix ran
+        assert [e["code"] for e in rig.ws.of("error")] == ["audio"]
+        await rig.settle()
+        await rig.s.receive(END)  # B is released
+        await rig.s.transcription
+        await finish(rig)
+        assert rig.started() == ["find cat", stt.b_text], "B is its own request, not a correction of A"
+        _, kw = rig.starts[1]
+        assert "private_hints" not in kw and "extra_hints" not in kw  # today's path
+
+    run(go())
+
+
+def test_a_timeout_while_the_final_waits_for_the_start_keeps_the_prefix_bound(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.s.cfg.max_seconds = 0.4
+        await rig.audio(1500)
+        act = rig.s.early_act
+        assert act is not None and act.run_state == "holding"
+        gate = asyncio.Event()
+        act.starting = asyncio.create_task(gate.wait())  # the final has to wait for the start first
+        await rig.audio(1500)
+        release = asyncio.create_task(rig.release())
+        await rig.settle()
+        await asyncio.wait_for(rig.s.job, 5)  # plan() times out while the final waits
+        gate.set()
+        await release
+        await finish(rig)
+        assert SENTENCE not in rig.started(), "the whole utterance must not start again"
+        assert rig.started() == ["find cat", "pictures on pinterest and save the best one"]
+
+    run(go())
+
+
+def test_a_final_that_came_before_the_fresh_frame_failed_takes_todays_path(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        frame = asyncio.Event()
+        calls = []
+
+        async def fresh(*, allow_held=False):
+            calls.append(allow_held)
+            if len(calls) == 1:
+                await frame.wait()
+                raise ValueError("waiting for a fresh frame")
+
+        monkeypatch.setattr(rig.s, "fresh", fresh)
+        await rig.audio(1500)
+        assert rig.started() == ["find cat"]
+        await rig.audio(1500)
+        await rig.release()  # the final arrives while the task still waits for its first frame
+        assert rig.started() == ["find cat"]
+        frame.set()  # ... and then that wait fails
+        await asyncio.wait_for(rig.s.job, 5)
+        for _ in range(200):
+            if len(rig.starts) > 1:
+                break
+            await asyncio.sleep(0.01)
+        await finish(rig)
+        assert rig.started() == ["find cat", SENTENCE], "the final is not lost"
+        assert rig.brains[-1].runs == [SENTENCE]
+
+    run(go())
+
+
+def test_close_cancels_the_queued_early_start_before_it_waits_for_warm_up(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch)
+        rig.slow_start = asyncio.Event()
+        await rig.audio(1500)
+        assert rig.s.early_act is not None and rig.s.early_act.state == "starting"
+        warm_gate = asyncio.Event()
+
+        async def warm():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await warm_gate.wait()  # the provider takes a moment to let go
+                raise
+
+        rig.s.warming = asyncio.create_task(warm())
+        await rig.settle()
+        closing = asyncio.create_task(rig.s.close())
+        await rig.settle()
+        rig.slow_start.set()  # the queued start could run now, while close() waits for the warm-up
+        await rig.settle()
+        warm_gate.set()
+        await closing
+        assert rig.brains == [] and not task_rows(rig)
+
+    run(go())
+
+
+def test_a_late_correction_after_the_prefix_ended_runs_the_whole_final_with_a_hint(monkeypatch):
+    async def go():
+        final = "find car photos and save the best one"
+        rig = make_rig(monkeypatch, WordsSTT(SENTENCE, final=final))
+        rig.s.cfg.max_seconds = 0.4
+        await rig.audio(1500)
+        assert rig.started() == ["find cat"]
+        await asyncio.wait_for(rig.s.job, 5)  # "find cat" ran; plan() timed out waiting for the final
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["find cat", final], "the correction is not dropped"
+        _, kw = rig.starts[1]
+        assert "extra_hints" not in kw
+        (hint,) = kw["private_hints"]
+        assert "'find cat'" in hint and "did it" in hint
+        assert hint in rig.brains[-1].private_hints and hint in rig.brains[-1].hints
 
     run(go())

@@ -88,7 +88,7 @@ class FinalText:
 @dataclass
 class EarlyAct:
     kind: str  # "talk" now; "wake" in task 4
-    recording: int  # generation of the recording it belongs to
+    recording: int  # number of the push to talk recording it belongs to (a final is matched by it)
     ticker: PartialTicker | None
     judge: StableRequest
     state: str = "listening"  # listening | starting | started | instant | failed | closed
@@ -100,6 +100,7 @@ class EarlyAct:
     ran: bool = False  # the first run ended done: a later final of this recording never starts the whole text again
     heard: bool = False  # a final transcript of this recording was handled (the next one is a new request)
     unheard: bool = False  # the final transcript failed: plan() does not hold for one, the app may send its own
+    summary: str = ""  # what the first run said it did (for a correction that comes after plan() ended)
     starting: asyncio.Task | None = None
     final: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
 
@@ -109,7 +110,9 @@ class EarlyActing:
 
     def init_early_act(self) -> None:
         self.early_act: EarlyAct | None = None
-        self._early_gen = 0  # the recording an act belongs to
+        self._early_gen = 0  # number of the current push to talk recording (from its first chunk)
+        self._early_fallback: int | None = None  # the recording an app transcript (speech_fallback) would belong to
+        self._early_late: asyncio.Task | None = None  # a final that arrived before plan() failed, on today's path
         # One act per recording: set when an act was made or dropped, cleared when the keys are released.
         self._early_spent = False
         self._early_ending = True  # between input.audio.end and the first chunk of the next recording
@@ -158,6 +161,8 @@ class EarlyActing:
         """Every chunk of the push to talk recording. Never raises."""
         try:
             new_recording, self._early_ending = self._early_ending, False
+            if new_recording:
+                self._early_gen += 1  # the first chunk after input.audio.end: a new recording
             act = self.early_act
             if (
                 act is not None
@@ -172,7 +177,6 @@ class EarlyActing:
             if act is None:
                 if self._early_spent or not self.early_act_allowed():
                     return
-                self._early_gen += 1
                 self._early_spent = True
                 act = EarlyAct(kind="talk", recording=self._early_gen, ticker=None, judge=StableRequest(""))
                 act.ticker = PartialTicker(
@@ -252,7 +256,13 @@ class EarlyActing:
     def early_act_bind(self, t, b) -> None:
         """plan() has its brain: remember it, the rest of the sentence may have to reach it."""
         act = self.early_act
-        if act is not None and act.state in ("starting", "started") and self.current == t.id:
+        if (
+            act is not None
+            and act.state in ("starting", "started")
+            and act.run_state == "running"  # an act whose plan() ended never binds to another task
+            and act.task_id in (None, t.id)
+            and self.current == t.id
+        ):
             act.brain = b
             act.task_id = t.id
             b.mark_spoken()  # the session log keeps no words of a spoken request
@@ -282,6 +292,7 @@ class EarlyActing:
             self._early_act_clear(act)
             return b, result
         act.ran = True
+        act.summary = result.summary or ""
         ft = await self._early_hold_for_final(act)  # None when no final will come (stop, drop, failed transcript)
         self._early_act_settle(act)
         if ft is None or ft.rest == "":
@@ -313,15 +324,32 @@ class EarlyActing:
         act = self.early_act
         if act is not None and act.task_id == t.id:
             act.run_state = "over"
+            ft = act.final.result() if act.final.done() else None
             if not act.final.done():
                 act.final.set_result(None)
+            task = asyncio.current_task()
+            if ft is not None and act.brain is None and not act.ran and not (task and task.cancelling()):
+                # The final came while plan() still waited for its first frame, and plan() failed there: nothing of
+                # the request ran. The whole final takes today's path once this task is over.
+                self._early_act_clear(act)
+                self._early_late = asyncio.get_running_loop().create_task(self._early_late_final(ft.text))
+                return
             self._early_act_settle(act)
 
+    async def _early_late_final(self, text: str) -> None:
+        try:
+            await self._early_rest_task(text)
+        except Exception as exc:
+            log_early(f"early act: the final did not start ({type(exc).__name__})")
+            self.last_error = f"{type(exc).__name__}: {exc}"[:300]
+            await self.emit("error", code="audio", message="Speech recognized. Task did not start.")
+
     # ------------------------------------------------------------ the final transcript
-    async def early_act_final(self, text: str, *, wake_word: str = "") -> bool:
-        """True when this handled the transcript (listen() returns), False when listen() runs today's path."""
+    async def early_act_final(self, text: str, *, wake_word: str = "", recording: int | None = None) -> bool:
+        """True when this handled the transcript (listen() returns), False when listen() runs today's path.
+        `recording`: the push to talk recording the transcript is of; only the act of that same recording takes it."""
         act = self.early_act
-        if act is None or act.kind != "talk" or wake_word or act.heard:
+        if act is None or act.kind != "talk" or wake_word or act.heard or act.recording != recording:
             return False  # (a heard final: this is the next request, not the end of the one that started the task)
         act.heard = True
         if act.starting is not None:
@@ -346,7 +374,13 @@ class EarlyActing:
             if rest:
                 await self._early_rest_task(rest)
             elif rest is None:
-                log_early("early act: the final contradicts a task that already ended; nothing more runs")
+                # A correction ("find cat", then "find car photos ..."): the whole final, told what already ran.
+                hint = (
+                    f"Part of this spoken request already ran as its own task: it started from {act.started_text!r} "
+                    f"and finished with: {act.summary!r}. The person's complete request is {text!r}. Check the "
+                    "screen, then do what the complete request says; do not repeat steps that are already done."
+                )
+                await self._early_rest_task(text, hints=(hint,))
             return True
         if _dangerous(text) or (rest and _dangerous(rest)):
             # The final is dangerous (also where the words started were allowed only by a harmless lead): nothing
@@ -390,14 +424,35 @@ class EarlyActing:
         began, now = target(act.started_text), target(parts[0] if parts else text)
         return began is not None and now is not None and began != now
 
-    async def _early_rest_task(self, rest: str) -> None:
-        """The words after an instant open: a normal request, once the open is done."""
+    async def _early_rest_task(self, rest: str, hints: tuple[str, ...] = ()) -> None:
+        """The words after an instant open: a normal request, once the open is done. `hints` hold the person's
+        words: private hints of the new task."""
         async with asyncio.timeout(REST_WAIT_S):
             while self.turn_busy():
                 await asyncio.sleep(0.05)
-        await self.start(rest, user=True, voice=True)
+        if hints:
+            await self.start(rest, user=True, voice=True, private_hints=hints)
+        else:
+            await self.start(rest, user=True, voice=True)
 
     # ------------------------------------------------------------ ending an act
+    def early_act_recording(self) -> int:
+        """The number of the push to talk recording now ending (input.audio.end)."""
+        return self._early_gen
+
+    def early_act_fallback(self) -> int | None:
+        """The recording an app transcript (speech_fallback) belongs to: the last one that failed, once."""
+        recording, self._early_fallback = self._early_fallback, None
+        return recording
+
+    def early_act_stop(self, why: str) -> None:
+        """Stop or close: the recording is discarded, a queued start and a late final never run."""
+        self.early_act_discard()
+        late, self._early_late = self._early_late, None
+        if late is not None and not late.done() and late is not asyncio.current_task():
+            late.cancel()
+        self.early_act_drop(why)
+
     def early_act_drop(self, why: str, kind: str | None = None) -> None:
         """The recording is gone (Stop, invalid audio, no transcript). Sync, idempotent, never cancels a job:
         a task that already started keeps running (Stop cancels jobs itself)."""
@@ -415,11 +470,14 @@ class EarlyActing:
         self.early_act = None
         log_early(f"early act: dropped ({why})")
 
-    def early_act_unheard(self) -> None:
+    def early_act_unheard(self, recording: int | None = None) -> None:
         """The final transcript failed and the app may transcribe its own copy (speech_fallback). A prefix that is
         starting, running or ran keeps this recording bound, so that transcript also goes to early_act_final and
         never starts the whole text again; anything else is dropped as before."""
+        self._early_fallback = recording
         act = self.early_act
+        if act is not None and recording is not None and act.recording != recording:
+            return  # the act belongs to another recording: this failure is not its final
         if act is None or act.kind != "talk" or act.heard or act.state not in ("starting", "started"):
             self.early_act_drop("no transcript")
             return
@@ -431,8 +489,10 @@ class EarlyActing:
 
     def _early_act_settle(self, act: EarlyAct) -> None:
         """plan() is done with the act. A finished prefix whose final has not come yet keeps its recording bound
-        (run_state "over") so that final never starts the whole text again; otherwise the act is cleared."""
-        if act.ran and not act.heard and act.state == "started" and self.early_act is act:
+        (run_state "over") so that final never starts the whole text again; otherwise the act is cleared. A final
+        that is being handled but has not reached plan() yet (it waits for the start) counts as not come."""
+        taken = act.final.done() and act.final.result() is not None
+        if act.ran and not taken and act.state == "started" and self.early_act is act:
             act.run_state = "over"
             self._early_close_ticker(act)
             return
