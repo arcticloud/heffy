@@ -334,6 +334,71 @@ public static class HeffyE2E {
   static extern bool CreateProcessWithLogonW(string user, string domain, string password, uint logonFlags, string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
   [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr h, uint ms);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr VirtualQueryEx(IntPtr process, IntPtr addr, out MEMORY_BASIC_INFORMATION info, IntPtr length);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr addr, byte[] buffer, IntPtr size, out IntPtr read);
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct MEMORY_BASIC_INFORMATION {
+    public IntPtr BaseAddress;
+    public IntPtr AllocationBase;
+    public uint AllocationProtect;
+    public IntPtr RegionSize;
+    public uint State;
+    public uint Protect;
+    public uint Type;
+  }
+
+  // Printable ASCII keys of the readable private heap pages of a process that
+  // contain at least one marker (for example "capture:"): the full text of an
+  // error that app.log keeps only as its length.
+  public static string[] ReadProcessMarkedStrings(int pid, string[] markers) {
+    List<string> found = new List<string>();
+    IntPtr proc = OpenProcess(0x0410, false, pid); // PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
+    if (proc == IntPtr.Zero) { return found.ToArray(); }
+    try {
+      IntPtr addr = IntPtr.Zero;
+      long total = 0;
+      IntPtr mbiSize = (IntPtr)Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION));
+      while (true) {
+        MEMORY_BASIC_INFORMATION mbi;
+        if (VirtualQueryEx(proc, addr, out mbi, mbiSize) == IntPtr.Zero) { break; }
+        long baseAddr = mbi.BaseAddress.ToInt64();
+        long size = mbi.RegionSize.ToInt64();
+        if (size <= 0) { break; }
+        bool readable = (mbi.Protect & 0x101) == 0 && (mbi.Protect & 0xff) != 0;
+        if (mbi.State == 0x1000 && mbi.Type == 0x20000 && readable && size <= 33554432 && total < 1073741824) {
+          byte[] buf = new byte[size];
+          IntPtr got;
+          if (ReadProcessMemory(proc, mbi.BaseAddress, buf, (IntPtr)size, out got) && got.ToInt64() > 0) {
+            int n = (int)got.ToInt64();
+            total += n;
+            int i = 0;
+            while (i < n) {
+              if (buf[i] >= 0x20 && buf[i] < 0x7f) {
+                int start = i;
+                while (i < n && buf[i] >= 0x20 && buf[i] < 0x7f) { i++; }
+                int len = i - start;
+                if (len >= 24 && len <= 2000) {
+                  string s = Encoding.ASCII.GetString(buf, start, len);
+                  foreach (string mk in markers) {
+                    if (s.IndexOf(mk, StringComparison.Ordinal) >= 0) {
+                      if (s.Length > 700) { s = s.Substring(0, 700); }
+                      if (!found.Contains(s)) { found.Add(s); }
+                      break;
+                    }
+                  }
+                }
+              } else { i++; }
+            }
+          }
+        }
+        long next = baseAddr + size;
+        if (next <= baseAddr) { break; }
+        addr = new IntPtr(next);
+      }
+    } finally { CloseHandle(proc); }
+    return found.ToArray();
+  }
 
   // Starts a program as another local user with that user's profile loaded
   // (CreateProcessWithLogonW, LOGON_WITH_PROFILE, CREATE_NO_WINDOW), the same
@@ -649,6 +714,25 @@ function Save-HeffyUiDump([string]$Name = 'heffy-ui') {
         Copy-Item -LiteralPath $f.FullName -Destination $out -Force
       }
     }
+  } catch {}
+}
+
+function Save-HeffyHeapStrings([string]$Name = 'heffy-heap') {
+  # The full error text of a failed session: app.log keeps only its length,
+  # the panel shows a friendly line, and the message itself is on the
+  # process heap (view.notices). Look for the backend error prefixes there.
+  try {
+    $lines = @()
+    $pids = @()
+    try { $pids = @(Get-Process -Name heffy -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) } catch {}
+    foreach ($procId in $pids) {
+      try {
+        foreach ($s in @([HeffyE2E]::ReadProcessMarkedStrings($procId, [string[]]@('capture:', 'uia:', 'jpeg:', 'COM:', 'backends')))) {
+          $lines += ("pid " + $procId + ": " + $s)
+        }
+      } catch { $lines += ("pid " + $procId + ": read failed: " + $_.Exception.Message) }
+    }
+    [System.IO.File]::WriteAllLines((Join-Path $LogsDir ($Name + '.txt')), [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
   } catch {}
 }
 
@@ -1162,6 +1246,7 @@ try {
   Start-Sleep -Milliseconds 800
   Save-Screen '02b-panel-ready'
   Save-HeffyUiDump 'heffy-ui-02b'
+  Save-HeffyHeapStrings 'heffy-heap-02b'
 
   # ---------------------------------------------------------------- 7. English layout and the Ask Heffy input
   $panelWin = Get-HeffyWindow 'Heffy'
@@ -1366,6 +1451,7 @@ try {
   Update-DialogWatch
   Save-Screen '08-final'
   Save-HeffyUiDump 'heffy-ui-final'
+  Save-HeffyHeapStrings 'heffy-heap-final'
 } catch {
   $err = $_.Exception.Message
   $script:FailStep = $script:Step
@@ -1375,6 +1461,7 @@ try {
   try { Update-DialogWatch } catch {}
   try { Save-Screen '99-on-error' } catch {}
   try { Save-HeffyUiDump 'heffy-ui-error' } catch {}
+  try { Save-HeffyHeapStrings 'heffy-heap-error' } catch {}
 } finally {
   # ------------------------------------------------------------------ collect logs, write result
   try {
