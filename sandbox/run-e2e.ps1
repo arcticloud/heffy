@@ -698,7 +698,8 @@ function Get-BrainLogPath { return (Join-Path $env:LOCALAPPDATA 'Heffy\logs\brai
 function New-StandardTestUser {
   $name = 'hf' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
   $alphabet = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  $bytes = New-Object byte[] 12
+  # 13 characters: net user prompts for confirmation above 14.
+  $bytes = New-Object byte[] 10
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
   $password = 'Hf!' + (-join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] }))
   $net = Join-Path $env:SystemRoot 'System32\net.exe'
