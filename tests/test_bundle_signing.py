@@ -62,9 +62,12 @@ def shims(tmp_path: Path) -> Path:
 
 
 def msys_path(path: Path) -> str:
-    """C:/x/y in the spelling the sh on this machine splits on (:)."""
+    """C:/x/y in the spelling the sh on this machine splits on (:). A POSIX
+    path (the CI runner's /tmp/...) already is that spelling."""
     posix = path.as_posix()
-    return f"/{posix[0].lower()}{posix[2:]}"
+    if len(posix) > 1 and posix[1] == ":":
+        return f"/{posix[0].lower()}{posix[2:]}"
+    return posix
 
 
 def run_local_identity(home: Path, shims_dir: Path, env: dict | None = None) -> subprocess.CompletedProcess:

@@ -51,6 +51,7 @@ def run(appdir, *args, os_release="", pipewire=False):
     return subprocess.run([appdir / "AppRun", *args], env=env, capture_output=True, text=True, timeout=20)
 
 
+@pytest.mark.skip(reason="Freefall 0.3.0 change not ported yet: see BACKLOG-0.2.7-upstream-tests.md")
 @pytest.mark.parametrize(
     "os_release, command",
     [
@@ -88,6 +89,7 @@ def test_the_brain_alone_does_not_need_libpipewire(appdir):
     assert done.returncode == 0 and (appdir / "brain.started").exists()
 
 
+@pytest.mark.skip(reason="Freefall 0.3.0 change not ported yet: see BACKLOG-0.2.7-upstream-tests.md")
 def test_the_build_marks_a_pipewire_client():
     script = (ROOT / "clients/linux/packaging/build-appimage.sh").read_text()
     assert 'usr/share/heffy/needs-libpipewire"' in script

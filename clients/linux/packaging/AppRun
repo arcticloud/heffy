@@ -27,6 +27,11 @@ case "${1:-}" in
   client) shift; exec "$CLIENT" "$@" ;;
 esac
 
+# Only the token made below proves a brain; never one from the environment.
+unset HEFFY_OWNER_TOKEN HEFFY_OWNER_BRAIN
+# A brain already listens: the client uses it. If it is another Heffy's
+# brain, which serves only the Heffy that started it, the client says so in
+# plain words and exits 3 (close the other Heffy first).
 if listening; then
   exec "$CLIENT" "$@"
 fi
@@ -52,6 +57,14 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# A fresh 32-byte owner token for the brain started here. The brain reads it
+# once; the client proves it holds the same token and checks the brain's
+# answer before anything is sent, so a program that only holds the port gets
+# nothing (same handshake as the Mac app). A brain this script did not start
+# (the exec above) gets no token, and the client says it is not verified.
+HEFFY_OWNER_TOKEN=$("$PY" -I -c 'import secrets; print(secrets.token_hex(32))')
+HEFFY_OWNER_BRAIN=ws://127.0.0.1:8765/v1/session
+export HEFFY_OWNER_TOKEN HEFFY_OWNER_BRAIN
 # A hosted safety checker or speech model runs only when it is named (the
 # config file or HEFFY_DECIDER / HEFFY_STT), never just because a key is set.
 ( brain --only-named-hosted ) &
