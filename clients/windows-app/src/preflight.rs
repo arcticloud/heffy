@@ -119,6 +119,44 @@ pub fn plain(code: Code) -> String {
     format!("{sentence}\n\n{action}")
 }
 
+/// The same sentence and action as `message`, in `lang` (`en` or `ru`).
+pub fn message_in(code: Code, lang: &str) -> (&'static str, &'static str) {
+    if lang != "ru" {
+        return message(code);
+    }
+    let index = match code {
+        Code::UnsupportedWindows => 0,
+        Code::UnsupportedArch => 1,
+        Code::SMode => 2,
+        Code::LowDisk => 3,
+        Code::WebView2Missing => 4,
+        Code::HeffyRunningBlocksUpgrade => 5,
+        Code::OldVersionBlocksUpgrade => 6,
+        Code::NoPermission => 7,
+        Code::UacDeclined => 8,
+    };
+    RU[index]
+}
+
+#[rustfmt::skip]
+const RU: [(&str, &str); 9] = [
+    ("Для Heffy нужна Windows 10 или Windows 11, а на этом компьютере другая версия Windows.", "Установите Heffy на компьютер с Windows 10 или Windows 11 и запустите его снова."),
+    ("Heffy работает только в 64-разрядной Windows для процессоров x64, а у этого компьютера процессор другого типа.", "Установите Heffy на компьютер с 64-разрядным процессором x64 и запустите его снова."),
+    ("Этот компьютер работает в режиме S, в котором можно запускать только приложения из Microsoft Store, поэтому Heffy здесь не запустится.", "Откройте «Параметры» > «Система» > «Активация», выйдите из режима S и установите Heffy заново."),
+    ("На этом компьютере не хватает свободного места на диске, чтобы настроить Heffy.", "Освободите не меньше 2 ГБ на диске, где установлен Heffy и хранятся его данные, и запустите Heffy снова."),
+    ("Чтобы показывать свои окна, Heffy нужен Microsoft Edge WebView2 Runtime, а на этом компьютере его нет.", "Скачайте Microsoft Edge WebView2 Runtime с сайта Microsoft, установите его и запустите Heffy снова."),
+    ("Heffy ещё работает, а для обновления его нужно закрыть.", "Выйдите из Heffy через значок в области уведомлений и запустите установщик снова."),
+    ("Новая версия Heffy уже установлена, поэтому эту, более старую, поставить поверх нельзя.", "Запустите новую версию Heffy из меню «Пуск» или удалите её перед установкой этой."),
+    ("У Heffy нет прав записи в папку с его данными, поэтому он не может сохранять ваши настройки.", "Запустите Heffy из меню «Пуск» под обычной учётной записью Windows или попросите администратора исправить права на эту папку."),
+    ("Чтобы закончить установку, Heffy нужно ваше разрешение, но вы его не дали.", "Запустите установщик Heffy снова и нажмите «Да», когда Windows спросит разрешения."),
+];
+
+/// The two-line text for the start-up message box, in `lang`.
+pub fn plain_in(code: Code, lang: &str) -> String {
+    let (sentence, action) = message_in(code, lang);
+    format!("{sentence}\n\n{action}")
+}
+
 /// A diagnostic line for logs and `doctor`: fixed code and fixed words only,
 /// never a path, a file's contents or a secret.
 pub fn diagnostic(code: Code) -> String {
@@ -287,7 +325,10 @@ pub fn startup_gate_with(args: &[String], inspect: impl FnOnce() -> Option<Facts
         return;
     }
     if let Some(code) = inspect().as_ref().and_then(blocker) {
-        crate::ui::fatal(&plain(code));
+        crate::ui::fatal(&plain_in(
+            code,
+            crate::ui::lang::resolve("auto", crate::ui::lang::os_langid()),
+        ));
         std::process::exit(1);
     }
 }
@@ -970,5 +1011,90 @@ mod tests {
         supported.can_write_local_dir = facts.can_write_local_dir;
         assert_eq!(blocker(&supported), Some(Code::NoPermission));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_code_has_a_russian_sentence_and_action() {
+        let expected: [(Code, &str, &str); 9] = [
+            (
+                Code::UnsupportedWindows,
+                "Для Heffy нужна Windows 10 или Windows 11, а на этом компьютере другая версия Windows.",
+                "Установите Heffy на компьютер с Windows 10 или Windows 11 и запустите его снова.",
+            ),
+            (
+                Code::UnsupportedArch,
+                "Heffy работает только в 64-разрядной Windows для процессоров x64, а у этого компьютера процессор другого типа.",
+                "Установите Heffy на компьютер с 64-разрядным процессором x64 и запустите его снова.",
+            ),
+            (
+                Code::SMode,
+                "Этот компьютер работает в режиме S, в котором можно запускать только приложения из Microsoft Store, поэтому Heffy здесь не запустится.",
+                "Откройте «Параметры» > «Система» > «Активация», выйдите из режима S и установите Heffy заново.",
+            ),
+            (
+                Code::LowDisk,
+                "На этом компьютере не хватает свободного места на диске, чтобы настроить Heffy.",
+                "Освободите не меньше 2 ГБ на диске, где установлен Heffy и хранятся его данные, и запустите Heffy снова.",
+            ),
+            (
+                Code::WebView2Missing,
+                "Чтобы показывать свои окна, Heffy нужен Microsoft Edge WebView2 Runtime, а на этом компьютере его нет.",
+                "Скачайте Microsoft Edge WebView2 Runtime с сайта Microsoft, установите его и запустите Heffy снова.",
+            ),
+            (
+                Code::HeffyRunningBlocksUpgrade,
+                "Heffy ещё работает, а для обновления его нужно закрыть.",
+                "Выйдите из Heffy через значок в области уведомлений и запустите установщик снова.",
+            ),
+            (
+                Code::OldVersionBlocksUpgrade,
+                "Новая версия Heffy уже установлена, поэтому эту, более старую, поставить поверх нельзя.",
+                "Запустите новую версию Heffy из меню «Пуск» или удалите её перед установкой этой.",
+            ),
+            (
+                Code::NoPermission,
+                "У Heffy нет прав записи в папку с его данными, поэтому он не может сохранять ваши настройки.",
+                "Запустите Heffy из меню «Пуск» под обычной учётной записью Windows или попросите администратора исправить права на эту папку.",
+            ),
+            (
+                Code::UacDeclined,
+                "Чтобы закончить установку, Heffy нужно ваше разрешение, но вы его не дали.",
+                "Запустите установщик Heffy снова и нажмите «Да», когда Windows спросит разрешения.",
+            ),
+        ];
+        let mut seen = HashSet::new();
+        for (code, sentence, action) in expected {
+            assert!(seen.insert(code.name()), "two cases for {}", code.name());
+            let (ru_sentence, ru_action) = message_in(code, "ru");
+            assert!(!ru_sentence.is_empty() && !ru_action.is_empty());
+            assert!(ru_sentence.ends_with('.') && ru_action.ends_with('.'));
+            assert!(!ru_sentence.contains('\u{2014}') && !ru_sentence.contains('\u{2013}'));
+            assert!(!ru_action.contains('\u{2014}') && !ru_action.contains('\u{2013}'));
+            assert!(
+                ru_sentence.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c)),
+                "{ru_sentence}"
+            );
+            assert!(
+                ru_action.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c)),
+                "{ru_action}"
+            );
+            assert_eq!((ru_sentence, ru_action), (sentence, action), "{code:?}");
+            assert_eq!(message_in(code, "en"), message(code), "{code:?}");
+            assert_eq!(message_in(code, "de"), message(code), "{code:?}");
+        }
+        assert_eq!(seen.len(), ALL.len(), "every code has a pinned Russian pair");
+    }
+
+    #[test]
+    fn plain_in_keeps_the_two_line_shape() {
+        for code in ALL {
+            assert_eq!(plain_in(code, "en"), plain(code));
+            let (sentence, action) = message_in(code, "ru");
+            let text = plain_in(code, "ru");
+            assert_eq!(text, format!("{sentence}\n\n{action}"));
+            assert!(text.contains("\n\n"));
+            assert_eq!(text.matches("\n\n").count(), 1);
+            assert!(!text.ends_with('\n'));
+        }
     }
 }
