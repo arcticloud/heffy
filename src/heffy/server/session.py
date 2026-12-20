@@ -667,6 +667,8 @@ class Session(EarlyActing, WakeListening):
                 raise ValueError("invalid PCM16")
             if self.audio_overflow:
                 return  # past the cap: dropped until input.audio.end, which says so
+            if self._early_discarded:
+                return  # Stop while the keys were held: the rest of this recording is dropped (early_act.py)
             if len(self.audio) + len(payload) > 24000 * 2 * MAX_TALK_S:
                 # Not an invalid event: the user just talked long. Nothing of
                 # this recording is transcribed or sent anywhere.
@@ -942,7 +944,10 @@ class Session(EarlyActing, WakeListening):
         `fallback`: this computer's speech-to-text could not transcribe the
         recording, so the app may transcribe its own copy on device
         (`speech_fallback`, Apple's on-device speech on macOS)."""
-        self.early_act_drop("no transcript")
+        if fallback:
+            self.early_act_unheard()  # the app's own transcript may still come for an early task
+        else:
+            self.early_act_drop("no transcript")
         self.last_error = detail
         log(f"push to talk: {short} {redact(detail)}" if detail != short else f"push to talk: {short}")
         await self.emit("error", code="audio", message=short, **({"speech_fallback": True} if fallback else {}))
@@ -1017,7 +1022,10 @@ class Session(EarlyActing, WakeListening):
                 # its capture time is known (_settle, ring.shows_after).
                 self.ring.notify()
             case "input.audio.end":
-                self.early_act_boundary()  # the next recording may have an act of its own
+                if self.early_act_boundary():  # the next recording may have an act of its own
+                    # Stop came while the keys were held: nothing of this recording is transcribed or started
+                    # (the release ends as an empty one, below).
+                    self.audio.clear()
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.drop_audio()
@@ -1758,9 +1766,9 @@ class Session(EarlyActing, WakeListening):
             await self.publish_tasks()
             await self.label("Thinking")
             async with asyncio.timeout(self.cfg.max_seconds):
-                await self.fresh(allow_held=True)
-                self.planning = b
                 try:
+                    await self.fresh(allow_held=True)  # inside: a failure here still ends an early act of this task
+                    self.planning = b
                     self.early_act_bind(t, b)
                     if routine is None:
                         result = await b.run(t.title)
@@ -2399,6 +2407,7 @@ class Session(EarlyActing, WakeListening):
         try:
             cancelled = []
             tools = []
+            self.early_act_discard()  # keys still held: the rest of this recording starts nothing
             self.early_act_drop("stop")  # before any job is cancelled
             self.drop_audio()
             self.audio_overflow = False
