@@ -670,3 +670,150 @@ def test_the_next_request_is_not_taken_for_the_end_of_the_last_one(monkeypatch):
         await finish(rig)
 
     run(go())
+
+
+# ---------------------------------------------------------------- final transcript review fixes
+
+
+def count_stops(rig):
+    calls = []
+    real = rig.s.stop
+
+    async def stop(*a, **kw):
+        calls.append(1)
+        return await real(*a, **kw)
+
+    rig.s.stop = stop
+    return calls
+
+
+def test_a_stop_clause_after_an_instant_open_stops_instead_of_starting_a_task(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT(static="Open Chrome.", final="Open Chrome. Cancel."), caps=LAUNCH)
+        stops = count_stops(rig)
+        await rig.audio(1500)
+        assert rig.started() == ["Open Chrome"]
+        await rig.release()
+        assert stops == [1]
+        await finish(rig)
+        assert rig.started() == ["Open Chrome"], "Cancel is not a task"
+        assert rig.brains == [] and rig.s.early_act is None
+
+    run(go())
+
+
+def test_a_stop_clause_after_a_running_early_task_stops_it(monkeypatch):
+    async def go():
+        final = "find cat pictures and then stop"
+        rig = make_rig(monkeypatch, WordsSTT(final, final=final))
+        rig.gate = asyncio.Event()
+        stops = count_stops(rig)
+        await rig.audio(1500)
+        assert rig.started() == ["find cat"]
+        await rig.audio(900)
+        await rig.release()
+        assert stops == [1]
+        await finish(rig)
+        assert rig.brains[0].cancelled and rig.brains[0].amends == []
+        assert len(rig.starts) == 1 and rig.s.early_act is None
+
+    run(go())
+
+
+def test_a_dangerous_final_is_not_waved_through_by_a_harmless_prefix(monkeypatch):
+    async def go():
+        started = "find the password manager"
+        final = "find the password manager and delete its entries"
+        rig = make_rig(monkeypatch, WordsSTT(static=started, final=final))
+        rig.gate = asyncio.Event()
+        await rig.audio(1500)
+        assert rig.started() == [started], "the harmless lead starts early"
+        await rig.audio(900)
+        await rig.release()
+        await finish(rig)
+        first = rig.brains[0]
+        assert first.cancelled and first.amends == []
+        assert rig.started() == [started, final]
+        assert "extra_hints" not in rig.starts[1][1]  # today's path: the gate asks per action
+
+    run(go())
+
+
+def test_a_dangerous_final_after_an_instant_open_takes_todays_path(monkeypatch):
+    async def go():
+        started = "open Password Manager"
+        final = "open Password Manager and delete its entries"
+        rig = make_rig(monkeypatch, WordsSTT(static=started, final=final), caps=LAUNCH)
+        rig.instant_gate = asyncio.Event()
+        await rig.audio(1500)
+        assert rig.started() == [started]
+        rig.instant_gate.set()
+        await rig.audio(900)
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == [started, final]
+        assert "extra_hints" not in rig.starts[1][1] and rig.brains[-1].runs == [final]
+
+    run(go())
+
+
+def test_an_extended_app_name_opens_the_right_app(monkeypatch):
+    async def go():
+        rig = make_rig(
+            monkeypatch,
+            WordsSTT(static="open Google Chrome", final="open Google Chrome Canary"),
+            caps=LAUNCH,
+        )
+        await rig.audio(1500)
+        assert rig.started() == ["open Google Chrome"]
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["open Google Chrome", "open Google Chrome Canary"]
+        assert [i[1] for i in rig.instants] == ["Google Chrome", "Google Chrome Canary"]
+        assert rig.brains == [], "no task called Canary"
+
+    run(go())
+
+
+def test_an_extended_app_name_before_more_words_still_opens_the_right_app(monkeypatch):
+    async def go():
+        rig = make_rig(
+            monkeypatch,
+            WordsSTT(static="open Google Chrome", final="open Google Chrome Canary and go to pinterest"),
+            caps=LAUNCH,
+        )
+        await rig.audio(1500)
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["open Google Chrome", "open Google Chrome Canary and go to pinterest"]
+
+    run(go())
+
+
+@pytest.mark.parametrize(
+    "final",
+    ["find car photos on pinterest", "find cat pictures on pinterest and save the best one"],
+)
+def test_the_first_turn_of_a_task_still_waiting_for_a_frame_sees_the_final(monkeypatch, final):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT(SENTENCE, final=final))
+        frame = asyncio.Event()
+
+        async def fresh(*, allow_held=False):
+            await frame.wait()
+
+        monkeypatch.setattr(rig.s, "fresh", fresh)
+        await rig.audio(1500)
+        assert rig.started() == ["find cat"]
+        assert rig.brains and rig.brains[0].runs == [], "the run has not begun: no fresh frame yet"
+        await rig.audio(900)
+        await rig.release()
+        frame.set()
+        await finish(rig)
+        first = rig.brains[0]
+        assert first.runs[0] == final, "the first request planned is the corrected one"
+        assert len(rig.brains) == 1 and len(rig.starts) == 1
+
+    run(go())

@@ -19,11 +19,12 @@ Nothing said is ever logged here: only counts and states.
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass, field
 
 from .. import instant
 from ..audio.early import early_enabled
-from ..audio.early_words import StableRequest, rest_after
+from ..audio.early_words import StableRequest, rest_after, words
 from ..audio.partials import PartialTicker
 from ..audio.stt import make_stt
 from ..audio.utterance import is_stop
@@ -38,6 +39,36 @@ EARLY_START_HINT = (
 
 # How long the words after an instant open wait for that open to finish.
 REST_WAIT_S = 10.0
+
+# Where one clause of a spoken request ends: a stop or an app name is judged per clause.
+_CLAUSE_BREAK = re.compile(r"[.,;!?]+|(?:\s(?:and|then|и|потом|затем))+\s", re.I)
+
+
+def _clauses(text: str) -> list[str]:
+    return [c.strip() for c in _CLAUSE_BREAK.split(text) if c and c.strip(" .!?")]
+
+
+def _stops(text: str) -> bool:
+    """The words ask to stop: all of them, or the last clause ("open Chrome. Cancel.")."""
+    parts = _clauses(text)
+    return is_stop(text) or bool(parts) and is_stop(parts[-1])
+
+
+def _dangerous(text: str) -> bool:
+    return risky(text) and not harmless_lead(text)
+
+
+def _amend_note(act: "EarlyAct", text: str, rest: str | None) -> str:
+    if rest is not None:
+        return (
+            "The person kept talking. The complete request is now: "
+            f"{text!r}. You started from: {act.started_text!r}. Do not repeat steps already done."
+        )
+    return (
+        f"The person finished speaking and the first words were misheard. The complete request is: "
+        f"{text!r}. You started from {act.started_text!r}: check the screen and undo nothing you cannot "
+        "see; do what the complete request says."
+    )
 
 
 def log_early(line: str) -> None:
@@ -197,6 +228,18 @@ class EarlyActing:
         if act is not None and act.state in ("starting", "started") and self.current == t.id:
             act.brain = b
             act.task_id = t.id
+            ft = act.final.result() if act.final.done() else None
+            if ft is not None and ft.rest != "" and not act.amended:
+                # The final arrived while the task still waited for its first frame: the first turn must already
+                # plan the whole final request, not the words the task began with (run() sets the request).
+                b.amend_request(ft.text, _amend_note(act, ft.text, ft.rest))
+                act.amended = True
+                first_run = b.run
+
+                async def run(_task, text=ft.text):
+                    return await first_run(text)
+
+                b.run = run
 
     async def early_act_finish(self, b, t, result):
         """The first run ended. Wait for the final transcript and, when it has more than the run began with and the
@@ -258,37 +301,51 @@ class EarlyActing:
         if not text.strip():
             rest = ""  # noise or empty: keep what runs
         ft = FinalText(text, rest)
+        if rest != "" and _stops(text if rest is None else rest):
+            # "Open Chrome. Cancel.": an explicit stop is never a task. The same Stop as saying "stop".
+            await self.stop()
+            return True
+        if _dangerous(text) or (rest and _dangerous(rest)):
+            # The final is dangerous (also where the words started were allowed only by a harmless lead): nothing
+            # dangerous runs on the strength of a partial. Stop only this task, then today's path (the gate asks
+            # per action).
+            if act.state != "instant" or self.current == act.task_id:
+                await self._early_act_abort(act)
+            else:
+                self._early_act_clear(act)  # the open is over: nothing of it is running
+            return False
         if act.state == "instant":
             # An instant open has no planner to amend: the words after it are a normal new task, started once that
             # open is done.
+            if rest and self._open_target_changed(act, text):
+                rest = None  # "open Google Chrome" then "Canary": the final names another app
             if rest is None:
                 rest = text  # the final contradicts the open: do the whole final request
             self._early_act_clear(act)
             if rest:
                 await self._early_rest_task(rest)
             return True
-        if risky(text) and not harmless_lead(text) and not risky(act.started_text):
-            # The rest is dangerous: nothing dangerous runs on the strength of a partial. Stop only this task, then
-            # today's path (the gate asks per action).
-            await self._early_act_abort(act)
-            return False
         if act.run_state == "running" and act.brain is not None and rest != "":
-            if rest is not None:
-                note = (
-                    "The person kept talking. The complete request is now: "
-                    f"{text!r}. You started from: {act.started_text!r}. Do not repeat steps already done."
-                )
-            else:
-                note = (
-                    f"The person finished speaking and the first words were misheard. The complete request is: "
-                    f"{text!r}. You started from {act.started_text!r}: check the screen and undo nothing you cannot "
-                    "see; do what the complete request says."
-                )
-            act.brain.amend_request(text, note)
+            act.brain.amend_request(text, _amend_note(act, text, rest))
             act.amended = True
         if not act.final.done():
             act.final.set_result(ft)
         return True
+
+    def _open_target_changed(self, act: EarlyAct, text: str) -> bool:
+        """The instant open began with some words; the final's first clause opens a different app or place."""
+        front = self.state.get("frontmost_app")
+        app = self.target_app or (front if isinstance(front, str) else None)
+
+        def target(said: str):
+            intent = instant.match(
+                said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
+            )
+            return words(intent.text) if intent is not None and intent.kind == "open" else None
+
+        parts = _clauses(text)
+        began, now = target(act.started_text), target(parts[0] if parts else text)
+        return began is not None and now is not None and began != now
 
     async def _early_rest_task(self, rest: str) -> None:
         """The words after an instant open: a normal request, once the open is done."""
