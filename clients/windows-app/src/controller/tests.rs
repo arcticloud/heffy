@@ -749,7 +749,7 @@ fn hold_to_talk_streams_audio_then_ends_with_the_pointer() {
     assert_eq!(h.rec.borrow().speech_stops, 1, "the talk key silences Heffy");
     assert_eq!(h.rec.borrow().mic_starts, 1);
     assert!(h.ctl.view().listening);
-    assert_eq!(h.sent(), vec![Inbound::Resume]);
+    assert_eq!(h.sent(), vec![Inbound::Resume, Inbound::TalkStart]);
     assert!(h.overlay().contains(&OverlayCmd::State {
         state: BuddyState::Listening,
         text: None
@@ -2961,7 +2961,8 @@ fn listening_for_the_name_shows_and_the_talk_key_takes_the_microphone() {
         vec![
             Inbound::WakeAudio(vec![9; 10].into()),
             Inbound::WakeStop,
-            Inbound::Resume
+            Inbound::Resume,
+            Inbound::TalkStart
         ],
         "wake.stop before the talk key's audio"
     );

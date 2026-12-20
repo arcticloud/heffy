@@ -1550,6 +1550,75 @@ fn a_talk_key_open_needs_actual_audio() {
 }
 
 #[test]
+fn only_a_talk_key_press_grants_authority_before_the_release() {
+    // Audio alone (no key press the app reported) gets nothing before the
+    // release: it may be Live's startup sound before live.state arrives.
+    let (mut c, mut brain, h, _, _) = launch_session(true);
+    c.send_audio(&[1, 2]).unwrap();
+    brain.expect("media");
+    task(&mut brain, &mut c, "t1", "active", "user", "builtin");
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
+    assert!(h.opened.borrow().is_empty());
+}
+
+#[test]
+fn live_startup_audio_never_grants_launch_authority() {
+    // Live was asked for and live.state has not come yet: a key press then
+    // grants nothing, and a late builtin task of the person's finds no
+    // authority that Live's first chunks minted.
+    let (mut c, mut brain, h, _, _) = launch_session(true);
+    c.start_live(None, false).unwrap();
+    brain.expect(ev::LIVE_START);
+    c.send_audio(&[1, 2]).unwrap();
+    brain.expect("media");
+    c.begin_talk();
+    c.send_audio(&[1, 2]).unwrap();
+    brain.expect("media");
+    task(&mut brain, &mut c, "t1", "active", "user", "builtin");
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
+    assert!(h.opened.borrow().is_empty());
+}
+
+#[test]
+fn a_launch_logs_its_kind_and_never_the_target() {
+    let (mut c, mut brain, h, _, seen) = launch_session(true);
+    c.begin_talk();
+    c.send_audio(&[1, 2]).unwrap();
+    brain.expect("media");
+    open_task(
+        &mut brain,
+        &mut c,
+        "t1",
+        "active",
+        "user",
+        "builtin",
+        "open https://example.com/search?q=private",
+    );
+    let r = command(&mut brain, &mut c, launch_cmd("https://example.com/search?q=private"));
+    assert_eq!(r[0]["observed"]["launched"], json!(true), "{r:?}");
+    assert_eq!(h.opened.borrow().len(), 1);
+    let logs: Vec<String> = seen
+        .borrow()
+        .iter()
+        .filter_map(|e| match e {
+            SessionEvent::Log(l) => Some(l.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(logs.iter().any(|l| l == "launch step: opened url"), "{logs:?}");
+    assert!(
+        !logs.iter().any(|l| l.contains("example") || l.contains("private")),
+        "{logs:?}"
+    );
+}
+
+#[test]
 fn a_talk_key_open_starts_while_the_keys_are_still_held() {
     // "Open Chrome and go to Pinterest": the brain starts the open from a
     // stable partial transcript while the person is still talking.
@@ -1560,6 +1629,7 @@ fn a_talk_key_open_starts_while_the_keys_are_still_held() {
             .unwrap()
             .contains(&json!("open.launch.early"))
     );
+    c.begin_talk();
     c.send_audio(&[1, 2]).unwrap();
     brain.expect("media");
     task(&mut brain, &mut c, "t1", "active", "user", "builtin");
@@ -1593,6 +1663,7 @@ fn an_open_matched_during_the_hold_survives_the_release() {
     // The task row came while the keys were held, the open command only after
     // the release: the release does not take the open away.
     let (mut c, mut brain, h, _, _) = launch_session(true);
+    c.begin_talk();
     c.send_audio(&[1, 2]).unwrap();
     brain.expect("media");
     task(&mut brain, &mut c, "t1", "active", "user", "builtin");
@@ -1609,6 +1680,7 @@ fn an_open_matched_during_the_hold_survives_the_release() {
 #[test]
 fn a_stopped_talk_recording_has_no_launch_authority() {
     let (mut c, mut brain, h, _, _) = launch_session(true);
+    c.begin_talk();
     c.send_audio(&[1, 2]).unwrap();
     brain.expect("media");
     c.user_stop().unwrap();

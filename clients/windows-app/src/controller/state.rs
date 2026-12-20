@@ -3404,6 +3404,9 @@ impl Controller {
         // The talk key wins over the wake word: its stream ends first.
         self.wake_off(true);
         self.send(Inbound::Resume);
+        // The press itself, before any of its sound: only this may let the
+        // brain start an open while the keys are still held.
+        self.send(Inbound::TalkStart);
         match self.start_mic(false) {
             Ok(()) => {
                 self.listening = true;

@@ -1435,6 +1435,75 @@ fn an_utterance_without_a_frame_is_dropped_whole() {
     h.shutdown();
 }
 
+/// Stop while the talk keys are held throws away the sound the driver kept
+/// for that recording (it had no frame yet, so none of it reached the
+/// brain): the release ends it empty, and the next press works as usual.
+#[test]
+fn stop_discards_the_buffered_sound_of_a_held_recording() {
+    let (h, mut brain, held) = held_driver_with(i32::MAX);
+    h.send(Inbound::TalkStart);
+    h.send(Inbound::Audio(vec![1; 1920].into()));
+    h.send(Inbound::Stop);
+    assert_eq!(brain.until("computer.input.nack")["scope"], json!("escape"));
+    wait_for(&h.rx, |e| *e == SessionEvent::Stopped);
+    held.store(0, std::sync::atomic::Ordering::SeqCst);
+    h.send(Inbound::Audio(vec![2; 960].into()));
+    h.send(Inbound::AudioEnd { pointer: None });
+    h.send(Inbound::Memory("ended".into()));
+    let mut ended = false;
+    loop {
+        let (kind, data) = brain.next();
+        if kind == "memory.set" {
+            assert_eq!(data["text"], "ended");
+            break;
+        }
+        ended |= kind == "input.audio.end";
+        assert!(
+            kind != "media" || data["kind"] != json!(2),
+            "no sound of the stopped recording reaches the brain: {data}"
+        );
+    }
+    assert!(ended, "the release still ends the recording, empty");
+    // The next press: resumed, streamed and ended as usual.
+    h.send(Inbound::Resume);
+    h.send(Inbound::TalkStart);
+    h.send(Inbound::Audio(vec![3; 480].into()));
+    h.send(Inbound::AudioEnd { pointer: None });
+    let sound = brain.until("media");
+    let sound = if sound["kind"] == json!(1) {
+        brain.until("media")
+    } else {
+        sound
+    };
+    assert_eq!((sound["kind"].as_u64(), sound["len"].as_u64()), (Some(2), Some(480)));
+    brain.until("input.audio.end");
+    h.shutdown();
+}
+
+/// Stop right after the press, before any sound: what is said after the
+/// Stop, keys still held, starts nothing at the release either.
+#[test]
+fn stop_before_the_first_sound_discards_the_held_recording() {
+    let (h, mut brain, _held) = held_driver_with(0);
+    h.send(Inbound::TalkStart);
+    h.send(Inbound::Stop);
+    assert_eq!(brain.until("computer.input.nack")["scope"], json!("escape"));
+    h.send(Inbound::Audio(vec![2; 960].into()));
+    h.send(Inbound::AudioEnd { pointer: None });
+    h.send(Inbound::Memory("ended".into()));
+    loop {
+        let (kind, data) = brain.next();
+        if kind == "memory.set" {
+            break;
+        }
+        assert!(
+            kind != "media" || data["kind"] != json!(2),
+            "no sound said after the Stop reaches the brain: {data}"
+        );
+    }
+    h.shutdown();
+}
+
 /// N1: the first frame after a pause can be held for a moment (the
 /// password scan of the windows in it is not done yet). A request waits for
 /// a real frame and goes out after it, so the brain never plans its first
