@@ -480,6 +480,39 @@ def test_an_early_open_carries_the_recording_it_came_from(monkeypatch):
     run(go())
 
 
+def test_a_queued_early_start_keeps_its_own_recording_number(monkeypatch):
+    # Recording A's early start is queued, A is released and B is pressed before that start runs: A's task and its
+    # launch open carry A's number (or none), never B's, so they can never spend B's hold authority.
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT("open Chrome"), caps=LAUNCH)
+        gate = asyncio.Event()
+        real = rig.s._early_start
+
+        async def gated(act, candidate):
+            await gate.wait()
+            await real(act, candidate)
+
+        monkeypatch.setattr(rig.s, "_early_start", gated)
+        await rig.audio(1500)
+        assert rig.s.early_act is not None and rig.s.early_act.state == "starting"
+        rig.held = False
+        rig.stt.total = rig.audio_bytes
+        await rig.s.receive(json.dumps({"type": "input.audio.end", "data": {}}))
+        await rig.audio(300)
+        assert rig.s.state.get("talk_recording") == 2, "B is held now"
+        gate.set()
+        await rig.settle(40)
+        rows = task_rows(rig)
+        assert rows, "A's open started"
+        assert all(r["data"].get("recording") in (1, None) for r in rows), rows
+        assert 2 not in rig.s.task_recordings.values()
+        await rig.release()
+        async with asyncio.timeout(10):
+            await finish(rig)
+
+    run(go())
+
+
 def test_a_client_that_names_no_recording_gets_no_early_open(monkeypatch):
     # `open.launch.early` but no talk_recording at the press: the client could not tie an early open to this
     # recording, so it waits for the release, and the final opens Chrome once, as a launch.

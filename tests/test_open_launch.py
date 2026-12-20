@@ -77,7 +77,7 @@ def test_an_open_started_from_a_held_recording_carries_it_on_its_task_and_launch
             capabilities=[*DIRECT, "open.launch.early"],
             modes=["dry-run", "background", "drive", "guide"],
         ) as (ws, s):
-            s.talk_launch_recording = 4
+            s.talk_launch_recording = (4, "open Microsoft Edge")
             await s.start("open Microsoft Edge", user=True, voice=True)
             s.talk_launch_recording = None
             sent, done = await commands_until_done(ws, "open Microsoft Edge")

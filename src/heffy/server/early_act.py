@@ -154,6 +154,7 @@ class EarlyAct:
     unheard: bool = False  # the final transcript failed: plan() does not hold for one, the app may send its own
     summary: str = ""  # what the first run said it did (for a correction that comes after plan() ended)
     starting: asyncio.Task | None = None
+    talk_number: int | None = None  # the client's number of its recording (talk_recording), taken at the start
     final: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
 
 
@@ -171,7 +172,7 @@ class EarlyActing:
         self._early_discarded = False  # Stop during this recording: the rest of it is dropped until input.audio.end
         # The client's number of the held recording (client.state talk_recording) while an early start runs: the
         # task and its launch open carry it, and the client spends its hold authority only on that open.
-        self.talk_launch_recording: int | None = None
+        self.talk_launch_recording: tuple[int | None, str] | None = None  # (act.talk_number, the started words)
         self.task_recordings: dict[int, int] = {}
 
     # ------------------------------------------------------------ the gate
@@ -288,6 +289,8 @@ class EarlyActing:
                 return
         act.state = "starting"
         act.started_text = candidate
+        # Taken now: when the start runs, the keys may be released and another recording held.
+        act.talk_number = _talk_number(self.state.get("talk_recording"))
         log_early(f"early act: starting ({len(candidate)} characters)")
         act.starting = asyncio.create_task(self._early_start(act, candidate))
         self._early_close_ticker(act)
@@ -300,7 +303,7 @@ class EarlyActing:
             self.followup_cancel_all("a new task")
             # A spoken early start has no pointer: the one sent with input.audio.end is not used for it.
             self.request_pointer = None
-            self.talk_launch_recording = _talk_number(self.state.get("talk_recording"))
+            self.talk_launch_recording = (act.talk_number, candidate)
             try:
                 await self.start(candidate, user=True, voice=True, extra_hints=(EARLY_START_HINT,))
             finally:

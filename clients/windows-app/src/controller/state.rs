@@ -1997,13 +1997,20 @@ impl Controller {
                 // Talk sound kept here while the brain is starting, of a
                 // recording still held or already released, is dropped (its
                 // waiting end went with `pending`).
-                lock(&self.route).buffer.clear();
-                if self.listening && !self.live_on {
+                // One lock for both: a microphone chunk checks the generation
+                // and appends under this same lock, so none slips in between.
+                let held = self.listening && !self.live_on;
+                if held {
                     // Stop while the talk key is held: the rest of this
                     // recording is no longer routed anywhere.
                     self.mic_gen += 1;
-                    lock(&self.route).generation = self.mic_gen;
                 }
+                let mut r = lock(&self.route);
+                if held {
+                    r.generation = self.mic_gen;
+                }
+                r.buffer.clear();
+                drop(r);
                 self.send(Inbound::Stop);
             }
             UiAction::ConfirmReply { id, ok, injected } => self.confirm_reply(id, ok, injected),

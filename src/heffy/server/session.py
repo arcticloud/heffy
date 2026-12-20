@@ -1915,8 +1915,10 @@ class Session(EarlyActing, WakeListening):
         # or after the name) opens for real; a model, an MCP client, Live or a
         # model-added task never gets it (TASK-OPEN-APP).
         launch = (user or wake) and intent.kind == "open" and self.launch_stage() and instant.launchable(intent.text)
-        if launch and user and self.talk_launch_recording is not None:
-            self.task_recordings[t.id] = self.talk_launch_recording  # started early from that held recording
+        # Started early from a held recording: the number the act took when it started (only for its own words, once).
+        early, self.talk_launch_recording = self.talk_launch_recording, None
+        if launch and user and early is not None and early[0] is not None and early[1] == text:
+            self.task_recordings[t.id] = early[0]
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode, instant=intent.kind)
         self.stopped.discard(t.id)
