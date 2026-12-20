@@ -285,6 +285,72 @@ public static class HeffyE2E {
     Thread.Sleep(80);
   }
 
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct STARTUPINFO {
+    public int cb;
+    public string lpReserved;
+    public string lpDesktop;
+    public string lpTitle;
+    public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+    public short wShowWindow, cbReserved2;
+    public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int infoClass, out uint value, uint length, out uint returned);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferCreateLevel(uint scope, uint level, uint openFlags, out IntPtr levelHandle, IntPtr reserved);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferComputeTokenFromLevel(IntPtr levelHandle, IntPtr inToken, out IntPtr outToken, uint flags, IntPtr reserved);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferCloseLevel(IntPtr levelHandle);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+
+  // Starts a program as the same user with a SAFER normal-user restricted
+  // token (what `runas /trustlevel:0x20000` uses): TokenElevation is 0, while
+  // the profile, Credential Manager, desktop and environment stay the caller's.
+  public static int StartUnelevated(string commandLine) {
+    IntPtr procToken = IntPtr.Zero;
+    IntPtr level = IntPtr.Zero;
+    IntPtr newToken = IntPtr.Zero;
+    try {
+      if (!OpenProcessToken(GetCurrentProcess(), 0x0008, out procToken)) { return -Marshal.GetLastWin32Error(); }
+      // SAFER_SCOPEID_USER = 2, SAFER_LEVELID_NORMALUSER = 0x20000, SAFER_LEVEL_OPEN = 1
+      if (!SaferCreateLevel(2, 0x20000, 1, out level, IntPtr.Zero)) { return -Marshal.GetLastWin32Error(); }
+      if (!SaferComputeTokenFromLevel(level, procToken, out newToken, 0, IntPtr.Zero)) { return -Marshal.GetLastWin32Error(); }
+      STARTUPINFO si = new STARTUPINFO();
+      si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+      PROCESS_INFORMATION pi;
+      StringBuilder cmd = new StringBuilder(commandLine);
+      if (!CreateProcessWithTokenW(newToken, 0, null, cmd, 0, IntPtr.Zero, null, ref si, out pi)) { return -Marshal.GetLastWin32Error(); }
+      int started = pi.dwProcessId;
+      CloseHandle(pi.hThread);
+      CloseHandle(pi.hProcess);
+      return started;
+    } finally {
+      if (newToken != IntPtr.Zero) { CloseHandle(newToken); }
+      if (level != IntPtr.Zero) { SaferCloseLevel(level); }
+      if (procToken != IntPtr.Zero) { CloseHandle(procToken); }
+    }
+  }
+  // TokenElevation (info class 20) of a running process: 0 normal, 1 elevated, negative on error.
+  public static int ProcessElevation(int pid) {
+    IntPtr proc = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+    if (proc == IntPtr.Zero) { return -1; }
+    try {
+      IntPtr token;
+      if (!OpenProcessToken(proc, 0x0008, out token)) { return -2; }
+      try {
+        uint value, returned;
+        if (!GetTokenInformation(token, 20, out value, 4, out returned)) { return -3; }
+        return (int)value;
+      } finally { CloseHandle(token); }
+    } finally { CloseHandle(proc); }
+  }
+
   public static bool WriteCred(string target, string user, byte[] blob) {
     IntPtr mem = Marshal.AllocHGlobal(blob.Length == 0 ? 1 : blob.Length);
     try {
@@ -586,11 +652,17 @@ function Wait-For([scriptblock]$Condition, [int]$TimeoutSec, [int]$IntervalMs = 
 }
 
 function Start-HeffyApp([string]$Exe, [string]$Arguments = '') {
+  $line = '"' + $Exe + '"'
+  if ($Arguments) { $line = $line + ' ' + $Arguments }
   if (Test-Elevated) {
-    $line = '"' + $Exe + '"'
-    if ($Arguments) { $line = $line + ' ' + $Arguments }
-    Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList $line
-    Say ("launched through explorer (current shell is elevated): " + $line)
+    # On an elevated shell (a CI runner with UAC off) explorer.exe is elevated
+    # too, so Heffy would refuse to run as administrator. Start it with a
+    # normal-user restricted token of the same user instead; its profile,
+    # Credential Manager and desktop stay the caller's.
+    $started = [HeffyE2E]::StartUnelevated($line)
+    if ($started -le 0) { throw ("could not start Heffy with a non-admin token (error " + $started + "): " + $line) }
+    $elevation = [HeffyE2E]::ProcessElevation($started)
+    Say ("launched with a normal-user restricted token (current shell is elevated): pid {0} token elevation {1}: {2}" -f $started, $elevation, $line)
   } else {
     if ($Arguments) { Start-Process -FilePath $Exe -ArgumentList $Arguments }
     else { Start-Process -FilePath $Exe }

@@ -70,6 +70,15 @@ runs `run-e2e.ps1 -Root $env:RUNNER_TEMP\sbx`, then always uploads `shots\`,
 `logs\` and `result.json` as the `e2e-windows` artifact (kept 7 days). The job
 fails unless the last line of `logs\run-e2e.log` is `E2E: PASS`.
 
+The `windows-latest` runner shell is elevated with UAC off, so `explorer.exe`
+is elevated too and Heffy refuses to run with administrator rights. When the
+script's own shell is elevated, it starts Heffy with a normal-user restricted
+token of the same Windows user (the `SAFER` normal-user level that
+`runas /trustlevel:0x20000` uses): the token is not elevated, while the
+profile, Credential Manager, desktop and environment stay the runner user's.
+The step log records the new process id and its token elevation, which must be
+0.
+
 ### In Windows Sandbox (by hand)
 
 1. Stage the folder `E:\ft-build\026-B6-ci-e2e\sbx` with the MSI built into
