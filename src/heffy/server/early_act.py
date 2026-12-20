@@ -91,7 +91,8 @@ def _only_polite(text: str) -> bool:
 
 
 def _dangerous(text: str) -> bool:
-    return risky(text) and not harmless_lead(text)
+    # A quoted payload is one word to the lead check: "and" or "then" inside it does not start another step.
+    return risky(text) and not harmless_lead(_QUOTED.sub("x", text))
 
 
 def _dangerous_anywhere(text: str) -> bool:
@@ -410,7 +411,7 @@ class EarlyActing:
         if not text.strip() or (rest and _only_polite(rest)):
             rest = ""  # noise, empty or only "please": keep what runs
         ft = FinalText(text, rest)
-        if rest != "" and (_stops(text) or (rest and _stops(rest))):
+        if rest != "" and (_stops(text) or (rest and act.state == "instant" and _stops(rest))):
             # "Open Chrome. Cancel.": an explicit stop is never a task. The same Stop as saying "stop".
             await self.stop()
             return True
@@ -444,7 +445,9 @@ class EarlyActing:
             # open is done.
             if rest:
                 step = _FOLLOW_ON.sub("", rest, count=1).strip()
-                if step != rest or _GOING.match(rest):
+                if self._instant_command(rest):
+                    pass  # "then next tab": a command of its own, kept whole
+                elif step != rest or _GOING.match(rest):
                     rest = step  # "followed by going to Pinterest": a new step after the finished open
                 elif self._open_target_changed(act, text, rest):
                     rest = None  # "open Google Chrome" then "Canary": the final names another app
@@ -460,6 +463,13 @@ class EarlyActing:
         if not act.final.done():
             act.final.set_result(ft)
         return True
+
+    def _instant_command(self, said: str):
+        front = self.state.get("frontmost_app")
+        app = self.target_app or (front if isinstance(front, str) else None)
+        return instant.match(
+            said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
+        )
 
     def _open_target_changed(self, act: EarlyAct, text: str, rest: str) -> bool:
         """The instant open began with some words; the final's first clause opens a different app or place."""

@@ -18,6 +18,7 @@ start from a guess.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 
 from ..decide.local import imperative
@@ -35,8 +36,12 @@ _QUOTE_CHARS = '"“”„«»‘’'
 _EDGE_PLAIN = "".join(c for c in _EDGE if c not in _QUOTE_CHARS)
 
 
+# A pair of ASCII single quotes is a quote only when the first starts a word and the last ends one ("don't" is not).
+_SINGLE_PAIR = re.compile(r"(?<!\w)'[^']*'(?!\w)")
+
+
 def has_quote(text: str) -> bool:
-    return any(c in _QUOTE_CHARS for c in text)
+    return any(c in _QUOTE_CHARS for c in text) or _SINGLE_PAIR.search(text) is not None
 
 
 def _tokens(text: str) -> list[tuple[str, list[str]]]:
