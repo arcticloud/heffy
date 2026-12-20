@@ -239,6 +239,20 @@ pub fn acting_default(s: &Settings) -> Option<Settings> {
     Some(n)
 }
 
+/// 0.2.6: picking Drive is the OK. A profile whose mode is Drive without
+/// the separate consent flag (what 0.2.5 -> 0.2.6 left on the owner's PC)
+/// gets the consent, so no session is turned into Dry run. Any other mode is
+/// left alone. `None`: nothing to change.
+pub fn drive_means_consent(s: &Settings) -> Option<Settings> {
+    if s.mode.trim() != "drive" || s.drive_consent {
+        return None;
+    }
+    let mut n = s.clone();
+    n.drive_consent = true;
+    n.start_mode_chosen = true;
+    Some(n)
+}
+
 /// Planners that run on this PC: kept by [`restrictive`], every other one
 /// (a cloud model, one through a subscription CLI, an endpoint anywhere) is
 /// dropped until the person picks again.
@@ -753,6 +767,34 @@ mod tests {
 
     fn found(s: &Settings) -> Stored {
         Stored::Found(Safety::of(s).to_json())
+    }
+
+    /// 0.2.6: picking Drive is the OK. Only a Drive profile without the
+    /// consent flag changes; every other mode and a profile that already has
+    /// the consent stay as they are.
+    #[test]
+    fn drive_means_consent_flips_only_a_drive_profile_without_it() {
+        let drive = Settings {
+            mode: "drive".into(),
+            drive_consent: false,
+            start_mode_chosen: false,
+            ..Settings::default()
+        };
+        let n = drive_means_consent(&drive).unwrap();
+        assert!(n.mode == "drive" && n.drive_consent && n.start_mode_chosen);
+        let padded = Settings {
+            mode: " drive ".into(),
+            ..drive.clone()
+        };
+        assert!(drive_means_consent(&padded).unwrap().drive_consent);
+        for mode in ["dry-run", "guide", "background"] {
+            let s = Settings {
+                mode: mode.into(),
+                ..drive.clone()
+            };
+            assert!(drive_means_consent(&s).is_none(), "{mode}");
+        }
+        assert!(drive_means_consent(&n).is_none(), "consent already given");
     }
 
     #[test]
