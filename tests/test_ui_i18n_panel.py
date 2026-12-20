@@ -287,25 +287,54 @@ def test_russian_path_shows_russian_and_leaves_no_panel_string_missing():
     ru = merged()
     views = [
         {"label": "Ready", "buddy": "idle"},
-        {"label": "Thinking", "buddy": "thinking", "task": {
-            "id": "t1", "title": "Проверить погоду", "status": "running", "step": "Смотрю прогноз", "started_at": 0}},
+        {
+            "label": "Thinking",
+            "buddy": "thinking",
+            "task": {
+                "id": "t1",
+                "title": "Проверить погоду",
+                "status": "running",
+                "step": "Смотрю прогноз",
+                "started_at": 0,
+            },
+        },
         {"listening": True, "mic_level": 0.5},
-        {"brain": {"state": "failed", "detail": None},
-         "cant_think": {"fix": "connect", "saved": False, "line": "Heffy can’t think right now: another program is using the port Heffy needs."}},
+        {
+            "brain": {"state": "failed", "detail": None},
+            "cant_think": {
+                "fix": "connect",
+                "saved": False,
+                "line": "Heffy can’t think right now: another program is using the port Heffy needs.",
+            },
+        },
         {"answer": "Готово.\n\nВторой абзац.", "answer_local": False},
         {"answer": "Готово: 2 дела.", "answer_local": True},
         {"update": {"phase": "idle", "notice": True}},
         {"update": {"phase": "ready", "version": "0.2.7", "declined": True}},
         {"update": {"phase": "ready", "version": "0.2.7", "declined": True}, "click": "Позже"},
-        {"update": {"phase": "idle", "error": True, "message": "Heffy could not finish the update.", "action": "retry"}},
+        {
+            "update": {
+                "phase": "idle",
+                "error": True,
+                "message": "Heffy could not finish the update.",
+                "action": "retry",
+            }
+        },
         {"update": {"phase": "downloading", "version": "0.2.7", "size": 20971520, "progress": 0.4}},
-        {"settings": {"live_provider": "gemini-live:gemini-live-1"},
-         "keys": [{"env": "GEMINI_API_KEY", "set": True}]},
-        {"live_on": True, "settings": {"live_provider": "gemini-live:gemini-live-1"},
-         "keys": [{"env": "GEMINI_API_KEY", "set": True}]},
-        {"brain": {"state": "failed", "detail": None},
-         "cant_think": {"fix": "brain", "saved": False,
-                        "line": "Heffy can’t think right now: the model is not set up yet."}},
+        {"settings": {"live_provider": "gemini-live:gemini-live-1"}, "keys": [{"env": "GEMINI_API_KEY", "set": True}]},
+        {
+            "live_on": True,
+            "settings": {"live_provider": "gemini-live:gemini-live-1"},
+            "keys": [{"env": "GEMINI_API_KEY", "set": True}],
+        },
+        {
+            "brain": {"state": "failed", "detail": None},
+            "cant_think": {
+                "fix": "brain",
+                "saved": False,
+                "line": "Heffy can’t think right now: the model is not set up yet.",
+            },
+        },
     ]
     got = _run_panel(views, lang="ru", table=ru)
     results = got["results"]
@@ -322,7 +351,10 @@ def test_russian_path_shows_russian_and_leaves_no_panel_string_missing():
     assert "Следить за обновлениями?" in flat[6]
     assert "Включить" in flat[6] and "Не надо" in flat[6]
     assert "Обновление готово" in flat[7]
-    assert "В прошлый раз Windows спросила разрешения, но не получила его, поэтому Heffy ждёт, пока вы нажмёте «Перезапустить»." in flat[7]
+    assert (
+        "В прошлый раз Windows спросила разрешения, но не получила его, поэтому Heffy ждёт, пока вы нажмёте «Перезапустить»."
+        in flat[7]
+    )
     assert "Heffy 0.2.7 установится, когда вы нажмёте «Перезапустить»." in flat[8]
     assert "Перезапустить сейчас" in flat[8]
     assert "Обновление не завершилось" in flat[9] and "Повторить" in flat[9]
@@ -662,9 +694,19 @@ def _chunks_local(key: str) -> list[str]:
 
 def _update(**kw):
     base = {
-        "phase": "idle", "version": "", "size": 0, "progress": None, "message": "",
-        "error": False, "last_check": 0, "notes_url": "", "releases_url": "",
-        "notice": False, "can_install": True, "admin": False, "declined": False,
+        "phase": "idle",
+        "version": "",
+        "size": 0,
+        "progress": None,
+        "message": "",
+        "error": False,
+        "last_check": 0,
+        "notes_url": "",
+        "releases_url": "",
+        "notice": False,
+        "can_install": True,
+        "admin": False,
+        "declined": False,
     }
     base.update(kw)
     return base
@@ -673,21 +715,39 @@ def _update(**kw):
 BASE_VIEWS: list[tuple[str, dict]] = [
     ("idle", {}),
     ("listening", {"listening": True, "mic_level": 0.5}),
-    ("cant_connect", {
-        "brain": {"state": "failed", "detail": None},
-        "cant_think": {"fix": "connect", "saved": True,
-                       "line": "Heffy can’t think right now: another program is using the port Heffy needs."},
-    }),
-    ("cant_retry", {
-        "brain": {"state": "failed", "detail": None},
-        "cant_think": {"fix": "retry", "saved": False,
-                       "line": "Heffy can’t think right now: LM Studio is closed, so the model cannot run."},
-    }),
-    ("cant_brain", {
-        "brain": {"state": "failed", "detail": None},
-        "cant_think": {"fix": "brain", "saved": False,
-                       "line": "Heffy can’t think right now: the model is not set up yet."},
-    }),
+    (
+        "cant_connect",
+        {
+            "brain": {"state": "failed", "detail": None},
+            "cant_think": {
+                "fix": "connect",
+                "saved": True,
+                "line": "Heffy can’t think right now: another program is using the port Heffy needs.",
+            },
+        },
+    ),
+    (
+        "cant_retry",
+        {
+            "brain": {"state": "failed", "detail": None},
+            "cant_think": {
+                "fix": "retry",
+                "saved": False,
+                "line": "Heffy can’t think right now: LM Studio is closed, so the model cannot run.",
+            },
+        },
+    ),
+    (
+        "cant_brain",
+        {
+            "brain": {"state": "failed", "detail": None},
+            "cant_think": {
+                "fix": "brain",
+                "saved": False,
+                "line": "Heffy can’t think right now: the model is not set up yet.",
+            },
+        },
+    ),
     ("update_checking", {"update": _update(phase="checking")}),
     ("update_downloading", {"update": _update(phase="downloading", version="0.2.6", size=20971520, progress=0.4)}),
     ("update_verifying", {"update": _update(phase="verifying", version="0.2.6", size=20971520, progress=1)}),
@@ -696,16 +756,29 @@ BASE_VIEWS: list[tuple[str, dict]] = [
     ("update_declined_folded", {"update": _update(phase="ready", version="0.2.6", declined=True), "click": "Later"}),
     ("update_installing", {"update": _update(phase="installing", version="0.2.6", progress=1)}),
     ("update_error", {"update": _update(error=True, message="Heffy could not finish the update.", action="retry")}),
-    ("update_open", {"update": _update(message="Heffy 0.2.6 is out. Get it from the releases page.", action="open_releases")}),
+    (
+        "update_open",
+        {"update": _update(message="Heffy 0.2.6 is out. Get it from the releases page.", action="open_releases")},
+    ),
     ("update_notice", {"update": _update(notice=True)}),
     ("answer_model", {"answer": "First paragraph.\n\nSecond paragraph.", "answer_local": False}),
     ("answer_local", {"answer": "Done: 2 things.", "answer_local": True}),
-    ("live_off", {"settings": {"live_provider": "gemini-live:gemini-live-1"},
-                  "keys": [{"env": "GEMINI_API_KEY", "set": True}]}),
-    ("live_on", {"live_on": True, "settings": {"live_provider": "gemini-live:gemini-live-1"},
-                 "keys": [{"env": "GEMINI_API_KEY", "set": True}]}),
+    (
+        "live_off",
+        {"settings": {"live_provider": "gemini-live:gemini-live-1"}, "keys": [{"env": "GEMINI_API_KEY", "set": True}]},
+    ),
+    (
+        "live_on",
+        {
+            "live_on": True,
+            "settings": {"live_provider": "gemini-live:gemini-live-1"},
+            "keys": [{"env": "GEMINI_API_KEY", "set": True}],
+        },
+    ),
 ]
 
 # Filled from the base version of app.js (origin/arcticloud/027-integration)
 # by running the same driver against it; every string the panel showed then.
-BASE_SNAPSHOTS = json.loads(r"""{"idle": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "listening": {"texts": ["Heffy", "Listening", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Sending to Anthropic"], "titles": ["Microphone on: listening while you hold the talk key.", "Microphone on: listening while you hold the talk key.", "Settings", "Settings", "Listening", "Ask Heffy", "placeholder:Ask Heffy to do something", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "cant_connect": {"texts": ["Heffy", "Not running", "Heffy can\u2019t think right now.", "Another program is using the port Heffy needs.", "Connect a model", "Your request is saved.", "Settings and History still work."], "titles": ["Not running", "Not running", "Settings", "Settings", "History", "History", "Quit Heffy", "Quit Heffy"]}, "cant_retry": {"texts": ["Heffy", "Not running", "Heffy can\u2019t think right now.", "LM Studio is closed, so the model cannot run.", "Retry", "Pick another model", "Settings and History still work."], "titles": ["Not running", "Not running", "Settings", "Settings", "History", "History", "Quit Heffy", "Quit Heffy"]}, "cant_brain": {"texts": ["Heffy", "Not running", "Heffy can\u2019t think right now.", "The model is not set up yet.", "Open Settings", "Pick another model", "Settings and History still work."], "titles": ["Not running", "Not running", "Settings", "Settings", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_checking": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_downloading": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_verifying": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_ready": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Heffy 0.2.6 is ready to install", "It installs when you quit Heffy. If you want it now, press Restart. Windows asks for permission first, and your settings stay as they are.", "Later", "Restart", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Update ready", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_declined": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Heffy 0.2.6 is ready to install", "Windows asked for permission last time and did not get it, so Heffy waits until you press Restart.", "Later", "Restart", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Update ready", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_declined_folded": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Heffy 0.2.6 installs when you press Restart.", "Restart now", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_installing": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_error": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Update did not finish", "Heffy could not finish the update.", "Retry", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Update failed", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_open": {"texts": ["Heffy", "Ready", "Ctrl+Space", "A new Heffy is out", "Heffy 0.2.6 is out. Get it from the releases page.", "Open releases", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Update failed", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_notice": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Keep Heffy up to date?", "Heffy can check GitHub once a day for a new version and download it. Nothing is checked until you say yes. An update installs when you quit Heffy, after Windows asks you. GitHub only sees your internet address, never what you say or do in Heffy.", "No thanks", "Turn on", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Updates", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "answer_model": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Answer from the AI model", "Dismiss", "First paragraph.\n\nSecond paragraph.", "Copy", "Insert", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "Written by the AI model, not by Heffy", "Types the answer into the field you were in, through the safety checks, in the current mode.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "answer_local": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "From Heffy", "Dismiss", "Done: 2 things.", "Copy", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "Heffy wrote this on this PC. No AI model was asked.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "live_off": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Live", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "Live: talk while it watches and acts", "Live mode", "History", "History", "Quit Heffy", "Quit Heffy"]}, "live_on": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Live", "Sending to Anthropic and Google"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "Live is on: talk while it watches and acts. Click to stop.", "Live mode", "History", "History", "Quit Heffy", "Quit Heffy"]}}""")
+BASE_SNAPSHOTS = json.loads(
+    r"""{"idle": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "listening": {"texts": ["Heffy", "Listening", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Sending to Anthropic"], "titles": ["Microphone on: listening while you hold the talk key.", "Microphone on: listening while you hold the talk key.", "Settings", "Settings", "Listening", "Ask Heffy", "placeholder:Ask Heffy to do something", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "cant_connect": {"texts": ["Heffy", "Not running", "Heffy can\u2019t think right now.", "Another program is using the port Heffy needs.", "Connect a model", "Your request is saved.", "Settings and History still work."], "titles": ["Not running", "Not running", "Settings", "Settings", "History", "History", "Quit Heffy", "Quit Heffy"]}, "cant_retry": {"texts": ["Heffy", "Not running", "Heffy can\u2019t think right now.", "LM Studio is closed, so the model cannot run.", "Retry", "Pick another model", "Settings and History still work."], "titles": ["Not running", "Not running", "Settings", "Settings", "History", "History", "Quit Heffy", "Quit Heffy"]}, "cant_brain": {"texts": ["Heffy", "Not running", "Heffy can\u2019t think right now.", "The model is not set up yet.", "Open Settings", "Pick another model", "Settings and History still work."], "titles": ["Not running", "Not running", "Settings", "Settings", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_checking": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_downloading": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_verifying": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_ready": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Heffy 0.2.6 is ready to install", "It installs when you quit Heffy. If you want it now, press Restart. Windows asks for permission first, and your settings stay as they are.", "Later", "Restart", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Update ready", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_declined": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Heffy 0.2.6 is ready to install", "Windows asked for permission last time and did not get it, so Heffy waits until you press Restart.", "Later", "Restart", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Update ready", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_declined_folded": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Heffy 0.2.6 installs when you press Restart.", "Restart now", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_installing": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_error": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Update did not finish", "Heffy could not finish the update.", "Retry", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Update failed", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_open": {"texts": ["Heffy", "Ready", "Ctrl+Space", "A new Heffy is out", "Heffy 0.2.6 is out. Get it from the releases page.", "Open releases", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Update failed", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "update_notice": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Keep Heffy up to date?", "Heffy can check GitHub once a day for a new version and download it. Nothing is checked until you say yes. An update installs when you quit Heffy, after Windows asks you. GitHub only sees your internet address, never what you say or do in Heffy.", "No thanks", "Turn on", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Updates", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "answer_model": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Answer from the AI model", "Dismiss", "First paragraph.\n\nSecond paragraph.", "Copy", "Insert", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "Written by the AI model, not by Heffy", "Types the answer into the field you were in, through the safety checks, in the current mode.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "answer_local": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "From Heffy", "Dismiss", "Done: 2 things.", "Copy", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "Heffy wrote this on this PC. No AI model was asked.", "History", "History", "Quit Heffy", "Quit Heffy"]}, "live_off": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Live", "Goes to Anthropic"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "Live: talk while it watches and acts", "Live mode", "History", "History", "Quit Heffy", "Quit Heffy"]}, "live_on": {"texts": ["Heffy", "Ready", "Ctrl+Space", "Show me", "Do it", "More modes", "Shows what it would do. It still opens apps, folders and links you ask for directly.", "Live", "Sending to Anthropic and Google"], "titles": ["Ready", "Ready", "Settings", "Settings", "Talk: hold Ctrl+Space", "Ask Heffy", "placeholder:Ask Heffy to do something", "Hold to talk from any app. Instant commands need no model: scroll down, next tab, zoom in, open Edge, again.", "Mode", "Shows what it would do. Nothing is clicked until you press Do it for real.", "Does the task on your screen with your mouse and keyboard. Move to take over. It asks first only before something dangerous.", "Live is on: talk while it watches and acts. Click to stop.", "Live mode", "History", "History", "Quit Heffy", "Quit Heffy"]}}"""
+)
