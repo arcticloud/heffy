@@ -646,11 +646,16 @@ pub const RESULT_MAX_BYTES: u64 = 64 * 1024;
 ///
 /// On Windows the validated folder chain from the drive down to `Heffy` and
 /// `updates` is held while the file beside it is read through one no-reparse
-/// handle, and the byte cap is enforced on that same handle. When the updates
-/// folder cannot be opened, the file beside it is still read.
+/// handle, and the byte cap is enforced on that same handle. When a plain
+/// updates folder is missing or cannot be opened, the file beside it is still
+/// read; a link on the chain still refuses the read.
 #[cfg(windows)]
 fn result_json(local_dir: &Path) -> Option<serde_json::Value> {
-    let _held = super::Folder::open(local_dir, false).ok().flatten();
+    let opened = super::Folder::open(local_dir, false);
+    if opened.is_err() && super::folder::link_on_chain(local_dir) {
+        return None;
+    }
+    let _held = opened.ok().flatten();
     let data = super::folder::read_plain_capped(&local_dir.join(RESULT_FILE), RESULT_MAX_BYTES)?;
     serde_json::from_slice(&data).ok()
 }
@@ -740,11 +745,16 @@ pub fn record_update_result_with(local_dir: &Path, a: &Attempt<'_>, meta: &Recor
 /// opened they are held themselves (no junction, no symlink, none swapped
 /// while they are held, see [`super::Folder::open`]), and the file is created
 /// under a fresh, exclusive name and then moved over the old one — a link at
-/// the old name is replaced, never written through. When the updates folder
-/// cannot be opened, the file is still written beside it.
+/// the old name is replaced, never written through. When a plain updates
+/// folder is missing or cannot be opened, the file is still written beside
+/// it; a link on the folder chain is still refused and writes nothing.
 #[cfg(windows)]
 fn write_result_file(local_dir: &Path, text: &[u8]) -> Result<(), String> {
-    write_result_file_beside(local_dir, text, super::Folder::open(local_dir, true))
+    let opened = super::Folder::open(local_dir, true);
+    if opened.is_err() && super::folder::link_on_chain(local_dir) {
+        return Err(super::folder::REFUSED.into());
+    }
+    write_result_file_beside(local_dir, text, opened)
 }
 
 /// The same write where no validated folder chain exists (other systems):

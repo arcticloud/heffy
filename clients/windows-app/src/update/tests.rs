@@ -880,16 +880,72 @@ fn the_result_file_is_written_past_a_link_never_through_it() {
             .is_file()
     );
 
-    // A junctioned folder on the way is refused by Folder::open, but the
-    // result is still written beside it so the failure is not lost.
+    // A junctioned folder on the way is refused: nothing is written at all.
     let linked = root.join("linked");
     std::fs::create_dir_all(root.join("elsewhere")).unwrap();
     assert!(junction(&linked, &root.join("elsewhere")));
     assert!(
-        retry::record_update_result(&linked, &a).is_ok(),
-        "the result is still written beside a refused folder chain"
+        retry::record_update_result(&linked, &a).is_err(),
+        "a link on the way is refused"
     );
-    assert!(linked.join(retry::RESULT_FILE).is_file());
+    assert!(!linked.join(retry::RESULT_FILE).exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A junction anywhere on the folder chain is still refused by the result
+/// writer, so nothing is written through the link into its target.
+#[cfg(windows)]
+#[test]
+fn a_junction_on_the_folder_chain_still_writes_nothing() {
+    fn junction(from: &Path, to: &Path) -> bool {
+        std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(from)
+            .arg(to)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+    let root = std::env::temp_dir().join(format!("heffy-result-chain-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let a = retry::Attempt {
+        stage: "download",
+        attempt: 1,
+        error_class: "offline",
+        ok: false,
+        message: "Could not reach GitHub.".into(),
+        current: "0.2.6".into(),
+        version: "0.9.0".into(),
+        started: 1.0,
+        at: 2.0,
+    };
+    // A junction in a parent folder of local_dir is refused.
+    let real = root.join("real");
+    std::fs::create_dir_all(real.join("Heffy")).unwrap();
+    let linked = root.join("linked");
+    assert!(junction(&linked, &real));
+    let local = linked.join("Heffy");
+    assert!(
+        retry::record_update_result(&local, &a).is_err(),
+        "a junction in the chain is refused"
+    );
+    assert!(
+        !real.join("Heffy").join(retry::RESULT_FILE).exists(),
+        "nothing is written through the junction"
+    );
+    assert!(!local.join(retry::RESULT_FILE).exists());
+
+    // A junction in the updates folder's own place is refused too.
+    let plain = root.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let target = root.join("target");
+    std::fs::create_dir_all(&target).unwrap();
+    assert!(junction(&plain.join("updates"), &target));
+    assert!(
+        retry::record_update_result(&plain, &a).is_err(),
+        "a junction at updates is refused"
+    );
+    assert!(!target.join(retry::RESULT_FILE).exists());
+    assert!(!plain.join(retry::RESULT_FILE).exists());
     let _ = std::fs::remove_dir_all(&root);
 }
 
