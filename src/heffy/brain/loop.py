@@ -2197,9 +2197,11 @@ class Brain:
         state = self.executor.steps.get(step_id)
         if state not in ("sent", "applied", "uncertain"):
             return False
-        why = {"sent": "the same step is already being applied",
-               "applied": "the client reports the step is already applied",
-               "uncertain": "the client cannot yet say whether the step ran"}[state]
+        why = {
+            "sent": "the same step is already being applied",
+            "applied": "the client reports the step is already applied",
+            "uncertain": "the client cannot yet say whether the step ran",
+        }[state]
         self._not_run(cmd)
         if assessment is not None:
             assessment.cancel()

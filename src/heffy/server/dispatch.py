@@ -1119,12 +1119,27 @@ RECOVERY_HINTS = {
 # Client errors that are confirmed to have posted nothing: only these make a
 # failed step retryable. Anything else (a partial input, an ambiguous failure)
 # leaves the outcome Uncertain and is never retried without a fresh capture.
-NO_EFFECT_ERRORS = frozenset({
-    "bad_command", "no_target_app", "stale_target", "no_frame_mapping", "off_target_app",
-    "element_disabled", "off_target_element", "background_focus", "ax_focus_failed", "open_not_found",
-    "open_scheme_refused", "open_invalid_url", "open_launch_refused", "clipboard_busy",
-    "ledger_storage_failed", "ledger_bad_ids", "ledger_conflict",
-})
+NO_EFFECT_ERRORS = frozenset(
+    {
+        "bad_command",
+        "no_target_app",
+        "stale_target",
+        "no_frame_mapping",
+        "off_target_app",
+        "element_disabled",
+        "off_target_element",
+        "background_focus",
+        "ax_focus_failed",
+        "open_not_found",
+        "open_scheme_refused",
+        "open_invalid_url",
+        "open_launch_refused",
+        "clipboard_busy",
+        "ledger_storage_failed",
+        "ledger_bad_ids",
+        "ledger_conflict",
+    }
+)
 NO_EFFECT_PREFIXES = ("scroll distance exceeds", "drive mode was not set up", "the X server lacks XInput")
 
 
@@ -1134,6 +1149,8 @@ def confirmed_no_effect(error):
         return False
     code = error.split(":")[0].strip()
     return code in NO_EFFECT_ERRORS or error.startswith(NO_EFFECT_PREFIXES)
+
+
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
