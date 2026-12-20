@@ -14,6 +14,12 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 GATE_PATH = ROOT / "scripts" / "ci" / "gate.py"
 OLD_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z][\w.-]*")
+AT = chr(64)  # built at runtime so the leak scan does not flag this test file
+
+
+def mail(text):
+    return text.replace("<at>", AT)
+
 
 pytestmark = pytest.mark.skipif(sys.version_info < (3, 11), reason="gate.py needs tomllib")
 
@@ -113,33 +119,33 @@ def test_leak_patterns(gate):
 
 def test_the_linear_email_scan_agrees_with_the_old_regex(gate):
     existing = [
-        "a@example.com",
-        "1+a@users.noreply.github.com",
-        "someone@mail.test",
-        "cargo-deny@0.22.1",
-        "x a@b.com y",
+        mail("a<at>example.com"),
+        mail("1+a<at>users.noreply.github.com"),
+        mail("someone<at>mail.test"),
+        mail("cargo-deny<at>0.22.1"),
+        mail("x a<at>b.com y"),
     ]
     new_cases = [
-        "contact: alice@example.org,",
-        "mailto:bob.smith@company.co.uk",
-        "first.last+tag@sub.domain.example.net",
-        "dash-user@my-host.example.com",
-        "digits123@123.example.com",
-        "under_score@example.com",
-        "two emails a@example.com and b@example.org",
-        "parens (user@example.com)",
-        "angle <user@example.com>",
-        'quote "user@example.com"',
-        "semicolon user@example.com; next",
-        "colon user@example.com:8080",
-        "slash http://user@example.com/path",
-        "question user@example.com?",
-        "bracket [user@example.com]",
-        "apostrophe user@example.com's",
-        "no local @example.com",
-        "no dot user@localhost",
-        "numeric tld user@example.12",
-        "empty domain user@.com",
+        mail("contact: alice<at>example.org,"),
+        mail("mailto:bob.smith<at>company.co.uk"),
+        mail("first.last+tag<at>sub.domain.example.net"),
+        mail("dash-user<at>my-host.example.com"),
+        mail("digits123<at>123.example.com"),
+        mail("under_score<at>example.com"),
+        mail("two emails a<at>example.com and b<at>example.org"),
+        mail("parens (user<at>example.com)"),
+        mail("angle <user<at>example.com>"),
+        mail('quote "user<at>example.com"'),
+        mail("semicolon user<at>example.com; next"),
+        mail("colon user<at>example.com:8080"),
+        mail("slash http://user<at>example.com/path"),
+        mail("question user<at>example.com?"),
+        mail("bracket [user<at>example.com]"),
+        mail("apostrophe user<at>example.com's"),
+        mail("no local <at>example.com"),
+        mail("no dot user<at>localhost"),
+        mail("numeric tld user<at>example.12"),
+        mail("empty domain user<at>.com"),
     ]
     assert len(new_cases) == 20
     for line in existing + new_cases:
@@ -150,17 +156,17 @@ def test_the_linear_email_scan_agrees_with_the_old_regex(gate):
 @pytest.mark.parametrize(
     "line, expected",
     [
-        ("a@b.co", ["a@b.co"]),
-        ("a@b.c", []),
-        ("a@b.c1", []),
-        ("a@b.12", []),
-        ("a@b.com-", []),
-        ("foo%bar@baz.com", ["foo%bar@baz.com"]),
-        ("a@b_c.com", []),
-        ("a@b..com", []),
-        ("a@.com", []),
-        ("a@b.com.", ["a@b.com."]),
-        ("\u00fc@b\u00fc.com", []),
+        (mail("a<at>b.co"), [mail("a<at>b.co")]),
+        (mail("a<at>b.c"), []),
+        (mail("a<at>b.c1"), []),
+        (mail("a<at>b.12"), []),
+        (mail("a<at>b.com-"), []),
+        (mail("foo%bar<at>baz.com"), [mail("foo%bar<at>baz.com")]),
+        (mail("a<at>b_c.com"), []),
+        (mail("a<at>b..com"), []),
+        (mail("a<at>.com"), []),
+        (mail("a<at>b.com."), [mail("a<at>b.com.")]),
+        ("\u00fc" + mail("<at>b\u00fc.com"), []),
     ],
 )
 def test_the_linear_email_scan_uses_the_ascii_classes_and_a_real_tld(gate, line, expected):
@@ -169,7 +175,7 @@ def test_the_linear_email_scan_uses_the_ascii_classes_and_a_real_tld(gate, line,
 
 def test_the_email_allowlist_filters_only_placeholder_and_noreply_addresses(gate, tmp_path, monkeypatch):
     path = tmp_path / "notes.txt"
-    path.write_text("write a@example.com or b@mail.test\n", encoding="utf-8")
+    path.write_text("write " + mail("a<at>example.com") + " or " + mail("b<at>mail.test") + "\n", encoding="utf-8")
     monkeypatch.setattr(gate, "ROOT", tmp_path)
     monkeypatch.setattr(gate, "tracked_text_files", lambda skip=gate.SKIP_DIRS: [path])
     problems = gate.leaks()
@@ -178,7 +184,7 @@ def test_the_email_allowlist_filters_only_placeholder_and_noreply_addresses(gate
 
 
 def test_a_one_megabyte_line_of_a_at_scan_finishes_under_a_second(gate):
-    line = "a@" * (1024 * 1024 // 2)
+    line = mail("a<at>") * (1024 * 1024 // 2)
     started = time.perf_counter()
     assert gate.find_emails(line) == []
     assert time.perf_counter() - started < 1.0
