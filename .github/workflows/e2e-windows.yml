@@ -1,0 +1,88 @@
+# The Windows end-to-end check: build the MSI like the `msi` job in ci.yml,
+# stage it with sandbox\ in the runner temp folder, run run-e2e.ps1 against
+# that folder and keep the screenshots and logs as the `e2e-windows` artifact.
+# The job fails unless the last line of logs\run-e2e.log is `E2E: PASS`
+# (run-e2e.ps1 writes `E2E: FAIL <step> <reason>` on failure).
+# Read-only token, no secrets, no pull_request_target, actions pinned by commit.
+name: E2E Windows
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main, arcticloud/026-integration]
+    paths:
+      - "sandbox/**"
+      - "clients/**"
+      - "src/**"
+      - ".github/workflows/e2e-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUST_TOOLCHAIN: "1.98.1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  CARGO_TERM_COLOR: never
+
+jobs:
+  e2e-windows:
+    name: e2e-windows
+    if: github.event.pull_request.draft != true
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Rust toolchain (pinned)
+        shell: bash
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Build the MSI
+        shell: pwsh
+        run: clients/windows/packaging/build-msi.ps1 -HostPython python
+      - name: Stage the MSI and the sandbox files
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'sbx'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $msi = @(Get-ChildItem clients/windows/packaging/out -Filter "Heffy-*-x64.msi")
+          if ($msi.Count -ne 1) { throw "expected one built MSI, found $($msi.Count)" }
+          Copy-Item -LiteralPath $msi[0].FullName -Destination $root
+          Copy-Item -Path sandbox\run-e2e.ps1, sandbox\fake_anthropic.py, sandbox\README.md -Destination $root
+          Get-ChildItem -LiteralPath $root | Select-Object Name, Length
+      - name: Run the Windows end-to-end check
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'sbx'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'run-e2e.ps1') -Root $root
+          Write-Output "run-e2e.ps1 exit code: $LASTEXITCODE"
+      - name: Upload the screenshots, logs and result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: e2e-windows
+          path: |
+            ${{ runner.temp }}/sbx/shots
+            ${{ runner.temp }}/sbx/logs
+            ${{ runner.temp }}/sbx/result.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Check the final E2E line
+        if: always()
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'sbx\logs\run-e2e.log'
+          if (-not (Test-Path -LiteralPath $log)) { throw "missing $log" }
+          $last = (Get-Content -LiteralPath $log -Tail 1 | Out-String).Trim()
+          Write-Output "last log line: $last"
+          if ($last -ne 'E2E: PASS') { throw "E2E did not pass: $last" }
