@@ -59,6 +59,13 @@
 <h4>Added</h4>
 <h4>Changed</h4>
 <h4>Fixed</h4>
+<h3>[0.2.6] - 2026-12-21</h3>
+<h4>Added</h4>
+<ul><li>When a new version is out, the panel shows a lit Update pill, Settings &gt; System shows a dot, and the tray tooltip says so.</li><li>Settings now shows the result of the last update, with a Repair installation button, and after a declined update it offers one button to recover.</li><li>Settings &gt; About can export a redacted diagnostics zip to a place you choose, and nothing is sent anywhere.</li><li>You can turn on anonymous crash reports, which are off by default and have secrets removed before anything leaves your computer.</li></ul>
+<h4>Changed</h4>
+<ul><li>Picking Drive mode is now your OK, so Heffy always acts and never falls back to a silent dry run.</li><li>Push to talk and the wake word now start the task while you are still speaking, and a changed request takes over a task that is already running.</li><li>The wake word now waits through a 3.5 second pause, hears quieter speech, and keeps listening after the name until you say the request.</li><li>When Heffy cannot start, it now says in one plain sentence what is missing and what single step fixes it, for example a missing WebView2 runtime.</li><li>Updates now retry short failures by themselves and can fall back to a mirror listed in the signed manifest.</li><li>Live voice answers faster, there is an option to talk and listen at the same time, and push to talk now always hears you.</li></ul>
+<h4>Fixed</h4>
+<ul><li>Every message in the panel now says what happened and shows the button that fixes it, and Live stays hidden until its key exists.</li><li>A repeated step in a task now runs only once instead of acting twice.</li><li>Turning Let the model see Heffy on or off no longer leaves the panel blank.</li><li>Heffy's helper programs no longer pop up error dialogs, and an administrator copy of Heffy now restarts itself without administrator rights.</li></ul>
 <h3>[0.2.5] - 2026-12-19</h3>
 <h4>Changed</h4>
 <ul><li>Heffy now does the task at once and asks first only before dangerous steps: deleting, sending or posting, paying, entering a password or card number, changing system settings, installing something or running a terminal command.</li><li>A new install starts acting on the whole screen in Drive mode after one OK in setup, and an existing profile that finished setup does the same.</li><li>A request heard after the wake word starts at once like a typed request, and only a request that names something dangerous asks first.</li><li>A spoken yes answers every question except typing into a password field or a payment, and it still does not count while this computer is playing sound.</li></ul>
@@ -86,7 +93,7 @@
 <h3>[0.1.0] - 2026-12-15</h3>
 <h4>Added</h4>
 <ul><li>The first public release is an open-source voice and screen agent for macOS that works with any model and runs commands as they stream from the planner.</li><li>Heffy can watch a changing screen, take voice from the microphone or a WAV file, ask a fast decision model about risky or finished steps, and support OpenAI Realtime, Gemini Live and Gemini Computer Use.</li><li>It now includes an MCP server for other agents, a local WebSocket brain server for native clients, timing logs and replay, and a dry run that injects nothing until you pass --live.</li><li>Heffy now asks before sending, deleting or paying, stops when you press Esc twice, pauses when you touch the keyboard or mouse and hides any app you name from capture.</li></ul>
-<p>[Unreleased]: https://github.com/arcticloud/heffy/compare/v0.2.5...HEAD [0.2.5]: https://github.com/arcticloud/heffy/releases/tag/v0.2.5 [0.2.4]: https://github.com/arcticloud/heffy/releases/tag/v0.2.4 [0.2.3]: https://github.com/arcticloud/heffy/releases/tag/v0.2.3 [0.2.0]: https://github.com/arcticloud/heffy/releases/tag/v0.2.0 [0.1.0]: https://github.com/arcticloud/heffy/releases/tag/v0.1.0</p>
+<p>[Unreleased]: https://github.com/arcticloud/heffy/compare/v0.2.6...HEAD [0.2.6]: https://github.com/arcticloud/heffy/releases/tag/v0.2.6 [0.2.5]: https://github.com/arcticloud/heffy/releases/tag/v0.2.5 [0.2.4]: https://github.com/arcticloud/heffy/releases/tag/v0.2.4 [0.2.3]: https://github.com/arcticloud/heffy/releases/tag/v0.2.3 [0.2.0]: https://github.com/arcticloud/heffy/releases/tag/v0.2.0 [0.1.0]: https://github.com/arcticloud/heffy/releases/tag/v0.1.0</p>
     </article>
     <div class="doc-actions"><a class="btn btn-dark" href="https://github.com/arcticloud/heffy/releases">See all releases on GitHub</a></div>
   </div>

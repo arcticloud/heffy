@@ -10,6 +10,30 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 
 ### Fixed
 
+## [0.2.6] - 2026-12-21
+
+### Added
+
+- When a new version is out, the panel shows a lit Update pill, Settings > System shows a dot, and the tray tooltip says so.
+- Settings now shows the result of the last update, with a Repair installation button, and after a declined update it offers one button to recover.
+- Settings > About can export a redacted diagnostics zip to a place you choose, and nothing is sent anywhere.
+- You can turn on anonymous crash reports, which are off by default and have secrets removed before anything leaves your computer.
+
+### Changed
+
+- Picking Drive mode is now your OK, so Heffy always acts and never falls back to a silent dry run.
+- Push to talk and the wake word now start the task while you are still speaking, and a changed request takes over a task that is already running.
+- The wake word now waits through a 3.5 second pause, hears quieter speech, and keeps listening after the name until you say the request.
+- When Heffy cannot start, it now says in one plain sentence what is missing and what single step fixes it, for example a missing WebView2 runtime.
+- Updates now retry short failures by themselves and can fall back to a mirror listed in the signed manifest.
+- Live voice answers faster, there is an option to talk and listen at the same time, and push to talk now always hears you.
+
+### Fixed
+
+- Every message in the panel now says what happened and shows the button that fixes it, and Live stays hidden until its key exists.
+- A repeated step in a task now runs only once instead of acting twice.
+- Turning Let the model see Heffy on or off no longer leaves the panel blank.
+- Heffy's helper programs no longer pop up error dialogs, and an administrator copy of Heffy now restarts itself without administrator rights.
 ## [0.2.5] - 2026-12-19
 
 ### Changed
@@ -109,7 +133,8 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 - It now includes an MCP server for other agents, a local WebSocket brain server for native clients, timing logs and replay, and a dry run that injects nothing until you pass --live.
 - Heffy now asks before sending, deleting or paying, stops when you press Esc twice, pauses when you touch the keyboard or mouse and hides any app you name from capture.
 
-[Unreleased]: https://github.com/arcticloud/heffy/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/arcticloud/heffy/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/arcticloud/heffy/releases/tag/v0.2.6
 [0.2.5]: https://github.com/arcticloud/heffy/releases/tag/v0.2.5
 [0.2.4]: https://github.com/arcticloud/heffy/releases/tag/v0.2.4
 [0.2.3]: https://github.com/arcticloud/heffy/releases/tag/v0.2.3
