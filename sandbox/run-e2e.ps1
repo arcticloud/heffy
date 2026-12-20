@@ -599,6 +599,59 @@ function Get-ImageStats([string]$Path) {
   } finally { $bmp.Dispose() }
 }
 
+function Save-HeffyUiDump {
+  # On failure: what Heffy's windows show (the panel shows the error text that
+  # app.log keeps as only its length) and the files the app left in its data.
+  try {
+    $lines = @()
+    $wins = @(Get-TopWindows)
+    foreach ($w in $wins) {
+      if ($w.Process -eq 'heffy') { $lines += ("WINDOW [{0}] '{1}' rect {2}" -f $w.Class, $w.Title, ($w.Rect -join ',')) }
+    }
+    foreach ($w in $wins) {
+      if ($w.Process -ne 'heffy') { continue }
+      try {
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($w.Handle)
+        $els = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        $n = 0
+        foreach ($el in $els) {
+          if ($n -ge 1500) { break }
+          $n++
+          try {
+            $nm = [string]$el.Current.Name
+            $ct = ''
+            try { $ct = [string]$el.Current.ControlType.ProgrammaticName } catch {}
+            $aid = ''
+            try { $aid = [string]$el.Current.AutomationId } catch {}
+            $txt = Read-ElementText $el
+            if ($nm -or $txt) {
+              $line = "  " + $ct + " id=" + $aid + " name=" + ($nm -replace "`r?`n", " / ") + " text=" + ($txt -replace "`r?`n", " / ")
+              if ($line.Length -gt 500) { $line = $line.Substring(0, 500) }
+              $lines += $line
+            }
+          } catch {}
+        }
+      } catch { $lines += ("  uia failed: " + $_.Exception.Message) }
+    }
+    [System.IO.File]::WriteAllLines((Join-Path $LogsDir 'heffy-ui.txt'), [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
+  } catch {}
+  try {
+    $src = Join-Path $env:LOCALAPPDATA 'Heffy'
+    $dst = Join-Path $LogsDir 'heffy-local'
+    if (Test-Path -LiteralPath $src) {
+      New-Item -ItemType Directory -Force -Path $dst | Out-Null
+      foreach ($f in @(Get-ChildItem -LiteralPath $src -Recurse -File -ErrorAction SilentlyContinue)) {
+        if ($f.Length -gt 2000000) { continue }
+        $rel = $f.FullName.Substring($src.Length).TrimStart('\')
+        $out = Join-Path $dst $rel
+        $dir = Split-Path -Parent $out
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        Copy-Item -LiteralPath $f.FullName -Destination $out -Force
+      }
+    }
+  } catch {}
+}
+
 function Find-ByName($ElRoot, [string]$Name) {
   try {
     $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $Name)
@@ -843,7 +896,7 @@ if ((Test-Elevated) -and -not $AsTestUser) {
     # child script's console output goes to logs\test-user.out.log.
     $wrapper = Join-Path $LogsDir 'run-as-test-user.cmd'
     $childLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $scriptPath + '" -Root "' + $Root + '" -Port ' + $Port + ' -SkipInstall -AsTestUser -TaskTimeoutSec ' + $TaskTimeoutSec
-    $wrapperText = '@echo off' + "`r`n" + 'echo cmd-start >> "' + $bootLog + '"' + "`r`n" + '"' + $ps + '" ' + $childLine + ' > "' + $outLog + '" 2>&1' + "`r`n" + 'echo cmd-exit %ERRORLEVEL% >> "' + $bootLog + '"' + "`r`n"
+    $wrapperText = '@echo off' + "`r`n" + 'echo cmd-start >> "' + $bootLog + '"' + "`r`n" + '"' + $ps + '" ' + $childLine + ' > "' + $outLog + '" 2>&1' + "`r`n" + 'set HEFFY_E2E_RC=%ERRORLEVEL%' + "`r`n" + 'echo cmd-exit %HEFFY_E2E_RC% >> "' + $bootLog + '"' + "`r`n" + 'exit /b %HEFFY_E2E_RC%' + "`r`n"
     [System.IO.File]::WriteAllText($wrapper, $wrapperText, (New-Object System.Text.ASCIIEncoding))
     $cmdExe = Join-Path $env:WINDIR 'System32\cmd.exe'
     $cmdLine = '"' + $cmdExe + '" /d /c "' + $wrapper + '"'
@@ -870,7 +923,8 @@ if ((Test-Elevated) -and -not $AsTestUser) {
       } catch { Say ("could not list temp-user processes: " + $_.Exception.Message) }
       throw 'the check as the temporary standard user did not finish within 9 minutes (see logs\test-user.boot.log and logs\test-user.out.log)'
     }
-    Say ("the check as temporary standard user ended with exit code " + $code)
+    # Not Say: the child already wrote the final E2E line to the shared log.
+    Write-Host ("[{0}] the check as temporary standard user ended with exit code {1}" -f (Get-Date -Format 'HH:mm:ss'), $code)
     exit $code
   } catch {
     $where = ''
@@ -1064,25 +1118,33 @@ try {
   $brainLog = Get-BrainLogPath
   # Dialogs already open before Heffy starts are not Heffy's questions.
   Update-DialogWatch -Baseline
+  # The first launch starts in the background (the companion dot); the second
+  # launch asks the running copy to show its panel.
   Start-HeffyApp $heffyExe
-  $panelWin = Wait-For { Get-HeffyWindow 'Heffy' } 45
+  $started = Wait-For {
+    $log = Read-SharedText $appLog
+    if ($log -match 'start: heffy-app') { return $true }
+    return $false
+  } 30 400
+  if (-not $started) {
+    Save-Screen '01b-after-start-no-panel'
+    throw 'Heffy did not start within 30 s (see app.log)'
+  }
+  Say 'Heffy started in the background; opening the panel'
+  Start-Sleep -Milliseconds 800
+  Start-HeffyApp $heffyExe
+  $panelWin = Wait-For { Get-HeffyWindow 'Heffy' } 30
+  if (-not $panelWin) {
+    [HeffyE2E]::Hotkey(@(0x12, 0x10), 0x20)  # Alt+Shift+Space, the open_shortcut in settings
+    $panelWin = Wait-For { Get-HeffyWindow 'Heffy' } 10
+  }
   if (-not $panelWin) {
     # Maybe a question or error dialog appeared instead; record what is on screen.
     Save-Screen '01b-after-start-no-panel'
-    throw 'Heffy window did not appear within 45 s'
+    throw 'Heffy panel window did not appear (see app.log)'
   }
-  Say ("Heffy window up: hwnd {0} rect {1}" -f $panelWin.Handle, ($panelWin.Rect -join ','))
-  Start-Sleep -Seconds 2
-  # A second launch opens the panel of the running app.
-  Start-HeffyApp $heffyExe
-  Start-Sleep -Seconds 2
-  $panelWin = Get-HeffyWindow 'Heffy'
-  if (-not $panelWin) {
-    [HeffyE2E]::Hotkey(@(0x12, 0x10), 0x20)  # Alt+Shift+Space
-    Start-Sleep -Seconds 2
-    $panelWin = Get-HeffyWindow 'Heffy'
-  }
-  if ($panelWin) { $result.launch.panel_opened = $true }
+  Say ("Heffy panel up: hwnd {0} rect {1}" -f $panelWin.Handle, ($panelWin.Rect -join ','))
+  $result.launch.panel_opened = $true
   Save-Screen '02-panel-opened'
 
   # Wait for the brain session: app.log says the brain is ready and the session started in drive mode.
@@ -1309,7 +1371,8 @@ try {
   Say ("ERROR: " + $err)
   $result.errors += $err
   try { Update-DialogWatch } catch {}
-  try { [void](Save-Screen '99-on-error') } catch {}
+  try { Save-Screen '99-on-error' } catch {}
+  try { Save-HeffyUiDump } catch {}
 } finally {
   # ------------------------------------------------------------------ collect logs, write result
   try {
