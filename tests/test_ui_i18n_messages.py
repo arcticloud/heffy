@@ -117,7 +117,12 @@ def test_every_preflight_sentence_and_action_is_translated():
 
 def test_values_keep_the_facts():
     messages = ru_files()["messages"]
-    assert "2 ГБ" in messages["Free at least 2 GB of space on the drive where Heffy is installed and saves your data, then start Heffy again."]
+    assert (
+        "2 ГБ"
+        in messages[
+            "Free at least 2 GB of space on the drive where Heffy is installed and saves your data, then start Heffy again."
+        ]
+    )
     win = messages["Heffy needs Windows 10 or Windows 11, and this PC runs a different version of Windows."]
     assert "Windows 10" in win and "Windows 11" in win
     assert "x64" in messages["Heffy needs a 64-bit x64 version of Windows, and this PC has a different processor type."]
