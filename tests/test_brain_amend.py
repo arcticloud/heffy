@@ -351,3 +351,78 @@ def test_a_stale_done_on_the_last_turn_does_not_use_up_the_turn_limit():
     result = asyncio.run(brain.run("open Chrome"))
     assert len(provider.calls) == 2 and f"Task: {NEW}" in told(provider, 1)
     assert result.status == "done" and result.summary == "the whole request"
+
+
+# ------------------------------------------------------------------ round 4
+def amend_while_the_gate_answers(brain, verb: str):
+    """The person's final words arrive while the gate answers for the first line with this verb."""
+    orig = brain.gate.finalize
+    seen = []
+
+    async def finalize(cmd, v):
+        out = await orig(cmd, v)
+        if cmd.verb == verb and not seen:
+            seen.append(cmd)
+            brain.amend_request(NEW, NOTE)
+        return out
+
+    brain.gate.finalize = finalize
+
+
+def test_a_dropped_obsolete_key_leaves_nothing_in_the_gates_typed_line():
+    # `type` runs, the amendment lands while the gate answers for the Backspace: the Backspace is dropped, so the
+    # field still holds all four digits. A gate that remembers the Backspace would think three and let a Return
+    # submit the 4-digit payload on a line it believes it has read.
+    brain, provider, backend, _ = make(['type "1234"\npress backspace\n', 'done "ok"\n'])
+    amend_while_the_gate_answers(brain, "press")
+    result = asyncio.run(brain.run("open Chrome"))
+    assert brain.gate.line.text == "1234"
+    assert not [e for e in backend.posted if e.kind == "key_down" and e.key == "delete"]
+    assert len(provider.calls) == 2 and result.status == "done"
+
+
+def test_the_confirmed_history_in_a_spoken_log_keeps_no_dictated_words(tmp_path):
+    brain, provider, _, _ = make([f"type {DICTATED}\nwrite {DICTATED}\n", 'done "ok"\n'])
+    brain.mark_spoken()
+    brain.confirmed.extend([f"type {DICTATED} (ok)", f'write "{DICTATED}" (ok)', f"finish {DICTATED} (ok)"])
+    _, log = logged_run(tmp_path, brain)
+    assert "zebra" not in log and "marmalade" not in log
+    assert "type <text: " in log
+    assert f"type {DICTATED}" in told(provider, 0)  # the model prompt keeps the real history
+
+
+def test_an_obsolete_line_is_not_sent_again_after_the_ax_fallback_gate():
+    from heffy.act.executor import ExecResult
+    from heffy.safety.gate import AX_FOCUS_FAILED, Verdict
+
+    brain, provider, backend, _ = make(["click 10 10\n", 'done "ok"\n'], max_turns=3)
+    sends = []
+
+    async def execute(cmd, frame):
+        sends.append(cmd)
+        return ExecResult(cmd, error=f"{AX_FOCUS_FAILED}: nope")
+
+    brain.executor.execute = execute
+    assess = brain.gate.assess
+
+    async def fast(cmd, frame=None, context="", **kw):
+        v = await assess(cmd, frame, context, **kw)
+        return Verdict("allow", "fast", fast=True) if kw.get("allow_fast", True) and cmd.verb == "click" else v
+
+    brain.gate.assess = fast
+    finals = []
+    orig = brain.gate.finalize
+
+    async def finalize(cmd, v):
+        out = await orig(cmd, v)
+        finals.append(cmd)
+        if len(finals) == 2:  # the re-check after the AX focus failure
+            brain.amend_request(NEW, NOTE)
+        return out
+
+    brain.gate.finalize = finalize
+    asyncio.run(brain.run("open Chrome"))
+    assert [c.verb for c in sends if c.verb == "click"] == [
+        "click"
+    ]  # the ax-only try; the obsolete re-send never went out
+    assert f"Task: {NEW}" in told(provider, 1)

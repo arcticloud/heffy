@@ -461,6 +461,17 @@ class CommandSink(Protocol):
     def release_all(self) -> list[OSEvent]: ...
 
 
+@dataclass
+class GateMark:
+    """The gate's state before `finalize` recorded a line (see Brain._gate_mark)."""
+
+    keys: set
+    records: dict
+    spot: object
+    key: str
+    has_lines: bool
+
+
 class Brain:
     # A mutating line, or a line a `point` returns, that is denied, declined
     # or fails stops the run (public #296): the lines after it were planned
@@ -681,6 +692,13 @@ class Brain:
                 return line
             return f"{m.group(1)}{m.group(2)} {ref.group(0) if ref else ''}{self._text_mark(rest)}"
         return self._redact_quotes(line)
+
+    def _redact_history(self, entry: str) -> str:
+        """A confirmed-commands entry, `<command> (<status>)`: the command by grammar, the status as it is."""
+        cut = entry.rfind(" (")
+        if cut > 0 and entry.endswith(")"):
+            return self._redact_line(entry[:cut]) + entry[cut:]
+        return self._redact_line(entry)
 
     def _redact_words(self, value):
         if isinstance(value, list):
@@ -1335,8 +1353,17 @@ class Brain:
         release that let go of a held mouse button (those run after a stop)."""
         return (self.killswitch.stopped or self.interrupted.is_set()) and not self._releasing
 
+    def _gate_mark(self) -> GateMark:
+        """What the gate's finalize may record for a line (held keys, the typed lines, the place keys go to), taken
+        before it runs, so a line that is then not sent leaves nothing behind."""
+        lines = getattr(self.gate, "lines", None)
+        records = {k: replace(v) for k, v in lines.records.items()} if lines is not None else {}
+        return GateMark(
+            set(self.gate.held), records, getattr(lines, "spot", None), getattr(lines, "key", ""), lines is not None
+        )
+
     def _skip_stopped(
-        self, cmd: Command, timing: ActionTiming, held: set[str] | None = None, why: str = "interrupted"
+        self, cmd: Command, timing: ActionTiming, held: GateMark | None = None, why: str = "interrupted"
     ) -> None:
         """The run stopped while this line waited for the gate (the decider,
         or the user's answer): it is not sent. Not a failure or a denial, so
@@ -1344,10 +1371,15 @@ class Brain:
         the gate's held keys before this line's finalize."""
         timing.dispatched_t = self.clock.now()
         timing.extra["skipped"] = why
-        if held is not None and held != self.gate.held:
-            # finalize counted a hold (or a release) that never reached the OS.
+        if held is not None:
+            # finalize counted a hold, a release, a typed key or a new place for keys that never reached the OS.
             self.gate.held.clear()
-            self.gate.held.update(held)
+            self.gate.held.update(held.keys)
+            if held.has_lines:
+                lines = self.gate.lines
+                lines.records.clear()
+                lines.records.update(held.records)
+                lines.spot, lines.key = held.spot, held.key
         if cmd.verb in MUTATING and self._turn_actions and self._turn_actions[-1] == cmd.as_written:
             self._turn_actions.pop()  # _repeats recorded a line that never ran
         if cmd.verb in draw.ALL_DRAW_VERBS:
@@ -1674,7 +1706,7 @@ class Brain:
             assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context, **plan))
         mouse = cmd.verb in ("hold", "release") and cmd.args.get("key") == "mouse"
         hold_at = self._hold_points.pop(id(cmd), None) if mouse and cmd.verb == "hold" else None
-        held = set(self.gate.held)  # restored if a stop skips this line after finalize
+        held = self._gate_mark()  # restored if a stop or a new request skips this line after finalize
         if mouse and cmd.verb == "hold" and hold_at is None:
             # With no known point, a refused release could not move back to
             # where the button went down: refuse the hold instead.
@@ -1753,6 +1785,10 @@ class Brain:
                 timing.extra["risk"] = round(verdict.risk, 3)
             if verdict.action == "deny":
                 res = ExecResult(cmd, error=f"denied: {verdict.reason}")
+            elif rev is not None and rev != self._request_rev and cmd.verb != "release":
+                self._stale_dropped = True  # the request changed during the re-check: the old line is not re-sent
+                self._skip_stopped(cmd, timing, held, why="the request changed after it was planned")
+                return
             elif self._stopping():
                 self._skip_stopped(cmd, timing, held)  # stopped during the re-check: no re-send
                 return
@@ -2087,7 +2123,7 @@ class Brain:
         logged = {**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
         if self.is_spoken():
             logged["task"] = self._speech_mark(self.task)
-            logged["confirmed"] = [self._redact_quotes(c) for c in self.confirmed]
+            logged["confirmed"] = [self._redact_history(c) for c in self.confirmed]
             logged["feedback"] = [self._speech_mark(f) if f in self._speech_notes else f for f in self.feedback]
             # The task list carries the request as the task's title.
             logged["tasks_summary"] = re.sub(
