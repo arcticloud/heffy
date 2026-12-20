@@ -1,0 +1,28 @@
+<Configuration>
+  <!--
+    Heffy end-to-end check, task 026-B6-ci-e2e (port of 026-B6-sandbox-e2e).
+
+    Double-click this file on the owner's PC. Windows Sandbox maps
+    E:\ft-build\026-B6-ci-e2e\sbx to C:\sbx (the MSI, the scripts and where
+    the screenshots and result.json are written back), then runs
+    C:\sbx\run-e2e.ps1 -Root C:\sbx (the default root). The same script runs
+    in GitHub Actions (.github/workflows/e2e-windows.yml) with
+    -Root $env:RUNNER_TEMP\sbx.
+
+    Networking is off: the fake model server listens on 127.0.0.1 inside the
+    sandbox only, so no real API is reachable from here. vGPU is off: the
+    sandbox uses the software display adapter.
+  -->
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>E:\ft-build\026-B6-ci-e2e\sbx</HostFolder>
+      <SandboxFolder>C:\sbx</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <Networking>Disable</Networking>
+  <vGPU>Disable</vGPU>
+  <LogonCommand>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\sbx\run-e2e.ps1 -Root C:\sbx</Command>
+  </LogonCommand>
+</Configuration>

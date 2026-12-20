@@ -1,0 +1,1084 @@
+<#
+.SYNOPSIS
+  Heffy end-to-end check on a clean Windows machine (task 026-B6-ci-e2e port of
+  the 026-B6-sandbox-e2e check).
+
+.DESCRIPTION
+  Runs from the staged folder (`-Root C:\sbx` default for Windows Sandbox; CI
+  passes $env:RUNNER_TEMP\sbx):
+    1. Installs the MSI from the root folder with msiexec /qn.
+    2. Starts fake_anthropic.py on 127.0.0.1 (the bundled python.exe).
+    3. Configures Heffy through its own settings store (%APPDATA%\Heffy\settings.json,
+       the DPAPI-protected safety copy and the key in Windows Credential Manager:
+       a custom OpenAI-compatible provider pointing at the fake server).
+    4. Starts Heffy, opens the panel, switches the keyboard layout to English,
+       types "open Notepad and write hello" and presses Enter.
+    5. Watches the screen: counts every dialog/question/confirmation window,
+       waits for Notepad with the text "hello" (UI Automation), takes screenshots
+       after each step.
+    6. Toggles "Let the model see Heffy" on and off in Settings and screenshots
+       the panel in both states (the B3 manual check).
+    7. Writes <root>\result.json, writes the step log <root>\logs\run-e2e.log
+       whose final line is `E2E: PASS` or `E2E: FAIL <step> <reason>`, and exits
+       0 only on PASS.
+
+  -DryRun prints the plan and does nothing (used by tests/test_sandbox_scripts.py).
+
+  Windows PowerShell 5.1 compatible. ASCII only.
+#>
+param(
+  [string]$Root = 'C:\sbx',
+  [int]$Port = 8787,
+  [switch]$DryRun,
+  [switch]$SkipInstall,
+  [int]$TaskTimeoutSec = 120
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Get-Plan {
+  $r = $Root
+  return @(
+    "01 find the newest *.msi in $r and check its SHA-256",
+    "02 install the MSI silently: msiexec /i <msi> /qn /norestart /l*v $r\logs\msi-install.log",
+    "03 check C:\Program Files\Heffy\bin\heffy.exe and the bundled python.exe exist",
+    "04 start the fake model server on 127.0.0.1:8787 ($r\fake_anthropic.py, stdlib only) and wait for /health",
+    "05 write Heffy settings: custom provider http://127.0.0.1:8787/v1, mode drive, no onboarding, no wake word",
+    "06 store the DPAPI-protected safety copy and the fake API key in Windows Credential Manager (dev.heffy.app/...)",
+    "07 start Heffy (as the logged-on user) and wait for the Heffy window",
+    "08 start heffy.exe a second time to open the panel; wait for the panel and the brain session",
+    "09 switch the keyboard layout to English and wait for the Ask Heffy input",
+    '10 type "open Notepad and write hello" into the panel and press Enter (zero clicks)',
+    "11 watch for dialogs/questions/confirmations while the task runs, take screenshots",
+    '12 check with UI Automation that Notepad is open and its text contains "hello"',
+    "13 check whether heffy.exe accepts --voice-file; generate a spoken WAV; run it only if supported",
+    '14 open Heffy Settings, toggle "Let the model see Heffy" on, screenshot the panel, toggle it off, screenshot the panel',
+    "15 write $r\result.json with the click and question counts and the pass checks, stop the fake server",
+    '16 write the final step-log line E2E: PASS or E2E: FAIL <step> <reason> (exit 0 only on PASS)'
+  )
+}
+
+if ($DryRun) {
+  Write-Output 'Heffy sandbox end-to-end check: DRY RUN (nothing is installed, started or changed)'
+  Write-Output ("root folder: " + $Root)
+  $i = 0
+  foreach ($line in (Get-Plan)) {
+    $i++
+    Write-Output ("PLAN {0}" -f $line)
+  }
+  exit 0
+}
+
+# ------------------------------------------------------------------ folders
+if (-not $Root) { $Root = 'C:\sbx' }
+if (-not (Test-Path -LiteralPath $Root)) { New-Item -ItemType Directory -Force -Path $Root | Out-Null }
+$Root = (Resolve-Path -LiteralPath $Root).Path
+$LogsDir = Join-Path $Root 'logs'
+$ShotsDir = Join-Path $Root 'shots'
+New-Item -ItemType Directory -Force -Path $LogsDir, $ShotsDir | Out-Null
+
+$script:RunLog = Join-Path $LogsDir 'run-e2e.log'
+function Say([string]$Message) {
+  # Write-Host keeps logs off the pipeline: functions that Say and then return
+  # a value must return only that value.
+  $line = "[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message
+  Write-Host $line
+  try { Add-Content -LiteralPath $script:RunLog -Value $line -Encoding UTF8 } catch {}
+}
+
+function Write-E2EOutcome([bool]$Passed, [string]$Step, [string]$Reason) {
+  # The final line of the step log: `E2E: PASS` or `E2E: FAIL <step> <reason>`.
+  $line = 'E2E: PASS'
+  if (-not $Passed) {
+    $why = (($Reason -replace '[\r\n]+', ' ') -replace '\s+', ' ').Trim()
+    if (-not $why) { $why = 'unknown error' }
+    if (-not $Step) { $Step = 'unknown' }
+    $line = "E2E: FAIL $Step $why"
+  }
+  try { Add-Content -LiteralPath $script:RunLog -Value $line -Encoding UTF8 } catch {}
+  Write-Host $line
+}
+
+$script:ClicksByPhase = @{}
+$script:Phase = 'setup'
+$script:Step = 'setup'
+$script:FailStep = $null
+$script:FailReason = $null
+$script:Dialogs = New-Object System.Collections.ArrayList
+$script:DlgSeen = @{}
+$script:Screenshots = New-Object System.Collections.ArrayList
+$script:FakePid = $null
+
+function Add-Dialog([string]$Key, [string]$Kind, [string]$Detail) {
+  if ($script:DlgSeen.ContainsKey($Key)) { return }
+  $script:DlgSeen[$Key] = $true
+  [void]$script:Dialogs.Add([ordered]@{ time = (Get-Date).ToString('o'); kind = $Kind; detail = $Detail; key = $Key })
+  Say ("DIALOG/QUESTION seen: [$Kind] $Detail")
+}
+
+# ------------------------------------------------------------------ native helper
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Security
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+
+$nativeCode = @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public static class HeffyE2E {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr hWnd, StringBuilder sb, int max);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr hWnd, StringBuilder sb, int max);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadKeyboardLayoutW(string id, uint flags);
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint threadId);
+  [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Explicit)] struct INPUTUNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+  [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public INPUTUNION u; }
+
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct CREDENTIAL {
+    public uint Flags;
+    public uint Type;
+    [MarshalAs(UnmanagedType.LPWStr)] public string TargetName;
+    [MarshalAs(UnmanagedType.LPWStr)] public string Comment;
+    public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
+    public uint CredentialBlobSize;
+    public IntPtr CredentialBlob;
+    public uint Persist;
+    public uint AttributeCount;
+    public IntPtr Attributes;
+    [MarshalAs(UnmanagedType.LPWStr)] public string TargetAlias;
+    [MarshalAs(UnmanagedType.LPWStr)] public string UserName;
+  }
+  [DllImport("advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
+  [return: MarshalAs(UnmanagedType.Bool)] static extern bool CredWriteW(ref CREDENTIAL cred, uint flags);
+  [DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)]
+  [return: MarshalAs(UnmanagedType.Bool)] static extern bool CredReadW(string target, uint type, uint flags, out IntPtr cred);
+  [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
+  [return: MarshalAs(UnmanagedType.Bool)] static extern bool CredDeleteW(string target, uint type, uint flags);
+  [DllImport("advapi32.dll")] static extern void CredFree(IntPtr buffer);
+
+  public static IntPtr[] TopWindows() {
+    List<IntPtr> list = new List<IntPtr>();
+    EnumWindows(delegate(IntPtr h, IntPtr l) { list.Add(h); return true; }, IntPtr.Zero);
+    return list.ToArray();
+  }
+  public static string WindowTitle(IntPtr h) {
+    StringBuilder sb = new StringBuilder(512);
+    GetWindowTextW(h, sb, sb.Capacity);
+    return sb.ToString();
+  }
+  public static string WindowClass(IntPtr h) {
+    StringBuilder sb = new StringBuilder(256);
+    GetClassNameW(h, sb, sb.Capacity);
+    return sb.ToString();
+  }
+  public static int WindowPid(IntPtr h) {
+    uint pid = 0;
+    GetWindowThreadProcessId(h, out pid);
+    return (int)pid;
+  }
+  public static int[] WindowRectArray(IntPtr h) {
+    RECT r;
+    GetWindowRect(h, out r);
+    return new int[] { r.Left, r.Top, r.Right, r.Bottom };
+  }
+  public static bool PostMsg(IntPtr h, uint msg, IntPtr w, IntPtr l) {
+    return PostMessageW(h, msg, w, l);
+  }
+  public static string KeyboardLayoutHex() {
+    IntPtr hkl = GetKeyboardLayout(0);
+    return (((long)hkl) & 0xFFFF).ToString("X4");
+  }
+  public static string SwitchToEnglish(IntPtr hwnd) {
+    IntPtr hkl = LoadKeyboardLayoutW("00000409", 0x00000001); // KLF_ACTIVATE
+    if (hkl == IntPtr.Zero) { hkl = LoadKeyboardLayoutW("00000409", 0x00000100); } // KLF_SETFORPROCESS
+    if (hkl != IntPtr.Zero && hwnd != IntPtr.Zero) {
+      PostMessageW(hwnd, 0x0050, IntPtr.Zero, hkl); // WM_INPUTLANGCHANGEREQUEST
+    }
+    Thread.Sleep(250);
+    return KeyboardLayoutHex();
+  }
+  public static void ForceForeground(IntPtr hwnd) {
+    if (hwnd == IntPtr.Zero) { return; }
+    ShowWindow(hwnd, 5); // SW_SHOW
+    uint fgPid = 0;
+    uint myPid = 0;
+    uint fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out fgPid);
+    uint myThread = GetWindowThreadProcessId(hwnd, out myPid);
+    if (myThread != 0 && fgThread != 0 && myThread != fgThread) {
+      AttachThreadInput(fgThread, myThread, true);
+      BringWindowToTop(hwnd);
+      SetForegroundWindow(hwnd);
+      AttachThreadInput(fgThread, myThread, false);
+    } else {
+      BringWindowToTop(hwnd);
+      SetForegroundWindow(hwnd);
+    }
+    Thread.Sleep(250);
+  }
+  public static void TypeText(string text) {
+    if (text == null || text.Length == 0) { return; }
+    INPUT[] inputs = new INPUT[text.Length * 2];
+    for (int i = 0; i < text.Length; i++) {
+      ushort ch = (ushort)text[i];
+      INPUT down = new INPUT();
+      down.type = 1; // INPUT_KEYBOARD
+      down.u.ki.wVk = 0;
+      down.u.ki.wScan = ch;
+      down.u.ki.dwFlags = 0x0004; // KEYEVENTF_UNICODE
+      inputs[i * 2] = down;
+      INPUT up = new INPUT();
+      up.type = 1;
+      up.u.ki.wVk = 0;
+      up.u.ki.wScan = ch;
+      up.u.ki.dwFlags = 0x0004 | 0x0002; // KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+      inputs[i * 2 + 1] = up;
+    }
+    int size = Marshal.SizeOf(typeof(INPUT));
+    uint sent = SendInput((uint)inputs.Length, inputs, size);
+    if (sent != (uint)inputs.Length) {
+      throw new Exception("SendInput sent " + sent + " of " + inputs.Length + " events, error " + Marshal.GetLastWin32Error());
+    }
+  }
+  public static void PressVk(int vk) {
+    keybd_event((byte)vk, 0, 0, UIntPtr.Zero);
+    Thread.Sleep(40);
+    keybd_event((byte)vk, 0, 2, UIntPtr.Zero);
+    Thread.Sleep(40);
+  }
+  public static void Hotkey(int[] mods, int vk) {
+    for (int i = 0; i < mods.Length; i++) { keybd_event((byte)mods[i], 0, 0, UIntPtr.Zero); Thread.Sleep(30); }
+    keybd_event((byte)vk, 0, 0, UIntPtr.Zero);
+    Thread.Sleep(40);
+    keybd_event((byte)vk, 0, 2, UIntPtr.Zero);
+    for (int i = mods.Length - 1; i >= 0; i--) { keybd_event((byte)mods[i], 0, 2, UIntPtr.Zero); Thread.Sleep(30); }
+  }
+  public static void ClickAt(int x, int y) {
+    SetCursorPos(x, y);
+    Thread.Sleep(80);
+    mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); // LEFTDOWN
+    Thread.Sleep(60);
+    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); // LEFTUP
+    Thread.Sleep(80);
+  }
+
+  public static bool WriteCred(string target, string user, byte[] blob) {
+    IntPtr mem = Marshal.AllocHGlobal(blob.Length == 0 ? 1 : blob.Length);
+    try {
+      if (blob.Length > 0) { Marshal.Copy(blob, 0, mem, blob.Length); }
+      CREDENTIAL c = new CREDENTIAL();
+      c.Type = 1; // CRED_TYPE_GENERIC
+      c.TargetName = target;
+      c.UserName = user;
+      c.CredentialBlob = mem;
+      c.CredentialBlobSize = (uint)blob.Length;
+      c.Persist = 2; // CRED_PERSIST_LOCAL_MACHINE
+      if (!CredWriteW(ref c, 0)) {
+        throw new Exception("CredWriteW(" + target + ") failed: " + Marshal.GetLastWin32Error());
+      }
+      return true;
+    } finally {
+      Marshal.FreeHGlobal(mem);
+    }
+  }
+  public static byte[] ReadCred(string target) {
+    IntPtr p;
+    if (!CredReadW(target, 1, 0, out p)) { return null; }
+    try {
+      CREDENTIAL c = (CREDENTIAL)Marshal.PtrToStructure(p, typeof(CREDENTIAL));
+      byte[] b = new byte[c.CredentialBlobSize];
+      if (c.CredentialBlobSize > 0) { Marshal.Copy(c.CredentialBlob, b, 0, (int)c.CredentialBlobSize); }
+      return b;
+    } finally {
+      CredFree(p);
+    }
+  }
+  public static bool DeleteCred(string target) {
+    if (CredDeleteW(target, 1, 0)) { return true; }
+    return Marshal.GetLastWin32Error() == 1168; // ERROR_NOT_FOUND is fine
+  }
+  public static string CustomKeyEnv(string baseUrl) {
+    string u = baseUrl.Trim().TrimEnd('/').ToLowerInvariant();
+    ulong h = 0xcbf29ce484222325UL;
+    unchecked {
+      foreach (byte b in Encoding.UTF8.GetBytes(u)) {
+        h ^= b;
+        h *= 0x100000001b3UL;
+      }
+    }
+    return "CUSTOM_" + (h >> 16).ToString("X12") + "_API_KEY";
+  }
+}
+'@
+Add-Type -TypeDefinition $nativeCode -Language CSharp
+
+# ------------------------------------------------------------------ helpers
+function Test-Elevated {
+  $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $pr = New-Object Security.Principal.WindowsPrincipal($id)
+  return $pr.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Read-SharedText([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path)) { return '' }
+  try {
+    $fs = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+      $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8)
+      return $sr.ReadToEnd()
+    } finally { $fs.Dispose() }
+  } catch { return '' }
+}
+
+function Get-HttpText([string]$Url) {
+  $req = [System.Net.WebRequest]::Create($Url)
+  $req.Proxy = $null
+  $req.Timeout = 3000
+  $resp = $req.GetResponse()
+  try {
+    $sr = New-Object System.IO.StreamReader($resp.GetResponseStream())
+    return $sr.ReadToEnd()
+  } finally { $resp.Close() }
+}
+
+function Get-TopWindows {
+  $list = @()
+  foreach ($h in [HeffyE2E]::TopWindows()) {
+    if (-not [HeffyE2E]::IsWindowVisible($h)) { continue }
+    $procId = [HeffyE2E]::WindowPid($h)
+    $pname = ''
+    try { $pname = (Get-Process -Id $procId -ErrorAction Stop).ProcessName } catch {}
+    $list += [pscustomobject]@{
+      Handle = $h
+      Title = [HeffyE2E]::WindowTitle($h)
+      Class = [HeffyE2E]::WindowClass($h)
+      Pid = $procId
+      Process = $pname
+      Rect = [HeffyE2E]::WindowRectArray($h)
+    }
+  }
+  return $list
+}
+
+function Get-HeffyWindow([string]$Title) {
+  foreach ($w in (Get-TopWindows)) {
+    if ($w.Process -eq 'heffy' -and $w.Title -eq $Title) { return $w }
+  }
+  return $null
+}
+
+function Update-DialogWatch {
+  try {
+    foreach ($w in (Get-TopWindows)) {
+      $isDlg = $false
+      $kind = 'dialog'
+      if ($w.Class -eq '#32770') { $isDlg = $true }
+      # Heffy's own top-level windows: the panel, Settings and History are
+      # expected. The companion overlay (class HeffyOverlay) and the hidden
+      # tray message window (HeffyShellMsg) are not dialogs.
+      $heffyChrome = @('HeffyOverlay', 'HeffyShellMsg')
+      if ($w.Process -eq 'heffy' -and $heffyChrome -notcontains $w.Class -and @('Heffy', 'Heffy Settings', 'Heffy History', 'Welcome to Heffy') -notcontains $w.Title) {
+        $isDlg = $true
+        $kind = 'question'
+      }
+      if ($w.Process -match '^(consent|CredentialUIBroker|CredentialDialog)$' -and $w.Title -ne '') { $isDlg = $true; $kind = 'system dialog' }
+      if ($isDlg) {
+        $key = "{0}|{1}|{2}" -f $w.Process, $w.Class, $w.Title
+        Add-Dialog $key $kind ("{0} [{1}] '{2}'" -f $w.Process, $w.Class, $w.Title)
+      }
+    }
+    $panel = Get-HeffyWindow 'Heffy'
+    if ($panel) {
+      $root = [System.Windows.Automation.AutomationElement]::FromHandle($panel.Handle)
+      foreach ($nm in @('Heffy asks first', 'Keep the settings from the file?')) {
+        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $nm)
+        $found = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+        if ($found) { Add-Dialog ("panel:" + $nm) 'question' ("Heffy panel card: " + $nm) }
+      }
+    }
+  } catch { }
+}
+
+function Click-Point([int]$X, [int]$Y) {
+  [HeffyE2E]::ClickAt($X, $Y)
+  if (-not $script:ClicksByPhase.ContainsKey($script:Phase)) { $script:ClicksByPhase[$script:Phase] = 0 }
+  $script:ClicksByPhase[$script:Phase] = $script:ClicksByPhase[$script:Phase] + 1
+  Say ("click at {0},{1} (phase {2})" -f $X, $Y, $script:Phase)
+}
+
+function Save-Screen([string]$Name) {
+  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($b.X, $b.Y, 0, 0, (New-Object System.Drawing.Size $b.Width, $b.Height))
+  $path = Join-Path $ShotsDir ($Name + '.png')
+  $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose()
+  $bmp.Dispose()
+  [void]$script:Screenshots.Add($path)
+  Say ("screenshot " + $path)
+  return $path
+}
+
+function Save-WindowShot([IntPtr]$Handle, [string]$Name) {
+  $r = [HeffyE2E]::WindowRectArray($Handle)
+  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $left = [Math]::Max($r[0], $b.Left)
+  $top = [Math]::Max($r[1], $b.Top)
+  $right = [Math]::Min($r[2], $b.Right)
+  $bottom = [Math]::Min($r[3], $b.Bottom)
+  $w = $right - $left
+  $h = $bottom - $top
+  if ($w -lt 20 -or $h -lt 20) { return (Save-Screen $Name) }
+  $bmp = New-Object System.Drawing.Bitmap $w, $h
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($left, $top, 0, 0, (New-Object System.Drawing.Size $w, $h))
+  $path = Join-Path $ShotsDir ($Name + '.png')
+  $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose()
+  $bmp.Dispose()
+  [void]$script:Screenshots.Add($path)
+  Say ("window screenshot " + $path)
+  return $path
+}
+
+function Get-ImageStats([string]$Path) {
+  $bmp = New-Object System.Drawing.Bitmap $Path
+  try {
+    $set = New-Object 'System.Collections.Generic.HashSet[int]'
+    for ($y = 0; $y -lt $bmp.Height; $y += 8) {
+      for ($x = 0; $x -lt $bmp.Width; $x += 8) {
+        [void]$set.Add($bmp.GetPixel($x, $y).ToArgb())
+      }
+    }
+    return [ordered]@{ width = $bmp.Width; height = $bmp.Height; distinct_colors = $set.Count }
+  } finally { $bmp.Dispose() }
+}
+
+function Find-ByName($ElRoot, [string]$Name) {
+  try {
+    $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+    return $ElRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  } catch { return $null }
+}
+
+function Invoke-Element($Element) {
+  if (-not $Element) { return $false }
+  try {
+    $p = $Element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    $p.Invoke()
+    return $true
+  } catch {}
+  try {
+    $p = $Element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    $p.Toggle()
+    return $true
+  } catch {}
+  return $false
+}
+
+function Toggle-Element($Element, [IntPtr]$WindowHandle) {
+  if (-not $Element) { return 'none' }
+  try {
+    $p = $Element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    $p.Toggle()
+    return 'toggle'
+  } catch {}
+  try {
+    $p = $Element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    $p.Invoke()
+    return 'invoke'
+  } catch {}
+  try {
+    $p = $Element.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern)
+    $p.ScrollIntoView()
+  } catch {}
+  try {
+    [HeffyE2E]::ForceForeground($WindowHandle)
+    $rc = $Element.Current.BoundingRectangle
+    if ($rc.Width -gt 2 -and $rc.Height -gt 2) {
+      Click-Point ([int]($rc.Left + $rc.Width / 2)) ([int]($rc.Top + $rc.Height / 2))
+      return 'click'
+    }
+  } catch {}
+  return 'none'
+}
+
+function Read-ElementText($Element) {
+  if (-not $Element) { return '' }
+  try {
+    $vp = $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    if ($vp.Current.Value) { return [string]$vp.Current.Value }
+  } catch {}
+  try {
+    $tp = $Element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+    if ($tp.DocumentRange) { return [string]$tp.DocumentRange.GetText(4000) }
+  } catch {}
+  return ''
+}
+
+function Get-NotepadInfo {
+  $info = [ordered]@{ found = $false; windows = @(); text = ''; has_hello = $false; processes = @() }
+  $pids = @()
+  try { $pids = @(Get-Process -Name notepad -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) } catch {}
+  $info.processes = $pids
+  $cands = @()
+  foreach ($w in (Get-TopWindows)) {
+    if (($pids -contains $w.Pid) -or ($w.Title -match 'Notepad') -or ($w.Title -match 'Untitled')) { $cands += $w }
+  }
+  $texts = @()
+  foreach ($w in $cands) {
+    $info.found = $true
+    $info.windows += ("{0} [{1}] {2}" -f $w.Process, $w.Class, $w.Title)
+    try {
+      $root = [System.Windows.Automation.AutomationElement]::FromHandle($w.Handle)
+      $c1 = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+      $c2 = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)
+      $cond = New-Object System.Windows.Automation.OrCondition($c1, $c2)
+      $els = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+      foreach ($el in $els) {
+        $t = Read-ElementText $el
+        if ($t) { $texts += $t }
+      }
+    } catch {}
+  }
+  if ($texts.Count -gt 0) {
+    $best = ''
+    foreach ($t in $texts) { if ($t.Length -gt $best.Length) { $best = $t } }
+    $info.text = $best
+  }
+  if ($info.text -match 'hello') { $info.has_hello = $true }
+  return $info
+}
+
+function Wait-For([scriptblock]$Condition, [int]$TimeoutSec, [int]$IntervalMs = 250) {
+  $deadline = (Get-Date).AddSeconds($TimeoutSec)
+  while ((Get-Date) -lt $deadline) {
+    Update-DialogWatch
+    $v = & $Condition
+    if ($v) { return $v }
+    Start-Sleep -Milliseconds $IntervalMs
+  }
+  return $null
+}
+
+function Start-HeffyApp([string]$Exe, [string]$Arguments = '') {
+  if (Test-Elevated) {
+    $line = '"' + $Exe + '"'
+    if ($Arguments) { $line = $line + ' ' + $Arguments }
+    Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList $line
+    Say ("launched through explorer (current shell is elevated): " + $line)
+  } else {
+    if ($Arguments) { Start-Process -FilePath $Exe -ArgumentList $Arguments }
+    else { Start-Process -FilePath $Exe }
+    Say ("launched: " + $Exe + ' ' + $Arguments)
+  }
+}
+
+function Get-AppLogPath { return (Join-Path $env:LOCALAPPDATA 'Heffy\logs\app.log') }
+function Get-BrainLogPath { return (Join-Path $env:LOCALAPPDATA 'Heffy\logs\brain.log') }
+
+# ------------------------------------------------------------------ result skeleton
+$result = [ordered]@{
+  task = '026-B6-ci-e2e'
+  started = (Get-Date).ToString('o')
+  finished = $null
+  root = $Root
+  msi = $null
+  msi_sha256 = $null
+  install = [ordered]@{ exit_code = $null; installed = $false; installed_exe = $false; bundled_python = $false }
+  fake_server = [ordered]@{ port = $Port; pid = $null; health = $null; requests = @() }
+  config = [ordered]@{ settings_path = $null; safety_blob_bytes = 0; key_env = $null; safety_roundtrip = $false; key_roundtrip = $false; see_heffy_initial = $null }
+  launch = [ordered]@{ elevated = (Test-Elevated); panel_opened = $false; brain_ready = $false; session_mode = $null; layout_before = $null; layout_after = $null }
+  request = [ordered]@{ text = 'open Notepad and write hello'; typed = $false; elapsed_s = $null; task_log_lines = @(); notepad = $null; hello_found = $false }
+  voice_file = [ordered]@{ wav_generated = $false; wav_path = $null; supported = $false; ran = $false; shot = $null; note = '' }
+  b3 = [ordered]@{ see_heffy_on_setting = $null; see_heffy_on_shot = $null; see_heffy_on_stats = $null; panel_renders_on = $false; see_heffy_off_setting = $null; see_heffy_off_shot = $null; see_heffy_off_stats = $null; panel_renders_off = $false; toggle_method = @() }
+  dialogs = @()
+  screenshots = @()
+  clicks = $script:ClicksByPhase
+  app_log_tail = @()
+  brain_log_tail = @()
+  errors = @()
+  pass_checks = [ordered]@{}
+  pass = $false
+}
+
+try {
+  # ---------------------------------------------------------------- 1. MSI
+  $script:Phase = 'install'
+  $script:Step = 'install'
+  $msi = Get-ChildItem -LiteralPath $Root -Filter '*.msi' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if (-not $msi) { throw "no *.msi in $Root" }
+  $result.msi = $msi.FullName
+  $result.msi_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $msi.FullName).Hash
+  Say ("MSI: {0} sha256 {1}" -f $msi.FullName, $result.msi_sha256)
+  Save-Screen '00-before-install'
+
+  # ---------------------------------------------------------------- 2. install
+  if (-not $SkipInstall) {
+    $msiLog = Join-Path $LogsDir 'msi-install.log'
+    if (Test-Path -LiteralPath $msiLog) { Remove-Item -LiteralPath $msiLog -Force }
+    $msiArgs = '/i "{0}" /qn /norestart /l*v "{1}"' -f $msi.FullName, $msiLog
+    $p = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\msiexec.exe') -ArgumentList $msiArgs -Wait -PassThru
+    $result.install.exit_code = $p.ExitCode
+    Say ("msiexec exit code " + $p.ExitCode)
+    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw ("msiexec failed with exit code " + $p.ExitCode + "; see " + $msiLog) }
+  } else {
+    Say 'SkipInstall: msiexec not run'
+  }
+
+  # ---------------------------------------------------------------- 3. files
+  $script:Step = 'install-check'
+  $heffyExe = Join-Path $env:ProgramFiles 'Heffy\bin\heffy.exe'
+  $bundlePy = Join-Path $env:ProgramFiles 'Heffy\brain\python\python.exe'
+  $result.install.installed = $true
+  $result.install.installed_exe = (Test-Path -LiteralPath $heffyExe)
+  $result.install.bundled_python = (Test-Path -LiteralPath $bundlePy)
+  if (-not $result.install.installed_exe) { throw "installed app not found: $heffyExe" }
+  if (-not $result.install.bundled_python) { throw "bundled python not found: $bundlePy" }
+  Say ("installed: {0} (sha256 {1})" -f $heffyExe, (Get-FileHash -Algorithm SHA256 -LiteralPath $heffyExe).Hash)
+  Save-Screen '01-installed-desktop'
+
+  # ---------------------------------------------------------------- 4. fake server
+  $script:Step = 'fake-server'
+  $fakeScript = Join-Path $Root 'fake_anthropic.py'
+  if (-not (Test-Path -LiteralPath $fakeScript)) { throw "missing $fakeScript" }
+  $fakeLog = Join-Path $LogsDir 'fake-requests.jsonl'
+  if (Test-Path -LiteralPath $fakeLog) { Remove-Item -LiteralPath $fakeLog -Force }
+  $fakeOut = Join-Path $LogsDir 'fake-server.out.log'
+  $fakeErr = Join-Path $LogsDir 'fake-server.err.log'
+  $fakeKey = 'sk-ant-fake-e2e-0001'
+  $fakeArgs = '-I -B "{0}" --host 127.0.0.1 --port {1} --log-file "{2}" --expect-key "{3}"' -f $fakeScript, $Port, $fakeLog, $fakeKey
+  $fakeProc = Start-Process -FilePath $bundlePy -ArgumentList $fakeArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $fakeOut -RedirectStandardError $fakeErr
+  $script:FakePid = $fakeProc.Id
+  $result.fake_server.pid = $fakeProc.Id
+  $baseUrl = "http://127.0.0.1:$Port/v1"
+  $health = $null
+  $deadline = (Get-Date).AddSeconds(20)
+  while ((Get-Date) -lt $deadline) {
+    try {
+      $health = Get-HttpText "http://127.0.0.1:$Port/health" | ConvertFrom-Json
+      if ($health.ok) { break }
+    } catch { Start-Sleep -Milliseconds 250 }
+  }
+  if (-not $health -or -not $health.ok) { throw ("fake server did not answer on 127.0.0.1:$Port; see $fakeErr") }
+  $result.fake_server.health = $health
+  Say ("fake server pid {0} listening on 127.0.0.1:{1}" -f $fakeProc.Id, $Port)
+
+  # ---------------------------------------------------------------- 5. settings
+  $script:Phase = 'configure'
+  $script:Step = 'configure'
+  $appDataDir = Join-Path $env:APPDATA 'Heffy'
+  New-Item -ItemType Directory -Force -Path $appDataDir | Out-Null
+  $settingsPath = Join-Path $appDataDir 'settings.json'
+  $result.config.settings_path = $settingsPath
+  $talk = [ordered]@{ ctrl = $true; shift = $false; alt = $false; win = $false; vk = 32 }
+  $openK = [ordered]@{ ctrl = $false; shift = $true; alt = $true; win = $false; vk = 32 }
+  $safety = [ordered]@{
+    confirm_risky = $true
+    drive_consent = $true
+    mode = 'drive'
+    provider = 'openai-compatible:claude-haiku-5-5'
+    decider = 'local'
+    live_provider = ''
+    brain_url = 'ws://127.0.0.1:8765/v1/session'
+    auto_start_brain = $true
+    see_heffy = $false
+    capture_mode = 'full'
+    private_app = $null
+    disclosure_accepted = $true
+    stt = ''
+    voice_local = $false
+    speech_model = $null
+    memory_enabled = $false
+    voice_on = $false
+    voice_engine = 'system'
+    show_buddy = $true
+    countdown = 12
+    talk_shortcut = $talk
+    open_shortcut = $openK
+    microphone_id = $null
+    drawing_on = $true
+    launch_at_login = $false
+    installer_stamp = $null
+    wake_on = $false
+    wake_word = 'Heffy'
+    wake_sensitivity = 'normal'
+    wake_chime = $true
+    provider_base_url = $baseUrl
+    stt_base_url = ''
+    acting_default = $true
+    crash_reports = $false
+    schema_version = 3
+  }
+  $settings = [ordered]@{}
+  foreach ($k in $safety.Keys) { $settings[$k] = $safety[$k] }
+  $settings['companion'] = 'paper-plane'
+  $settings['text_size'] = 'default'
+  $settings['font'] = 'system'
+  $settings['follow_cursor'] = $true
+  $settings['update_auto'] = $false
+  $settings['update_daily_check'] = $false
+  $settings['voice_language'] = 'auto'
+  $settings['voice_rate'] = 1.0
+  $settings['voice_name'] = $null
+  $settings['custom_providers'] = @([ordered]@{ name = 'Fake Anthropic'; base_url = $baseUrl; model = 'claude-haiku-5-5' })
+  $settings['onboarded'] = $true
+  $settings['start_mode_chosen'] = $true
+  $settings['background_hint_dismissed'] = $true
+  $settingsJson = $settings | ConvertTo-Json -Depth 10
+  [System.IO.File]::WriteAllText($settingsPath, $settingsJson, (New-Object System.Text.UTF8Encoding($false)))
+  Say ("wrote " + $settingsPath)
+
+  # The protected copy the app keeps in Credential Manager: DPAPI (this user) over the Safety JSON.
+  $safetyJson = $safety | ConvertTo-Json -Depth 6 -Compress
+  $entropy = [System.Text.Encoding]::ASCII.GetBytes('heffy settings safety v1')
+  $plain = [System.Text.Encoding]::UTF8.GetBytes($safetyJson)
+  $sealed = [System.Security.Cryptography.ProtectedData]::Protect($plain, $entropy, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+  $safetyTarget = 'dev.heffy.app/SETTINGS_SAFETY'
+  [void][HeffyE2E]::DeleteCred($safetyTarget)
+  [void][HeffyE2E]::WriteCred($safetyTarget, 'SETTINGS_SAFETY', $sealed)
+  $result.config.safety_blob_bytes = $sealed.Length
+  $back = [HeffyE2E]::ReadCred($safetyTarget)
+  $result.config.safety_roundtrip = ($back -ne $null -and $back.Length -eq $sealed.Length)
+
+  $customEnv = [HeffyE2E]::CustomKeyEnv($baseUrl)
+  $result.config.key_env = $customEnv
+  $keyTarget = "dev.heffy.app/$customEnv"
+  [void][HeffyE2E]::DeleteCred($keyTarget)
+  [void][HeffyE2E]::WriteCred($keyTarget, $customEnv, [System.Text.Encoding]::UTF8.GetBytes($fakeKey))
+  $keyBack = [HeffyE2E]::ReadCred($keyTarget)
+  $result.config.key_roundtrip = ($keyBack -ne $null -and [System.Text.Encoding]::UTF8.GetString($keyBack) -eq $fakeKey)
+  Say ("configured provider openai-compatible:claude-haiku-5-5 at {0}; key env {1}; safety blob {2} bytes" -f $baseUrl, $customEnv, $sealed.Length)
+
+  # ---------------------------------------------------------------- 6. start Heffy
+  $script:Phase = 'launch'
+  $script:Step = 'launch'
+  $appLog = Get-AppLogPath
+  $brainLog = Get-BrainLogPath
+  Start-HeffyApp $heffyExe
+  $panelWin = Wait-For { Get-HeffyWindow 'Heffy' } 45
+  if (-not $panelWin) {
+    # Maybe a question or error dialog appeared instead; record what is on screen.
+    Save-Screen '01b-after-start-no-panel'
+    throw 'Heffy window did not appear within 45 s'
+  }
+  Say ("Heffy window up: hwnd {0} rect {1}" -f $panelWin.Handle, ($panelWin.Rect -join ','))
+  Start-Sleep -Seconds 2
+  # A second launch opens the panel of the running app.
+  Start-HeffyApp $heffyExe
+  Start-Sleep -Seconds 2
+  $panelWin = Get-HeffyWindow 'Heffy'
+  if (-not $panelWin) {
+    [HeffyE2E]::Hotkey(@(0x12, 0x10), 0x20)  # Alt+Shift+Space
+    Start-Sleep -Seconds 2
+    $panelWin = Get-HeffyWindow 'Heffy'
+  }
+  if ($panelWin) { $result.launch.panel_opened = $true }
+  Save-Screen '02-panel-opened'
+
+  # Wait for the brain session: app.log says the brain is ready and the session started in drive mode.
+  $ready = Wait-For {
+    $log = Read-SharedText $appLog
+    if ($log -match 'brain: ready' -and $log -match 'session: mode drive') { return $true }
+    return $false
+  } 105 400
+  $logNow = Read-SharedText $appLog
+  $result.launch.brain_ready = ($logNow -match 'brain: ready')
+  $m = [regex]::Match($logNow, 'session: mode (\w+)')
+  if ($m.Success) { $result.launch.session_mode = $m.Groups[1].Value }
+  if (-not $ready) { Say 'WARNING: brain ready / session mode drive not seen in app.log within 105 s' }
+  else { Say ("brain ready; session mode " + $result.launch.session_mode + "; connected") }
+  Start-Sleep -Milliseconds 800
+  Save-Screen '02b-panel-ready'
+
+  # ---------------------------------------------------------------- 7. English layout and the Ask Heffy input
+  $panelWin = Get-HeffyWindow 'Heffy'
+  if (-not $panelWin) { throw 'the panel window disappeared before typing' }
+  [HeffyE2E]::ForceForeground($panelWin.Handle)
+  $result.launch.layout_before = [HeffyE2E]::KeyboardLayoutHex()
+  $result.launch.layout_after = [HeffyE2E]::SwitchToEnglish($panelWin.Handle)
+  Say ("keyboard layout before {0}, after switch {1}" -f $result.launch.layout_before, $result.launch.layout_after)
+
+  $panelRoot = [System.Windows.Automation.AutomationElement]::FromHandle($panelWin.Handle)
+  $inputEl = $null
+  $inputEl = Wait-For { Find-ByName $panelRoot 'Ask Heffy' } 30 400
+  if (-not $inputEl) {
+    Save-Screen '02c-no-ask-input'
+    throw 'the Ask Heffy input was not found in the panel (UI Automation); the panel may be on setup or a problem card'
+  }
+  Say 'Ask Heffy input found'
+  # The panel focuses the input itself when it is shown (ff-shown). Click only if UIA says focus is elsewhere.
+  try {
+    $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+    $same = ($focused -and $focused.Current.Name -eq 'Ask Heffy')
+    if (-not $same) { Write-Output 'note: focused element is not Ask Heffy; trying SetFocus' }
+    if (-not $same) { $inputEl.SetFocus(); Start-Sleep -Milliseconds 200 }
+  } catch {}
+
+  # ---------------------------------------------------------------- 8. type the request
+  $script:Phase = 'request'
+  $script:Step = 'request'
+  [HeffyE2E]::ForceForeground($panelWin.Handle)
+  $result.launch.layout_after = [HeffyE2E]::SwitchToEnglish($panelWin.Handle)
+  $requestText = 'open Notepad and write hello'
+  $t0 = Get-Date
+  [HeffyE2E]::TypeText($requestText)
+  Start-Sleep -Milliseconds 350
+  Save-Screen '03-request-typed'
+  [HeffyE2E]::PressVk(0x0D)
+  $result.request.typed = $true
+  Say 'request typed and Enter pressed'
+  Start-Sleep -Milliseconds 700
+  Update-DialogWatch
+  Save-Screen '03b-request-sent'
+
+  # ---------------------------------------------------------------- 9. watch until Notepad has hello and the task ended
+  $script:Step = 'task-run'
+  $notepad = $null
+  $done = $false
+  $lastNotepadCheck = [DateTime]::MinValue
+  $lastState = ''
+  $deadline = $t0.AddSeconds($TaskTimeoutSec)
+  while ((Get-Date) -lt $deadline) {
+    Update-DialogWatch
+    $log = Read-SharedText $appLog
+    $matches2 = [regex]::Matches($log, 'task (\S+): (\w+)')
+    if ($matches2.Count -gt 0) {
+      $lastState = $matches2[$matches2.Count - 1].Groups[2].Value
+    }
+    if (((Get-Date) - $lastNotepadCheck).TotalMilliseconds -gt 500) {
+      $notepad = Get-NotepadInfo
+      $lastNotepadCheck = Get-Date
+      if ($notepad.has_hello -and $lastState -match '^(done|unverified|error|failed|stopped|asked)$') { $done = $true; break }
+      if ($notepad.has_hello -and ((Get-Date) - $t0).TotalSeconds -gt 12 -and $lastState -eq '') { $done = $true; break }
+    }
+    Start-Sleep -Milliseconds 150
+  }
+  $elapsed = ((Get-Date) - $t0).TotalSeconds
+  $result.request.elapsed_s = [Math]::Round($elapsed, 1)
+  if (-not $notepad) { $notepad = Get-NotepadInfo }
+  $result.request.notepad = $notepad
+  $result.request.hello_found = [bool]$notepad.has_hello
+  $logAfter = Read-SharedText $appLog
+  $taskLines = @()
+  foreach ($mm in [regex]::Matches($logAfter, '(?m)^.*task .*$')) { $taskLines += $mm.Value.Trim() }
+  $result.request.task_log_lines = $taskLines
+  Say ("task state '{0}', Notepad found={1}, hello={2}, elapsed {3}s" -f $lastState, $notepad.found, $notepad.has_hello, $result.request.elapsed_s)
+  Start-Sleep -Milliseconds 600
+  Update-DialogWatch
+  Save-Screen '04-notepad-hello'
+  $npWin = $null
+  foreach ($w in (Get-TopWindows)) { if (($w.Title -match 'Notepad') -or ($w.Title -match 'Untitled')) { $npWin = $w } }
+  if ($npWin) { [void](Save-WindowShot $npWin.Handle '04b-notepad-window') }
+  $panelWin = Get-HeffyWindow 'Heffy'
+  if ($panelWin) { [void](Save-Screen '04c-panel-after-task') }
+
+  # ---------------------------------------------------------------- 10. voice file check
+  $script:Phase = 'voice'
+  $script:Step = 'voice'
+  $wavPath = Join-Path $Root 'voice-open-notepad-hello.wav'
+  try {
+    Add-Type -AssemblyName System.Speech
+    $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+    $synth.SetOutputToWaveFile($wavPath)
+    $synth.Speak('open Notepad and write hello')
+    $synth.Dispose()
+    $result.voice_file.wav_generated = Test-Path -LiteralPath $wavPath
+    $result.voice_file.wav_path = $wavPath
+  } catch {
+    $result.voice_file.note = ("could not generate the WAV: " + $_.Exception.Message)
+  }
+  $exeText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($heffyExe))
+  $supportsVoice = $exeText.Contains('--voice-file')
+  $result.voice_file.supported = $supportsVoice
+  if ($supportsVoice -and $result.voice_file.wav_generated) {
+    Say 'heffy.exe mentions --voice-file; starting it with the WAV'
+    Start-HeffyApp $heffyExe ('--voice-file "' + $wavPath + '"')
+    Start-Sleep -Seconds 8
+    Update-DialogWatch
+    $result.voice_file.ran = $true
+    $result.voice_file.shot = Save-Screen '05-voice-file'
+  } elseif (-not $supportsVoice) {
+    $result.voice_file.note = 'heffy.exe has no --voice-file option (the desktop app cannot take a voice file; the brain CLI has --voice-file)'
+    Say ('voice file skipped: ' + $result.voice_file.note)
+  }
+
+  # ---------------------------------------------------------------- 11. B3: Let the model see Heffy on and off
+  $script:Phase = 'b3'
+  $script:Step = 'b3-see-heffy'
+  $panelWin = Get-HeffyWindow 'Heffy'
+  if (-not $panelWin) {
+    Start-HeffyApp $heffyExe
+    Start-Sleep -Seconds 2
+    $panelWin = Get-HeffyWindow 'Heffy'
+  }
+  $settingsBtn = $null
+  if ($panelWin) {
+    [HeffyE2E]::ForceForeground($panelWin.Handle)
+    $panelRoot = [System.Windows.Automation.AutomationElement]::FromHandle($panelWin.Handle)
+    $settingsBtn = Wait-For { Find-ByName $panelRoot 'Settings' } 10 300
+  }
+  if ($settingsBtn) {
+    $how = 'invoke'
+    if (-not (Invoke-Element $settingsBtn)) {
+      try {
+        $rc = $settingsBtn.Current.BoundingRectangle
+        Click-Point ([int]($rc.Left + $rc.Width / 2)) ([int]($rc.Top + $rc.Height / 2))
+        $how = 'click'
+      } catch { $how = 'none' }
+    }
+    $result.b3.toggle_method += ("open settings: " + $how)
+    Say ("opened Settings via " + $how)
+  } else {
+    Say 'WARNING: Settings button not found in the panel'
+  }
+  $settingsWin = Wait-For { Get-HeffyWindow 'Heffy Settings' } 12
+  if ($settingsWin) {
+    Say ("Settings window up: hwnd {0}" -f $settingsWin.Handle)
+    $settingsRoot = [System.Windows.Automation.AutomationElement]::FromHandle($settingsWin.Handle)
+    $toggleEl = Wait-For { Find-ByName $settingsRoot 'Let the model see Heffy' } 12 300
+    if ($toggleEl) {
+      for ($round = 0; $round -lt 2; $round++) {
+        $want = ($round -eq 0)
+        $label = 'on'
+        if (-not $want) { $label = 'off' }
+        $method = Toggle-Element $toggleEl $settingsWin.Handle
+        $result.b3.toggle_method += ("see_heffy " + $label + ": " + $method)
+        Say ("toggled Let the model see Heffy " + $label + " via " + $method)
+        $stateSeen = Wait-For {
+          try {
+            $j = (Read-SharedText $settingsPath) | ConvertFrom-Json
+            if ([bool]$j.see_heffy -eq $want) { return $true }
+          } catch {}
+          return $false
+        } 8 250
+        Start-Sleep -Milliseconds 900
+        if ($panelWin) {
+          [HeffyE2E]::ForceForeground($panelWin.Handle)
+          Start-Sleep -Milliseconds 500
+          $shot = Save-WindowShot $panelWin.Handle ("{0}-b3-see-heffy-{1}-panel" -f (@('06', '07')[$round]), $label)
+        } else {
+          $shot = Save-Screen ("{0}-b3-see-heffy-{1}-screen" -f (@('06', '07')[$round]), $label)
+        }
+        [void](Save-Screen ("{0}-b3-see-heffy-{1}-screen" -f (@('06', '07')[$round]), $label))
+        $stats = Get-ImageStats $shot
+        $renders = ($stats.distinct_colors -gt 25)
+        if ($want) {
+          $result.b3.see_heffy_on_setting = [bool]$stateSeen
+          $result.b3.see_heffy_on_shot = $shot
+          $result.b3.see_heffy_on_stats = $stats
+          $result.b3.panel_renders_on = $renders
+        } else {
+          $result.b3.see_heffy_off_setting = [bool]$stateSeen
+          $result.b3.see_heffy_off_shot = $shot
+          $result.b3.see_heffy_off_stats = $stats
+          $result.b3.panel_renders_off = $renders
+        }
+        Say ("see_heffy={0}: setting saved={1}, distinct colors in panel shot={2}, renders={3}" -f $label, $stateSeen, $stats.distinct_colors, $renders)
+        if ($round -eq 0) {
+          # Bring Settings back to the front before toggling again.
+          $settingsWin = Get-HeffyWindow 'Heffy Settings'
+          if ($settingsWin) {
+            [HeffyE2E]::ForceForeground($settingsWin.Handle)
+            $settingsRoot = [System.Windows.Automation.AutomationElement]::FromHandle($settingsWin.Handle)
+            $toggleEl = Wait-For { Find-ByName $settingsRoot 'Let the model see Heffy' } 5 250
+          }
+        }
+      }
+    } else {
+      Say 'WARNING: Let the model see Heffy switch not found in Settings'
+    }
+  } else {
+    Say 'WARNING: Settings window did not open'
+  }
+  Update-DialogWatch
+  Save-Screen '08-final'
+} catch {
+  $err = $_.Exception.Message
+  $script:FailStep = $script:Step
+  $script:FailReason = $err
+  Say ("ERROR: " + $err)
+  $result.errors += $err
+  try { Update-DialogWatch } catch {}
+  try { [void](Save-Screen '99-on-error') } catch {}
+} finally {
+  # ------------------------------------------------------------------ collect logs, write result
+  try {
+    $appTail = (Read-SharedText (Get-AppLogPath)) -split "`r?`n" | Where-Object { $_ -ne '' } | Select-Object -Last 60
+    $result.app_log_tail = @($appTail)
+  } catch {}
+  try {
+    $brainTail = (Read-SharedText (Get-BrainLogPath)) -split "`r?`n" | Where-Object { $_ -ne '' } | Select-Object -Last 60
+    $result.brain_log_tail = @($brainTail)
+  } catch {}
+  try { $result.fake_server.health = (Get-HttpText "http://127.0.0.1:$Port/requests") | ConvertFrom-Json } catch {}
+  try {
+    $fakeReq = Read-SharedText (Join-Path $LogsDir 'fake-requests.jsonl')
+    $reqs = @()
+    foreach ($line in ($fakeReq -split "`r?`n")) { if ($line.Trim()) { $reqs += ($line | ConvertFrom-Json) } }
+    $result.fake_server.requests = $reqs
+  } catch {}
+  $result.clicks = $script:ClicksByPhase
+  $result.dialogs = @($script:Dialogs)
+  $result.screenshots = @($script:Screenshots)
+  $requestClicks = 0
+  if ($script:ClicksByPhase.ContainsKey('request')) { $requestClicks = $script:ClicksByPhase['request'] }
+  $result.pass_checks = [ordered]@{
+    notepad_open_with_hello = [bool]$result.request.hello_found
+    zero_questions = ($script:Dialogs.Count -eq 0)
+    zero_extra_clicks = ($requestClicks -eq 0)
+    panel_renders_see_heffy_on = [bool]$result.b3.panel_renders_on
+    panel_renders_see_heffy_off = [bool]$result.b3.panel_renders_off
+  }
+  $allPass = $true
+  foreach ($k in $result.pass_checks.Keys) { if (-not $result.pass_checks[$k]) { $allPass = $false } }
+  if ($result.errors.Count -gt 0) { $allPass = $false }
+  if (-not $allPass -and -not $script:FailStep) {
+    $failed = @()
+    foreach ($k in $result.pass_checks.Keys) { if (-not $result.pass_checks[$k]) { $failed += $k } }
+    $script:FailStep = 'pass-checks'
+    if ($failed.Count -gt 0) {
+      $script:FailReason = 'failed: ' + ($failed -join ', ')
+    } else {
+      $script:FailReason = 'errors recorded without a failed check'
+    }
+  }
+  $result.pass = $allPass
+  $result.finished = (Get-Date).ToString('o')
+  $resultPath = Join-Path $Root 'result.json'
+  try {
+    $json = $result | ConvertTo-Json -Depth 12
+    [System.IO.File]::WriteAllText($resultPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Say ("wrote " + $resultPath)
+  } catch { Write-Output ("could not write result.json: " + $_.Exception.Message) }
+  Say ("PASS=" + $result.pass)
+  if ($script:FakePid) {
+    try { Stop-Process -Id $script:FakePid -Force -ErrorAction SilentlyContinue } catch {}
+  }
+  Write-E2EOutcome ([bool]$result.pass) $script:FailStep $script:FailReason
+}
+if ($result.pass) { exit 0 } else { exit 1 }
