@@ -2389,7 +2389,7 @@ mod tests {
         assert!(settings.contains("u.refusal_sentence") && settings.contains("u.refusal_action"));
         assert!(settings.contains("class: 'd preflight-sentence', role: 'status'"));
         assert!(settings.contains("send({ type: 'dismiss_update_refusal' })"));
-        assert!(settings.contains("show(pfRow, refused)"));
+        assert!(settings.contains("show(pfRow, refused && !onlyRepair)"));
         assert!(JS.contains("/* 026-L4-preflight start */") && JS.contains("/* 026-L4-preflight end */"));
         assert!(CSS.contains("/* 026-L4-preflight start */") && CSS.contains("/* 026-L4-preflight end */"));
         let contracts = lf(include_str!("../contracts.rs"));
@@ -2419,6 +2419,9 @@ mod tests {
         assert!(settings.contains("show(repairBtn, onlyRepair)"));
         assert!(settings.contains("if (onlyRepair && act !== 'open_releases') {"));
         assert!(settings.contains("show(check, false)") && settings.contains("show(again, false)"));
+        // A failed last result that offers Repair hides the preflight row,
+        // so Settings shows one recovery button, not two.
+        assert!(settings.contains("show(pfRow, refused && !onlyRepair)"));
         assert!(JS.contains("/* 026-L7-update-record start */") && JS.contains("/* 026-L7-update-record end */"));
         assert!(CSS.contains("/* 026-L7-update-record start */") && CSS.contains("/* 026-L7-update-record end */"));
         let contracts = lf(include_str!("../contracts.rs"));
