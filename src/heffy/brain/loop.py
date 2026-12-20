@@ -27,6 +27,9 @@ from ..clock import ActionTiming, SessionClock
 from .. import draw
 from ..brand import words
 from ..commands import (
+    STRING_VERBS,
+    VERB_ALIASES,
+    VERBS,
     GUIDE_VERBS,
     MAX_LABEL_CHARS,
     MAX_STROKE_POINTS,
@@ -636,8 +639,50 @@ class Brain:
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
 
     # ------------------------------------------------------------------ utils
+    # Verbs whose argument is free text (the rest of a quote-less line goes into the log as a count).
+    _TEXT_VERBS = STRING_VERBS | {"task", "label", "card", "text", "answer"}
+    # Fields of a log record that carry the model's command lines, its raw reply or its free words.
+    _LOG_LINES = ("line", "raw", "command", "text")
+    _LOG_WORDS = ("instruction", "said", "summary")
+
+    @staticmethod
+    def _text_mark(text: str) -> str:
+        return f"<text: {len(text)} chars>"
+
+    def _redact_line(self, line: str) -> str:
+        """One line of the model's reply for a log of a spoken request: the verb and numbers stay, the text
+        arguments (type text, queries, URLs, window titles, labels) become `<text: N chars>`."""
+        m = re.search(r"[\"\u201c\u201d\u201e]", line)
+        if m:
+            last = max(line.rfind(q) for q in '"\u201c\u201d\u201e')
+            closed = last > m.start()
+            inner = line[m.start() + 1 : last] if closed else line[m.start() + 1 :]
+            return line[: m.start()] + f'"{self._text_mark(inner)}"' + (line[last + 1 :] if closed else "")
+        word = re.sub(r"^[\s`*\-\d.)]*", "", line).split(" ", 1)
+        verb = word[0].lower().rstrip(":")
+        if verb in VERBS or verb in VERB_ALIASES or verb == "ink":
+            if len(word) > 1 and verb in self._TEXT_VERBS:
+                return f"{word[0]} {self._text_mark(word[1])}"
+            return line
+        return self._text_mark(line) if line.strip() else line
+
+    def _redact_words(self, value):
+        if isinstance(value, list):
+            return [self._redact_words(v) for v in value]
+        return self._text_mark(value) if isinstance(value, str) and value else value
+
     def _log(self, type_: str, **fields) -> None:
         if self.telemetry:
+            if self.is_spoken():
+                # The model may echo what the person said in a command; the action is unchanged, its log is not.
+                for k in self._LOG_LINES:
+                    if isinstance(fields.get(k), str):
+                        fields[k] = "\n".join(self._redact_line(ln) for ln in fields[k].split("\n"))
+                for k in self._LOG_WORDS:
+                    if k in fields:
+                        fields[k] = self._redact_words(fields[k])
+                if "prose" in fields:
+                    fields["prose"] = self._redact_words(fields["prose"])
             self.telemetry.event(type_, **fields)
 
     def _answers_prompt(self, keycode: int | None, at: float) -> bool:
@@ -1274,13 +1319,15 @@ class Brain:
         release that let go of a held mouse button (those run after a stop)."""
         return (self.killswitch.stopped or self.interrupted.is_set()) and not self._releasing
 
-    def _skip_stopped(self, cmd: Command, timing: ActionTiming, held: set[str] | None = None) -> None:
+    def _skip_stopped(
+        self, cmd: Command, timing: ActionTiming, held: set[str] | None = None, why: str = "interrupted"
+    ) -> None:
         """The run stopped while this line waited for the gate (the decider,
         or the user's answer): it is not sent. Not a failure or a denial, so
         an interrupt stays an interrupt and does not become a stop. `held` is
         the gate's held keys before this line's finalize."""
         timing.dispatched_t = self.clock.now()
-        timing.extra["skipped"] = "interrupted"
+        timing.extra["skipped"] = why
         if held is not None and held != self.gate.held:
             # finalize counted a hold (or a release) that never reached the OS.
             self.gate.held.clear()
@@ -1292,9 +1339,14 @@ class Brain:
         if cmd.verb == "hold" and cmd.args.get("key") == "mouse":
             self._planned_held.discard("mouse")  # the button never went down
         self._not_run(cmd)
-        self.confirmed.append(f"{cmd.as_written} (skipped: interrupted)")
-        self.print(f"  SKIPPED {cmd.raw}: stopped before it was sent")
-        self._log("stop_skipped", line=cmd.raw)
+        if why == "interrupted":
+            self.confirmed.append(f"{cmd.as_written} (skipped: interrupted)")
+            self.print(f"  SKIPPED {cmd.raw}: stopped before it was sent")
+            self._log("stop_skipped", line=cmd.raw)
+        else:
+            self.confirmed.append(f"{cmd.as_written} (skipped: {why})")
+            self.print(f"  SKIPPED {cmd.raw}: {why}")
+            self._log("stale_skipped", line=cmd.raw, reason=why)
         self._finish_timing(timing)
 
     async def _finalize(self, cmd: Command, assessed: Verdict) -> Verdict:
@@ -1984,6 +2036,7 @@ class Brain:
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
         self._amended = False  # no await between this and reading self.task below
+        planned_rev = self._request_rev  # the request revision this turn's lines are planned under
         parts = dict(
             task=self.task,
             frame=frame,
@@ -2009,6 +2062,7 @@ class Brain:
         logged = {**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
         if self.is_spoken():
             logged["task"] = self._speech_mark(self.task)
+            logged["confirmed"] = [self._redact_line(c) for c in self.confirmed]
             logged["feedback"] = [self._speech_mark(f) if f in self._speech_notes else f for f in self.feedback]
             # The task list carries the request as the task's title.
             logged["tasks_summary"] = re.sub(
@@ -2069,9 +2123,17 @@ class Brain:
                 item = await queue.get()
                 if item is None:
                     return
-                cmd, timing, assessment, plan = item
+                cmd, timing, assessment, plan, rev = item
                 if self._hold is not None:
                     await self._hold.wait()  # an overlapped step_done may still end the task
+                if rev != self._request_rev and cmd.verb != "release":
+                    # The person's words changed the request after this line was planned: it belongs to the old
+                    # request and is not sent (lines already sent stay sent; a let-go always runs). The next turn
+                    # plans again with the amended request.
+                    if assessment is not None:
+                        assessment.cancel()
+                    self._skip_stopped(cmd, timing, why="the request changed after it was planned")
+                    continue
                 await self._dispatch(cmd, timing, frame, assessment, plan)
                 if self.killswitch.stopped or timing.extra.get("skipped"):
                     continue  # the lines left in the queue are skipped as interrupted
@@ -2136,7 +2198,7 @@ class Brain:
             plan = self._plan(p)
             assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
             assessments.append(assessment)
-            queue.put_nowait((p, t, assessment, plan))
+            queue.put_nowait((p, t, assessment, plan, planned_rev))
             if p.verb == "done":
                 done_queued = True
             elif (
