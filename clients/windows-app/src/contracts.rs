@@ -1501,6 +1501,10 @@ pub struct UpdateView {
     /// The last attempt failed and this copy can install: show Repair installation.
     #[serde(default)]
     pub repair: bool,
+    /// A newer version the last check found that this copy does not download
+    /// (a developer build only says one exists); empty when there is none.
+    #[serde(default)]
+    pub available: String,
 }
 
 /// What the overlay draws. The overlay owns one click-through, top-most,
@@ -1931,3 +1935,22 @@ mod secret_tests {
         assert!(view.provider_models["openai"][0].recommended);
     }
 }
+
+/* 026-update-glow start */
+#[cfg(test)]
+mod update_glow_tests {
+    use super::UpdateView;
+
+    /// An update view from before `available` existed still parses, with no
+    /// newer version found.
+    #[test]
+    fn an_old_update_view_without_available_still_parses() {
+        let old: UpdateView =
+            serde_json::from_str(r#"{"phase":"ready","version":"0.2.7","can_install":true}"#).unwrap();
+        assert_eq!(old.available, "");
+        assert_eq!(old.version, "0.2.7");
+        let new: UpdateView = serde_json::from_str(r#"{"phase":"idle","available":"0.2.7"}"#).unwrap();
+        assert_eq!(new.available, "0.2.7");
+    }
+}
+/* 026-update-glow end */
