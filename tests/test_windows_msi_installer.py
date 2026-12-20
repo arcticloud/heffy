@@ -675,3 +675,34 @@ def test_the_readme_check_names_the_released_file_and_fails_closed():
     for line in readme.splitlines():
         if "Windows" in line and "/releases" in line:
             assert "walidboulanouar/heffy/releases" not in line, line
+
+
+def test_cleanup_uses_only_checker_made_paths_and_verifies_before_pass():
+    # Sol findings 1 and 4 on PR #64: the elevated checker never deletes a
+    # path read from the standard-user trace; it removes the temporary
+    # profile by SID, keeps the launcher admin-owned and read-only for the
+    # test account, and reports PASS only after cleanup proved the account
+    # and its profile are gone.
+    assert "Remove-Item -LiteralPath $script:SelfTestHome" not in CHECK
+    assert "Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid }" in CHECK
+    assert "Remove-CimInstance -InputObject $ProfileInfo -Confirm:$false -ErrorAction Stop" in CHECK
+    assert 'icacls.exe $AppHome /grant "$($script:SelfTestUser):(OI)(CI)M"' in CHECK
+    assert "icacls.exe $ScriptDir /grant" in CHECK and ":(OI)(CI)RX" in CHECK
+    assert "Get-LocalUser -Name $User -ErrorAction Stop" in CHECK
+    assert "net user $User /delete *> $null" not in CHECK and "net user $script:SelfTestUser /delete *>" not in CHECK
+    tail = CHECK[CHECK.rindex("} finally {") :]
+    assert "Remove-SelfTestUser" in tail
+    assert tail.index("Remove-SelfTestUser") < tail.index('"install check: PASS"')
+
+
+def test_uninstall_waits_for_the_recorded_app_and_brain_pids():
+    # Sol finding 3 on PR #64: record both process identities, require both
+    # to be alive immediately before the uninstall, and check those exact
+    # PIDs are gone afterwards (not just any heffy.exe or python.exe).
+    assert "$SelfTestPids" in CHECK and "$BrainPids" in CHECK
+    before = CHECK.index('Write-Host "uninstall, with the app and its brain running"')
+    uninstall = CHECK.index('$Code = Invoke-Msiexec @("/x"')
+    assert "Get-Process -Id $ProcId -ErrorAction SilentlyContinue" in CHECK[before:uninstall]
+    after = CHECK[uninstall:]
+    assert "Get-Process -Id $_ -ErrorAction SilentlyContinue" in after
+    assert after.index("$SelfTestPids") < after.index('throw "the uninstall did not end heffy.exe')
