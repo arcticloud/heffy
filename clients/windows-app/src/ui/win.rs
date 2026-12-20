@@ -1304,15 +1304,15 @@ impl Shell {
                 }
             }
         }
-        let tip = if self.view.wake.listening {
-            // Wake word on: the tray says the microphone is open for the name.
-            format!(
-                "Heffy: {state}. Microphone on: listening for \u{201C}{}\u{201D}, or hold {} to talk.",
-                self.view.settings.wake_word, self.extras.talk
-            )
-        } else {
-            format!("Heffy: {state}. Hold {} to talk.", self.extras.talk)
-        };
+        let tip = super::lang::tr_tip(
+            self.page_language(),
+            &state,
+            &self.extras.talk,
+            self.view
+                .wake
+                .listening
+                .then_some(self.view.settings.wake_word.as_str()),
+        );
         if tip != self.tray_tip {
             self.tray_tip = tip;
             if self.tray_added {
@@ -2273,6 +2273,7 @@ impl Shell {
     fn tray_menu(&mut self) {
         self.hide_panel();
         let items = tray_items(&self.view);
+        let lang = self.page_language();
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             for item in &items {
@@ -2280,39 +2281,79 @@ impl Shell {
                     TrayItem::Status(text) => {
                         // A normal (not greyed) line: it says what Heffy is
                         // doing today, so it stays readable.
-                        let _ = AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, &HSTRING::from(text.as_str()));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING | MF_DISABLED,
+                            0,
+                            &HSTRING::from(super::lang::tr(lang, text.as_str()).as_ref()),
+                        );
                     }
                     TrayItem::Separator => {
                         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
                     }
                     TrayItem::Fix(text) => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_FIX, &HSTRING::from(text.as_str()));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_FIX,
+                            &HSTRING::from(super::lang::tr(lang, text.as_str()).as_ref()),
+                        );
                     }
                     TrayItem::Answer => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_ANSWER, w!("Answer the question..."));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_ANSWER,
+                            &HSTRING::from(super::lang::tr(lang, "Answer the question...").as_ref()),
+                        );
                     }
                     TrayItem::Stop => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_STOP, w!("Stop"));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_STOP,
+                            &HSTRING::from(super::lang::tr(lang, "Stop").as_ref()),
+                        );
                     }
                     TrayItem::Open => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("Open Heffy"));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_OPEN,
+                            &HSTRING::from(super::lang::tr(lang, "Open Heffy").as_ref()),
+                        );
                     }
                     TrayItem::Settings => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Settings..."));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_SETTINGS,
+                            &HSTRING::from(super::lang::tr(lang, "Settings...").as_ref()),
+                        );
                     }
                     TrayItem::History => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_HISTORY, w!("History..."));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_HISTORY,
+                            &HSTRING::from(super::lang::tr(lang, "History...").as_ref()),
+                        );
                     }
                     TrayItem::Update { label, enabled } => {
                         let _ = AppendMenuW(
                             menu,
                             if *enabled { MF_STRING } else { MF_STRING | MF_GRAYED },
                             MENU_UPDATE,
-                            &HSTRING::from(label.as_str()),
+                            &HSTRING::from(super::lang::tr(lang, label.as_str()).as_ref()),
                         );
                     }
                     TrayItem::Quit => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit Heffy"));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_QUIT,
+                            &HSTRING::from(super::lang::tr(lang, "Quit Heffy").as_ref()),
+                        );
                     }
                 }
             }
