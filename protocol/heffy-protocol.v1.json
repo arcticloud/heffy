@@ -393,7 +393,7 @@
       "description": "Sent on change. With a target app, frontmost_app is the target's name or null: another app's name is never sent.",
       "type": "object", "required": ["held", "pointer"], "additionalProperties": false,
       "properties": {
-        "held": {"type": "array", "items": {"type": "string"}},
+        "talk_recording": {"type": "integer", "minimum": 1, "description": "While the talk keys are held, from a client with open.launch.early: its number of that push-to-talk recording. The brain starts an early open only with it and puts it on that task and its launch open; it forgets it at input.audio.end."}, "held": {"type": "array", "items": {"type": "string"}},
         "frontmost_app": {"type": ["string", "null"]},
         "frontmost_bundle": {"type": ["string", "null"], "maxLength": 255, "description": "The macOS bundle id of the app frontmost_app names, under the same rule (with a target app, only the target's), and only while key lines go to that app (in Background mode keys go to the app last acted on, which may be behind). The safety gate lets Return in a text area run without asking only in a short list of document and editor apps it names. Absent: unknown."},
         "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
@@ -633,7 +633,7 @@
       "x-swift": "WireCommand", "x-direction": "brain-to-client",
       "type": "object", "required": ["cmd_id", "line"], "additionalProperties": false,
       "properties": {
-        "cmd_id": {"type": "string"},
+        "recording": {"type": "integer", "minimum": 1, "description": "Only on the launch open of a task started early from a held push-to-talk recording: that recording's client.state talk_recording."}, "cmd_id": {"type": "string"},
         "line": {"type": "string"},
         "seq": {"type": "integer", "minimum": 0},
         "frame_seq": {"type": "integer", "minimum": 0},
@@ -751,7 +751,7 @@
       "x-events": ["task.updated"], "x-direction": "brain-to-client", "x-swift": "TaskUpdated",
       "type": "object", "required": ["task_id", "state", "title"], "additionalProperties": false,
       "properties": {
-        "task_id": {"type": ["integer", "string"]},
+        "recording": {"type": "integer", "minimum": 1, "description": "A task started early (keys still held) from a push-to-talk recording: that recording's client.state talk_recording. The client spends the hold launch authority only on this task's launch open with the same recording."}, "task_id": {"type": ["integer", "string"]},
         "state": {"enum": ["active", "queued", "done", "stopped"]},
         "title": {"type": "string"},
         "notes": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}]},

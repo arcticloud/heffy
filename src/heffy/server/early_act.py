@@ -117,6 +117,11 @@ def _amend_note(act: "EarlyAct", text: str, rest: str | None) -> str:
     )
 
 
+def _talk_number(value) -> int | None:
+    """client.state talk_recording when it is a recording number."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 < value < 2**53 else None
+
+
 def log_early(line: str) -> None:
     from .session import log
 
@@ -163,6 +168,10 @@ class EarlyActing:
         self._early_spent = False
         self._early_ending = True  # between input.audio.end and the first chunk of the next recording
         self._early_discarded = False  # Stop during this recording: the rest of it is dropped until input.audio.end
+        # The client's number of the held recording (client.state talk_recording) while an early start runs: the
+        # task and its launch open carry it, and the client spends its hold authority only on that open.
+        self.talk_launch_recording: int | None = None
+        self.task_recordings: dict[int, int] = {}
 
     # ------------------------------------------------------------ the gate
     def _early_ok(self) -> bool:
@@ -193,6 +202,7 @@ class EarlyActing:
         """input.audio.end: the next recording may have an act of its own. True when Stop discarded the recording
         that ends here: its release starts nothing."""
         discarded, self._early_discarded = self._early_discarded, False
+        self.state.pop("talk_recording", None)  # that number belonged to the recording ending here
         self._early_spent = False
         self._early_ending = True
         return discarded
@@ -272,6 +282,7 @@ class EarlyActing:
                 and self.launch_stage()
                 and self.launch_direct()
                 and "open.launch.early" in self.capabilities
+                and _talk_number(self.state.get("talk_recording")) is not None
             ):
                 return
         act.state = "starting"
@@ -288,7 +299,11 @@ class EarlyActing:
             self.followup_cancel_all("a new task")
             # A spoken early start has no pointer: the one sent with input.audio.end is not used for it.
             self.request_pointer = None
-            await self.start(candidate, user=True, voice=True, extra_hints=(EARLY_START_HINT,))
+            self.talk_launch_recording = _talk_number(self.state.get("talk_recording"))
+            try:
+                await self.start(candidate, user=True, voice=True, extra_hints=(EARLY_START_HINT,))
+            finally:
+                self.talk_launch_recording = None
             if act.state == "starting":
                 act.task_id = self.current
                 act.state = "instant" if self.local_tasks.get(self.current) == "command" else "started"

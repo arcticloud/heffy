@@ -108,6 +108,7 @@ mod tests {
             step_id: None,
             retry: None,
             attempt: None,
+            recording: None,
         }
     }
 

@@ -238,6 +238,7 @@ fn client_payloads_fit_the_spec() {
             }),
             frames_held: Some("a password field without bounds".into()),
             frames_held_since: Some(12.5),
+            talk_recording: Some(3),
         },
     );
     let me = TargetBinding { pid: 1, start_time: 2 };

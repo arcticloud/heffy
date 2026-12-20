@@ -115,8 +115,17 @@ class Rig:
         self.instants = []
         self.audio_bytes = 0
         self.seq = 0
+        self.talk_numbers = False  # the client reports its recording number at the press (open.launch.early)
+        self.recording = 0
+        self.held = False
 
     async def audio(self, ms):
+        if not self.held:
+            self.held = True
+            self.recording += 1
+            if self.talk_numbers:
+                state = {"held": [], "pointer": {"x": 1, "y": 1}, "talk_recording": self.recording}
+                await self.s.receive(json.dumps({"type": "client.state", "data": state}))
         for _ in range(ms // CHUNK_MS):
             self.seq += 1
             await self.s.receive(HEADER.pack(2, 0, self.seq) + voiced(CHUNK_MS))
@@ -124,6 +133,7 @@ class Rig:
             await asyncio.sleep(0.01)
 
     async def release(self):
+        self.held = False
         self.stt.total = self.audio_bytes
         await self.s.receive(json.dumps({"type": "input.audio.end", "data": {}}))
         if self.s.transcription is not None:
@@ -153,6 +163,7 @@ def make_rig(monkeypatch, stt=None, *, caps=(), mode="drive", early="on", stt_sp
     s.cfg.stt_early = early
     stt = stt or WordsSTT()
     rig = Rig(s, ws, stt)
+    rig.talk_numbers = "open.launch.early" in caps
     monkeypatch.setattr(session_mod, "make_stt", lambda *a, **k: stt)
     monkeypatch.setattr(early_mod, "make_stt", lambda *a, **k: stt)
     monkeypatch.setattr(early_mod, "PartialTicker", lambda **kw: PartialTicker(every_s=0.0, min_new_s=0.25, **kw))
@@ -451,6 +462,37 @@ def test_a_client_without_hold_authority_opens_on_the_final_once(monkeypatch):
         assert rig.started() == ["open Chrome"]
         assert rig.instants == [("open", "Chrome", True)], "the final opened Chrome once"
         assert rig.brains == []
+
+    run(go())
+
+
+def test_an_early_open_carries_the_recording_it_came_from(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT("open Chrome"), caps=LAUNCH)
+        await rig.audio(1500)
+        assert rig.started() == ["open Chrome"]
+        rows = task_rows(rig)
+        assert rows and all(r["data"].get("recording") == 1 for r in rows), rows
+        await rig.release()
+        await finish(rig)
+        assert "talk_recording" not in rig.s.state, "forgotten at input.audio.end"
+
+    run(go())
+
+
+def test_a_client_that_names_no_recording_gets_no_early_open(monkeypatch):
+    # `open.launch.early` but no talk_recording at the press: the client could not tie an early open to this
+    # recording, so it waits for the release, and the final opens Chrome once, as a launch.
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT("open Chrome"), caps=LAUNCH)
+        rig.talk_numbers = False
+        await rig.audio(2000)
+        assert rig.starts == [], "no open before the release"
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["open Chrome"]
+        assert rig.instants == [("open", "Chrome", True)]
+        assert all("recording" not in r["data"] for r in task_rows(rig))
 
     run(go())
 

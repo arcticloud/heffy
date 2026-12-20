@@ -555,7 +555,7 @@ pub struct Client<T: Transport> {
     /// its release does not take that open away.
     talk_launch: Option<u64>,
     /// Such an open kept past the release may still run until then.
-    held_task_until: Option<Instant>,
+    held_task_until: Option<(u64, Instant)>,
     /// `live.start` went out and no `live.state` came yet (until when it is
     /// waited for): audio now may be Live's, so it grants nothing.
     live_asked: Option<Instant>,
@@ -576,6 +576,7 @@ struct StateKey {
     frontmost: Option<String>,
     focus: Option<brain::AxFocus>,
     frames_held: Option<String>,
+    talk_recording: Option<u64>,
 }
 
 impl StateKey {
@@ -587,6 +588,7 @@ impl StateKey {
             frontmost: s.frontmost_app.clone(),
             focus: s.ax_focus.clone(),
             frames_held: s.frames_held.clone(),
+            talk_recording: s.talk_recording,
         }
     }
 }
@@ -1255,15 +1257,16 @@ impl<T: Transport> Client<T> {
         self.resume();
         let talk = std::mem::take(&mut self.talk_audio);
         // An open this recording's hold already matched to its task stays.
-        let held = if talk && self.talk_launch.is_some() && self.talk_launch == self.talk_held {
-            self.launch_task.take()
-        } else {
-            None
+        let held = match self.talk_launch {
+            Some(id) if talk && self.talk_held == Some(id) => self.launch_task.take().map(|task| (id, task)),
+            _ => None,
         };
         self.talk_held = None;
         self.clear_launch();
-        self.held_task_until = held.as_ref().map(|_| Instant::now() + VOICE_REQUEST_WINDOW);
-        self.launch_task = held;
+        self.held_task_until = held
+            .as_ref()
+            .map(|(id, _)| (*id, Instant::now() + VOICE_REQUEST_WINDOW));
+        self.launch_task = held.map(|(_, task)| task);
         if talk && (self.launch_step() || self.voice_act_now()) && !self.live_on() && !self.live_pending() {
             self.launch_voice = Some(("user", Instant::now() + VOICE_REQUEST_WINDOW, true));
         }
@@ -2085,12 +2088,15 @@ impl<T: Transport> Client<T> {
                     let heard = without_wake_name(&t.title, self.wake_name.as_deref());
                     if direct && self.held_grant.is_some() {
                         // A hold authority is spent only by the open itself
-                        // (`launch`), and only while its recording is held
-                        // or just released: a builtin of the person's that
-                        // is not that open can neither use nor spend it.
-                        let origin = self.launch_voice.map_or("user", |(origin, _, _)| origin);
-                        self.launch_task = Some((key.clone(), t.title.clone(), origin));
-                        self.talk_launch = self.held_grant;
+                        // (`launch`) of a task the brain started from that
+                        // very recording (`recording`), while it is held or
+                        // just released: any other builtin of the person's
+                        // can neither use nor spend it.
+                        if t.recording.is_some() && t.recording == self.held_grant {
+                            let origin = self.launch_voice.map_or("user", |(origin, _, _)| origin);
+                            self.launch_task = Some((key.clone(), t.title.clone(), origin));
+                            self.talk_launch = self.held_grant;
+                        }
                     } else if direct {
                         let (origin, _, _) = self.launch_voice.take().unwrap();
                         self.launch_task = Some((key.clone(), t.title.clone(), origin));
@@ -2583,13 +2589,16 @@ impl<T: Transport> Client<T> {
         // still held and the authority unspent, or inside the window after
         // its release.
         let now = Instant::now();
-        let held_ok = match self.talk_launch {
-            Some(id) => {
-                self.talk_held == Some(id)
+        // The open line itself must carry that recording.
+        let held_ok = match (self.talk_launch, self.held_task_until) {
+            (Some(id), _) => {
+                c.recording == Some(id)
+                    && self.talk_held == Some(id)
                     && self.held_grant == Some(id)
                     && self.launch_voice.is_some_and(|(_, until, _)| now < until)
             }
-            None => self.held_task_until.is_none_or(|until| now < until),
+            (None, Some((id, until))) => c.recording == Some(id) && now < until,
+            (None, None) => true,
         };
         if !self.launch_step() || self.live_on() || !allowed || !held_ok {
             return Err(open::LAUNCH_REFUSED.into());
@@ -2796,6 +2805,9 @@ impl<T: Transport> Client<T> {
             ax_focus,
             frames_held: self.frames_held.as_ref().map(|(why, _)| why.clone()),
             frames_held_since: self.frames_held.as_ref().map(|(_, t)| *t),
+            // The brain starts an early open only for the recording held now
+            // and puts this number on it (capability `open.launch.early`).
+            talk_recording: self.talk_held.filter(|_| self.launch_step()),
         }
     }
 

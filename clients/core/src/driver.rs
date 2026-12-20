@@ -943,7 +943,9 @@ fn request<T: Transport>(
                 kept.talk = Talk::Pressed;
             }
             c.begin_talk();
-            Ok(())
+            // The brain learns this recording's number (`talk_recording`)
+            // before it may start anything from it early.
+            c.report_state(ui).map(drop)
         }
         Inbound::Audio(audio) if c.live_on() => c.send_audio_at(&audio),
         Inbound::Audio(audio) => {

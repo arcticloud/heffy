@@ -1994,14 +1994,15 @@ impl Controller {
                 // 026-B5 review round 2: Stop sends the explicit cancel for
                 // an open follow-up recording right away, never AudioEnd.
                 self.cancel_followup("stopped");
+                // Talk sound kept here while the brain is starting, of a
+                // recording still held or already released, is dropped (its
+                // waiting end went with `pending`).
+                lock(&self.route).buffer.clear();
                 if self.listening && !self.live_on {
-                    // Stop while the talk key is held: the sound kept here
-                    // while the brain was starting is dropped, and the rest
-                    // of this recording is no longer routed anywhere.
+                    // Stop while the talk key is held: the rest of this
+                    // recording is no longer routed anywhere.
                     self.mic_gen += 1;
-                    let mut r = lock(&self.route);
-                    r.generation = self.mic_gen;
-                    r.buffer.clear();
+                    lock(&self.route).generation = self.mic_gen;
                 }
                 self.send(Inbound::Stop);
             }

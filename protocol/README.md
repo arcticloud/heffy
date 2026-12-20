@@ -305,6 +305,10 @@ wake task title keeps the words as heard, name included. With
 `open.launch.early` as well, the client already holds the talk-key authority
 while the keys are held, so the brain may start that open from a stable partial
 transcript before the release; without it the open waits for the release.
+The client names the held recording in `client.state` `talk_recording`; the
+brain starts such an open only with that number, puts it on the task
+(`task.updated` `recording`) and on its launch `open` (`recording`), and the
+client spends its hold authority only on an open with the same number.
 The launcher accepts installed apps, home folders and HTTP(S) links. Model
 commands, saved routines, History replays, MCP and Live still use the
 session's normal mode and scope. A replay the person explicitly starts from

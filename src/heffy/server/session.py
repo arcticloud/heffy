@@ -1259,6 +1259,7 @@ class Session(EarlyActing, WakeListening):
             **({"local": self.local_tasks[t.id]} if t.id in self.local_tasks else {}),
             **({"secret": True} if t.id in self.secret_tasks else {}),
             **({"planned_by": self.planned_by[t.id]} if t.id in self.planned_by else {}),
+            **({"recording": self.task_recordings[t.id]} if t.id in self.task_recordings else {}),
         )
 
     def origin_of(self, task_id):
@@ -1914,6 +1915,8 @@ class Session(EarlyActing, WakeListening):
         # or after the name) opens for real; a model, an MCP client, Live or a
         # model-added task never gets it (TASK-OPEN-APP).
         launch = (user or wake) and intent.kind == "open" and self.launch_stage() and instant.launchable(intent.text)
+        if launch and user and self.talk_launch_recording is not None:
+            self.task_recordings[t.id] = self.talk_launch_recording  # started early from that held recording
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode, instant=intent.kind)
         self.stopped.discard(t.id)
@@ -2032,6 +2035,7 @@ class Session(EarlyActing, WakeListening):
                     b.gate.mode = "off"
                     b.gate.confirmations = True
                     b.executor.launch = True
+                    b.executor.recording = self.task_recordings.get(t.id)
                 # Its clicks land where the person pointed (S12), when the
                 # person made this request with a pointer (N10).
                 # A saved routine takes no pointer: its steps change the screen.

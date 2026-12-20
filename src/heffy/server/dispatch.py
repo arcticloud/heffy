@@ -733,6 +733,8 @@ class WireSink(Executor):
         # The launch step (Session.start_instant): the person's own `open`
         # goes out with `launch` and the client opens it for real.
         self.launch = False
+        # A launch started early from a held push-to-talk recording: its number goes on the open (`recording`).
+        self.recording = None
         # The exactly-once ledger of task actions (issue #11). Each action
         # command sent through the wire carries the task's durable, globally
         # unique id and a step id bound to that one Command object (never to
@@ -976,6 +978,8 @@ class WireSink(Executor):
             item["target"] = point
         if self.launch and cmd.verb == "open":
             item["launch"] = True
+            if self.recording is not None:
+                item["recording"] = self.recording
         if cmd.verb == "copy":
             # The picture is cut from the frame the model looked at, so it is
             # exactly what it asked for and nothing the client did not send.
