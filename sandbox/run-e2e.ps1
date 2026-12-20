@@ -1134,85 +1134,58 @@ if ((Test-Elevated) -and -not $AsRestrictedToken) {
   if (-not (Test-Path -LiteralPath $heffyExe)) { throw "installed app not found: $heffyExe" }
 
   Write-EnvDiagnostics 'env-diag-parent'
-  # Diagnostic probe: does runas /trustlevel:0x20000 (a Safer restricted
-  # token) start a child from this elevated runner, and what elevation does it report?
-  try {
-    $pf = Join-Path $LogsDir 'safer-probe.txt'
-    $pc = Join-Path $LogsDir 'safer-probe.cmd'
-    if (Test-Path -LiteralPath $pf) { Remove-Item -LiteralPath $pf -Force }
-    $pt = '@echo off' + "`r`n" + 'whoami /groups > "' + $pf + '" 2>&1' + "`r`n" + 'echo probe-ok >> "' + $pf + '"' + "`r`n"
-    [System.IO.File]::WriteAllText($pc, $pt, (New-Object System.Text.ASCIIEncoding))
-    $runas = Join-Path $env:WINDIR 'System32\runas.exe'
-    $rp = Start-Process -FilePath $runas -ArgumentList ('/trustlevel:0x20000 "' + $pc + '"') -PassThru -WindowStyle Hidden
-    $rp.WaitForExit(15000) | Out-Null
-    for ($si = 0; $si -lt 20; $si++) { if (Test-Path -LiteralPath $pf) { break }; Start-Sleep -Milliseconds 500 }
-    $ex = Test-Path -LiteralPath $pf
-    $txt = ''
-    if ($ex) { try { $txt = (Read-SharedText $pf).Trim() } catch {} }
-    $sel = @()
-    if ($txt -ne '') { $sel = @($txt -split "`r?`n" | Where-Object { $_ -match 'S-1-5-32-544|S-1-16|probe-ok' } | Select-Object -First 4) }
-    $el = 'no-process'
-    try {
-      $saw = 0
-      foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { $_.CommandLine -like '*safer-probe.cmd*' })) {
-        $saw++
-        $el = 'pid ' + $p.ProcessId + ' elev ' + [HeffyE2E]::ProcessElevation($p.ProcessId) + ' session ' + $p.SessionId
-      }
-      if ($saw -eq 0) { $el = 'no-process' }
-    } catch { $el = 'err ' + $_.Exception.Message }
-    Say ("safer probe: runas exit " + $rp.ExitCode + " file " + $ex + " elev " + $el + " text '" + ($sel -join ' | ') + "'")
-  } catch { Say ("safer probe error: " + $_.Exception.Message) }
   try {
     $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $wscript = Join-Path $env:WINDIR 'System32\wscript.exe'
+    $runas = Join-Path $env:WINDIR 'System32\runas.exe'
     $scriptPath = $PSCommandPath
     if (-not $scriptPath) { $scriptPath = Join-Path $Root 'run-e2e.ps1' }
     $outLog = Join-Path $LogsDir 'restricted-child.out.log'
     $bootLog = Join-Path $LogsDir 'restricted-child.boot.log'
     foreach ($old in @($outLog, $bootLog)) { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } }
-    # cmd.exe wrapper, the same way check-msi.ps1 starts its temporary-user
-    # check: the wrapper leaves milestones in the boot log, and the child
-    # script's console output goes to the .out.log file.
+    # A cmd.exe wrapper leaves milestones in the boot log and sends the
+    # child script's console output to the .out.log file. A .vbs host starts
+    # that wrapper with a hidden window, so no console shows on the desktop
+    # while the check takes screenshots.
     $wrapper = Join-Path $LogsDir 'run-restricted.cmd'
     $childLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $scriptPath + '" -Root "' + $Root + '" -Port ' + $Port + ' -SkipInstall -AsRestrictedToken -TaskTimeoutSec ' + $TaskTimeoutSec
     $wrapperText = '@echo off' + "`r`n" + 'echo cmd-start >> "' + $bootLog + '"' + "`r`n" + '"' + $ps + '" ' + $childLine + ' > "' + $outLog + '" 2>&1' + "`r`n" + 'set HEFFY_E2E_RC=%ERRORLEVEL%' + "`r`n" + 'echo cmd-exit %HEFFY_E2E_RC% >> "' + $bootLog + '"' + "`r`n" + 'exit /b %HEFFY_E2E_RC%' + "`r`n"
     [System.IO.File]::WriteAllText($wrapper, $wrapperText, (New-Object System.Text.ASCIIEncoding))
-    $cmdExe = Join-Path $env:WINDIR 'System32\cmd.exe'
-    $cmdLine = '"' + $cmdExe + '" /d /c "' + $wrapper + '"'
-    $childPid = [HeffyE2E]::StartAsRestricted($cmdExe, $cmdLine)
-    if ($childPid -le 0) { throw ("could not start the check with a restricted token (" + [HeffyE2E]::StartRestrictedError + ")") }
-    Say ("running the check with a restricted token (TokenElevation 0); milestones go to logs\restricted-child.boot.log, console output to logs\restricted-child.out.log; token " + [HeffyE2E]::LastTokenInfo)
-    $deadline = (Get-Date).AddSeconds(45)
-    $code = -2
+    $vbs = Join-Path $LogsDir 'run-restricted.vbs'
+    $vbsText = 'Set sh = CreateObject("WScript.Shell")' + "`r`n" + 'rc = sh.Run("cmd.exe /d /c " & Chr(34) & "' + $wrapper + '" & Chr(34), 0, True)' + "`r`n" + 'WScript.Quit rc' + "`r`n"
+    [System.IO.File]::WriteAllText($vbs, $vbsText, (New-Object System.Text.ASCIIEncoding))
+    # runas /trustlevel:0x20000 runs the script host with a Safer restricted
+    # token of this user: same profile, desktop and per-user services.
+    $runasArgs = '/trustlevel:0x20000 "' + $wscript + ' //B //Nologo \"' + $vbs + '\""'
+    $rp = Start-Process -FilePath $runas -ArgumentList $runasArgs -PassThru -WindowStyle Hidden
+    $rp.WaitForExit(20000) | Out-Null
+    Say ("runas /trustlevel launch exit code " + $rp.ExitCode + "; milestones go to logs\restricted-child.boot.log, console output to logs\restricted-child.out.log")
+    $deadline = (Get-Date).AddSeconds(600)
+    $code = $null
     $t0c = Get-Date
     $loggedState = $false
     while ((Get-Date) -lt $deadline) {
-      $w = [HeffyE2E]::WaitRestricted(5000)
-      if ((-not $loggedState) -and ((Get-Date) - $t0c).TotalSeconds -ge 10) {
+      Start-Sleep -Milliseconds 2000
+      $b = ''
+      if (Test-Path -LiteralPath $bootLog) { try { $b = Read-SharedText $bootLog } catch { $b = '' } }
+      $m = [regex]::Match($b, 'cmd-exit (-?\d+)')
+      if ($m.Success) { $code = [int]$m.Groups[1].Value; break }
+      if ((-not $loggedState) -and ((Get-Date) - $t0c).TotalSeconds -ge 20) {
         $loggedState = $true
-        try {
-          $info = @(Get-CimInstance Win32_Process -Filter ("ProcessId = " + $childPid + " OR ParentProcessId = " + $childPid))
-          foreach ($p in $info) {
-            $own = ''
-            try { $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop; $own = $o.Domain + '\' + $o.User } catch {}
-            Say ("child state: {0} pid {1} ppid {2} session {3} owner {4} threads {5} cmd {6}" -f $p.Name, $p.ProcessId, $p.ParentProcessId, $p.SessionId, $own, $p.ThreadCount, $p.CommandLine)
-          }
-          $fs = @(Get-ChildItem -LiteralPath $LogsDir -Filter 'restricted-child*' | ForEach-Object { $_.Name + ':' + $_.Length })
-          Say ("child files: " + ($fs -join ', '))
-        } catch { Say ("child state error: " + $_.Exception.Message) }
+        Say ("child boot markers so far: " + ($b.Trim() -replace "`r?`n", ' | '))
       }
-      if ($w -ne -2) { $code = $w; break }
     }
-    if ($code -eq -2) {
+    if ($null -eq $code) {
       try { $boot = (Read-SharedText $bootLog).Trim() } catch { $boot = '' }
       Say ("the restricted-token child has not finished; boot markers: " + ($boot -replace "`r?`n", ' | '))
       try {
-        foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe' OR Name = 'powershell.exe' OR Name = 'conhost.exe' OR Name = 'heffy.exe' OR Name = 'python.exe'")) {
+        foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe' OR Name = 'powershell.exe' OR Name = 'wscript.exe' OR Name = 'heffy.exe' OR Name = 'python.exe'")) {
           $own = ''
           try { $o = Invoke-CimMethod -InputObject $p -MethodName GetOwner -ErrorAction Stop; $own = $o.Domain + '\' + $o.User } catch {}
-          Say ("process: {0} pid {1} ppid {2} session {3} owner {4} cmd {5}" -f $p.Name, $p.ProcessId, $p.ParentProcessId, $p.SessionId, $own, $p.CommandLine)
+          Say ("process: {0} pid {1} ppid {2} session {3} owner {4} elev {5} cmd {6}" -f $p.Name, $p.ProcessId, $p.ParentProcessId, $p.SessionId, $own, [HeffyE2E]::ProcessElevation($p.ProcessId), $p.CommandLine)
         }
       } catch { Say ("process list error: " + $_.Exception.Message) }
-      throw 'the restricted-token child did not finish within 5 minutes (see logs\restricted-child.boot.log and logs\restricted-child.out.log)'
+      throw 'the restricted-token child did not finish within 10 minutes (see logs\restricted-child.boot.log and logs\restricted-child.out.log)'
     }
     # Not Say: the child already wrote the final E2E line to the shared log.
     Write-Host ("[{0}] the restricted-token child ended with exit code {1}" -f (Get-Date -Format 'HH:mm:ss'), $code)
