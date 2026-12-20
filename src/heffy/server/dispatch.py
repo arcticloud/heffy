@@ -733,6 +733,8 @@ class WireSink(Executor):
         # The launch step (Session.start_instant): the person's own `open`
         # goes out with `launch` and the client opens it for real.
         self.launch = False
+        # A launch started early from a held push-to-talk recording: its number goes on the open (`recording`).
+        self.recording = None
         # The exactly-once ledger of task actions (issue #11). Each action
         # command sent through the wire carries the task's durable, globally
         # unique id and a step id bound to that one Command object (never to
@@ -976,6 +978,8 @@ class WireSink(Executor):
             item["target"] = point
         if self.launch and cmd.verb == "open":
             item["launch"] = True
+            if self.recording is not None:
+                item["recording"] = self.recording
         if cmd.verb == "copy":
             # The picture is cut from the frame the model looked at, so it is
             # exactly what it asked for and nothing the client did not send.
@@ -1214,6 +1218,21 @@ class SessionBrain(Brain):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
 
+    # The sentence early_act.py puts in the private hint of a continuation run: that run's request is the person's
+    # whole spoken request.
+    SPOKEN_HINT = "The person's whole spoken request was"
+
+    def is_spoken(self) -> bool:
+        """Was this request started from speech (a push to talk run that began on a partial transcript, or its
+        continuation)? Once true it stays true: the act that says so is cleared when the final transcript comes."""
+        if not self._spoken:
+            act = getattr(self.executor.s, "early_act", None) if isinstance(self.executor, WireSink) else None
+            if (act is not None and getattr(act, "brain", None) is self) or any(
+                self.SPOKEN_HINT in h for h in self.private_hints
+            ):
+                self._spoken = True
+        return self._spoken
+
     def amend_request(self, request: str, note: str) -> None:
         super().amend_request(request, note)
         if isinstance(self.executor, WireSink):
@@ -1305,12 +1324,12 @@ class SessionBrain(Brain):
             el["program"] = program[:64]
         return el
 
-    async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
+    async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None, rev=None):
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
             # one comes back through this method (cmd id, gate, client ack).
             # Guide mode refuses acting lines before they get a command id.
-            return await Brain._dispatch(self, cmd, timing, frame, assessment, plan)
+            return await Brain._dispatch(self, cmd, timing, frame, assessment, plan, rev)
         s = self.executor.s
         if (self.interrupted.is_set() or self.killswitch.stopped) and not self._releasing:
             self._not_run(cmd)
@@ -1340,7 +1359,7 @@ class SessionBrain(Brain):
         # (WireGate.check_pointer).
         s.pointing = (cmd_id, *self._pointing(cmd, frame))
         try:
-            await super()._dispatch(cmd, timing, frame, assessment, plan)
+            await super()._dispatch(cmd, timing, frame, assessment, plan, rev)
         finally:
             if s.preview_shown == cmd_id and s.sent_cmd_id != cmd_id:
                 # It showed where it would act but never went out (blocked,

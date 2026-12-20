@@ -249,6 +249,8 @@ pub struct ClientState {
     pub frames_held: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames_held_since: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talk_recording: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

@@ -1994,6 +1994,23 @@ impl Controller {
                 // 026-B5 review round 2: Stop sends the explicit cancel for
                 // an open follow-up recording right away, never AudioEnd.
                 self.cancel_followup("stopped");
+                // Talk sound kept here while the brain is starting, of a
+                // recording still held or already released, is dropped (its
+                // waiting end went with `pending`).
+                // One lock for both: a microphone chunk checks the generation
+                // and appends under this same lock, so none slips in between.
+                let held = self.listening && !self.live_on;
+                if held {
+                    // Stop while the talk key is held: the rest of this
+                    // recording is no longer routed anywhere.
+                    self.mic_gen += 1;
+                }
+                let mut r = lock(&self.route);
+                if held {
+                    r.generation = self.mic_gen;
+                }
+                r.buffer.clear();
+                drop(r);
                 self.send(Inbound::Stop);
             }
             UiAction::ConfirmReply { id, ok, injected } => self.confirm_reply(id, ok, injected),
@@ -3406,6 +3423,10 @@ impl Controller {
         self.send(Inbound::Resume);
         match self.start_mic(false) {
             Ok(()) => {
+                // The press, once the microphone really records: only this
+                // may let the brain start an open while the keys are held. A
+                // microphone that did not open grants nothing to outlive the key.
+                self.send(Inbound::TalkStart);
                 self.listening = true;
                 self.buddy(BuddyState::Listening, None);
                 log("talk: listening");

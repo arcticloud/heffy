@@ -160,6 +160,11 @@ pub const CAP_OPEN_LAUNCH: &str = "open.launch";
 /// `open.launch` keeps the older contract: a confirmed transcript before a
 /// spoken launch and the stripped request as the exact task title.
 pub const CAP_OPEN_LAUNCH_DIRECT: &str = "open.launch.direct";
+/// Sent with [`CAP_OPEN_LAUNCH_DIRECT`]: the client holds the talk-key launch
+/// authority while the keys are held, not only after the release, so the
+/// brain may start a talk-key open from a stable partial transcript while the
+/// person is still speaking. Without it the brain waits for the release.
+pub const CAP_OPEN_LAUNCH_EARLY: &str = "open.launch.early";
 /// Live mode (`live.start`, continuous audio and frames).
 pub const CAP_LIVE: &str = "live";
 /// The brain may send the Live model's voice (media kind 3).
@@ -441,6 +446,11 @@ pub struct ClientState {
     /// Session clock time the hold began.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames_held_since: Option<f64>,
+    /// While the talk keys are held: the client's number of that push-to-talk
+    /// recording (capability `open.launch.early`). The brain puts it on a
+    /// task and an `open` it starts early from that recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talk_recording: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -598,6 +608,10 @@ pub struct WireCommand {
     /// with the highest (step, attempt) it had received before capture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<u64>,
+    /// On the launch `open` of a task started early from a held push-to-talk
+    /// recording: that recording's `client.state` `talk_recording`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<u64>,
 }
 
 /// `computer.commands` `image`: a region of the frame the brain cut, as PNG.
@@ -757,6 +771,10 @@ pub struct TaskUpdated {
     /// spec. Absent from older brains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planned_by: Option<String>,
+    /// A task started early from a held push-to-talk recording: that
+    /// recording's `client.state` `talk_recording`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<u64>,
 }
 
 // The informational brain events below are decoded leniently (unknown

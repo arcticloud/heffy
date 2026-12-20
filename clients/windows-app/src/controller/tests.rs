@@ -749,7 +749,7 @@ fn hold_to_talk_streams_audio_then_ends_with_the_pointer() {
     assert_eq!(h.rec.borrow().speech_stops, 1, "the talk key silences Heffy");
     assert_eq!(h.rec.borrow().mic_starts, 1);
     assert!(h.ctl.view().listening);
-    assert_eq!(h.sent(), vec![Inbound::Resume]);
+    assert_eq!(h.sent(), vec![Inbound::Resume, Inbound::TalkStart]);
     assert!(h.overlay().contains(&OverlayCmd::State {
         state: BuddyState::Listening,
         text: None
@@ -788,6 +788,59 @@ fn audio_before_the_connection_is_buffered_and_flushed_in_order() {
     let audio: Vec<_> = sent.iter().filter(|m| matches!(m, Inbound::Audio(_))).collect();
     assert_eq!(audio.len(), 2);
     assert!(matches!(sent.last(), Some(Inbound::AudioEnd { .. })), "{sent:?}");
+}
+
+/// Stop while the talk key is held and the brain is still connecting: the
+/// sound kept here for that recording is dropped, and none said after the
+/// Stop is kept either, so the connection flushes nothing of it.
+#[test]
+fn stop_drops_the_talk_audio_buffered_while_connecting() {
+    let mut h = harness_with(accepted());
+    h.ctl.start();
+    h.act(UiAction::TalkDown);
+    (lock(&h.mic.1).as_mut().unwrap())(vec![1; 4].into());
+    h.act(UiAction::Stop);
+    (lock(&h.mic.1).as_mut().unwrap())(vec![2; 4].into());
+    h.act(UiAction::TalkUp);
+    h.brain_ready();
+    h.event(SessionEvent::Connected(created()));
+    let sent = h.sent();
+    assert!(!sent.iter().any(|m| matches!(m, Inbound::Audio(_))), "{sent:?}");
+}
+
+/// Stop after the release while the brain is still connecting: the sound
+/// of that released recording, kept here until the connection, is dropped
+/// with its waiting end, so the connection flushes nothing of it.
+#[test]
+fn stop_after_the_release_drops_the_audio_still_waiting_for_the_brain() {
+    let mut h = harness_with(accepted());
+    h.ctl.start();
+    h.act(UiAction::TalkDown);
+    (lock(&h.mic.1).as_mut().unwrap())(vec![1; 4].into());
+    h.act(UiAction::TalkUp);
+    h.act(UiAction::Stop);
+    h.brain_ready();
+    h.event(SessionEvent::Connected(created()));
+    let sent = h.sent();
+    assert!(
+        !sent
+            .iter()
+            .any(|m| matches!(m, Inbound::Audio(_) | Inbound::AudioEnd { .. })),
+        "{sent:?}"
+    );
+}
+
+/// The talk key whose microphone could not open: no press reaches the
+/// driver, so no launch authority exists to outlive the key.
+#[test]
+fn a_talk_key_whose_microphone_did_not_open_grants_nothing() {
+    let mut h = Harness::connected(accepted());
+    h.rec.borrow_mut().mic_fail = Some("The device is in use by another app.".into());
+    h.act(UiAction::TalkDown);
+    assert!(!h.ctl.view().listening);
+    assert_eq!(h.sent(), vec![Inbound::Resume], "no TalkStart without a microphone");
+    h.act(UiAction::TalkUp);
+    assert!(h.sent().is_empty());
 }
 
 #[test]
@@ -1799,6 +1852,7 @@ fn task(id: i64, state: &str, title: &str) -> SessionEvent {
         local: None,
         secret: None,
         planned_by: None,
+        recording: None,
     })
 }
 
@@ -1822,6 +1876,7 @@ fn a_task_lands_in_history_with_its_steps_and_timings() {
             step_id: None,
             retry: None,
             attempt: None,
+            recording: None,
         },
         at: Some([100.0, 200.0]),
         mapping: None,
@@ -1880,6 +1935,7 @@ fn history_keeps_how_much_was_typed_never_the_text() {
             step_id: None,
             retry: None,
             attempt: None,
+            recording: None,
         },
         at: None,
         mapping: None,
@@ -2715,6 +2771,7 @@ fn command(id: &str, line: &str) -> SessionEvent {
             step_id: None,
             retry: None,
             attempt: None,
+            recording: None,
         },
         at: None,
         mapping: None,
@@ -2961,7 +3018,8 @@ fn listening_for_the_name_shows_and_the_talk_key_takes_the_microphone() {
         vec![
             Inbound::WakeAudio(vec![9; 10].into()),
             Inbound::WakeStop,
-            Inbound::Resume
+            Inbound::Resume,
+            Inbound::TalkStart
         ],
         "wake.stop before the talk key's audio"
     );
@@ -4126,6 +4184,7 @@ fn a_wake_task_is_marked_in_history_and_not_remembered() {
         local: None,
         secret: None,
         planned_by: None,
+        recording: None,
     }));
     h.ctl.flush_history();
     let hist = crate::history::History::load_from(&h.local);
@@ -5164,6 +5223,7 @@ fn local_task(id: i64, state: &str, title: &str, local: Option<&str>, secret: bo
         local: local.map(str::to_string),
         secret: secret.then_some(true),
         planned_by: None,
+        recording: None,
     })
 }
 
@@ -6128,6 +6188,7 @@ fn dry_task(h: &mut Harness, id: i64, title: &str, origin: Option<&str>) {
             planned_by: None,
             local: None,
             secret: None,
+            recording: None,
         }));
     }
 }
@@ -6595,6 +6656,7 @@ fn history_says_whether_a_model_planned_the_task_and_which() {
             planned_by: by.map(Into::into),
             local: None,
             secret: None,
+            recording: None,
         })
     };
     h.event(ev(1, "active", "open Microsoft Edge", Some("builtin")));
@@ -6657,6 +6719,7 @@ fn launched(h: &mut Harness, id: i64, title: &str, line: &str, opened: Option<Se
             planned_by: Some("builtin".into()),
             local: None,
             secret: None,
+            recording: None,
         })
     };
     h.event(ev("active"));
@@ -6675,6 +6738,7 @@ fn launched(h: &mut Harness, id: i64, title: &str, line: &str, opened: Option<Se
             step_id: None,
             retry: None,
             attempt: None,
+            recording: None,
         },
         at: None,
         mapping: None,
@@ -6993,6 +7057,7 @@ fn do_it_for_real_opens_an_open_request_with_no_app_picked() {
             planned_by: Some("openrouter:test/planner".into()),
             local: None,
             secret: None,
+            recording: None,
         }));
     }
     // Planned by a model, not the built-in open: no app is needed any more,

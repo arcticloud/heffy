@@ -42,6 +42,10 @@ pub enum Inbound {
     AskHeardAgain {
         text: String,
     },
+    /// The talk keys went down (the app's push-to-talk handler, nothing
+    /// else): a new recording starts. Only this press may grant the launch
+    /// authority before the release; Live and wake audio never send it.
+    TalkStart,
     /// One microphone chunk, PCM16 24 kHz mono, with its captured sample bounds.
     Audio(CapturedAudio),
     /// Push to talk released; `pointer` in global points.
@@ -612,10 +616,15 @@ struct Kept {
 enum Talk {
     #[default]
     Idle,
+    /// The keys are down (`Inbound::TalkStart`), no sound yet.
+    Pressed,
     Streaming,
     Buffered(Vec<CapturedAudio>),
     /// Part of the sentence was lost offline. Ignore the tail until release.
     Interrupted,
+    /// Stop came while the keys were held: what was kept is gone, the tail
+    /// is ignored, and the release ends the recording empty.
+    Discarded,
 }
 
 fn run<T, C, B, M>(
@@ -670,7 +679,7 @@ fn run<T, C, B, M>(
             }
             Err(why) => why,
         };
-        if !matches!(kept.talk, Talk::Idle) {
+        if !matches!(kept.talk, Talk::Idle | Talk::Discarded) {
             // Neither a previous session's frame nor its buffered sound
             // can be used to start a request in a new session.
             kept.talk = Talk::Interrupted;
@@ -927,9 +936,20 @@ fn request<T: Transport>(
                 c.send_heard_replay(&text)
             }
         }
+        Inbound::TalkStart => {
+            // A new press: a recording Stop discarded is over even if its
+            // release never came.
+            if matches!(kept.talk, Talk::Idle | Talk::Discarded) {
+                kept.talk = Talk::Pressed;
+            }
+            c.begin_talk();
+            // The brain learns this recording's number (`talk_recording`)
+            // before it may start anything from it early.
+            c.report_state(ui).map(drop)
+        }
         Inbound::Audio(audio) if c.live_on() => c.send_audio_at(&audio),
         Inbound::Audio(audio) => {
-            if matches!(kept.talk, Talk::Idle) {
+            if matches!(kept.talk, Talk::Idle | Talk::Pressed) {
                 kept.talk = Talk::Buffered(Vec::new());
                 if try_fresh(c, kept, out, last_frame, Duration::ZERO)?.is_none() {
                     kept.talk = Talk::Streaming;
@@ -941,11 +961,14 @@ fn request<T: Transport>(
                     chunks.push(audio);
                     Ok(())
                 }
-                Talk::Idle | Talk::Interrupted => Ok(()),
+                Talk::Idle | Talk::Pressed | Talk::Interrupted | Talk::Discarded => Ok(()),
             }
         }
         Inbound::AudioEnd { pointer } => {
             let talk = std::mem::take(&mut kept.talk);
+            if matches!(talk, Talk::Discarded) {
+                return c.end_discarded_audio();
+            }
             if matches!(talk, Talk::Interrupted) {
                 out.send(SessionEvent::Error {
                     code: "offline".into(),
@@ -1071,7 +1094,14 @@ fn request<T: Transport>(
             let to = sound_to.map(|t| c.timestamp_at(t));
             c.send_confirm_voice(&id, ready, sound, from, to)
         }
-        Inbound::Stop => c.user_stop(),
+        Inbound::Stop => {
+            // Stop while the keys are held: none of this recording's sound
+            // may start anything at the release, buffered or still to come.
+            if matches!(kept.talk, Talk::Pressed | Talk::Buffered(_) | Talk::Streaming) {
+                kept.talk = Talk::Discarded;
+            }
+            c.user_stop()
+        }
         Inbound::Resume => {
             c.resume();
             // The app resumes for a request after the name that passed S17's
@@ -1155,6 +1185,8 @@ fn offline<T: Transport>(
             // The brain missed part of this utterance. Even if it connects
             // before release, the remaining audio alone is not a request.
             Inbound::Audio(_) => kept.talk = Talk::Interrupted,
+            // A press while offline grants nothing; its audio is interrupted.
+            Inbound::TalkStart => {}
             // A sound report for a request the lost brain will not start.
             // Listening for the name is asked again by the app once a new
             // brain says it can (S20): nothing of it is kept here.
