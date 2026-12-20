@@ -6,6 +6,9 @@ Heffy is a voice and screen assistant for Windows, with macOS support in progres
 
 It is free and open source under the MIT licence. You can read more about it at [heffy.dev](https://heffy.dev).
 
+<a href="https://go.cloudroom.dev/ua5012bd06"><img src="docs/assets/cloudroom.png" width="40" height="40" align="left" alt="Cloudroom logo"></a> **Built with [Cloudroom](https://go.cloudroom.dev/ua5012bd06).** The agents that write Heffy’s code run in Cloudroom: open-source cloud agents with any model, any harness and any subscription.
+<br clear="left">
+
 ![Heffy — you talk, and Heffy does the clicking](docs/assets/heffy-product.png)
 
 ![Heffy finds last month’s invoices and asks before sending them to Anna](docs/assets/heffy-demo.gif)
