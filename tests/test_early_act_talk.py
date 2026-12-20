@@ -1408,3 +1408,92 @@ def test_tasks_started_from_a_spoken_final_keep_its_words_out_of_the_session_log
             assert "<speech: " in log
 
     run(go())
+
+
+def test_a_bare_stop_word_after_an_open_stops_instead_of_opening_again(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT(static="open Chrome", final="Open Chrome stop"), caps=LAUNCH)
+        stops = count_stops(rig)
+        await rig.audio(1500)
+        assert rig.started() == ["open Chrome"]
+        await rig.release()
+        assert stops == [1]
+        await finish(rig)
+        assert rig.started() == ["open Chrome"]
+
+    run(go())
+
+
+def test_a_quoted_title_of_courtesy_words_is_kept(monkeypatch):
+    async def go():
+        final = "Find the song \u201cThank You\u201d"
+        rig = make_rig(monkeypatch, WordsSTT(static="Find the song", final=final))
+        await rig.audio(1500)
+        assert rig.started() == ["Find the song"]
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert [b.runs for b in rig.brains] == [["Find the song"], [final]], "the title reaches the task"
+
+    run(go())
+
+
+def test_quoted_text_keeps_its_quotes_and_words_in_the_rest():
+    from heffy.audio.early_words import rest_after, trim_connective
+
+    assert trim_connective("\u201cThank You\u201d") == "\u201cThank You\u201d"
+    assert trim_connective('and type "go and" then') == 'type "go and"'
+    assert rest_after("Find the song", "Find the song \u201cThank You\u201d") == "\u201cThank You\u201d"
+    assert rest_after("open Chrome", 'open Chrome type "go, stop"') == 'type "go, stop"'
+    assert rest_after("find x", 'find x "okay"') == '"okay"'
+
+
+def test_a_quoted_stop_word_is_not_a_stop_even_when_it_is_the_whole_rest(monkeypatch):
+    async def go():
+        rig = make_rig(monkeypatch, WordsSTT(static="Find the song", final='Find the song "stop"'))
+        stops = count_stops(rig)
+        await rig.audio(1500)
+        await rig.audio(600)
+        await rig.release()
+        assert stops == []
+        await finish(rig)
+
+    run(go())
+
+
+def test_risk_clauses_are_split_outside_quotes_only():
+    from heffy.server.early_act import _clauses, _dangerous_anywhere
+
+    assert _clauses('search for "Files. Delete documents"') == ['search for "Files. Delete documents"']
+    assert not _dangerous_anywhere('open Chrome and search for "Files. Delete documents"')
+    assert _dangerous_anywhere('search for "files". Delete documents')
+
+
+def test_a_quoted_payload_after_an_open_is_not_a_dangerous_clause(monkeypatch):
+    async def go():
+        final = 'open Chrome and search for "Files. Delete documents"'
+        rig = make_rig(monkeypatch, WordsSTT(static="open Chrome", final=final), caps=LAUNCH)
+        await rig.audio(1500)
+        assert rig.started() == ["open Chrome"]
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert len(rig.started()) == 2 and rig.started()[1].startswith('search for "Files. Delete documents')
+        assert [i[0] for i in rig.instants] == ["open"], "the open ran once"
+
+    run(go())
+
+
+def test_a_follow_on_phrase_after_an_open_is_a_new_step_not_a_longer_name(monkeypatch):
+    async def go():
+        final = "Open Chrome followed by going to Pinterest"
+        rig = make_rig(monkeypatch, WordsSTT(static="open Chrome", final=final), caps=LAUNCH)
+        await rig.audio(1500)
+        assert rig.started() == ["open Chrome"]
+        await rig.audio(600)
+        await rig.release()
+        await finish(rig)
+        assert rig.started() == ["open Chrome", "going to Pinterest"]
+        assert [i[0] for i in rig.instants] == ["open"], "the open ran once"
+
+    run(go())

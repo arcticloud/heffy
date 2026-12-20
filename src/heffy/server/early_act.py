@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 
 from .. import instant
 from ..audio.early import early_enabled
-from ..audio.early_words import StableRequest, rest_after, words
+from ..audio.early_words import StableRequest, has_quote, rest_after, words
 from ..audio.partials import PartialTicker
 from ..audio.stt import make_stt
 from ..audio.utterance import is_stop
@@ -50,15 +50,33 @@ _QUOTED = re.compile(
 )
 
 
-def _clauses(text: str) -> list[str]:
-    return [c.strip() for c in _CLAUSE_BREAK.split(text) if c and c.strip(" .!?")]
+def _clauses(text: str, *, quoted: str | None = None) -> list[str]:
+    """The clauses of `text`, cut only outside quotes: a quoted payload is one word of its clause. `quoted`: what
+    stands for every quoted span (None keeps it as it was said)."""
+    spans: list[str] = []
+
+    def hide(match: re.Match) -> str:
+        spans.append(match.group(0) if quoted is None else quoted)
+        return f"\x00{len(spans) - 1}\x00"
+
+    masked = _QUOTED.sub(hide, text)
+    parts = (c.strip() for c in _CLAUSE_BREAK.split(masked) if c and c.strip(" .!?"))
+    return [re.sub(r"\x00(\d+)\x00", lambda m: spans[int(m[1])], c) for c in parts]
 
 
 def _stops(text: str) -> bool:
     """The words ask to stop: all of them, or the last clause ("open Chrome. Cancel."), outside quotes."""
-    text = _QUOTED.sub(" x ", text)
-    parts = _clauses(text)
-    return is_stop(text) or bool(parts) and is_stop(parts[-1])
+    plain = _QUOTED.sub(" x ", text)
+    parts = _clauses(text, quoted="x")
+    return is_stop(plain) or bool(parts) and is_stop(parts[-1])
+
+
+# A new step after an open, not a longer app name ("open Chrome followed by going to Pinterest").
+_FOLLOW_ON = re.compile(r"^(?:followed\s+by|after\s+that|afterwards?|next|later)\b[\s,]*", re.I)
+_GOING = re.compile(
+    r"^(?:go(?:ing)?|open(?:ing)?|search(?:ing)?|find(?:ing)?|look(?:ing)?|navigat\w+|visit\w*|typ(?:e|ing)|click\w*)\b",
+    re.I,
+)
 
 
 _POLITE_WORDS = frozenset(("please", "thanks", "thank", "you", "now", "пожалуйста", "спасибо", "сейчас"))
@@ -66,6 +84,8 @@ _POLITE_WORDS = frozenset(("please", "thanks", "thank", "you", "now", "пожа�
 
 def _only_polite(text: str) -> bool:
     """ "please" after "open example.com" asks for nothing more."""
+    if has_quote(text):
+        return False  # a quoted title ("Thank You") is what to look for, not courtesy
     spoken = words(text)
     return bool(spoken) and all(w in _POLITE_WORDS for w in spoken)
 
@@ -390,7 +410,7 @@ class EarlyActing:
         if not text.strip() or (rest and _only_polite(rest)):
             rest = ""  # noise, empty or only "please": keep what runs
         ft = FinalText(text, rest)
-        if rest != "" and _stops(text):
+        if rest != "" and (_stops(text) or (rest and _stops(rest))):
             # "Open Chrome. Cancel.": an explicit stop is never a task. The same Stop as saying "stop".
             await self.stop()
             return True
@@ -422,8 +442,12 @@ class EarlyActing:
         if act.state == "instant":
             # An instant open has no planner to amend: the words after it are a normal new task, started once that
             # open is done.
-            if rest and self._open_target_changed(act, text, rest):
-                rest = None  # "open Google Chrome" then "Canary": the final names another app
+            if rest:
+                step = _FOLLOW_ON.sub("", rest, count=1).strip()
+                if step != rest or _GOING.match(rest):
+                    rest = step  # "followed by going to Pinterest": a new step after the finished open
+                elif self._open_target_changed(act, text, rest):
+                    rest = None  # "open Google Chrome" then "Canary": the final names another app
             if rest is None:
                 rest = text  # the final contradicts the open: do the whole final request
             self._early_act_clear(act)

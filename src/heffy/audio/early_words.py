@@ -30,6 +30,13 @@ _CONNECTIVES = frozenset(
 )
 # Punctuation around a word that is not part of how it is spelled.
 _EDGE = ',.;:!?…"“”„«»¿¡。、，！？'
+# Quote marks open and close a payload ("Thank You"): its words and marks are never trimmed.
+_QUOTE_CHARS = '"“”„«»‘’'
+_EDGE_PLAIN = "".join(c for c in _EDGE if c not in _QUOTE_CHARS)
+
+
+def has_quote(text: str) -> bool:
+    return any(c in _QUOTE_CHARS for c in text)
 
 
 def _tokens(text: str) -> list[tuple[str, list[str]]]:
@@ -82,6 +89,8 @@ def trim_connective(text: str) -> str:
     pieces = text.split()
 
     def dangling(piece: str) -> bool:
+        if has_quote(piece):
+            return False  # a quoted word ("and", "Thank You") is a payload, not a joiner
         return not _norm(piece) or _norm(piece) in _CONNECTIVES
 
     while pieces and dangling(pieces[0]):
@@ -90,8 +99,8 @@ def trim_connective(text: str) -> str:
         pieces.pop()
     if not pieces:
         return ""
-    pieces[0] = pieces[0].lstrip(_EDGE)
-    pieces[-1] = pieces[-1].rstrip(_EDGE)
+    pieces[0] = pieces[0].lstrip(_EDGE_PLAIN)
+    pieces[-1] = pieces[-1].rstrip(_EDGE_PLAIN)
     return " ".join(p for p in pieces if p)
 
 
@@ -117,7 +126,11 @@ def rest_after(started: str, final: str) -> str | None:
     if taken != len(begun):
         return None  # the end of `started` falls inside one written word
     rest = trim_connective(" ".join(p for p, _ in pieces[index:]))
-    if not rest or is_filler(rest) or not any(unicodedata.category(c)[0] in "LN" for c in rest):
+    if (
+        not rest
+        or (is_filler(rest) and not has_quote(rest))
+        or not any(unicodedata.category(c)[0] in "LN" for c in rest)
+    ):
         return ""
     return rest
 
