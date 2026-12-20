@@ -345,8 +345,9 @@ class EarlyActing:
             return None  # the final transcript failed: the app's own may never come, the run is not held for it
         return await act.final
 
-    def early_act_ended(self, t) -> None:
-        """plan() is leaving (any way): an act of this task must not outlive it or keep a final waiting."""
+    def early_act_ended(self, t, *, expired: bool = False) -> None:
+        """plan() is leaving (any way): an act of this task must not outlive it or keep a final waiting.
+        `expired`: the task's deadline (max_seconds) ended it, which is not a cancel from outside."""
         act = self.early_act
         if act is not None and act.task_id == t.id:
             act.run_state = "over"
@@ -354,9 +355,10 @@ class EarlyActing:
             if not act.final.done():
                 act.final.set_result(None)
             task = asyncio.current_task()
-            if ft is not None and act.brain is None and not act.ran and not (task and task.cancelling()):
-                # The final came while plan() still waited for its first frame, and plan() failed there: nothing of
-                # the request ran. The whole final takes today's path once this task is over.
+            cancelled = task is not None and task.cancelling() > (1 if expired else 0)
+            if ft is not None and act.brain is None and not act.ran and not cancelled:
+                # The final came while plan() still waited for its first frame, and plan() failed or ran out of time
+                # there: nothing of the request ran. The whole final takes today's path once this task is over.
                 self._early_act_clear(act)
                 self._early_late = asyncio.get_running_loop().create_task(self._early_late_final(ft.text))
                 return

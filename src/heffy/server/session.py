@@ -1627,6 +1627,8 @@ class Session(EarlyActing, WakeListening):
         except Exception:
             self.mode = previous
             raise
+        if voice and hasattr(b, "mark_spoken"):
+            b.mark_spoken()  # a request from the talk key: the session log keeps none of its words
         for hint in extra_hints:
             b.hints.append(hint)  # no user words in it: not a private hint
         for hint in private_hints:
@@ -1777,7 +1779,7 @@ class Session(EarlyActing, WakeListening):
         try:
             await self.publish_tasks()
             await self.label("Thinking")
-            async with asyncio.timeout(self.cfg.max_seconds):
+            async with asyncio.timeout(self.cfg.max_seconds) as deadline:
                 try:
                     await self.fresh(allow_held=True)  # inside: a failure here still ends an early act of this task
                     self.planning = b
@@ -1797,7 +1799,7 @@ class Session(EarlyActing, WakeListening):
                             result = await b.run(routine.request)
                 finally:
                     self.planning = None
-                    self.early_act_ended(t)
+                    self.early_act_ended(t, expired=deadline.expired())
             waiting = bool(getattr(b, "awaiting_answer", False))
             if b.cfg.guide:
                 shown = "; ".join(b.confirmed)
@@ -2472,6 +2474,8 @@ class Session(EarlyActing, WakeListening):
 
     async def close(self):
         self.early_act_stop("close")  # first: a queued early start must not run while close() awaits below
+        if self.transcription is not None and not self.transcription.done():
+            self.transcription.cancel()  # nor a final transcript that lands meanwhile (stop() below waits for it)
         async with AsyncExitStack() as cleanup:
             if self.telemetry:
                 cleanup.callback(self.telemetry.close)
