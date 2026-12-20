@@ -260,6 +260,51 @@ def test_short_download_refused(gh, feed_dir, key, tmp_path):
         update.download("0.2.0", tmp_path / "dl", "macos-arm64", feed(gh, keys))
 
 
+@pytest.mark.parametrize(
+    ("body", "match"),
+    [(DMG + b"more", "larger than the signed manifest"), (DMG[:-10], "stopped early")],
+)
+def test_download_size_mismatch_reports_only_the_signature_checked(gh, feed_dir, key, tmp_path, body, match):
+    priv, keys = key
+    d = release(feed_dir, "0.3.0", priv)
+    (d / "Heffy-macOS.dmg").write_bytes(body)
+    with pytest.raises(UpdateError, match=match) as e:
+        update.download("0.2.0", tmp_path / "dl", "macos-arm64", feed(gh, keys))
+    assert e.value.verified == {"signature": True, "sha256": False, "size": False}
+
+
+def test_download_hash_mismatch_reports_signature_and_size_checked(gh, feed_dir, key, tmp_path):
+    priv, keys = key
+    d = release(feed_dir, "0.3.0", priv)
+    (d / "Heffy-macOS.dmg").write_bytes(b"X" * len(DMG))
+    with pytest.raises(UpdateError, match="SHA-256") as e:
+        update.download("0.2.0", tmp_path / "dl", "macos-arm64", feed(gh, keys))
+    assert e.value.verified == {"signature": True, "sha256": False, "size": True}
+
+
+def test_verify_hash_mismatch_reports_signature_and_size_checked(gh, feed_dir, key, tmp_path):
+    priv, keys = key
+    release(feed_dir, "0.3.0", priv)
+    out_dir = tmp_path / "dl"
+    update.download("0.2.0", out_dir, "macos-arm64", feed(gh, keys), keep_manifest=True)
+    (out_dir / "Heffy-macOS.dmg").write_bytes(b"X" * len(DMG))
+    with pytest.raises(UpdateError, match="does not match the signed manifest") as e:
+        update.verify("0.2.0", out_dir, "macos-arm64", feed(gh, keys))
+    assert e.value.verified == {"signature": True, "sha256": False, "size": True}
+
+
+def test_signature_failure_reports_no_completed_checks(gh, feed_dir, key, tmp_path):
+    priv, keys = key
+    release(feed_dir, "0.3.0", priv, signature=sign(keygen()[0], b"other"))
+    for action in (
+        lambda: update.check("0.2.0", "macos-arm64", feed(gh, keys)),
+        lambda: update.download("0.2.0", tmp_path / "dl", "macos-arm64", feed(gh, keys)),
+    ):
+        with pytest.raises(UpdateError, match="not signed by Heffy") as e:
+            action()
+        assert e.value.verified == {"signature": False, "sha256": False, "size": False}
+
+
 def test_redirect_to_foreign_host_refused(gh, feed_dir, key, tmp_path):
     priv, keys = key
     release(feed_dir, "0.3.0", priv)
@@ -458,6 +503,30 @@ def test_cli_error_is_json_with_exit_1(gh, feed_dir, key, monkeypatch, capsys):
     assert main(["update", "check", "--json", "--current", "0.2.0", "--platform", "macos-arm64"]) == 1
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "error" and "not signed" in out["error"]
+    assert "verified" not in out
+
+
+def test_cli_error_json_reports_partial_checks_when_some_completed(gh, feed_dir, key, tmp_path, monkeypatch, capsys):
+    priv, keys = key
+    d = release(feed_dir, "0.3.0", priv)
+    (d / "Heffy-macOS.dmg").write_bytes(b"X" * len(DMG))
+    monkeypatch.setenv(update.TEST_FEED_ENV, gh.base)
+    monkeypatch.setenv(update.TEST_KEYS_ENV, str(keys))
+    args = [
+        "update",
+        "download",
+        "--json",
+        "--current",
+        "0.2.0",
+        "--platform",
+        "macos-arm64",
+        "--to",
+        str(tmp_path / "dl"),
+    ]
+    assert main(args) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "error" and out["error_class"] == "hash_mismatch"
+    assert out["verified"] == {"signature": True, "sha256": False, "size": True}
 
 
 def test_cli_parser_has_update():

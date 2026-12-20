@@ -117,11 +117,6 @@ pub fn version(text: &str) -> Option<(u32, u32, u32)> {
     Some((n[0], n[1], n[2]))
 }
 
-/// Strictly newer and both well formed: never a downgrade or the same version again.
-pub fn is_newer(candidate: &str, current: &str) -> bool {
-    matches!((version(candidate), version(current)), (Some(c), Some(v)) if c > v)
-}
-
 /// A file name the brain may write: the manifest's ASSET_NAME, and an `.msi`.
 pub fn safe_name(name: &str) -> bool {
     let b = name.as_bytes();
@@ -132,10 +127,6 @@ pub fn safe_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
         && !name.contains("..")
         && name.to_ascii_lowercase().ends_with(".msi")
-}
-
-fn sha_hex(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 // ------------------------------------------------------------- the answer
@@ -181,6 +172,8 @@ struct Raw {
     path: Option<String>,
     message: Option<String>,
     error: Option<String>,
+    #[serde(default)]
+    verified: Option<RawVerified>,
 }
 
 #[derive(Deserialize)]
@@ -590,13 +583,17 @@ fn run_update(
 ) -> Outcome {
     let result: Result<Outcome, retry::Failure> = retry::retry(
         |attempt| {
+            let mut error_flags = (false, false, false);
             let r = match run() {
                 Ok(out) => match parse(&out, current) {
-                    Outcome::Failed(m) => Err(retry::Failure {
-                        class: retry::error_class_of(&out).unwrap_or_else(|| retry::classify(&m)),
-                        retry_after: retry::retry_after_of(&out),
-                        message: m,
-                    }),
+                    Outcome::Failed(m) => {
+                        error_flags = error_checks(&out);
+                        Err(retry::Failure {
+                            class: retry::error_class_of(&out).unwrap_or_else(|| retry::classify(&m)),
+                            retry_after: retry::retry_after_of(&out),
+                            message: m,
+                        })
+                    }
                     o => Ok(o),
                 },
                 Err(e) => Err(retry::Failure {
@@ -620,7 +617,10 @@ fn run_update(
                         size,
                     )
                 }
-                Err(f) => (false, f.class, f.message.clone(), String::new(), false, false, false),
+                Err(f) => {
+                    let (sig, sha, size) = error_flags;
+                    (false, f.class, f.message.clone(), String::new(), sig, sha, size)
+                }
             };
             report(retry::AttemptRecord {
                 attempt: attempt + 1,
@@ -1812,5 +1812,82 @@ mod page_tests {
             }
         );
         assert_eq!(p(r#"{"type":"update_notice_shown"}"#), UiAction::UpdateNoticeShown);
+    }
+}
+
+/// Strictly newer and both well formed: never a downgrade or the same version again.
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    matches!((version(candidate), version(current)), (Some(c), Some(v)) if c > v)
+}
+
+fn sha_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+#[derive(Deserialize)]
+struct RawVerified {
+    #[serde(default)]
+    signature: bool,
+    #[serde(default)]
+    sha256: bool,
+    #[serde(default)]
+    size: bool,
+}
+
+/// Which checks the brain's error answer says completed. Only an explicit
+/// `verified` object counts; a missing or unreadable answer claims nothing.
+fn error_checks(stdout: &str) -> (bool, bool, bool) {
+    let Some(line) = stdout.lines().rev().map(str::trim).find(|l| l.starts_with('{')) else {
+        return (false, false, false);
+    };
+    let Ok(raw) = serde_json::from_str::<Raw>(line) else {
+        return (false, false, false);
+    };
+    match raw.verified {
+        Some(v) => (v.signature, v.sha256, v.size),
+        None => (false, false, false),
+    }
+}
+
+#[cfg(test)]
+mod partial_check_tests {
+    use super::*;
+
+    fn record_for(stdout: &str) -> retry::AttemptRecord {
+        let mut reports = Vec::new();
+        run_update("0.2.5", || Ok(stdout.to_string()), &mut |_| {}, &mut |r| {
+            reports.push(r)
+        });
+        assert_eq!(reports.len(), 1);
+        reports.remove(0)
+    }
+
+    #[test]
+    fn a_failed_update_reports_only_the_checks_that_completed() {
+        let size = record_for(
+            r#"{"status":"error","error":"The download was larger than the signed manifest says, so it was refused and deleted.","error_class":"size_mismatch","verified":{"signature":true,"sha256":false,"size":false}}"#,
+        );
+        assert!(!size.ok && size.class == retry::ErrorClass::SizeMismatch);
+        assert!(size.verified_signature && !size.verified_sha256 && !size.verified_size);
+
+        let hash = record_for(
+            r#"{"status":"error","error":"The download does not match the signed manifest (SHA-256), so it was refused and deleted.","error_class":"hash_mismatch","verified":{"signature":true,"sha256":false,"size":true}}"#,
+        );
+        assert!(!hash.ok && hash.class == retry::ErrorClass::HashMismatch);
+        assert!(hash.verified_signature && !hash.verified_sha256 && hash.verified_size);
+
+        let verify = record_for(
+            r#"{"status":"error","error":"The installer does not match the signed manifest, so it was not installed.","error_class":"hash_mismatch","verified":{"signature":true,"sha256":false,"size":true}}"#,
+        );
+        assert!(verify.verified_signature && !verify.verified_sha256 && verify.verified_size);
+    }
+
+    #[test]
+    fn a_legacy_error_without_verified_fields_claims_no_checks() {
+        let legacy = record_for(
+            r#"{"status":"error","error":"The download was larger than the signed manifest says, so it was refused and deleted.","error_class":"size_mismatch"}"#,
+        );
+        assert!(!legacy.ok && legacy.class == retry::ErrorClass::SizeMismatch);
+        assert!(!legacy.verified_signature && !legacy.verified_sha256 && !legacy.verified_size);
     }
 }
