@@ -561,6 +561,7 @@ class Brain:
         self.user_idle = user_idle
         self.confirmed: list[str] = []
         self.feedback: list[str] = []
+        self._amended = False  # an amend_request the next prompt has not yet carried
         self.transcript: list[str] = []
         self.hints: list[str] = []
         # Hints that go to the model but stay out of run logs (the user's memory).
@@ -680,6 +681,13 @@ class Brain:
             if text.strip() != self.task.strip():
                 self.feedback.append(f"The user finished speaking; full request: {text!r}")
                 self.task = text
+
+    def amend_request(self, request: str, note: str) -> None:
+        """The person kept talking after this run started: `request` is now the whole request. The next prompt
+        carries it and `note` (what changed). A done that was planned before it was read is not accepted."""
+        self.task = request
+        self.feedback.append(note)
+        self._amended = True
 
     def _cursor_px(self, frame: Frame) -> tuple[int, int] | None:
         if not self.cursor or frame.display is None:
@@ -1951,6 +1959,7 @@ class Brain:
             )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
+        self._amended = False  # no await between this and reading self.task below
         parts = dict(
             task=self.task,
             frame=frame,
@@ -2764,7 +2773,7 @@ class Brain:
                     turn_task.cancel()
                     await asyncio.gather(turn_task, return_exceptions=True)
                     raise
-                if p is not None and p >= self.cfg.early_done_threshold:
+                if p is not None and p >= self.cfg.early_done_threshold and not self._amended:
                     turn_task.cancel()
                     await asyncio.gather(turn_task, return_exceptions=True)
                     self._hold = None
@@ -2861,6 +2870,11 @@ class Brain:
                 self._log("asked", turn=turn, said=self.said[-1])
                 break
             if self._done_summary is not None:
+                if self._amended and turn < self.cfg.max_turns:
+                    # The request changed while this turn was being planned; the model has not seen the new words.
+                    self._done_summary = None
+                    self._log("amend_not_done", turn=turn)
+                    continue
                 summary = self._done_summary
                 acted = self._last_mutating_cmd is not None
                 if (self.cfg.verify_done or acted) and await self._settle():
