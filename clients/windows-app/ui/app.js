@@ -2884,7 +2884,6 @@
       const refused = !!u.refusal_code;
       setText(pfSent, u.refusal_sentence || '');
       setText(pfBtn, u.refusal_action || '');
-      show(pfRow, refused);
       /* 026-L4-preflight end */
       setText(title, 'Heffy ' + (v.version || ''));
       const busy = u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'verifying' || u.phase === 'installing';
@@ -2934,6 +2933,11 @@
         show(again, false);
       }
       /* 026-L7-update-record end */
+      /* 026-L4-preflight start */
+      // Repair installation is the one recovery button after a failed
+      // update, so the refusal row steps aside while Repair is offered.
+      show(pfRow, refused && !onlyRepair);
+      /* 026-L4-preflight end */
       show(restart, u.phase === 'ready' && !u.admin);
       /* 026-L7-update-record start */
       // A failed result with the kept update ready offers Repair as the one
