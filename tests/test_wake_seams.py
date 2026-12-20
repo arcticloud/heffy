@@ -27,7 +27,7 @@ from heffy.server import wake_listen
 from test_gate_focus_holds import LOW
 from test_elements import client
 from test_server import frame, send
-from test_wake import QUIET, SPEECH, ScriptedDetector, mic, new_session, settle
+from test_wake import END, QUIET, SPEECH, ScriptedDetector, mic, new_session, settle
 from brain_host import as_brain_host
 
 
@@ -115,7 +115,7 @@ async def _heard(monkeypatch, s, said="open the browser"):
     monkeypatch.setattr(session_mod, "make_stt", lambda *_: SimpleNamespace(transcribe=transcribe))
     await s.receive(json.dumps({"type": "wake.start", "data": {"words": ["Heffy"]}}))
     await s.receive(mic(ScriptedDetector.NAME))
-    for c in [SPEECH] * 20 + [QUIET] * 65:
+    for c in [SPEECH] * 20 + [QUIET] * END:
         await s.receive(mic(c))
     await settle()
 
