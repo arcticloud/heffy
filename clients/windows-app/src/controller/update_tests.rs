@@ -1127,6 +1127,61 @@ fn the_last_update_result_shows_in_one_sentence_and_repair_only_after_a_failure(
     }
 }
 
+/// A failed startup verification is shown in Settings over the install result
+/// it kept, and offers Repair installation.
+#[test]
+fn a_failed_startup_verification_is_shown_over_a_previous_install_result() {
+    let mut h = harness_with(accepted());
+    let meta = |reason: &str, ok: bool| crate::update::retry::RecordMeta {
+        reason: reason.into(),
+        verified_signature: true,
+        verified_sha256: ok,
+        verified_size: ok,
+        reboot: false,
+        declined: false,
+    };
+    crate::update::retry::record_update_result_with(
+        &h.local,
+        &crate::update::retry::Attempt {
+            stage: "install",
+            attempt: 1,
+            error_class: "",
+            ok: true,
+            message: "Updated Heffy.".into(),
+            current: "0.2.5".into(),
+            version: "0.9.0".into(),
+            started: 10.0,
+            at: 12.0,
+        },
+        &meta("updated", true),
+    )
+    .unwrap();
+    crate::update::retry::record_update_result_with(
+        &h.local,
+        &crate::update::retry::Attempt {
+            stage: "verify",
+            attempt: 1,
+            error_class: "hash_mismatch",
+            ok: false,
+            message: "The installer does not match the signed manifest, so it was not installed.".into(),
+            current: "0.2.5".into(),
+            version: "0.9.0".into(),
+            started: 20.0,
+            at: 21.0,
+        },
+        &meta("hash_mismatch", false),
+    )
+    .unwrap();
+    h.ctl.start();
+    let v = h.ctl.view().update.clone();
+    assert!(!v.last_result_ok, "the failed verification is the last result");
+    assert_eq!(
+        v.last_result,
+        "The update to 0.9.0 failed because the download did not match its signature."
+    );
+    assert!(v.repair, "a failed verification offers Repair");
+}
+
 /// A failed download left an honest failure beside a kept download that still
 /// passes the brain's checks. Repair installation verifies it again with the
 /// same checks and, when they pass, installs that kept MSI without checking
@@ -1759,6 +1814,77 @@ fn worker_failures_without_an_attempt_are_still_recorded() {
         ),
         (Some("verify"), Some(2), Some("bad_signature"))
     );
+}
+
+/// Missing-attempt download and verify failures are recorded and shown in
+/// Settings even when the updates folder cannot be opened, so the result file
+/// is written beside it instead of being lost.
+#[cfg(windows)]
+#[test]
+fn missing_attempt_failures_are_shown_beside_an_unopenable_updates_folder() {
+    let read_json = |h: &Harness| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(h.local.join(crate::update::retry::RESULT_FILE)).unwrap())
+            .unwrap()
+    };
+    let break_folder = |h: &Harness| {
+        let dir = updates_dir(h);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, b"not a folder").unwrap();
+    };
+    // Download: the folder becomes unopenable after the stage started.
+    let mut h = Harness::connected(accepted());
+    h.act(UiAction::CheckUpdates { injected: false });
+    update(&mut h, UpdateMsg::Checked(Outcome::Available(offer("0.9.0"))));
+    assert_eq!(h.ctl.view().update.phase, "downloading");
+    break_folder(&h);
+    update(
+        &mut h,
+        UpdateMsg::Downloaded(Outcome::Failed(
+            "The updates folder is not a plain private folder of this account, so Heffy does not update from it."
+                .into(),
+        )),
+    );
+    let raw = read_json(&h);
+    assert_eq!(
+        (raw["stage"].as_str(), raw["ok"].as_bool(), raw["attempt"].as_u64()),
+        (Some("download"), Some(false), Some(1))
+    );
+    let v = h.ctl.view().update.clone();
+    assert!(
+        v.last_result.contains("updates folder"),
+        "the failed download is shown: {}",
+        v.last_result
+    );
+    assert!(v.repair, "a terminal worker failure offers Repair");
+
+    // Verify: the kept files are there, then the folder becomes unopenable
+    // before the worker's failure arrives.
+    let mut h = harness_with(accepted());
+    let dir = updates_dir(&h);
+    std::fs::create_dir_all(&dir).unwrap();
+    leave_download(&dir);
+    h.ctl.start();
+    assert_eq!(h.ctl.view().update.phase, "verifying");
+    break_folder(&h);
+    update(
+        &mut h,
+        UpdateMsg::Verified(Outcome::Failed(
+            "The updates folder or the downloaded installer can be changed by other accounts, so it was not installed."
+                .into(),
+        )),
+    );
+    let raw = read_json(&h);
+    assert_eq!(
+        (raw["stage"].as_str(), raw["ok"].as_bool(), raw["attempt"].as_u64()),
+        (Some("verify"), Some(false), Some(1))
+    );
+    let v = h.ctl.view().update.clone();
+    assert!(
+        v.last_result.contains("updates folder"),
+        "the failed verification is shown: {}",
+        v.last_result
+    );
+    assert!(v.repair, "a failed verification offers Repair");
 }
 
 /// An elevated copy does not read (or show) the last result file at all.

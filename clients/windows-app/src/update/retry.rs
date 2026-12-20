@@ -398,10 +398,12 @@ pub struct UpdateRecord {
 }
 
 impl UpdateRecord {
-    /// The record that is the last update outcome: a startup verification
-    /// shows the install outcome it kept beside it, when there is one.
+    /// The record that is the last update outcome: a successful startup
+    /// verification shows the install outcome it kept beside it, when there is
+    /// one. A failed verification is the outcome itself.
     pub fn effective(&self) -> &UpdateRecord {
         if self.stage == "verify"
+            && self.ok
             && let Some(p) = &self.previous
             && p.stage == "install"
         {
@@ -644,10 +646,11 @@ pub const RESULT_MAX_BYTES: u64 = 64 * 1024;
 ///
 /// On Windows the validated folder chain from the drive down to `Heffy` and
 /// `updates` is held while the file beside it is read through one no-reparse
-/// handle, and the byte cap is enforced on that same handle.
+/// handle, and the byte cap is enforced on that same handle. When the updates
+/// folder cannot be opened, the file beside it is still read.
 #[cfg(windows)]
 fn result_json(local_dir: &Path) -> Option<serde_json::Value> {
-    let _held = super::Folder::open(local_dir, false).ok().flatten()?;
+    let _held = super::Folder::open(local_dir, false).ok().flatten();
     let data = super::folder::read_plain_capped(&local_dir.join(RESULT_FILE), RESULT_MAX_BYTES)?;
     serde_json::from_slice(&data).ok()
 }
@@ -732,28 +735,42 @@ pub fn record_update_result_with(local_dir: &Path, a: &Attempt<'_>, meta: &Recor
     write_result_file(local_dir, &text)
 }
 
-/// Write the result file so that no link on the way, and no link in its
-/// place, can send the write anywhere else: the folders from the drive down
-/// to `local_dir` are opened and held themselves (no junction, no symlink,
-/// none swapped while they are held, see [`super::Folder::open`]), and the
-/// file is created under a fresh, exclusive name and then moved over the old
-/// one — a link at the old name is replaced, never written through.
+/// Write the result file so that no link at its place can send the write
+/// anywhere else: when the folders from the drive down to `local_dir` can be
+/// opened they are held themselves (no junction, no symlink, none swapped
+/// while they are held, see [`super::Folder::open`]), and the file is created
+/// under a fresh, exclusive name and then moved over the old one — a link at
+/// the old name is replaced, never written through. When the updates folder
+/// cannot be opened, the file is still written beside it.
 #[cfg(windows)]
 fn write_result_file(local_dir: &Path, text: &[u8]) -> Result<(), String> {
-    // The updates folder inside is created or held for this: opening it is
-    // what walks and holds the whole chain. It is the same folder every
-    // check creates; a record is never written while updates are off.
-    let Some(_held) = super::Folder::open(local_dir, true).map_err(|e| e.to_string())? else {
-        return Err("the updates folder is missing".into());
-    };
-    replace_new(&local_dir.join(RESULT_FILE), text)
+    write_result_file_beside(local_dir, text, super::Folder::open(local_dir, true))
 }
 
 /// The same write where no validated folder chain exists (other systems):
 /// an exclusive new temporary file, then a rename over the old name.
 #[cfg(not(windows))]
 fn write_result_file(local_dir: &Path, text: &[u8]) -> Result<(), String> {
-    std::fs::create_dir_all(local_dir).map_err(|e| e.to_string())?;
+    write_result_file_beside::<super::Folder>(local_dir, text, Ok(None))
+}
+
+/// Write the result file beside `local_dir\updates`, keeping a held folder
+/// alive through the write when there is one. When the updates folder could
+/// not be opened or was refused, `local_dir` is still created if needed and
+/// the result file is written beside it, because the record is never worth
+/// losing over the folder check.
+pub(super) fn write_result_file_beside<H>(
+    local_dir: &Path,
+    text: &[u8],
+    held: Result<Option<H>, String>,
+) -> Result<(), String> {
+    let _held = match held {
+        Ok(Some(held)) => Some(held),
+        Ok(None) | Err(_) => {
+            std::fs::create_dir_all(local_dir).map_err(|e| e.to_string())?;
+            None
+        }
+    };
     replace_new(&local_dir.join(RESULT_FILE), text)
 }
 
