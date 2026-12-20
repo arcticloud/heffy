@@ -1,22 +1,10 @@
-# README diagrams: preview v2
+# README diagrams: preview v3
 
-## How it works: A (row)
-![](img/how-A.webp)
+## 1. Three scenes with arrows
+![](img/how-1.webp)
 
-## How it works: B (loop)
-![](img/how-B.webp)
+## 2. One scene, dotted flight path
+![](img/how-2.webp)
 
-## How it works: C (line)
-![](img/how-C.webp)
-
-## What stays on your PC
-![](img/privacy.webp)
-
-## Architecture
-![](img/architecture.webp)
-
-## Installer checks
-![](img/installer.webp)
-
-## Feature icons
-![](img/spots-sheet.png)
+## 3. Three scenes, repeat loop over step 2
+![](img/how-3.webp)
