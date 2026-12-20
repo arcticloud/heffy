@@ -206,34 +206,26 @@ fn expand_user_path(value: &str, profile: Option<&str>) -> Result<String, String
     Ok(joined.to_string_lossy().into_owned())
 }
 
-/// POSIX home expansion: `~` and `~/...` name `HOME`, other `~user` forms
-/// are refused; `~\...` stays a literal relative name, as Python's
-/// `expanduser` leaves it. A missing or empty `HOME` is an error, never the
-/// current folder.
 #[cfg(not(windows))]
 fn expand_user_path(value: &str, profile: Option<&str>) -> Result<String, String> {
     if value == "~" || value.starts_with("~/") {
-        let home = match profile {
-            Some(home) if !home.is_empty() => home,
-            _ => return Err("cannot resolve ~: HOME is not set".into()),
-        };
+        let home = profile
+            .filter(|h| !h.is_empty())
+            .ok_or("cannot resolve ~: HOME is not set")?;
         if !Path::new(home).is_absolute() {
-            return Err(format!(
-                "--out path cannot be resolved: {value} (HOME is not an absolute path)"
-            ));
+            return Err(format!("--out path cannot be resolved: {value} (HOME is not absolute)"));
         }
         if value == "~" || value == "~/" {
-            return Ok(home.to_string());
+            return Ok(home.into());
         }
-        let tail = &value[2..];
-        let tail_path = Path::new(tail);
-        if tail_path
+        let tail = Path::new(&value[2..]);
+        if tail
             .components()
             .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
         {
             return Err(format!("--out path cannot be resolved: {value}"));
         }
-        let joined = Path::new(home).join(tail_path);
+        let joined = Path::new(home).join(tail);
         if !joined.starts_with(Path::new(home)) {
             return Err(format!("--out path cannot be resolved: {value}"));
         }
@@ -932,15 +924,15 @@ mod tests {
     #[test]
     fn posix_tilde_errors_name_home_and_unsupported_user_paths() {
         let resolve = |p: &Path| -> Result<PathBuf, String> { Ok(Path::new("/work/project").join(p)) };
-        let home = Some("/home/ann");
+        let home = Some("/home/Ann");
         // `~` and `~/x` use HOME.
         assert_eq!(
             out_path_with(&["diagnostics", "export", "--out", "~"], home, &resolve),
-            Ok("/home/ann".into())
+            Ok("/home/Ann".into())
         );
         assert_eq!(
             out_path_with(&["diagnostics", "export", "--out", "~/x"], home, &resolve),
-            Ok("/home/ann/x".into())
+            Ok("/home/Ann/x".into())
         );
         // HOME unset or empty is an error, not the current folder.
         for profile in [None, Some("")] {
