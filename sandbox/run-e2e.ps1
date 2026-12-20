@@ -736,6 +736,51 @@ function Save-HeffyHeapStrings([string]$Name = 'heffy-heap') {
   } catch {}
 }
 
+function Write-EnvDiagnostics([string]$Name) {
+  # Why the real backends start or fail on this machine: OS edition, the
+  # Graphics Capture services and what GraphicsCaptureSession::IsSupported says.
+  $out = @()
+  try {
+    $id = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $out += ("who=" + $id + " session=" + [System.Diagnostics.Process]::GetCurrentProcess().SessionId + " elevated=" + (Test-Elevated))
+    try {
+      $os = Get-CimInstance Win32_OperatingSystem
+      $out += ("os=" + $os.Caption + " | " + $os.Version + " | build " + $os.BuildNumber)
+    } catch {}
+    $out += ("capture dll=" + (Test-Path -LiteralPath (Join-Path $env:WINDIR 'System32\CaptureService.dll')) + " gfx=" + (Test-Path -LiteralPath (Join-Path $env:WINDIR 'System32\GraphicsCapture.dll')))
+    try {
+      $svcs = @(Get-CimInstance Win32_Service | Where-Object { $_.Name -match '^(CaptureService|GraphicsPerfSvc|FrameServer)' } | ForEach-Object { $_.Name + ':' + $_.State + ':' + $_.StartMode })
+      $out += ("services=" + ($svcs -join '; '))
+    } catch { $out += ("services error: " + $_.Exception.Message) }
+    try {
+      $keys = @()
+      foreach ($k in @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^(CaptureService|GraphicsPerfSvc|FrameServer)' })) {
+        $p = Get-ItemProperty $k.PSPath
+        $keys += ($k.PSChildName + ':Start=' + $p.Start + ',Type=' + $p.Type + ',Flags=' + $p.UserServiceFlags)
+      }
+      $out += ("registry=" + ($keys -join '; '))
+    } catch { $out += ("registry error: " + $_.Exception.Message) }
+    try {
+      $procs = @(Get-Process explorer, dwm -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName + ':' + $_.Id + ':s' + $_.SessionId })
+      $out += ("processes=" + ($procs -join '; '))
+    } catch {}
+    try {
+      $t = [Windows.Graphics.Capture.GraphicsCaptureSession, Windows.Graphics.Capture, ContentType = WindowsRuntime]
+      $v = $t::IsSupported()
+      $out += ("IsSupported=" + $v)
+    } catch {
+      $e = $_.Exception
+      $hr = ''
+      try { $hr = ('0x{0:X8}' -f $e.HResult) } catch {}
+      $inner = ''
+      try { if ($e.InnerException) { $inner = $e.InnerException.Message } } catch {}
+      $out += ("IsSupported failed: " + $e.Message + " | inner=" + $inner + " | hr=" + $hr)
+    }
+  } catch { $out += ("probe error: " + $_.Exception.Message) }
+  try { [System.IO.File]::WriteAllLines((Join-Path $LogsDir ($Name + '.txt')), [string[]]$out, (New-Object System.Text.UTF8Encoding($false))) } catch {}
+  if ($Name -eq 'env-diag-parent') { foreach ($l in $out) { Write-Host ("[env] " + $l) } }
+}
+
 function Find-ByName($ElRoot, [string]$Name) {
   try {
     $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $Name)
@@ -961,6 +1006,7 @@ if ((Test-Elevated) -and -not $AsTestUser) {
     $heffyExe = Join-Path $env:ProgramFiles 'Heffy\bin\heffy.exe'
     if (-not (Test-Path -LiteralPath $heffyExe)) { throw "installed app not found: $heffyExe" }
 
+    Write-EnvDiagnostics 'env-diag-parent'
     $testUser = New-StandardTestUser
     $script:TestUserSid = $testUser.sid
     Say ("granting {0} modify rights on {1}" -f $testUser.name, $Root)
@@ -1048,6 +1094,7 @@ $result = [ordered]@{
 }
 
 try {
+  if ($AsTestUser) { Write-EnvDiagnostics 'env-diag-child' }
   # ---------------------------------------------------------------- 1. MSI
   $script:Phase = 'install'
   $script:Step = 'install'
