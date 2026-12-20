@@ -245,9 +245,7 @@ def test_ready_line_russian_uses_the_reference_templates(tmp_path):
   const sharedApp = (s) => (s.capture_mode === 'private' && String(s.private_app || '').trim()) || '';
 """
     js = (
-        "const src = require('fs').readFileSync("
-        + json.dumps(str(APP_JS.parent / "i18n.js"))
-        + ", 'utf8');\n"
+        "const src = require('fs').readFileSync(" + json.dumps(str(APP_JS.parent / "i18n.js")) + ", 'utf8');\n"
         "const makeI18n = new Function(src + '\\nreturn makeI18n;')();\n"
         "const LX = makeI18n("
         + json.dumps(table)
