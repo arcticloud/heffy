@@ -1214,6 +1214,11 @@ class SessionBrain(Brain):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
 
+    def amend_request(self, request: str, note: str) -> None:
+        super().amend_request(request, note)
+        if isinstance(self.executor, WireSink):
+            self.executor.request_text = request
+
     def frontmost_app(self):
         """The client's last report (client.state); None in Private mode when
         another app is in front, or before the first report."""
