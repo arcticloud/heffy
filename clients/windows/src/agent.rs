@@ -158,6 +158,7 @@ fn resolve_out(
     }
 }
 
+#[cfg(windows)]
 fn usable_profile<'a>(profile: Option<&'a str>, value: &str) -> Result<&'a str, String> {
     match profile {
         Some(profile) if !profile.is_empty() && Path::new(profile).is_absolute() => Ok(profile),
@@ -207,34 +208,41 @@ fn expand_user_path(value: &str, profile: Option<&str>) -> Result<String, String
 
 /// POSIX home expansion: `~` and `~/...` name `HOME`, other `~user` forms
 /// are refused; `~\...` stays a literal relative name, as Python's
-/// `expanduser` leaves it.
+/// `expanduser` leaves it. A missing or empty `HOME` is an error, never the
+/// current folder.
 #[cfg(not(windows))]
 fn expand_user_path(value: &str, profile: Option<&str>) -> Result<String, String> {
-    if value == "~" {
-        return Ok(usable_profile(profile, value)?.to_string());
-    }
-    let Some(tail) = value.strip_prefix("~/") else {
-        if value.starts_with('~') && !value.starts_with("~\\") {
+    if value == "~" || value.starts_with("~/") {
+        let home = match profile {
+            Some(home) if !home.is_empty() => home,
+            _ => return Err("cannot resolve ~: HOME is not set".into()),
+        };
+        if !Path::new(home).is_absolute() {
+            return Err(format!(
+                "--out path cannot be resolved: {value} (HOME is not an absolute path)"
+            ));
+        }
+        if value == "~" || value == "~/" {
+            return Ok(home.to_string());
+        }
+        let tail = &value[2..];
+        let tail_path = Path::new(tail);
+        if tail_path
+            .components()
+            .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
+        {
             return Err(format!("--out path cannot be resolved: {value}"));
         }
-        return Ok(value.to_string());
-    };
-    let profile = usable_profile(profile, value)?;
-    if tail.is_empty() {
-        return Ok(profile.to_string());
+        let joined = Path::new(home).join(tail_path);
+        if !joined.starts_with(Path::new(home)) {
+            return Err(format!("--out path cannot be resolved: {value}"));
+        }
+        return Ok(joined.to_string_lossy().into_owned());
     }
-    let tail_path = Path::new(tail);
-    if tail_path
-        .components()
-        .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir))
-    {
-        return Err(format!("--out path cannot be resolved: {value}"));
+    if value.starts_with('~') && !value.starts_with("~\\") {
+        return Err("~user paths are not supported, write the full path".into());
     }
-    let joined = Path::new(profile).join(tail_path);
-    if !joined.starts_with(Path::new(profile)) {
-        return Err(format!("--out path cannot be resolved: {value}"));
-    }
-    Ok(joined.to_string_lossy().into_owned())
+    Ok(value.to_string())
 }
 
 fn parse_diagnostics(
@@ -918,6 +926,40 @@ mod tests {
         assert!(out_path_with(&["diagnostics", "export", "--out", "x.zip"], home, &fail).is_err());
         let stays_relative = |p: &Path| -> Result<PathBuf, String> { Ok(p.to_path_buf()) };
         assert!(out_path_with(&["diagnostics", "export", "--out", "x.zip"], home, &stays_relative).is_err());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn posix_tilde_errors_name_home_and_unsupported_user_paths() {
+        let resolve = |p: &Path| -> Result<PathBuf, String> { Ok(Path::new("/work/project").join(p)) };
+        let home = Some("/home/ann");
+        // `~` and `~/x` use HOME.
+        assert_eq!(
+            out_path_with(&["diagnostics", "export", "--out", "~"], home, &resolve),
+            Ok("/home/ann".into())
+        );
+        assert_eq!(
+            out_path_with(&["diagnostics", "export", "--out", "~/x"], home, &resolve),
+            Ok("/home/ann/x".into())
+        );
+        // HOME unset or empty is an error, not the current folder.
+        for profile in [None, Some("")] {
+            for path in ["~", "~/x"] {
+                assert_eq!(
+                    out_path_with(&["diagnostics", "export", "--out", path], profile, &resolve),
+                    Err("cannot resolve ~: HOME is not set".into()),
+                    "{path:?} with {profile:?}"
+                );
+            }
+        }
+        // `~user/x` is not expanded.
+        for path in ["~ann", "~ann/x"] {
+            assert_eq!(
+                out_path_with(&["diagnostics", "export", "--out", path], home, &resolve),
+                Err("~user paths are not supported, write the full path".into()),
+                "{path:?}"
+            );
+        }
     }
 
     #[test]
