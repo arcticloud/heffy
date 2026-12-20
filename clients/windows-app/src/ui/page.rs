@@ -13,6 +13,38 @@ use serde::Serialize;
 const TEMPLATE: &str = include_str!("../../ui/index.html");
 const CSS: &str = include_str!("../../ui/style.css");
 const JS: &str = include_str!("../../ui/app.js");
+const I18N_JS: &str = include_str!("../../ui/i18n.js");
+
+/// The Russian table, one file per area (so tasks never edit the same file): a flat
+/// object, the exact English text to its Russian text.
+const RU_FILES: [&str; 8] = [
+    include_str!("../../ui/i18n/ru/common.json"),
+    include_str!("../../ui/i18n/ru/onboarding.json"),
+    include_str!("../../ui/i18n/ru/brain.json"),
+    include_str!("../../ui/i18n/ru/consent.json"),
+    include_str!("../../ui/i18n/ru/notices.json"),
+    include_str!("../../ui/i18n/ru/panel.json"),
+    include_str!("../../ui/i18n/ru/messages.json"),
+    include_str!("../../ui/i18n/ru/settings.json"),
+];
+
+/// The page languages: `en` (the text in the code) and `ru`.
+pub fn page_language(lang: &str) -> &'static str {
+    if lang == "ru" { "ru" } else { "en" }
+}
+
+/// The merged Russian table as JSON for the page's data element: `<` escaped so
+/// no text can end the element. A file that is not a JSON object adds nothing
+/// (a test pins that none is broken).
+fn ru_table_json() -> String {
+    let mut all = serde_json::Map::new();
+    for src in RU_FILES {
+        if let Ok(serde_json::Value::Object(m)) = serde_json::from_str(src) {
+            all.extend(m);
+        }
+    }
+    serde_json::Value::Object(all).to_string().replace('<', "\\u003c")
+}
 
 /// The fonts of Settings > Appearance (SIL OFL 1.1, the licence next to each
 /// family in `fonts/`), cut to the weights and letters the pages use
@@ -99,9 +131,14 @@ impl PageKind {
     }
 }
 
-/// The page for `kind`. `nonce` goes into the CSP and on the inline style
-/// and script; `backdrop` lets the window's Mica / acrylic show through.
+/// The English page for `kind` (what the tests and the first start use).
 pub fn html(kind: PageKind, nonce: &str, backdrop: bool) -> String {
+    html_for(kind, nonce, backdrop, "en")
+}
+
+/// The page for `kind` in `lang` (`en` or `ru`; anything else is `en`).
+pub fn html_for(kind: PageKind, nonce: &str, backdrop: bool, lang: &str) -> String {
+    let lang = page_language(lang);
     // Fonts come only inline, and only where a page has them.
     let fonts = if with_fonts(kind) { "data:" } else { "'none'" };
     let csp = format!(
@@ -115,6 +152,7 @@ pub fn html(kind: PageKind, nonce: &str, backdrop: bool) -> String {
         .replace("{{BACKDROP}}", if backdrop { "1" } else { "0" })
         .replace("{{TITLE}}", kind.title())
         .replace("{{NONCE}}", nonce)
+        .replace("{{LANG}}", lang)
         // The companions' drawings (Settings, onboarding) and the app mark,
         // as data the script reads; built in, `<` escaped.
         .replacen(
@@ -122,6 +160,8 @@ pub fn html(kind: PageKind, nonce: &str, backdrop: bool) -> String {
             &crate::companion::page_json(matches!(kind, PageKind::Settings | PageKind::Onboarding)),
             1,
         )
+        // The Russian table (an empty object in English); before the last three.
+        .replacen("{{I18N}}", &if lang == "ru" { ru_table_json() } else { "{}".into() }, 1)
         // Last: the fonts, stylesheet and script are inserted whole, never
         // scanned for placeholders.
         .replacen(
@@ -130,7 +170,7 @@ pub fn html(kind: PageKind, nonce: &str, backdrop: bool) -> String {
             1,
         )
         .replacen("{{CSS}}", CSS, 1)
-        .replacen("{{JS}}", JS, 1)
+        .replacen("{{JS}}", &format!("{I18N_JS}\n{JS}"), 1)
 }
 
 /// A fresh nonce: 128 random bits from the OS-seeded hasher keys, hex.
@@ -2457,5 +2497,53 @@ mod tests {
         // A bare message (no click proof) is taken as made by a program.
         let bare: crate::contracts::UiAction = serde_json::from_str(r#"{"type":"repair_installation"}"#).unwrap();
         assert_eq!(bare, crate::contracts::UiAction::RepairInstallation { injected: true });
+    }
+
+    /// 027-i18n-core: the page language and the inlined Russian table ride in
+    /// every page; English gets an empty table, an unknown language is English.
+    #[test]
+    fn the_page_language_and_the_table_ride_in_the_page() {
+        for k in PageKind::ALL {
+            let en = html(k, "n", false);
+            assert!(en.contains("<html lang=\"en\""), "{k:?}");
+            assert!(en.contains("id=\"i18n-data\">{}</script>"), "{k:?}");
+            assert!(!en.contains("{{"), "no placeholder left in {k:?}");
+            assert_eq!(en.matches("function makeI18n(").count(), 1, "{k:?}");
+
+            let ru = html_for(k, "n", false, "ru");
+            assert!(ru.contains("<html lang=\"ru\""), "{k:?}");
+            let open = "<script type=\"application/json\" id=\"i18n-data\">";
+            let start = ru.find(open).expect("the table element") + open.len();
+            let end = start + ru[start..].find("</script>").unwrap();
+            let v: serde_json::Value = serde_json::from_str(&ru[start..end]).expect("valid JSON");
+            assert!(v.is_object(), "the table of {k:?} is a JSON object");
+            assert!(!ru.contains("{{"), "no placeholder left in {k:?}");
+            assert_eq!(ru.matches("function makeI18n(").count(), 1, "{k:?}");
+
+            let xx = html_for(k, "n", false, "xx");
+            assert!(xx.contains("lang=\"en\""), "{k:?}");
+            assert!(!xx.contains("lang=\"ru\""), "{k:?}");
+            assert!(!xx.contains("{{"), "no placeholder left in {k:?}");
+            assert_eq!(xx.matches("function makeI18n(").count(), 1, "{k:?}");
+        }
+    }
+
+    /// 027-i18n-core: every Russian table file is a flat object of strings and
+    /// no key lives in two files, so the merged table loses none.
+    #[test]
+    fn the_russian_files_are_flat_objects_with_no_shared_key() {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut total = 0;
+        for src in RU_FILES {
+            let v: serde_json::Value = serde_json::from_str(src).expect("a Russian table file is valid JSON");
+            let obj = v.as_object().expect("a Russian table file is a JSON object");
+            for (k, val) in obj {
+                assert!(val.is_string(), "the value of {k:?} is a string");
+                assert!(seen.insert(k.clone()), "the key {k:?} is in two files");
+            }
+            total += obj.len();
+        }
+        let merged: serde_json::Value = serde_json::from_str(&ru_table_json()).expect("the merged table is JSON");
+        assert_eq!(total, merged.as_object().expect("the merged table is an object").len());
     }
 }

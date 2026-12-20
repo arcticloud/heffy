@@ -7,6 +7,16 @@
 (() => {
   const PAGE = document.documentElement.dataset.page;
   const WV = window.chrome && window.chrome.webview;
+  // The language layer (ui/i18n.js is inlined before this script). Without it
+  // (the Node tests load this file alone) every text stays English.
+  const LX = typeof I18N !== 'undefined' ? I18N : {
+    lang: 'en', missing: [],
+    tr: (s) => s,
+    f: (s, ...a) => String(s).replace(/\{(\d+)\}/g, (m, i) => (a[+i] === undefined ? m : a[+i])),
+    nodes: (s, slots) => String(s).split(/\{([A-Za-z][\w-]*)\}/).map((p, i) => (i % 2 ? (slots || {})[p] : p)).filter((p) => p !== '' && p != null),
+    raw: (s) => new String(s),
+  };
+  const TRANSLATED_ATTRS = new Set(['title', 'aria-label', 'placeholder', 'alt']);
   // What changes the agent's own safety (settings, keys, mode, the screen
   // sharing consent) goes only from a person's own input event: never from
   // an event a script made (isTrusted false) or from no event at all.
@@ -45,21 +55,21 @@
       for (const [k, v] of Object.entries(props)) {
         if (v == null || v === false) continue;
         if (k === 'class') el.className = v;
-        else if (k === 'text') el.textContent = v;
+        else if (k === 'text') el.textContent = LX.tr(v);
         else if (k === 'style') for (const [p, x] of Object.entries(v)) el.style.setProperty(p, x);
         else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
         else if (k === 'value') el.value = v;
-        else el.setAttribute(k, v === true ? '' : v);
+        else el.setAttribute(k, v === true ? '' : TRANSLATED_ATTRS.has(k) ? LX.tr(v) : v);
       }
     }
     for (const k of kids.flat(Infinity)) {
       if (k == null || k === false) continue;
-      el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+      el.append(k instanceof Node ? k : document.createTextNode(typeof k === 'string' ? LX.tr(k) : String(k)));
     }
     return el;
   }
   const show = (el, yes) => el.classList.toggle('hidden', !yes);
-  const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const setText = (el, t) => { const s = LX.tr(t); if (el.textContent !== s) el.textContent = s; };
 
   const I = {
     gear: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v1.6M8 12.9v1.6M14.5 8h-1.6M3.1 8H1.5M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1M12.6 12.6l-1.1-1.1M4.5 4.5L3.4 3.4" stroke-linecap="round"/><circle cx="8" cy="8" r="4.6"/></svg>',
