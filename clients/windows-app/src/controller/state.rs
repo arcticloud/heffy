@@ -4595,6 +4595,8 @@ impl Controller {
                 }
                 self.apply_background_request();
             }
+            // 027-speech-fallback-app handles this.
+            SessionEvent::SpeechFallback => {}
             SessionEvent::Nack { scope, .. } => {
                 self.trace(format!("nack:{scope:?}"));
                 if scope == NackScope::Escape && self.live_on {

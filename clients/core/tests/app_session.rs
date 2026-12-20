@@ -730,6 +730,44 @@ fn brain_events_reach_the_sink_and_nothing_piles_up() {
     assert!(!c.task_running() && !c.live_on());
 }
 
+#[test]
+fn an_audio_error_with_the_speech_fallback_flag_asks_the_app_for_help() {
+    let (mut c, mut brain, events) = app_session(app_config());
+    // The flag arrives with an audio error: the error first, as always,
+    // then the one event that asks the app to help.
+    brain.say(
+        "error",
+        json!({"code": "audio", "message": "No key for OpenAI speech. See Settings.", "speech_fallback": true}),
+    );
+    c.pump(T).unwrap();
+    let seen = take(&events);
+    assert!(
+        matches!(&seen[..], [SessionEvent::Error { code, .. }, SessionEvent::SpeechFallback] if code == "audio"),
+        "{seen:?}"
+    );
+    // Without the flag, or with it false, only the error comes.
+    brain.say("error", json!({"code": "audio", "message": "No speech heard"}));
+    c.pump(T).unwrap();
+    brain.say(
+        "error",
+        json!({"code": "audio", "message": "Speech service timed out. Try again.", "speech_fallback": false}),
+    );
+    c.pump(T).unwrap();
+    let seen = take(&events);
+    assert!(
+        matches!(&seen[..], [SessionEvent::Error { .. }, SessionEvent::Error { .. }]),
+        "{seen:?}"
+    );
+    // The flag only counts on an audio error: any other code ignores it.
+    brain.say(
+        "error",
+        json!({"code": "missing_key", "message": "No key", "speech_fallback": true}),
+    );
+    c.pump(T).unwrap();
+    let seen = take(&events);
+    assert!(matches!(&seen[..], [SessionEvent::Error { .. }]), "{seen:?}");
+}
+
 /// Review fix round 2, finding 10: a silent recording during an active task
 /// is answered with the task's own label (here "Working"), never
 /// "Listening". The client keeps the task's queued commands, held input and
