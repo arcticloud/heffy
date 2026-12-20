@@ -90,7 +90,8 @@ def test_the_disclosure_in_english_is_unchanged():
     )
     assert "go('voice', 'I understand')" in js
     assert "LX.tr('Read the whole text first')" in js
-    assert "LX.f(active ? 'Sending {0} to {1}' : 'Shared with {0} when you ask: {1}', LX.tr(what), listWords(r)) + LX.tr(stays)" in js
+    assert "LX.f('Sending {0} to {1}', LX.tr(what), listWords(r)) + LX.tr(stays)" in js
+    assert "LX.f('Shared with {0} when you ask: {1}', listWords(r), LX.tr(what)) + LX.tr(stays)" in js
     assert "LX.f(active ? 'Private: {0} only, sending to {1}' : 'Private: {0} only, goes to {1}', s.private_app, listWords(r))" in js
 
 
@@ -240,7 +241,7 @@ for (const c of cases) {
   assert.match(ruGoes, /[\u0400-\u04FF]/, 'Russian goesText is not Russian: ' + c.name + ' -> ' + ruGoes);
 }
 assert.deepStrictEqual(ruCur.LX.missing, [], 'every string of the block is in the table');
-assert.strictEqual(enCur.LX.missing, []);
+assert.deepStrictEqual(enCur.LX.missing, []);
 process.stdout.write('ok');
 """
     script = (
