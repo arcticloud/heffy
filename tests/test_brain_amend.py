@@ -297,3 +297,57 @@ def test_lines_an_obsolete_prompt_queued_are_not_sent_after_the_amend():
     assert len(downs) == 1  # the line already sent stays sent, the ones planned for the old request do not run
     assert result.status == "done" and len(provider.calls) == 2
     assert f"Task: {NEW}" in told(provider, 1)  # and the amended request is planned again
+
+
+# ------------------------------------------------------------------ round 3
+def test_a_spoken_log_is_redacted_by_the_command_grammar_not_by_quotes():
+    brain, _, _, _ = make(["x"])
+    brain.mark_spoken()
+    red = brain._redact_line
+    for line in (
+        "write zebra quartz",
+        'write "zebra quartz"',
+        "finish zebra quartz",
+        "type #7 zebra quartz",
+        "type(zebra quartz)",
+        "search for zebra quartz",
+        "- find zebra quartz",
+        "open https://example.com/zebra",
+        "say zebra quartz",
+        "a sentence about zebra",
+    ):
+        assert "zebra" not in red(line), line
+    assert red("write zebra quartz").startswith("write <text: ")
+    assert red("finish zebra").startswith("finish <text: ")
+    assert red("type #7 zebra") == "type #7 <text: 5 chars>"
+    assert red("click 10 20") == "click 10 20"  # a verb with no text keeps its numbers
+    assert red("press ctrl+c") == "press ctrl+c"
+
+
+def test_a_command_waiting_at_the_gate_is_dropped_when_the_request_changes(tmp_path):
+    brain, provider, backend, _ = make(["click 10 10\n", 'done "ok"\n'], max_turns=2)
+    orig = brain.gate.finalize
+    seen = []
+
+    async def finalize(cmd, v):
+        out = await orig(cmd, v)
+        if not seen:
+            seen.append(cmd)
+            brain.amend_request(NEW, NOTE)  # the person's words arrive while the gate answers
+        return out
+
+    brain.gate.finalize = finalize
+    result = asyncio.run(brain.run("open Chrome"))
+    assert not [e for e in backend.posted if e.kind == "mouse_down"]  # the obsolete click never went out
+    assert len(provider.calls) == 2 and f"Task: {NEW}" in told(provider, 1)
+    assert result.status == "done"
+
+
+def test_a_stale_done_on_the_last_turn_does_not_use_up_the_turn_limit():
+    brain, _, _, _ = make(["x"], max_turns=1)
+    provider = AmendingProvider(['done "old"\n', 'done "the whole request"\n'], on_call=1)
+    provider.brain = brain
+    brain.provider = provider
+    result = asyncio.run(brain.run("open Chrome"))
+    assert len(provider.calls) == 2 and f"Task: {NEW}" in told(provider, 1)
+    assert result.status == "done" and result.summary == "the whole request"

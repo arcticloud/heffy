@@ -1320,12 +1320,12 @@ class SessionBrain(Brain):
             el["program"] = program[:64]
         return el
 
-    async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
+    async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None, rev=None):
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
             # one comes back through this method (cmd id, gate, client ack).
             # Guide mode refuses acting lines before they get a command id.
-            return await Brain._dispatch(self, cmd, timing, frame, assessment, plan)
+            return await Brain._dispatch(self, cmd, timing, frame, assessment, plan, rev)
         s = self.executor.s
         if (self.interrupted.is_set() or self.killswitch.stopped) and not self._releasing:
             self._not_run(cmd)
@@ -1355,7 +1355,7 @@ class SessionBrain(Brain):
         # (WireGate.check_pointer).
         s.pointing = (cmd_id, *self._pointing(cmd, frame))
         try:
-            await super()._dispatch(cmd, timing, frame, assessment, plan)
+            await super()._dispatch(cmd, timing, frame, assessment, plan, rev)
         finally:
             if s.preview_shown == cmd_id and s.sent_cmd_id != cmd_id:
                 # It showed where it would act but never went out (blocked,
