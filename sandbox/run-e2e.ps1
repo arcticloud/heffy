@@ -92,6 +92,7 @@ $ShotsDir = Join-Path $Root 'shots'
 New-Item -ItemType Directory -Force -Path $LogsDir, $ShotsDir | Out-Null
 
 $script:RunLog = Join-Path $LogsDir 'run-e2e.log'
+if ($AsRestrictedToken) { $script:RunLog = Join-Path $LogsDir 'run-e2e-child.log' }
 function Boot([string]$Message) {
   # Early markers of the restricted-token child run: written
   # directly and unbuffered, so a hang before the first log line is visible.
@@ -816,13 +817,24 @@ function Click-Point([int]$X, [int]$Y) {
   Say ("click at {0},{1} (phase {2})" -f $X, $Y, $script:Phase)
 }
 
+function Save-Png($Bitmap, [string]$Path) {
+  # GDI+ Save(path) can fail with "A generic error occurred in GDI+" when the
+  # file already exists or the token is restricted; encode to memory first and
+  # write the bytes, which also gives a readable error if the write is denied.
+  $ms = New-Object System.IO.MemoryStream
+  try {
+    $Bitmap.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+    [System.IO.File]::WriteAllBytes($Path, $ms.ToArray())
+  } finally { $ms.Dispose() }
+}
+
 function Save-Screen([string]$Name) {
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.CopyFromScreen($b.X, $b.Y, 0, 0, (New-Object System.Drawing.Size $b.Width, $b.Height))
   $path = Join-Path $ShotsDir ($Name + '.png')
-  $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+  Save-Png $bmp $path
   $g.Dispose()
   $bmp.Dispose()
   [void]$script:Screenshots.Add($path)
@@ -844,7 +856,7 @@ function Save-WindowShot([IntPtr]$Handle, [string]$Name) {
   $g = [System.Drawing.Graphics]::FromImage($bmp)
   $g.CopyFromScreen($left, $top, 0, 0, (New-Object System.Drawing.Size $w, $h))
   $path = Join-Path $ShotsDir ($Name + '.png')
-  $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+  Save-Png $bmp $path
   $g.Dispose()
   $bmp.Dispose()
   [void]$script:Screenshots.Add($path)
@@ -1142,7 +1154,8 @@ if ((Test-Elevated) -and -not $AsRestrictedToken) {
     if (-not $scriptPath) { $scriptPath = Join-Path $Root 'run-e2e.ps1' }
     $outLog = Join-Path $LogsDir 'restricted-child.out.log'
     $bootLog = Join-Path $LogsDir 'restricted-child.boot.log'
-    foreach ($old in @($outLog, $bootLog)) { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } }
+    $childLog = Join-Path $LogsDir 'run-e2e-child.log'
+    foreach ($old in @($outLog, $bootLog, $childLog)) { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } }
     # A cmd.exe wrapper leaves milestones in the boot log and sends the
     # child script's console output to the .out.log file. A .vbs host starts
     # that wrapper with a hidden window, so no console shows on the desktop
@@ -1175,6 +1188,15 @@ if ((Test-Elevated) -and -not $AsRestrictedToken) {
         Say ("child boot markers so far: " + ($b.Trim() -replace "`r?`n", ' | '))
       }
     }
+    # The child logs to its own file (the parent keeps run-e2e.log open between
+    # lines); copy the child's lines into the shared log in order.
+    $childLines = @()
+    try { if (Test-Path -LiteralPath $childLog) { $childLines = @((Read-SharedText $childLog) -split "`r?`n" | Where-Object { $_ -ne '' }) } } catch {}
+    if ($childLines.Count -eq 0) {
+      try { $childLines = @((Read-SharedText $outLog) -split "`r?`n" | Where-Object { $_ -ne '' }) } catch {}
+    }
+    $sharedLog = Join-Path $LogsDir 'run-e2e.log'
+    foreach ($cl in $childLines) { Add-Content -LiteralPath $sharedLog -Value $cl -Encoding UTF8 }
     if ($null -eq $code) {
       try { $boot = (Read-SharedText $bootLog).Trim() } catch { $boot = '' }
       Say ("the restricted-token child has not finished; boot markers: " + ($boot -replace "`r?`n", ' | '))
@@ -1235,7 +1257,7 @@ try {
   $result.msi = $msi.FullName
   $result.msi_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $msi.FullName).Hash
   Say ("MSI: {0} sha256 {1}" -f $msi.FullName, $result.msi_sha256)
-  Save-Screen '00-before-install'
+  if (-not $AsRestrictedToken) { Save-Screen '00-before-install' }
 
   # ---------------------------------------------------------------- 2. install
   if (-not $SkipInstall) {
@@ -1260,7 +1282,7 @@ try {
   if (-not $result.install.installed_exe) { throw "installed app not found: $heffyExe" }
   if (-not $result.install.bundled_python) { throw "bundled python not found: $bundlePy" }
   Say ("installed: {0} (sha256 {1})" -f $heffyExe, (Get-FileHash -Algorithm SHA256 -LiteralPath $heffyExe).Hash)
-  Save-Screen '01-installed-desktop'
+  if (-not $AsRestrictedToken) { Save-Screen '01-installed-desktop' }
 
   # ---------------------------------------------------------------- 4. fake server
   $script:Step = 'fake-server'
