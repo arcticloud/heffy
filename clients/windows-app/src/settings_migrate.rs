@@ -31,9 +31,10 @@ type Step = fn(&mut Settings);
 /// The chain, in order. Step 1 (everything before 0.2.6 → 0.2.6) is the
 /// acting default of 0.2.5: [`crate::seal::acting_default`]. Step 2
 /// (0.2.6 schema 2 → 3) adds opt-in crash reports, off for every profile
-/// that existed before them. A later schema appends its step here and bumps
-/// [`CURRENT`] with it.
-const STEPS: &[Step] = &[step_acting_default, step_crash_reports_off];
+/// that existed before them. Step 3 (0.2.6 schema 3 -> 4) moves the old
+/// default Live model to the faster one. A later schema appends its step
+/// here and bumps [`CURRENT`] with it.
+const STEPS: &[Step] = &[step_acting_default, step_crash_reports_off, step_live_model_faster];
 
 fn step_acting_default(s: &mut Settings) {
     if let Some(moved) = crate::seal::acting_default(s) {
@@ -45,6 +46,16 @@ fn step_acting_default(s: &mut Settings) {
 /// every profile that migrates. It never turns anything on.
 fn step_crash_reports_off(s: &mut Settings) {
     s.crash_reports = false;
+}
+
+/// 0.2.7 Live model: the faster Gemini Live model is the default now. A
+/// profile that still holds exactly the old default moves to it; any other
+/// value (a choice of the person, OpenAI Realtime, "off") stays. If the
+/// faster model cannot connect the brain falls back to the old one by itself.
+fn step_live_model_faster(s: &mut Settings) {
+    if s.live_provider == "gemini-live:gemini-4-live" {
+        s.live_provider = "gemini-live:gemini-live-1".into();
+    }
 }
 
 /// The schema version of a raw document (the file's JSON or the protected
@@ -422,7 +433,7 @@ mod tests {
         let v1 = json!({"mode": "dry-run"});
         let s = Settings::default();
         let first = at_start(&s, Some(&v1), Some(&v1));
-        assert_eq!(first.ran, vec![2, CURRENT]);
+        assert_eq!(first.ran, vec![2, 3, CURRENT]);
         let done = first.settings.as_ref().unwrap();
         assert_eq!(done.schema_version, CURRENT);
         assert!(!done.crash_reports, "crash reports stay off after migration");
@@ -451,7 +462,7 @@ mod tests {
             ..Default::default()
         };
         let first = at_start(&s, Some(&v1), Some(&v1));
-        assert_eq!(first.ran, vec![CURRENT], "only the crash-reports step ran");
+        assert_eq!(first.ran, vec![3, CURRENT], "the crash-reports and Live steps ran");
         let after = first.settings.expect("stamped");
         assert_eq!(after.schema_version, CURRENT);
         assert_eq!(after.mode, s.mode, "no value changed");
@@ -472,7 +483,7 @@ mod tests {
         s.acting_default = true;
         let v2 = json!({"schema_version": 2, "crash_reports": true});
         let m = at_start(&s, Some(&v2), Some(&v2));
-        assert_eq!(m.ran, vec![CURRENT], "step 2 ran");
+        assert_eq!(m.ran, vec![3, CURRENT], "steps 3 and 4 ran");
         let after = m.settings.expect("migrated and stamped");
         assert_eq!(after.schema_version, CURRENT);
         assert!(!after.crash_reports, "off after migration");
@@ -497,5 +508,51 @@ mod tests {
         assert!(m.future && m.settings.is_none() && m.ran.is_empty());
         // The chain never downgrades a stamp, whatever the other document says.
         assert!(future(Some(&v99), None) && future(None, Some(&v99)));
+    }
+
+    #[test]
+    fn the_old_default_live_model_moves_to_the_faster_one_and_any_choice_stays() {
+        // A profile at the current schema of 0.2.6 (schema 3) that holds the
+        // old default is moved once and stamped.
+        let v3 = json!({"schema_version": 3});
+        let old = Settings {
+            live_provider: "gemini-live:gemini-4-live".into(),
+            ..Settings::default()
+        };
+        let m = at_start(&old, Some(&v3), Some(&v3));
+        assert_eq!(m.ran, vec![CURRENT], "only the Live step ran");
+        let after = m.settings.expect("migrated and stamped");
+        assert_eq!(after.schema_version, CURRENT);
+        assert_eq!(after.live_provider, "gemini-live:gemini-live-1");
+        // Any other value is somebody's choice, or "off", and stays.
+        for keep in [
+            "openai-realtime:gpt-realtime",
+            "gemini-duplex:gemini-live-duplex-1",
+            "gemini-live:gemini-live-1",
+            "gemini-live:some-other-model",
+            "",
+        ] {
+            let s = Settings {
+                live_provider: keep.into(),
+                ..Settings::default()
+            };
+            let after = at_start(&s, Some(&v3), Some(&v3)).settings.expect("stamped");
+            assert_eq!(after.live_provider, keep, "{keep:?} is kept");
+        }
+        // A profile already at the current schema is not touched again: a
+        // person who picks the older model afterwards keeps it.
+        let stamped = json!({"schema_version": CURRENT});
+        let picked = Settings {
+            live_provider: "gemini-live:gemini-4-live".into(),
+            schema_version: CURRENT,
+            ..Settings::default()
+        };
+        assert_eq!(at_start(&picked, Some(&stamped), Some(&stamped)).settings, None);
+    }
+
+    #[test]
+    fn a_new_install_starts_on_the_faster_live_model() {
+        assert_eq!(Settings::default().live_provider, "gemini-live:gemini-live-1");
+        assert_eq!(Settings::new_install().live_provider, "gemini-live:gemini-live-1");
     }
 }
