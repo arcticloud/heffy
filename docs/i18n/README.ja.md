@@ -108,7 +108,7 @@ heffy-cli --brain ws://127.0.0.1:8799/v1/session --text "open Notepad"
 
 ## しくみ
 
-![Heffy のアーキテクチャ：Windows アプリ、同梱のローカル頭脳、Rust クライアント](../../docs/assets/heffy-architecture.png)
+![Heffy のアーキテクチャ：Windows アプリ、同梱のローカル頭脳、Rust クライアント](../../docs/assets/drawn/architecture.webp)
 
 Windows アプリ（`heffy.exe`）は、同梱した Python の頭脳をループバック上で動かし、一つの WebSocket プロトコルで話します。Rust クライアントが画面を取得し、UI Automation を読み、ステップを実行します。頭脳が計画を立て、安全チェックを通し、あなたが選んだモデルや音声のプロバイダーと話します。私たちに送られるものはありません。
 

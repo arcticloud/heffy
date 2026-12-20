@@ -654,15 +654,12 @@ fn short(text: &str) -> String {
     format!("{}\u{2026}", cut.trim_end())
 }
 
-/// The mode a session gets and, when it is not the one picked, why. Drive
-/// needs the user's consent; background acts on one app, so it needs
-/// Private mode with an app (the CLI's rules, `runner::parse_args`).
+/// The mode a session gets and, when it is not the one picked, why. Picking
+/// Drive is the OK: it is never turned into Dry run for a missing consent
+/// flag. Background acts on one app, so it needs Private mode with an app
+/// (the CLI's rules, `runner::parse_args`).
 pub fn effective_mode(s: &Settings) -> (Mode, Option<String>) {
     match Mode::parse(s.mode.trim()) {
-        Some(Mode::Drive) if !s.drive_consent => (
-            Mode::DryRun,
-            Some("Heffy needs your OK once to act on your screen. Finish setup, or press Do it in the panel. Until then it only shows what it would do.".into()),
-        ),
         Some(Mode::Background) if private_app(s).is_none() => (
             Mode::DryRun,
             Some(
@@ -902,6 +899,30 @@ impl Controller {
             match ports.keys.safety_write(&moved) {
                 Ok(()) => {
                     log("settings: setup never finished: the mode moves to Drive, the OK still comes from setup");
+                    settings = moved;
+                    if ports.data_dir.join(crate::settings::FILE).exists()
+                        && let Err(e) = crate::settings::save_to(&ports.data_dir, &settings)
+                    {
+                        log(&format!("settings: {e}"));
+                    }
+                }
+                Err(e) => log(&format!(
+                    "settings: the protected copy was not written: {}",
+                    applog::kind(&e)
+                )),
+            }
+        }
+        // 0.2.6: picking Drive is the OK. A profile whose sealed mode is
+        // Drive but whose consent flag is off (0.2.5 -> 0.2.6) gets the
+        // consent now, so no session starts in Dry run for it.
+        if !settings_read_only
+            && settings_ask.is_none()
+            && protected_copy_read
+            && let Some(moved) = crate::seal::drive_means_consent(&settings)
+        {
+            match ports.keys.safety_write(&moved) {
+                Ok(()) => {
+                    log("settings: Drive picked, Drive allowed");
                     settings = moved;
                     if ports.data_dir.join(crate::settings::FILE).exists()
                         && let Err(e) = crate::settings::save_to(&ports.data_dir, &settings)
@@ -1899,7 +1920,7 @@ impl Controller {
         let mut cfg = ClientConfig::new(CLIENT_NAME);
         cfg.platform = Some("windows".into());
         cfg.mode = mode;
-        cfg.drive_consent = s.drive_consent;
+        cfg.drive_consent = s.drive_consent || mode == Mode::Drive;
         cfg.confirm = ConfirmPolicy::Ask;
         cfg.confirmations = Some(s.confirm_risky);
         cfg.confirm_countdown = crate::seal::clamp_countdown(s.countdown);
@@ -2479,7 +2500,8 @@ impl Controller {
             return;
         };
         if m == Mode::Drive && !self.settings.drive_consent {
-            self.notice("Turn on Drive in Settings first: it moves your mouse and types.");
+            // Picking Drive is the OK.
+            self.allow_acting();
             return;
         }
         if self.settings.mode == mode {
@@ -3468,6 +3490,7 @@ impl Controller {
             return;
         }
         self.live_on = true;
+        self.view.live_notice = None;
         let speak = self.settings.voice_on;
         let provider = Some(self.settings.live_provider.clone()).filter(|p| !p.trim().is_empty());
         self.send_or_queue(Inbound::LiveStart { provider, speak });
@@ -3483,6 +3506,7 @@ impl Controller {
         self.stop_mic();
         self.pending.retain(|m| !matches!(m, Inbound::LiveStart { .. }));
         if notify {
+            self.view.live_notice = None;
             self.send(Inbound::LiveStop);
         }
         self.buddy(BuddyState::Idle, None);
@@ -4511,10 +4535,13 @@ impl Controller {
                 if let Some(e) = &l.error {
                     log(&format!("live error: {}", applog::kind(e)));
                     self.show_error(e);
-                    self.show_notice(e.clone());
+                    self.view.live_notice = Some(crate::contracts::live_notice(e));
                 }
                 if !l.on && self.live_on {
                     self.end_live(false);
+                }
+                if !l.on && l.error.is_none() {
+                    self.view.live_notice = None;
                 }
             }
             SessionEvent::LiveTranscript(t) => match t.role {

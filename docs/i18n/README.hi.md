@@ -108,7 +108,7 @@ heffy-cli --brain ws://127.0.0.1:8799/v1/session --text "open Notepad"
 
 ## यह कैसे बना है
 
-![Heffy आर्किटेक्चर: Windows ऐप, साथ में आने वाला लोकल brain और Rust क्लाइंट](../../docs/assets/heffy-architecture.png)
+![Heffy आर्किटेक्चर: Windows ऐप, साथ में आने वाला लोकल brain और Rust क्लाइंट](../../docs/assets/drawn/architecture.webp)
 
 Windows ऐप (`heffy.exe`) साथ में आने वाले Python brain को loopback पर चलाता है और एक ही WebSocket प्रोटोकॉल से उससे बात करता है। Rust क्लाइंट स्क्रीन कैप्चर करता है, UI Automation पढ़ता है और स्टेप चलाता है; brain योजना बनाता है, सुरक्षा जाँच चलाता है और आपके चुने हुए मॉडल और स्पीच प्रोवाइडर से बात करता है। हमें कुछ नहीं भेजा जाता।
 

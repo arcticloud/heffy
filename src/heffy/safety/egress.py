@@ -145,6 +145,19 @@ def keep_local(cfg: Config) -> list[str]:
     """
     if not is_local("provider", cfg.provider, cfg):
         return []
+    return keep_unnamed_local(
+        cfg, f"your model {cfg.provider} runs on this computer", "Settings > Voice, or --stt parakeet:v3"
+    )
+
+
+def keep_unnamed_local(cfg: Config, why: str, voice_hint: str = "--stt parakeet:v3") -> list[str]:
+    """The safety check and speech-to-text the user did not name stay on this
+    computer: the offline 'local' checker, and push to talk off. Used by
+    keep_local, and by `serve --only-named-hosted` (the Windows client's
+    bundled brain, which inherits the shell's keys: a key in the environment
+    alone never sends anything to that company). `why` starts each note.
+    Changes `cfg`; returns what it changed, in plain words.
+    """
     notes = []
     # "Keep it on this PC" (a planner Heffy runs itself) promises that nothing
     # leaves the computer, so a hosted checker or speech service named
@@ -154,15 +167,15 @@ def keep_local(cfg: Config) -> list[str]:
     decider_here = _heffys_own("decider", cfg.decider) if strict else is_local("decider", cfg.decider, cfg)
     if (strict or "decider" not in cfg.named) and not decider_here:
         notes.append(
-            f"your model {cfg.provider} runs on this computer, so the safety check uses the offline 'local' "
+            f"{why}, so the safety check uses the offline 'local' "
             f"checker instead of {cfg.decider} (set decider to choose a hosted one)"
         )
         cfg.decider = "local"
     stt_here = _heffys_own_stt(cfg.stt) if strict else stt_is_local(cfg.stt, cfg)
     if (strict or "stt" not in cfg.named) and not stt_here:
         notes.append(
-            f"your model {cfg.provider} runs on this computer, so push to talk does not send your voice to "
-            f"{cfg.stt}: pick a speech model on this computer (Settings > Voice, or --stt parakeet:v3), "
+            f"{why}, so push to talk does not send your voice to "
+            f"{cfg.stt}: pick a speech model on this computer ({voice_hint}), "
             "or set stt to choose a hosted one"
         )
         cfg.stt = "off"

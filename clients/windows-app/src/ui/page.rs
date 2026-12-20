@@ -1462,7 +1462,7 @@ mod tests {
         );
         assert!(panel.contains("const modeBox = h('div', { class: 'p-mode' }, modeSeg, moreBtn, moreModes"));
         // Settings still offers all four modes in its own control.
-        assert!(JS.contains("segments('Mode', MODES, () => V.mode, (m) => { send({ type: 'set_mode', mode: m }); }, (m) => m === 'drive' && !S().drive_consent)"));
+        assert!(JS.contains("segments('Mode', MODES, () => V.mode, (m) => { send({ type: 'set_mode', mode: m }); })"));
         let css = CSS.split(".p-mode {").nth(1).expect("the panel's mode styles");
         let css = &css[..css.find('}').unwrap()];
         assert!(!css.contains("repeat(4, 1fr)"), "no four equal modes on the panel");
@@ -1780,11 +1780,11 @@ mod tests {
         // The rule the page mirrors is the shell's.
         assert!(
             state.contains("Some(Mode::Background) if private_app(s).is_none() => (")
-                && state.contains("Some(Mode::Drive) if !s.drive_consent => (")
+                && !state.contains("Some(Mode::Drive) if !s.drive_consent => (")
         );
         assert!(
             JS.contains("if (m === 'background' && !sharedApp(s)) return { mode: 'launch'")
-                && JS.contains("if (m === 'drive' && !s.drive_consent) return { mode: 'dry-run'")
+                && !JS.contains("if (m === 'drive' && !s.drive_consent) return { mode: 'dry-run'")
         );
         assert!(JS.contains(
             "note: 'Opens apps and acts in the one you let it work in, while you keep working. Your pointer stays put.'"
@@ -2389,7 +2389,7 @@ mod tests {
         assert!(settings.contains("u.refusal_sentence") && settings.contains("u.refusal_action"));
         assert!(settings.contains("class: 'd preflight-sentence', role: 'status'"));
         assert!(settings.contains("send({ type: 'dismiss_update_refusal' })"));
-        assert!(settings.contains("show(pfRow, refused)"));
+        assert!(settings.contains("show(pfRow, refused && !onlyRepair)"));
         assert!(JS.contains("/* 026-L4-preflight start */") && JS.contains("/* 026-L4-preflight end */"));
         assert!(CSS.contains("/* 026-L4-preflight start */") && CSS.contains("/* 026-L4-preflight end */"));
         let contracts = lf(include_str!("../contracts.rs"));
@@ -2419,6 +2419,9 @@ mod tests {
         assert!(settings.contains("show(repairBtn, onlyRepair)"));
         assert!(settings.contains("if (onlyRepair && act !== 'open_releases') {"));
         assert!(settings.contains("show(check, false)") && settings.contains("show(again, false)"));
+        // A failed last result that offers Repair hides the preflight row,
+        // so Settings shows one recovery button, not two.
+        assert!(settings.contains("show(pfRow, refused && !onlyRepair)"));
         assert!(JS.contains("/* 026-L7-update-record start */") && JS.contains("/* 026-L7-update-record end */"));
         assert!(CSS.contains("/* 026-L7-update-record start */") && CSS.contains("/* 026-L7-update-record end */"));
         let contracts = lf(include_str!("../contracts.rs"));

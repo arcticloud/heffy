@@ -676,6 +676,12 @@ $Unsigned = @(Get-ChildItem -LiteralPath $Stage -Recurse -File | Where-Object $P
 Write-Host "not signed ($($Unsigned.Count)):"
 $Unsigned | ForEach-Object { Write-Host "  $($_.FullName.Substring($Stage.Length + 1))" }
 
+# A clean Windows has no Visual C++ runtime DLL: the client is linked with
+# +crt-static above, and this check fails while it still needs one (N6). The
+# CI runners have the runtime installed, so only the import tables catch it.
+& $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\heffy-cli.exe")
+if ($LASTEXITCODE -ne 0) { throw "the client needs a Visual C++ runtime DLL (see above): check the +crt-static build flags" }
+
 Write-Host "4/4 MSI (WiX $WixVersion)"
 # WiX and its two extensions run at build time and the Util extension's code
 # runs inside every install, so each is the exact NuGet package pinned here by

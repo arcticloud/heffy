@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import stat
 import time
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
@@ -67,6 +68,14 @@ class LockUnavailable(AgentActing):
 def lock_path() -> Path:
     """Fixed per user: a run cannot pick another lock with --data-dir."""
     return home.home_dir() / FILE_NAME
+
+
+def legacy_lock_path() -> Path | None:
+    """Windows: the lock an agent from before the Heffy rename takes
+    (its own folder in the home), while that folder exists. Held as well,
+    so an older agent and this one still exclude each other."""
+    old = home.legacy_dir()
+    return None if old is None else old / FILE_NAME
 
 
 def _try_once(fd: int) -> bool:
@@ -122,9 +131,42 @@ def _open_lock() -> int:
         raise LockUnavailable(exc) from None
 
 
+def _open_legacy_lock(legacy: Path) -> int | None:
+    """Open the compatibility lock in the old folder after validating it:
+    the folder is a real folder (no link or junction) and the lock is a
+    regular file, opened without following a link. None when it cannot be
+    opened or is not valid: an older build could not take it either."""
+    parent = legacy.parent
+    try:
+        if not parent.is_dir() or parent.is_symlink() or home._is_junction(parent):
+            return None
+        if legacy.is_symlink() or (legacy.exists() and not legacy.is_file()):
+            return None
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(legacy, flags, 0o600)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                os.close(fd)
+                return None
+        except OSError:
+            os.close(fd)
+            return None
+        return fd
+    except OSError:
+        return None
+
+
 def _open_locks() -> list[int]:
-    """The acting lock file."""
-    return [_open_lock()]
+    """The lock, then the legacy one when its folder exists. A legacy file
+    that cannot be opened or is not validated is skipped: an older agent
+    could not lock it either. The legacy folder is never created here."""
+    fds = [_open_lock()]
+    legacy = legacy_lock_path()
+    if legacy is not None:
+        fd = _open_legacy_lock(legacy)
+        if fd is not None:
+            fds.append(fd)
+    return fds
 
 
 def _let_go(fds: list[int], held: int) -> None:

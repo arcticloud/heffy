@@ -553,7 +553,8 @@ fn refresh_webview(controller: &ICoreWebView2Controller, hwnd: HWND) -> bool {
 /// not stop the following ones: the bounds are restored even when the
 /// notify or the nudge was refused, so an earlier failed refresh cannot
 /// leave the host undersized forever. The refresh only counts as done when
-/// the notify AND the real bounds restore went through.
+/// the notify, the required nudge (for a normal rect), and the real bounds
+/// restore all went through.
 fn refresh_flow(
     mut notify: impl FnMut() -> bool,
     mut nudge: impl FnMut(RECT) -> bool,
@@ -570,8 +571,11 @@ fn refresh_flow(
             right: r.right - 1,
             bottom: r.bottom - 1,
         };
-        let _ = nudge(shifted);
-        restore(r)
+        let nudged = nudge(shifted);
+        // The restore always runs, even when the nudge was refused, so an
+        // earlier failed refresh cannot leave the host undersized forever.
+        let restored = restore(r);
+        nudged && restored
     } else {
         restore(r)
     };
@@ -2810,18 +2814,46 @@ mod panel_tests {
         assert!(!super::needs_panel_for(&changed, &cleared), "the error cleared");
     }
 
+    /// The outcomes a fake WebView2 controller answers with on each refresh.
+    /// Clones share the same flags, so a test can change what the next
+    /// refresh does.
+    #[derive(Clone)]
+    struct FakeController {
+        notify_ok: std::rc::Rc<Cell<bool>>,
+        nudge_ok: std::rc::Rc<Cell<bool>>,
+        restore_ok: std::rc::Rc<Cell<bool>>,
+    }
+
+    impl FakeController {
+        fn new(ok: bool) -> Self {
+            FakeController {
+                notify_ok: std::rc::Rc::new(Cell::new(ok)),
+                nudge_ok: std::rc::Rc::new(Cell::new(ok)),
+                restore_ok: std::rc::Rc::new(Cell::new(ok)),
+            }
+        }
+
+        fn set(&self, ok: bool) {
+            self.notify_ok.set(ok);
+            self.nudge_ok.set(ok);
+            self.restore_ok.set(ok);
+        }
+    }
+
     /// A stand-in for one hosted window with a fake WebView2 behind the
     /// real [`super::PaintHost`] interface: the toggle and the refresh
-    /// queue work on THIS host (not on copies of its fields), and it
-    /// records what was asked of it.
+    /// queue work on THIS host (not on copies of its fields), its refresh
+    /// goes through the production refresh flow, and it records what was
+    /// asked of it.
     struct FakeHost {
         hwnd: isize,
         live: bool,
-        /// The page has drawn at least once; the toggle must never reset it.
+        /// The page has a painted WebView; a failed refresh leaves it in
+        /// the grey, unpainted state instead.
         painted: bool,
         refreshes: usize,
-        /// What the fake WebView2 answers with on the next refresh.
-        ok: std::rc::Rc<Cell<bool>>,
+        rect: RECT,
+        controller: FakeController,
         log: std::rc::Rc<std::cell::RefCell<Vec<Call>>>,
     }
 
@@ -2844,7 +2876,15 @@ mod panel_tests {
 
         fn refresh(&mut self) -> bool {
             self.refreshes += 1;
-            let ok = self.ok.get();
+            let notify_ok = self.controller.notify_ok.clone();
+            let nudge_ok = self.controller.nudge_ok.clone();
+            let restore_ok = self.controller.restore_ok.clone();
+            let ok = super::refresh_flow(|| notify_ok.get(), |_| nudge_ok.get(), |_| restore_ok.get(), self.rect);
+            if !ok {
+                self.painted = false;
+            } else if self.live {
+                self.painted = true;
+            }
             self.log.borrow_mut().push(Call::Refresh(self.hwnd, ok));
             ok
         }
@@ -2861,10 +2901,10 @@ mod panel_tests {
     fn toggling_see_heffy_keeps_the_panel_painted_and_refreshes_the_webview() {
         let mut toggle = super::SeeHeffy::new(false);
         let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Call>::new()));
-        let ok = std::rc::Rc::new(Cell::new(true));
-        let mut panel = fake(10, true, true, &log, &ok); // the panel
-        let mut settings = fake(20, true, true, &log, &ok); // the Settings window
-        let mut plain = fake(30, false, false, &log, &ok); // no controller yet
+        let controller = FakeController::new(true);
+        let mut panel = fake(10, true, true, &log, &controller); // the panel
+        let mut settings = fake(20, true, true, &log, &controller); // the Settings window
+        let mut plain = fake(30, false, false, &log, &controller); // no controller yet
         let step = |toggle: &mut super::SeeHeffy,
                     on: bool,
                     panel: &mut FakeHost,
@@ -2889,7 +2929,7 @@ mod panel_tests {
 
         // Off -> on: ONE affinity transaction over every window comes before
         // any WebView2 refresh; only hosts with a WebView2 are refreshed,
-        // and none of them had its painted state touched.
+        // and the painted pages stay painted.
         let (changed, failed) = step(&mut toggle, true, &mut panel, &mut settings, &mut plain, &log);
         assert!(changed && failed.is_empty());
         assert_eq!(
@@ -2941,46 +2981,46 @@ mod panel_tests {
         assert_eq!(panel.refreshes, 3);
 
         // A host whose refresh fails is reported for the retry queue, after
-        // the affinity transaction has already protected every window.
+        // the affinity transaction has already protected every window. The
+        // failed refresh leaves its live WebView in the grey, unpainted state.
         log.borrow_mut().clear();
-        ok.set(false);
+        controller.set(false);
         let (changed, failed) = step(&mut toggle, false, &mut panel, &mut settings, &mut plain, &log);
-        ok.set(true);
         assert!(changed);
         assert_eq!(
-            log.borrow()[0],
-            Call::Affinity(false, vec![10, 20, 30]),
-            "protection first"
+            *log.borrow(),
+            vec![
+                Call::Affinity(false, vec![10, 20, 30]),
+                Call::Refresh(10, false),
+                Call::Refresh(20, false),
+            ],
+            "protection first, then the failed refreshes"
         );
         assert_eq!(failed, vec![10, 20], "both live hosts failed and are retried later");
-        assert!(panel.painted, "even a failed refresh leaves the page as it was");
-    }
+        assert!(
+            !panel.painted && !settings.painted,
+            "a failed refresh leaves a painted WebView grey and unpainted"
+        );
+        assert!(!plain.painted, "a host without a WebView is not painted");
 
-    /// A host that fails its first refreshes, for the retry-queue test.
-    struct RetryHost {
-        hwnd: isize,
-        live: bool,
-        fails_left: Cell<u32>,
-        tries: std::rc::Rc<std::cell::RefCell<Vec<isize>>>,
-    }
-
-    impl super::PaintHost for RetryHost {
-        fn hwnd(&self) -> isize {
-            self.hwnd
-        }
-
-        fn live(&self) -> bool {
-            self.live
-        }
-
-        fn refresh(&mut self) -> bool {
-            self.tries.borrow_mut().push(self.hwnd);
-            if self.fails_left.get() > 0 {
-                self.fails_left.set(self.fails_left.get() - 1);
-                return false;
-            }
-            true
-        }
+        // The failed hosts are queued and the next tick retries them; once
+        // the controller accepts the refresh they are painted again.
+        let mut queue = super::RefreshQueue::new(0);
+        queue.hold(&failed);
+        controller.set(true);
+        log.borrow_mut().clear();
+        let mut hosts: Vec<&mut dyn super::PaintHost> = vec![&mut panel, &mut settings, &mut plain];
+        assert!(queue.tick(0, &mut hosts), "the queued hosts are retried");
+        assert_eq!(
+            *log.borrow(),
+            vec![Call::Refresh(10, true), Call::Refresh(20, true)],
+            "only the failed live hosts are retried"
+        );
+        assert!(
+            panel.painted && settings.painted,
+            "a successful retry paints the WebViews again"
+        );
+        assert!(!plain.painted, "the host without a WebView stays unpainted");
     }
 
     /// Owner bug 4, review: a WebView2 refresh that fails (a refused nudge
@@ -2989,72 +3029,86 @@ mod panel_tests {
     /// new affinity epoch queues every live host again.
     #[test]
     fn a_failed_webview_refresh_is_retried_on_the_next_ticks_until_it_succeeds() {
-        let tries = std::rc::Rc::new(std::cell::RefCell::new(Vec::<isize>::new()));
-        let mut ten = RetryHost {
-            hwnd: 10,
-            live: true,
-            fails_left: Cell::new(1),
-            tries: tries.clone(),
-        };
-        let mut twenty = RetryHost {
-            hwnd: 20,
-            live: true,
-            fails_left: Cell::new(0),
-            tries: tries.clone(),
-        };
-        let mut plain = RetryHost {
-            hwnd: 30,
-            live: false,
-            fails_left: Cell::new(0),
-            tries: tries.clone(),
-        };
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Call>::new()));
+        let ten_controller = FakeController::new(true);
+        ten_controller.restore_ok.set(false);
+        let controller = FakeController::new(true);
+        let mut ten = fake(10, true, true, &log, &ten_controller);
+        let mut twenty = fake(20, true, true, &log, &controller);
+        let mut plain = fake(30, false, false, &log, &controller);
         let step = |queue: &mut super::RefreshQueue,
                     epoch: u64,
-                    ten: &mut RetryHost,
-                    twenty: &mut RetryHost,
-                    plain: &mut RetryHost| {
+                    ten: &mut FakeHost,
+                    twenty: &mut FakeHost,
+                    plain: &mut FakeHost|
+         -> bool {
             let mut hosts: Vec<&mut dyn super::PaintHost> = vec![ten, twenty, plain];
             queue.tick(epoch, &mut hosts)
         };
         let mut queue = super::RefreshQueue::new(0);
         // New epoch: every live host is queued and tried once; the failed
-        // one stays queued.
+        // one stays queued and its WebView turns grey and unpainted.
         assert!(
             step(&mut queue, 1, &mut ten, &mut twenty, &mut plain),
             "refreshes were asked"
         );
-        assert_eq!(*tries.borrow(), vec![10, 20], "only live hosts are tried");
+        assert_eq!(
+            *log.borrow(),
+            vec![Call::Refresh(10, false), Call::Refresh(20, true)],
+            "only live hosts are tried"
+        );
+        assert!(!ten.painted, "a failed refresh leaves ten unpainted");
+        assert!(twenty.painted, "a successful refresh keeps twenty painted");
+        assert!(!plain.painted, "a host without a WebView never becomes painted");
         // Same epoch, one tick later: only the failed host is retried, and
-        // it succeeds now.
+        // it succeeds now, painting its WebView again.
+        ten_controller.restore_ok.set(true);
+        log.borrow_mut().clear();
         assert!(step(&mut queue, 1, &mut ten, &mut twenty, &mut plain));
-        assert_eq!(*tries.borrow(), vec![10, 20, 10]);
+        assert_eq!(
+            *log.borrow(),
+            vec![Call::Refresh(10, true)],
+            "only the failed host is retried"
+        );
+        assert!(ten.painted, "the successful retry paints ten again");
         // Nothing is owed any more: a tick on the same epoch asks nothing.
+        log.borrow_mut().clear();
         assert!(!step(&mut queue, 1, &mut ten, &mut twenty, &mut plain));
-        assert_eq!(*tries.borrow(), vec![10, 20, 10]);
+        assert!(log.borrow().is_empty(), "nothing is owed any more");
         // A later epoch queues every live host again.
         assert!(step(&mut queue, 2, &mut ten, &mut twenty, &mut plain));
-        assert_eq!(*tries.borrow(), vec![10, 20, 10, 10, 20]);
+        assert_eq!(
+            *log.borrow(),
+            vec![Call::Refresh(10, true), Call::Refresh(20, true)],
+            "a new affinity epoch refreshes every live host"
+        );
         // Hosts the toggle's own immediate refresh failed for join the
         // queue and are retried without waiting for a new epoch. A handle
         // that no longer belongs to a hosted window is not tried (a window
         // that was closed needs no refresh).
+        log.borrow_mut().clear();
         queue.hold(&[15, 10]);
         assert!(step(&mut queue, 2, &mut ten, &mut twenty, &mut plain));
-        assert_eq!(*tries.borrow(), vec![10, 20, 10, 10, 20, 10]);
+        assert_eq!(*log.borrow(), vec![Call::Refresh(10, true)]);
+        assert!(ten.painted && twenty.painted && !plain.painted);
+    }
+
+    fn normal_rect() -> RECT {
+        RECT {
+            left: 0,
+            top: 0,
+            right: 400,
+            bottom: 300,
+        }
     }
 
     /// Review round 2, finding 3: a refused position notify must not stop
     /// the bounds restoration, so a host left undersized by an earlier
     /// failed refresh is still given its real rect; the refresh only counts
-    /// as done when the notify AND the real bounds went through.
+    /// as done when the notify, the nudge and the real bounds went through.
     #[test]
     fn a_refused_notify_still_restores_the_bounds() {
-        let rect = RECT {
-            left: 0,
-            top: 0,
-            right: 400,
-            bottom: 300,
-        };
+        let rect = normal_rect();
         let bounds = std::rc::Rc::new(std::cell::RefCell::new(Vec::<RECT>::new()));
         // Notify refused: the nudge and the real bounds are still set, but
         // the refresh is not done and will be retried.
@@ -3072,9 +3126,40 @@ mod panel_tests {
         assert!(!super::refresh_flow(&mut notify, &mut nudge, &mut restore, rect));
         assert_eq!(bounds.borrow().len(), 2, "nudge and restore were attempted");
         assert_eq!(bounds.borrow()[1], rect, "the real rect was restored");
-        // Nudge refused: the restore still runs and the refresh succeeds.
-        bounds.borrow_mut().clear();
-        let mut nudge = |_: RECT| false;
+    }
+
+    /// Review round 2, finding 2: a refused bounds nudge is not a successful
+    /// refresh, so the queue retries the host, but the real bounds are still
+    /// restored.
+    #[test]
+    fn a_refused_nudge_is_not_done_and_still_restores_the_bounds() {
+        let rect = normal_rect();
+        let bounds = std::rc::Rc::new(std::cell::RefCell::new(Vec::<RECT>::new()));
+        let pushed = bounds.clone();
+        let mut nudge = move |n: RECT| {
+            pushed.borrow_mut().push(n);
+            false
+        };
+        let pushed = bounds.clone();
+        let mut restore = move |b: RECT| {
+            pushed.borrow_mut().push(b);
+            true
+        };
+        let mut notify = || true;
+        assert!(!super::refresh_flow(&mut notify, &mut nudge, &mut restore, rect));
+        assert_eq!(bounds.borrow().len(), 2, "nudge and restore were attempted");
+        assert_eq!(bounds.borrow()[1], rect, "the real rect was restored");
+    }
+
+    #[test]
+    fn a_successful_nudge_and_restore_counts_as_done() {
+        let rect = normal_rect();
+        let bounds = std::rc::Rc::new(std::cell::RefCell::new(Vec::<RECT>::new()));
+        let pushed = bounds.clone();
+        let mut nudge = move |n: RECT| {
+            pushed.borrow_mut().push(n);
+            true
+        };
         let pushed = bounds.clone();
         let mut restore = move |b: RECT| {
             pushed.borrow_mut().push(b);
@@ -3082,9 +3167,22 @@ mod panel_tests {
         };
         let mut notify = || true;
         assert!(super::refresh_flow(&mut notify, &mut nudge, &mut restore, rect));
-        assert_eq!(bounds.borrow().len(), 1);
-        assert_eq!(bounds.borrow()[0], rect);
-        // A tiny rect is only restored, never nudged.
+        assert_eq!(bounds.borrow().len(), 2, "nudge and restore were attempted");
+        assert_eq!(
+            bounds.borrow()[0],
+            RECT {
+                left: rect.left,
+                top: rect.top,
+                right: rect.right - 1,
+                bottom: rect.bottom - 1,
+            },
+            "the nudge shifted the rect by one pixel"
+        );
+        assert_eq!(bounds.borrow()[1], rect, "the real rect was restored");
+    }
+
+    #[test]
+    fn a_tiny_rect_is_restored_without_a_nudge() {
         let tiny = RECT {
             left: 0,
             top: 0,
@@ -3107,8 +3205,11 @@ mod panel_tests {
         ));
         assert_eq!(nudged, 0);
         assert_eq!(restored, vec![tiny]);
-        // A refused restore is not done.
-        assert!(!super::refresh_flow(|| true, |_| true, |_| false, rect));
+    }
+
+    #[test]
+    fn a_refused_restore_is_not_done() {
+        assert!(!super::refresh_flow(|| true, |_| true, |_| false, normal_rect()));
     }
 
     fn fake(
@@ -3116,14 +3217,20 @@ mod panel_tests {
         live: bool,
         painted: bool,
         log: &std::rc::Rc<std::cell::RefCell<Vec<Call>>>,
-        ok: &std::rc::Rc<Cell<bool>>,
+        controller: &FakeController,
     ) -> FakeHost {
         FakeHost {
             hwnd,
             live,
             painted,
             refreshes: 0,
-            ok: ok.clone(),
+            rect: RECT {
+                left: 0,
+                top: 0,
+                right: 400,
+                bottom: 300,
+            },
+            controller: controller.clone(),
             log: log.clone(),
         }
     }

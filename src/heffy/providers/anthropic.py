@@ -77,7 +77,12 @@ class AnthropicProvider:
             return f"\n{line}\n" if line.strip() else ""
 
         async for ev in sse_json(
-            f"{self.base_url}/messages", headers=headers, payload=payload, timing=self.timing, base_url=self.base_url
+            f"{self.base_url}/messages",
+            headers=headers,
+            payload=payload,
+            timing=self.timing,
+            base_url=self.base_url,
+            model_spec=self.name,
         ):
             kind = ev.get("type")
             if kind == "content_block_start":
@@ -128,6 +133,8 @@ class AnthropicProvider:
                 self.timing.input_tokens = usage.get("input_tokens")
             elif kind == "message_delta":
                 self.timing.output_tokens = ev.get("usage", {}).get("output_tokens")
+                if (ev.get("delta") or {}).get("stop_reason") == "max_tokens":
+                    self.timing.truncated = True
             elif kind == "error":
                 raise ProviderError(f"Anthropic error: {ev.get('error', {}).get('type', 'unknown')}")
             elif kind == "message_stop":

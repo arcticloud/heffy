@@ -18,11 +18,13 @@ import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+
 ROOT = Path(__file__).resolve().parents[1]
 PKG = ROOT / "clients/windows/packaging"
 WXS_TEXT = (PKG / "Heffy.wxs").read_text(encoding="utf-8")
 SCRIPT = (PKG / "build-msi.ps1").read_text(encoding="utf-8")
 CHECK = (PKG / "check-msi.ps1").read_text(encoding="utf-8")
+START = (PKG / "heffy-brain.cmd").read_text(encoding="utf-8")  # the launcher of the MSI
 WORKFLOWS = {
     name: (ROOT / ".github/workflows" / name).read_text(encoding="utf-8") for name in ("ci.yml", "release.yml")
 }

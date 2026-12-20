@@ -892,6 +892,86 @@ fn the_result_file_is_written_past_a_link_never_through_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A junction anywhere on the folder chain is still refused by the result
+/// writer, so nothing is written through the link into its target.
+#[cfg(windows)]
+#[test]
+fn a_junction_on_the_folder_chain_still_writes_nothing() {
+    fn junction(from: &Path, to: &Path) -> bool {
+        std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(from)
+            .arg(to)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+    let root = std::env::temp_dir().join(format!("heffy-result-chain-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let a = retry::Attempt {
+        stage: "download",
+        attempt: 1,
+        error_class: "offline",
+        ok: false,
+        message: "Could not reach GitHub.".into(),
+        current: "0.2.6".into(),
+        version: "0.9.0".into(),
+        started: 1.0,
+        at: 2.0,
+    };
+    // A junction in a parent folder of local_dir is refused.
+    let real = root.join("real");
+    std::fs::create_dir_all(real.join("Heffy")).unwrap();
+    let linked = root.join("linked");
+    assert!(junction(&linked, &real));
+    let local = linked.join("Heffy");
+    assert!(
+        retry::record_update_result(&local, &a).is_err(),
+        "a junction in the chain is refused"
+    );
+    assert!(
+        !real.join("Heffy").join(retry::RESULT_FILE).exists(),
+        "nothing is written through the junction"
+    );
+    assert!(!local.join(retry::RESULT_FILE).exists());
+
+    // A junction in the updates folder's own place is refused too.
+    let plain = root.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let target = root.join("target");
+    std::fs::create_dir_all(&target).unwrap();
+    assert!(junction(&plain.join("updates"), &target));
+    assert!(
+        retry::record_update_result(&plain, &a).is_err(),
+        "a junction at updates is refused"
+    );
+    assert!(!target.join(retry::RESULT_FILE).exists());
+    assert!(!plain.join(retry::RESULT_FILE).exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The result writer fallback: when the updates folder cannot be opened (the
+/// held result is an error or missing), the result file is still created and
+/// can be read back from `local_dir`.
+#[test]
+fn the_result_writer_falls_back_beside_an_unopenable_updates_folder() {
+    let dir = std::env::temp_dir().join(format!("heffy-result-beside-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = br#"{"schema":1,"stage":"download","attempt":1,"ok":false,"error_class":"offline","message":"Could not reach GitHub.","from":"0.2.5","to":"0.9.0","started":10.0,"at":12.0}"#;
+    retry::write_result_file_beside::<Folder>(&dir, text, Err("the updates folder was refused".into())).unwrap();
+    assert!(dir.join(retry::RESULT_FILE).is_file(), "the file is beside the folder");
+    let rec = retry::read_update_result(&dir).expect("the fallback result reads back");
+    assert_eq!(
+        (rec.stage.as_str(), rec.ok, rec.error_class.as_str()),
+        ("download", false, "offline")
+    );
+    assert_eq!(rec.message, "Could not reach GitHub.");
+    // A missing folder (Ok(None)) uses the same fallback.
+    let other = dir.join("missing");
+    retry::write_result_file_beside::<Folder>(&other, text, Ok(None)).unwrap();
+    assert!(retry::read_update_result(&other).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ------------------------------------------- the worker's real retry path
 
 /// The production path: a brain answer with a transient class is retried,
@@ -1172,6 +1252,63 @@ fn startup_verification_keeps_the_recorded_install_outcome() {
         serde_json::from_str(&std::fs::read_to_string(dir.join(retry::RESULT_FILE)).unwrap()).unwrap();
     assert_eq!(v["stage"], "check");
     assert!(v.get("previous").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A failed startup verification is the last outcome even when an install
+/// outcome is kept under `previous`; a successful verification still shows
+/// the install outcome it checked.
+#[test]
+fn a_failed_verification_stands_over_a_previous_install_outcome() {
+    let dir = std::env::temp_dir().join(format!("heffy-result-verify-effective-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let install = retry::Attempt {
+        stage: "install",
+        attempt: 1,
+        error_class: "",
+        ok: true,
+        message: "Updated Heffy.".into(),
+        current: "0.2.6".into(),
+        version: "0.9.0".into(),
+        started: 10.0,
+        at: 12.0,
+    };
+    assert!(retry::record_update_result(&dir, &install).is_ok());
+    let verify_ok = retry::Attempt {
+        stage: "verify",
+        attempt: 1,
+        error_class: "",
+        ok: true,
+        message: "Heffy 0.9.0 is verified again.".into(),
+        current: "0.2.6".into(),
+        version: "0.9.0".into(),
+        started: 20.0,
+        at: 21.0,
+    };
+    assert!(retry::record_update_result(&dir, &verify_ok).is_ok());
+    let rec = retry::read_update_result(&dir).unwrap();
+    assert_eq!((rec.effective().stage.as_str(), rec.effective().ok), ("install", true));
+
+    let verify_fail = retry::Attempt {
+        stage: "verify",
+        attempt: 2,
+        error_class: "hash_mismatch",
+        ok: false,
+        message: "The installer does not match the signed manifest, so it was not installed.".into(),
+        current: "0.2.6".into(),
+        version: "0.9.0".into(),
+        started: 20.0,
+        at: 30.0,
+    };
+    assert!(retry::record_update_result(&dir, &verify_fail).is_ok());
+    let rec = retry::read_update_result(&dir).unwrap();
+    assert_eq!(rec.effective().stage, "verify");
+    assert!(!rec.effective().ok);
+    assert_eq!(rec.effective().reason, "hash_mismatch");
+    assert_eq!(
+        rec.sentence(),
+        "The update to 0.9.0 failed because the download did not match its signature."
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

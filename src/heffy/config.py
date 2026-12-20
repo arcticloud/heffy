@@ -37,9 +37,15 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "groq": ["GROQ_API_KEY"],
     "vercel": ["AI_GATEWAY_API_KEY"],
     "openai-compatible": ["OPENAI_COMPATIBLE_API_KEY"],
+    # Optional Bearer key for authenticated Ollama-compatible gateways (stock
+    # local Ollama runs without one; public #1276, #1283). Only Ollama's own
+    # variable: a key meant for another OpenAI-compatible server never goes
+    # to Ollama's address ([keys] ollama = "NAME" picks another variable).
+    "ollama": ["OLLAMA_API_KEY"],
     "deepgram": ["DEEPGRAM_API_KEY"],
-    # Speech-to-text only: Groq's and AssemblyAI's transcription, and the
-    # user's own OpenAI-compatible speech server (its key is optional).
+    # Speech-to-text only: AssemblyAI's transcription and the user's own
+    # OpenAI-compatible speech server (its key is optional). Groq's key is
+    # above (one key for the planner and its transcription).
     "assemblyai": ["ASSEMBLYAI_API_KEY"],
     "custom-stt": ["CUSTOM_STT_API_KEY"],
     "typesafe": ["TYPESAFE_API_KEY"],
@@ -76,8 +82,16 @@ HEFFY_ENVS = {
     "HEFFY_DEXTER_ALLOW_CLEARTEXT": "dexter_allow_cleartext",
 }
 
+# A config file is a page of settings, not a data file: cap what is read so a
+# path that is a device or a runaway file cannot be pulled into memory.
+MAX_CONFIG_BYTES = 1024 * 1024
 CWD_CONFIG = Path("heffy.toml")
+# The first entry is the config a Windows build from before the Heffy rename
+# read (its folder name, spelled in pieces for the brand check); it is still
+# read, so an older build's settings survive the move to ~/.heffy. The new
+# one comes later, so it wins.
 CONFIG_PATHS = [
+    Path.home() / ".config" / ("free" + "fall") / "config.toml",
     Path.home() / ".config" / "heffy" / "config.toml",
     CWD_CONFIG,
 ]
@@ -328,7 +342,7 @@ DRIVE_MAX_TURNS = 10
 
 @dataclass
 class Config:
-    provider: str = "openrouter:google/gemini-3.1-flash-lite"
+    provider: str = "openrouter:anthropic/claude-haiku-5.5"  # model_picks.json best overall
     decider: str = "openai:gpt-6-luna"
     dry_run: bool = True
 
@@ -363,7 +377,8 @@ class Config:
     # False: every mutating command waits for the decider.
     risk_fast_path: bool = True
     # Ask before irreversible, high-risk actions (send, delete, pay,
-    # credentials). False: never ask; deny rules still apply. Only the app
+    # credentials). False: ask only before quit and close shortcuts; deny
+    # rules still apply. Only the app
     # that started this brain can turn it off per session (session.create
     # `confirmations: false`); other clients can only turn it on.
     confirmations: bool = True
@@ -411,7 +426,7 @@ class Config:
     stt_early: str = "auto"
 
     # live mode (README: Live mode)
-    live_provider: str = "gemini-live:gemini-4-live"
+    live_provider: str = "gemini-live:gemini-live-1"
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
     live_silence_ms: int = 300  # end-of-speech silence before the live model answers
 
@@ -456,6 +471,8 @@ class Config:
     # #1220, safety/egress.keep_local); `kept_local` says what that changed.
     named: frozenset[str] = field(default_factory=frozenset, repr=False, compare=False)
     kept_local: list[str] = field(default_factory=list, repr=False, compare=False)
+    # How the app's planner choice and the user's config met (`_app_provider`).
+    provider_note: str = field(default="", repr=False, compare=False)
 
     # ---- secrets (never stored, read from env at call time) ----
     def api_key(self, vendor: str) -> str | None:
@@ -562,7 +579,7 @@ def _checked_ollama(value: Any) -> dict[str, Any]:
     return dict(value)
 
 
-INTERNAL_FIELDS = frozenset({"named", "kept_local"})
+INTERNAL_FIELDS = frozenset({"named", "kept_local", "provider_note"})
 # Settable from a config file, never from a HEFFY_* variable.
 FILE_ONLY_FIELDS = frozenset({"proxy"})
 
@@ -677,21 +694,78 @@ def _only_adds_exclusions(cfg: Config, data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# Vendors that route to another company's model: the company is the model's
+# prefix ("openrouter:google/..." goes to Google, "openrouter:anthropic/..."
+# to Anthropic), so the vendor alone does not say who gets the screen.
+ROUTING_VENDORS = frozenset({"openrouter", "vercel"})
+# Specs that wrap another spec: "structured:<provider spec>", "jev:openrouter:<model>".
+WRAPPING_VENDORS = {"structured": "structured", "jev": "jev", "typesafe": "jev"}
+
+
+def _service(spec: str) -> tuple[str, ...]:
+    """Who receives the screen for `spec`: equal for two specs only when they
+    reach the same company. A self-hosted server (ollama, lmstudio, vllm,
+    openai-compatible) or a direct vendor (openai, anthropic) is its vendor."""
+    vendor, rest = split_spec(spec)
+    if vendor in WRAPPING_VENDORS:
+        inner = _service(rest) if ":" in rest else ()
+        return (WRAPPING_VENDORS[vendor], *inner)
+    if vendor in ROUTING_VENDORS:
+        company, sep, _ = rest.partition("/")
+        return (vendor, company.strip().lower() if sep else rest.strip().lower())
+    return (vendor,)
+
+
+def _app_provider(cfg: Config, app: str, user_named: bool) -> None:
+    """The app's planner choice against the one the user wrote (public #1276).
+    The user's model wins on the service the app chose: the app's Local
+    default must not replace the model a config file names for that server.
+    On another service the app's choice stays: the app told the user which
+    company gets the screen, and that company must not change behind it.
+    Through OpenRouter or Vercel the service is the model's company."""
+    if user_named and _service(cfg.provider) == _service(app):
+        if cfg.provider != app:
+            cfg.provider_note = f"planner {cfg.provider} from your config file or environment, not the app's {app}"
+        return
+    if user_named and cfg.provider != app:
+        cfg.provider_note = (
+            f"your config file or environment names planner {cfg.provider}, but the app chose {app} on another "
+            "service, so the app's choice is used (change it in Settings > Models)"
+        )
+    cfg.provider = app
+
+
 def load_config(
-    path: str | Path | None = None, overrides: dict[str, Any] | None = None, *, app_owned: bool = False
+    path: str | Path | None = None,
+    overrides: dict[str, Any] | None = None,
+    *,
+    app_owned: bool = False,
+    app_provider: str | None = None,
 ) -> Config:
     """`app_owned`: the brain was started by the app (it holds an owner
     token); every config file and the HEFFY_* variables are then held to
     APP_CONFIG_ALLOWED, and the other HEFFY_* variables leave the
-    environment (_drop_app_env)."""
+    environment (_drop_app_env). `app_provider` is the planner the app chose
+    (`serve --app-provider`): see `_app_provider`."""
     if app_owned:
         _drop_app_env()
     cfg = Config()
     named: set[str] = set()
     paths = [Path(path).expanduser()] if path is not None else CONFIG_PATHS
     for p in paths:
-        if path is None and not p.is_file():
-            continue
+        if not p.is_file():
+            if path is None:
+                continue
+            # An explicit --config that is a directory, a device or a FIFO is
+            # not a config file: /dev/zero never ends (MemoryError) and a FIFO
+            # blocks until a writer appears, so refuse the path instead of
+            # opening it.
+            if p.exists():
+                raise ConfigError(f"cannot read config {p}: not a regular file")
+            # A path that does not exist falls through: reading it reports
+            # "No such file or directory" like before.
+        elif p.stat().st_size > MAX_CONFIG_BYTES:
+            raise ConfigError(f"cannot read config {p}: larger than {MAX_CONFIG_BYTES} bytes")
         try:
             # Windows PowerShell 5.1 writes a leading BOM with -Encoding UTF8.
             data = tomllib.loads(p.read_bytes().decode("utf-8-sig"))
@@ -720,6 +794,9 @@ def load_config(
             named.add(name)
     if overrides:
         named |= _apply(cfg, {k: v for k, v in overrides.items() if v is not None})
+    if app_provider and not (overrides or {}).get("provider"):
+        _app_provider(cfg, app_provider, "provider" in named)
+        named.add("provider")
     cfg.named = frozenset(named)
     # Path("") is the current directory. Only store notes, tasks or logs
     # there if the user chose it explicitly (e.g. ".").

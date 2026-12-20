@@ -286,6 +286,15 @@ def test_again_after_a_models_scroll_goes_to_the_model(monkeypatch):
 
 def test_again_after_heffys_own_scroll_repeats_it(monkeypatch):
     NoNetwork(monkeypatch)
+    # Upstream 0.3.0: an instant scroll waits for the screen (up to
+    # app_response_timeout_s) before it is done; this test has no frames, so
+    # the screen shows the scroll at once.
+    from heffy.brain.loop import Brain
+
+    async def moved_at_once():
+        return True
+
+    monkeypatch.setattr(Brain, "screen_moved", lambda self: moved_at_once())
 
     async def run():
         async with client("drive") as (ws, s):

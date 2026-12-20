@@ -755,9 +755,12 @@ def test_a_repeated_step_is_sent_once(monkeypatch):
             assert lines[0]["line"] == "click 4 6" and lines[0]["step_id"] == "s1", lines[:2]
             assert lines[0]["attempt"] == 1, "the first delivery of a step is attempt 1"
             # Durable, globally unique task id (session id + task number), not
-            # a number that restarts with the brain.
+            # a number that restarts with the brain. The task number starts at
+            # a random process-wide block base plus one, so it is positive and
+            # need not be 1.
             assert isinstance(lines[0]["task_id"], str) and lines[0]["task_id"].startswith("s_")
-            assert lines[0]["task_id"].endswith(":1"), lines[0]["task_id"]
+            _, _, number = lines[0]["task_id"].rpartition(":")
+            assert number.isdigit() and int(number) > 0, lines[0]["task_id"]
             assert lines[0]["retry"] is None
             clicks = [l for l in lines if l["line"] == "click 4 6"]
             assert [c["step_id"] for c in clicks] == ["s1"], lines

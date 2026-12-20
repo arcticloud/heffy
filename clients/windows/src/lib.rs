@@ -37,6 +37,8 @@ pub mod winlist;
 #[cfg(windows)]
 pub mod win;
 
+use heffy_client_core::consent::Gate;
+
 /// The Windows-only `win` API surface the app calls unconditionally, kept
 /// available as the inert non-Windows counterpart.
 #[cfg(not(windows))]
@@ -88,33 +90,68 @@ pub fn disclosure(a: &Args) -> String {
 /// one whose token could not be checked); distinct from the usage code 2.
 pub const EXIT_ELEVATED: i32 = 77;
 
-/// The binary: `--fake` runs the fake backends on any OS; otherwise the real
-/// Windows backends (Windows only).
-pub fn main() -> i32 {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    // Parse agent commands and resolve relative `diagnostics export --out`
-    // paths before hardening moves the current folder to System32 (S2).
-    let agent_command = agent::parse(&args);
-    #[cfg(windows)]
-    if let Err(e) = win::harden_process() {
+/// The startup steps before anything is dispatched: parse (which resolves
+/// relative `diagnostics export --out` paths), harden the process, then
+/// check for administrator rights. Returns the parsed command, or the exit
+/// code that stops startup.
+fn startup<T, E: std::fmt::Display>(
+    parse: impl FnOnce() -> T,
+    harden: impl FnOnce() -> Result<(), String>,
+    elevated: impl FnOnce() -> Result<bool, E>,
+) -> Result<T, i32> {
+    let command = parse();
+    if let Err(e) = harden() {
         eprintln!("{e}");
-        return 1;
+        return Err(1);
     }
     // Helpers and agents never act with administrator rights, and they say
     // so without a dialog: one line on the console, a code of its own,
     // before anything is dispatched.
-    #[cfg(windows)]
-    match win::process_elevated() {
-        Ok(false) => {}
+    match elevated() {
+        Ok(false) => Ok(command),
         Ok(true) => {
             eprintln!("Heffy's command line does not run with administrator rights. Start Heffy normally instead.");
-            return EXIT_ELEVATED;
+            Err(EXIT_ELEVATED)
         }
         Err(e) => {
             eprintln!("Heffy's command line could not check its Windows permissions ({e}), so it stopped.");
-            return EXIT_ELEVATED;
+            Err(EXIT_ELEVATED)
         }
     }
+}
+
+/// The binary: `--fake` runs the fake backends on any OS; otherwise the real
+/// Windows backends (Windows only).
+pub fn main() -> i32 {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let agent_command = match startup(
+        // Parse agent commands and resolve relative `diagnostics export --out`
+        // paths before hardening moves the current folder to System32 (S2).
+        || agent::parse(&args),
+        || {
+            #[cfg(windows)]
+            {
+                win::harden_process()
+            }
+            #[cfg(not(windows))]
+            {
+                Ok(())
+            }
+        },
+        || -> Result<bool, String> {
+            #[cfg(windows)]
+            {
+                win::process_elevated().map_err(|e| e.to_string())
+            }
+            #[cfg(not(windows))]
+            {
+                Ok(false)
+            }
+        },
+    ) {
+        Ok(command) => command,
+        Err(code) => return code,
+    };
     // `mcp`, `doctor` and `diagnostics export`: Heffy for coding agents (agent.rs).
     if let Some(command) = agent_command {
         return match command {
@@ -152,14 +189,32 @@ pub fn main() -> i32 {
 /// (public #1213), before anything is shared.
 fn run_real(a: &Args, print: impl FnMut(String)) -> Result<(), String> {
     let exe = std::env::current_exe().unwrap_or_default();
-    let mut started = brain::ensure(&a.brain, &exe, brain::START_WAIT)?;
+    let ensured = brain::ensure(&a.brain, &exe, brain::START_WAIT)?;
+    let mut started = ensured.started;
     if let Some(b) = &started {
         for note in b.notes() {
             eprintln!("brain: {note}");
         }
     }
-    eprintln!("{}", disclosure(a));
-    let result = real(a, print);
+    // The brain may listen on the next free port (another program held the asked one).
+    let a = &Args {
+        brain: ensured.url,
+        ..a.clone()
+    };
+    let owner_token = ensured.owner_token;
+    // A run without --text only checks the connection: no capture backend,
+    // no input hooks; the fake ones stand in and no frame is sent. It still
+    // proves the token of the brain this run started.
+    let result = if a.text.is_none() {
+        let backends = fakes::backends(None).0;
+        let hooks = RunHooks {
+            owner_token,
+            ..RunHooks::fake()
+        };
+        runner::run_with_output(CLIENT_NAME, a, backends, hooks, print)
+    } else {
+        real(a, owner_token, print)
+    };
     match &mut started {
         // The brain this run started: if it died, its own output says why.
         Some(b) => result.map_err(|e| match b.exited() {
@@ -181,7 +236,7 @@ pub fn explain(error: String) -> String {
 }
 
 #[cfg(windows)]
-fn real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
+fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Result<(), String> {
     win::init()?;
     let target = a.private.as_deref().map(win::find_target).transpose()?;
     let backends = win::backends(target, a.mode == heffy_client_core::protocol::Mode::Background)?;
@@ -191,15 +246,20 @@ fn real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
         target: target.unwrap_or(FAKE_TARGET),
         // The session owns the monitor; the hooks come off when it ends.
         user_events: Box::new(move || monitor.drain()),
+        // What is shared, printed once the user said yes.
+        consent: Some(Gate::terminal(a.yes).sharing(disclosure(a))),
+        owner_token,
     };
     runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
 }
 
 #[cfg(not(windows))]
-fn real(_: &Args, _: impl FnMut(String)) -> Result<(), String> {
+fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<(), String> {
     let _ = RunHooks {
         target: FAKE_TARGET,
         user_events: Box::new(Vec::new),
+        consent: Some(Gate::terminal(a.yes)),
+        owner_token,
     };
     Err("the real Windows backends run on Windows only; use --fake here".into())
 }
@@ -242,9 +302,100 @@ mod tests {
     fn real_backends_say_where_they_run() {
         #[cfg(not(windows))]
         assert!(
-            real(&runner::parse_args(&[]).unwrap(), |_| {})
+            real(&runner::parse_args(&[]).unwrap(), None, |_| {})
                 .unwrap_err()
                 .contains("Windows only")
         );
+    }
+
+    #[test]
+    fn startup_parses_before_hardening_and_checks_elevation_before_dispatch() {
+        let log = std::cell::RefCell::new(Vec::new());
+        let result: Result<Option<Result<agent::Agent, String>>, i32> = startup(
+            || {
+                log.borrow_mut().push("parse");
+                Some(Ok(agent::Agent::Doctor {
+                    json: false,
+                    port: None,
+                }))
+            },
+            || {
+                log.borrow_mut().push("harden");
+                Ok(())
+            },
+            || -> Result<bool, String> {
+                log.borrow_mut().push("elevated");
+                Ok(false)
+            },
+        );
+        let command = result.expect("startup succeeds");
+        log.borrow_mut().push("dispatch");
+        assert!(matches!(command, Some(Ok(agent::Agent::Doctor { .. }))));
+        assert_eq!(*log.borrow(), ["parse", "harden", "elevated", "dispatch"]);
+    }
+
+    #[test]
+    fn startup_keeps_a_parse_error_until_hardening_and_elevation_finish() {
+        let log = std::cell::RefCell::new(Vec::new());
+        let result: Result<Option<Result<agent::Agent, String>>, i32> = startup(
+            || {
+                log.borrow_mut().push("parse");
+                Some(Err("bad args".to_string()))
+            },
+            || {
+                log.borrow_mut().push("harden");
+                Ok(())
+            },
+            || -> Result<bool, String> {
+                log.borrow_mut().push("elevated");
+                Ok(false)
+            },
+        );
+        assert_eq!(result.unwrap().unwrap().unwrap_err(), "bad args");
+        assert_eq!(*log.borrow(), ["parse", "harden", "elevated"]);
+    }
+
+    #[test]
+    fn startup_stops_with_code_1_when_hardening_fails() {
+        let log = std::cell::RefCell::new(Vec::new());
+        let result = startup(
+            || {
+                log.borrow_mut().push("parse");
+                None::<()>
+            },
+            || {
+                log.borrow_mut().push("harden");
+                Err("could not harden".to_string())
+            },
+            || -> Result<bool, String> {
+                log.borrow_mut().push("elevated");
+                Ok(false)
+            },
+        );
+        assert_eq!(result.unwrap_err(), 1);
+        assert_eq!(*log.borrow(), ["parse", "harden"]);
+    }
+
+    #[test]
+    fn startup_stops_with_code_77_and_skips_dispatch_when_elevated_or_check_fails() {
+        for elevated in [Ok(true), Err("token unreadable".to_string())] {
+            let log = std::cell::RefCell::new(Vec::new());
+            let result = startup(
+                || {
+                    log.borrow_mut().push("parse");
+                    None::<()>
+                },
+                || {
+                    log.borrow_mut().push("harden");
+                    Ok(())
+                },
+                || -> Result<bool, String> {
+                    log.borrow_mut().push("elevated");
+                    elevated
+                },
+            );
+            assert_eq!(result.unwrap_err(), EXIT_ELEVATED);
+            assert_eq!(*log.borrow(), ["parse", "harden", "elevated"]);
+        }
     }
 }

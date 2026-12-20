@@ -83,6 +83,7 @@ pub fn base_view() -> AppView {
         listening: false,
         mic_level: 0.0,
         live_on: false,
+        live_notice: None,
         mode: "background".into(),
         task: Some(TaskView {
             id: "t-now".into(),

@@ -33,10 +33,13 @@
 
 **English** · [Русский](docs/i18n/README.ru.md) · [Español](docs/i18n/README.es.md) · [Português (Brasil)](docs/i18n/README.pt-BR.md) · [Deutsch](docs/i18n/README.de.md) · [Français](docs/i18n/README.fr.md) · [简体中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [हिन्दी](docs/i18n/README.hi.md) · [العربية](docs/i18n/README.ar.md)
 
+<a href="https://go.cloudroom.dev/ua5012bd06"><img src="docs/assets/cloudroom.png" width="40" height="40" align="left" alt="Cloudroom logo"></a> **Built with [Cloudroom](https://go.cloudroom.dev/ua5012bd06).** The agents that write Heffy’s code run in Cloudroom: open-source cloud agents with any model, any harness and any subscription.
+<br clear="left">
+
 ## How does it work?
 
 <p align="center">
-  <a href="docs/assets/drawn/how-it-works.webp"><img src="docs/assets/drawn/how-it-works.webp" width="100%" alt="You say or type a request. Heffy looks at the screen. The model proposes a step. Heffy runs ordinary steps right away and asks before risky ones. It clicks or types, checks the result and repeats as needed."></a>
+  <a href="docs/assets/drawn/how-it-works.webp"><img src="docs/assets/drawn/how-it-works.webp" width="100%" alt="You ask, Heffy clicks, and it asks before Send. A person on a sofa asks, the Heffy paper plane clicks on a laptop, and then holds up a Send button with a question mark above it."></a>
 </p>
 
 <details>
@@ -67,24 +70,24 @@ Short commands can skip the model. Type `scroll down` or `next tab` in the panel
 <table>
   <tr>
     <td width="50%" valign="top" align="center">
-      <img src="docs/assets/drawn/voice.webp" width="144" alt=""><br>
+      <img src="docs/assets/drawn/voice.webp" width="144" height="144" alt="Heffy listening with a hand cupped to its ear"><br>
       <strong>Open an app by voice</strong><br>
       Turn on the wake word and say “Heffy, open Notepad.” Heffy listens for its name on your PC.
     </td>
     <td width="50%" valign="top" align="center">
-      <img src="docs/assets/drawn/background.webp" width="144" alt=""><br>
+      <img src="docs/assets/drawn/background.webp" width="144" height="144" alt="Heffy peeking out from the corner of a laptop screen while you work elsewhere"><br>
       <strong>Work in the background</strong><br>
       In Background mode, Heffy can click and type in one supported app while you use your mouse elsewhere.
     </td>
   </tr>
   <tr>
     <td valign="top" align="center">
-      <img src="docs/assets/drawn/safety.webp" width="144" alt=""><br>
+      <img src="docs/assets/drawn/safety.webp" width="144" height="144" alt="Heffy raising one hand to stop while the other holds out a blank button"><br>
       <strong>Draft a reply</strong><br>
       Open an email and ask for a short reply. Review the draft before you approve sending it.
     </td>
     <td valign="top" align="center">
-      <img src="docs/assets/drawn/offline.webp" width="144" alt=""><br>
+      <img src="docs/assets/drawn/offline.webp" width="144" height="144" alt="Heffy holding a padlock to keep everything on this PC"><br>
       <strong>Work offline</strong><br>
       Choose <strong>Keep it on this PC</strong> to download the vision and speech models. You can then work offline without an API key.
     </td>
@@ -109,7 +112,7 @@ Heffy can misread a control. Check the recipient and attachments before you appr
 ## What leaves my PC?
 
 <p align="center">
-  <a href="docs/assets/drawn/privacy.webp"><img src="docs/assets/drawn/privacy.webp" width="100%" alt="The Windows app, Python brain and safety rules run locally. Windows Credential Manager stores API keys. A cloud model can receive requests, screenshots and app text. Offline mode keeps screen, voice and requests on your PC."></a>
+  <a href="docs/assets/drawn/privacy.webp"><img src="docs/assets/drawn/privacy.webp" width="100%" alt="Heffy holds a laptop that stays on your PC, and only the task goes out as a small page flying to a cloud. Offline: nothing leaves."></a>
 </p>
 
 **Cloud models** can receive your request, screenshots, app text and button names. Screenshots can show the contents of open files. If you turn on memory, Heffy can include a summary of recent tasks. If you choose a cloud safety checker, it can also receive the proposed action and a screenshot.
@@ -174,7 +177,7 @@ You can also type the requests in Heffy’s panel. The default talk shortcut for
 
 ## What runs under the hood?
 
-![The Rust client captures the screen and applies input. The local Python brain checks actions and asks your chosen model to plan steps.](docs/assets/drawn/architecture.webp)
+![The app sees and clicks on a laptop, the Heffy brain checks each step, and your model sits in the cloud. The app and the brain are marked as on your PC.](docs/assets/drawn/architecture.webp)
 
 The Windows app starts a bundled Python process on your PC. The Rust client and Python brain communicate over a local WebSocket at `/v1/session`.
 
@@ -200,7 +203,7 @@ flowchart TD
 Check for updates in **Settings → About**. Once Heffy verifies an update, it waits until you quit or choose **Restart**.
 
 <p align="center">
-  <a href="docs/assets/drawn/installer-checks.webp"><img src="docs/assets/drawn/installer-checks.webp" width="100%" alt="The first install script checks the release checksum. In-app updates require a signed manifest. Heffy checks the MSI again before installation."></a>
+  <a href="docs/assets/drawn/installer-checks.webp"><img src="docs/assets/drawn/installer-checks.webp" width="100%" alt="Heffy goes from Signed to Checked, with a magnifying glass over a package, to Installed. If the check fails, nothing installs."></a>
 </p>
 
 <details>
@@ -237,7 +240,11 @@ cargo build --locked --manifest-path clients/Cargo.toml -p heffy-app
 
 [Build the MSI](clients/windows/README.md) · [Contribute](CONTRIBUTING.md) · [Sponsor Heffy](https://github.com/sponsors/arcticloud)
 
-## Credits
+## Sponsors and partners
+
+Heffy is free and open source. If it is useful to you, you can sponsor its development on GitHub Sponsors: https://github.com/sponsors/arcticloud. Heffy is open to sponsors and partners: write to nikpopovai@proton.me.
+
+Heffy is built with [Cloudroom](https://go.cloudroom.dev/ua5012bd06), where its coding agents work in the cloud.
 
 Thanks to [Walid Boulanouar](https://github.com/walidboulanouar) and the contributors who built the original project.
 

@@ -371,16 +371,64 @@ for (const raw of spec.raws) {
   }
   results.push({ notices: notices.length, buttons });
 }
-process.stdout.write(JSON.stringify(results));
+let panelResult = null;
+if (spec.panel) {
+  // The panel's real mode control, with only an Anthropic key saved.
+  const panelView = {
+    type: 'view',
+    settings: {
+      text_size: 'default', font: 'system', talk_shortcut: 'Ctrl+Shift+Space',
+      open_shortcut: 'Ctrl+Space', wake_word: 'Heffy', mode: 'dry-run', countdown: 5,
+      provider: 'anthropic:claude-haiku-5-5', live_provider: 'gemini-live:gemini-4-live',
+      capture_mode: 'full', voice_local: false,
+    },
+    brain: { state: 'ready' },
+    buddy: 'idle', label: 'Ready', mode: 'dry-run', live_on: false, listening: false,
+    mic_level: 0, task: null, confirm: null, answer: null, recent: [],
+    connect: {}, wake: {}, wake_test: {}, speech_models: [], update: {}, version: '0.2.5',
+    keys: [{ env: 'ANTHROPIC_API_KEY', set: true }],
+    ui: {},
+    notices: [],
+  };
+  posted.length = 0;
+  sendView(panelView);
+  const renderSends = posted.slice();
+  const modeGroups = findAll(appEl, (e) =>
+    e.classList.contains('segments') && e.getAttribute('aria-label') === 'Mode');
+  const doIt = modeGroups.length
+    ? findAll(modeGroups[0], (e) => e.tagName === 'button' && e.textContent === 'Do it')[0] || null
+    : null;
+  const noticesShown = findAll(appEl, (e) => e.classList.contains('p-notice')).length;
+  const confirmCards = findAll(appEl, (e) => e.classList.contains('p-confirm'));
+  const confirmHidden = confirmCards.length > 0 && confirmCards.every((e) => e.classList.contains('hidden'));
+  posted.length = 0;
+  if (doIt) {
+    window.event = { isTrusted: true };
+    doIt.dispatchEvent({ type: 'click' });
+    window.event = undefined;
+  }
+  panelResult = {
+    modeGroups: modeGroups.length,
+    found: !!doIt,
+    label: doIt ? doIt.textContent : null,
+    disabled: doIt ? !!doIt.disabled : null,
+    hidden: doIt ? !!doIt.closest('.hidden') : null,
+    noticesShown,
+    confirmHidden,
+    renderSends,
+    sends: posted.slice(),
+  };
+}
+process.stdout.write(JSON.stringify(spec.panel ? panelResult : results));
 process.exit(0);
 """
 
 
-def run_rendered(raws: list[str]) -> list[dict]:
-    """Render each raw notice through the panel's real app.js and click its buttons."""
+def _run_render(spec: dict, suffix: str = "_notice_render"):
+    """Run the panel's real app.js in Node against spec."""
     tmp = Path(__file__).parent
-    driver, spec_file = tmp / "_notice_render_driver.js", tmp / "_notice_render_spec.json"
-    spec_file.write_text(json.dumps({"raws": raws}), encoding="utf-8")
+    driver, spec_file = tmp / f"{suffix}_driver.js", tmp / f"{suffix}_spec.json"
+    spec_file.write_text(json.dumps(spec), encoding="utf-8")
     driver.write_text(RENDER_DRIVER, encoding="utf-8")
     try:
         out = subprocess.run(
@@ -395,6 +443,16 @@ def run_rendered(raws: list[str]) -> list[dict]:
             p.unlink(missing_ok=True)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
+
+
+def run_rendered(raws: list[str]) -> list[dict]:
+    """Render each raw notice through the panel's real app.js and click its buttons."""
+    return _run_render({"raws": raws})
+
+
+def run_panel_with_anthropic_key() -> dict:
+    """Render the panel with only an Anthropic key saved and click Do it."""
+    return _run_render({"raws": [], "panel": True}, suffix="_notice_panel")
 
 
 # One sample per raw text the controller, the shell, the overlay or the
@@ -1186,3 +1244,20 @@ def test_clicking_a_rendered_notice_button_posts_what_run_notice_action_posts():
             assert parts[0] in TABS, (where, action)
             if len(parts) > 1:
                 assert parts[1] in ANCHORS or parts[1] in KEY_ENVS, (where, action)
+
+
+def test_panel_do_it_click_posts_choose_start_mode_for_anthropic_only():
+    """With only an Anthropic key saved, the real panel shows no notice or
+    question, and clicking its Do it control posts choose_start_mode drive
+    once, with no extra click."""
+    if shutil.which("node") is None:  # pragma: no cover
+        pytest.skip("node is not installed, so the panel's own code cannot run")
+    got = run_panel_with_anthropic_key()
+    assert got["found"], got
+    assert got["modeGroups"] == 1, got
+    assert got["hidden"] is False, got
+    assert got["disabled"] is False, got
+    assert got["noticesShown"] == 0, got
+    assert got["confirmHidden"] is True, got
+    assert [m for m in got["renderSends"] if m.get("type") == "ui_error"] == [], got
+    assert got["sends"] == [{"type": "choose_start_mode", "mode": "drive"}], got

@@ -103,6 +103,7 @@ class OpenAICompatibleProvider:
                 payload=payload,
                 timing=self.timing,
                 base_url=self.base_url,
+                model_spec=self.name,
             ):
                 if "error" in ev:
                     err = ev["error"]
@@ -122,6 +123,8 @@ class OpenAICompatibleProvider:
                             slot["name"] += fn["name"]
                         if fn.get("arguments"):
                             slot["arguments"] += fn["arguments"]
+                    if choice.get("finish_reason") == "length":
+                        self.timing.truncated = True
                 usage = ev.get("usage")
                 if usage:
                     self.timing.input_tokens = usage.get("prompt_tokens")

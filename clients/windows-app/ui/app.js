@@ -607,14 +607,13 @@
   // (`effective_mode` in src/controller/state.rs): Background acts only in
   // the one app shared in Private mode, and with none picked it runs as
   // Dry-run with the launch step, which opens an app, a folder or a link for
-  // real; Drive needs its consent, and the Demo model is a scripted example
+  // real; picking Drive is the OK, and the Demo model is a scripted example
   // (the brain's `scripted_ok`). `why` says what keeps the person's mode
   // from running as they picked it.
   const sharedApp = (s) => (s.capture_mode === 'private' && String(s.private_app || '').trim()) || '';
   function runsAs(s) {
     const m = s.mode || 'dry-run';
     if (m === 'background' && !sharedApp(s)) return { mode: 'launch', why: 'I open apps, folders and links for you. Inside an app I only show what I would do, until you let me work in it.' };
-    if (m === 'drive' && !s.drive_consent) return { mode: 'dry-run', why: 'I need your OK once to act on your screen. Finish setup, or press Do it in the panel. Until then, I only show what I would do.' };
     if (m !== 'dry-run' && m !== 'guide' && providerOf(s.provider || '').vendor === 'fake') return { mode: m, why: 'The Demo model is a scripted example, not a real model. Pick a real model before you ask me to do things.' };
     return { mode: m, why: '' };
   }
@@ -1710,6 +1709,7 @@
 
       /* 026-B1-messages start */
       const ns = [];
+      if (v.live_notice) ns.push({ hide: false, text: v.live_notice.text, action: v.live_notice.action || null, label: v.live_notice.label || '' });
       const ui = v.ui || {};
       const addNotice = (raw) => {
         const nv = noticeView(raw);
@@ -1937,7 +1937,7 @@
     const behaviour = group('Behaviour',
       h('div', { class: 'r stack' },
         h('div', { class: 'lbl' }, h('div', { class: 't' }, 'Mode'), modeNote),
-        segments('Mode', MODES, () => V.mode, (m) => { send({ type: 'set_mode', mode: m }); }, (m) => m === 'drive' && !S().drive_consent)));
+        segments('Mode', MODES, () => V.mode, (m) => { send({ type: 'set_mode', mode: m }); })));
 
     const appSel = selectEl('App to share', () => {
       const apps = ((V && V.ui && V.ui.apps) || []).slice();
@@ -2883,7 +2883,6 @@
       const refused = !!u.refusal_code;
       setText(pfSent, u.refusal_sentence || '');
       setText(pfBtn, u.refusal_action || '');
-      show(pfRow, refused);
       /* 026-L4-preflight end */
       setText(title, 'Heffy ' + (v.version || ''));
       const busy = u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'verifying' || u.phase === 'installing';
@@ -2933,6 +2932,11 @@
         show(again, false);
       }
       /* 026-L7-update-record end */
+      /* 026-L4-preflight start */
+      // Repair installation is the one recovery button after a failed
+      // update, so the refusal row steps aside while Repair is offered.
+      show(pfRow, refused && !onlyRepair);
+      /* 026-L4-preflight end */
       show(restart, u.phase === 'ready' && !u.admin);
       /* 026-L7-update-record start */
       // A failed result with the kept update ready offers Repair as the one
