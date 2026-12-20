@@ -2240,6 +2240,31 @@ mod tests {
         assert!(JS.contains("type: 'keep_on_this_pc'") && JS.contains("type: 'remove_on_this_pc'"));
     }
 
+    /// Settings > System offers the app language: one group above
+    /// Appearance, a select of `auto` | `en` | `ru` that saves at once, the
+    /// languages' own names never translated.
+    #[test]
+    fn the_system_tab_offers_the_app_language() {
+        assert_eq!(JS.matches("function LanguageGroup(").count(), 1);
+        assert!(JS.contains("save({ ui_language: x })"), "the pick saves at once");
+        assert!(
+            JS.contains("LX.raw('Русский')"),
+            "a language's own name is never translated"
+        );
+        assert!(JS.contains("LX.raw('English')"));
+        let group = js_part("  function LanguageGroup() {", "\n  }\n");
+        assert!(group.contains("group('App language',"), "the group title");
+        assert!(
+            group.contains("S().ui_language || 'auto'"),
+            "the select reads the saved setting"
+        );
+        let system = js_part("  function SystemPane() {", "\n  }\n");
+        assert!(
+            system.find("LanguageGroup()").unwrap() < system.find("Appearance()").unwrap(),
+            "App language sits above Appearance in System"
+        );
+    }
+
     /// Task D: the Model field is a dropdown of the provider's ready models,
     /// the recommended one picked at once, with "Other…" last that opens a
     /// text field. The same control is in Settings > Models, the ChatGPT sign-in

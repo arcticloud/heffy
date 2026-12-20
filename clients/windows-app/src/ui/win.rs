@@ -347,6 +347,8 @@ struct Host {
     hwnd: HWND,
     controller: Option<ICoreWebView2Controller>,
     webview: Option<ICoreWebView2>,
+    /// The language the page was built in (`en` or `ru`).
+    lang: &'static str,
     /// The page's script runs and has the view.
     ready: bool,
     /// The page has drawn its first view.
@@ -1577,7 +1579,9 @@ impl Shell {
                 // Esc is handled by the page; Alt+F4 by WM_CLOSE.
                 c.SetIsVisible(self.panel_visible)?;
             }
-            let html = HSTRING::from(page::html(kind, &page::nonce(), self.backdrop));
+            let lang = self.page_language();
+            self.hosts[idx].lang = lang;
+            let html = HSTRING::from(page::html_for(kind, &page::nonce(), self.backdrop, lang));
             wv.NavigateToString(&html)?;
             self.hosts[idx].webview = Some(wv);
         }
@@ -1994,11 +1998,37 @@ impl Shell {
     }
 
     fn push_view(&mut self) {
+        self.reload_for_language();
         let json = page::view_message(&self.view, &self.extras);
         for i in 0..self.hosts.len() {
             if self.hosts[i].ready && self.hosts[i].sent != json {
                 self.post(i, &json);
                 self.hosts[i].sent = json.clone();
+            }
+        }
+    }
+
+    /// The language a page is built in: the person's choice, or the Windows
+    /// display language when it is `auto`. `resolve` is the only place that
+    /// decides; a page never does.
+    fn page_language(&self) -> &'static str {
+        super::lang::resolve(&self.view.settings.ui_language, super::lang::os_langid())
+    }
+
+    /// A window loaded in another language than the settings now say is
+    /// rebuilt the way a crashed page is. It cannot loop: the page's
+    /// `ui_ready` calls `push_view` again, and by then `host.lang == want`.
+    /// A host whose controller does not exist yet is skipped; it gets the
+    /// right language when it is built.
+    fn reload_for_language(&mut self) {
+        let want = self.page_language();
+        for i in 0..self.hosts.len() {
+            if self.hosts[i].controller.is_some() && self.hosts[i].lang != want {
+                self.drop_controller(i);
+                self.hosts[i].ready = false;
+                self.hosts[i].painted = false;
+                self.hosts[i].sent.clear();
+                self.create_controller(i);
             }
         }
     }
@@ -2419,6 +2449,7 @@ impl Host {
             hwnd,
             controller: None,
             webview: None,
+            lang: "en",
             ready: false,
             painted: false,
             sent: String::new(),

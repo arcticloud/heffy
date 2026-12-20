@@ -143,6 +143,10 @@ pub struct Settings {
     /// unknown value is `system`.
     #[serde(deserialize_with = "font_or_default")]
     pub font: String,
+    /// Settings > System > App language: `auto` (the Windows display language), `en` or `ru`. An
+    /// unknown value (a newer build, a hand edit, a wrong type) is `auto`. Not a safety setting.
+    #[serde(deserialize_with = "ui_language_or_default")]
+    pub ui_language: String,
     pub follow_cursor: bool,
     pub drawing_on: bool,
     /// Let the model see Heffy's own overlay in frames. Off by default: Heffy
@@ -244,6 +248,7 @@ mod contract_tests {
 
 pub const TEXT_SIZE_DEFAULT: &str = "default";
 pub const FONT_DEFAULT: &str = "system";
+pub const UI_LANGUAGE_DEFAULT: &str = "auto";
 
 /// A known `text_size`, or the default for anything else (a value a newer
 /// build or a hand edit wrote, a wrong type): never a reason to set the
@@ -262,6 +267,17 @@ fn font_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::
     Ok(v.as_str()
         .and_then(crate::overlay::theme::FontChoice::parse)
         .map_or(FONT_DEFAULT, |f| f.key())
+        .to_string())
+}
+
+/// A known `ui_language`, or `auto` for anything else (a value a newer
+/// build or a hand edit wrote, a wrong type): never a reason to set the
+/// whole settings file aside.
+fn ui_language_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_str()
+        .map(crate::ui::lang::known_or_auto)
+        .unwrap_or(UI_LANGUAGE_DEFAULT)
         .to_string())
 }
 
@@ -291,6 +307,7 @@ impl Default for Settings {
             companion: crate::companion::DEFAULT_ID.into(),
             text_size: TEXT_SIZE_DEFAULT.into(),
             font: FONT_DEFAULT.into(),
+            ui_language: UI_LANGUAGE_DEFAULT.into(),
             follow_cursor: true,
             drawing_on: true,
             see_heffy: false,
