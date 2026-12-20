@@ -137,10 +137,14 @@ def test_an_authored_step_never_reuses_an_id_held_by_already_applied(monkeypatch
             await send(
                 ws,
                 "computer.command.results",
-                results=[dict(
-                    cmd_id=c1["cmd_id"], at=1, ok=True,
-                    observed={"via": "ledger", "status": "already_applied", "step_id": c1["step_id"]},
-                )],
+                results=[
+                    dict(
+                        cmd_id=c1["cmd_id"],
+                        at=1,
+                        ok=True,
+                        observed={"via": "ledger", "status": "already_applied", "step_id": c1["step_id"]},
+                    )
+                ],
             )
             await asyncio.sleep(0.02)
             await ws.send(frame(18))
