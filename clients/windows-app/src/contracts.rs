@@ -155,7 +155,7 @@ pub struct Settings {
     /// in settings.json.
     #[serde(rename = "see_heffy")]
     pub see_heffy: bool,
-    /// `gemini-live:<model>` or `openai-realtime:<model>`.
+    /// `gemini-live:<model>`, `gemini-duplex:<model>` or `openai-realtime:<model>`.
     pub live_provider: String,
     /// Speak replies aloud.
     pub voice_on: bool,
@@ -311,7 +311,7 @@ impl Default for Settings {
             follow_cursor: true,
             drawing_on: true,
             see_heffy: false,
-            live_provider: "gemini-live:gemini-4-live".into(),
+            live_provider: "gemini-live:gemini-live-1".into(),
             voice_on: false,
             voice_engine: "system".into(),
             voice_name: None,

@@ -2119,7 +2119,7 @@ fn live_streams_and_escape_ends_it() {
     assert!(h.ctl.view().live_on);
     assert_eq!(h.rec.borrow().mic_starts, 1);
     assert!(
-        matches!(&h.sent()[..], [Inbound::LiveStart { provider: Some(p), speak: false }] if p == "gemini-live:gemini-4-live")
+        matches!(&h.sent()[..], [Inbound::LiveStart { provider: Some(p), speak: false }] if p == "gemini-live:gemini-live-1")
     );
     h.event(SessionEvent::Nack {
         scope: NackScope::Escape,
