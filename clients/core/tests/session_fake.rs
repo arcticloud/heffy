@@ -1619,6 +1619,29 @@ fn a_launch_logs_its_kind_and_never_the_target() {
 }
 
 #[test]
+fn a_held_grant_waits_for_an_open_of_its_own_recording() {
+    // A builtin of the person's that is not this recording's open (a scroll,
+    // a late task) can neither use the hold authority nor spend it.
+    let (mut c, mut brain, h, _, _) = launch_session(true);
+    c.begin_talk();
+    c.send_audio(&[1, 2]).unwrap();
+    brain.expect("media");
+    open_task(&mut brain, &mut c, "t0", "active", "user", "builtin", "scroll down");
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
+    open_task(&mut brain, &mut c, "t0", "done", "user", "builtin", "scroll down");
+    task(&mut brain, &mut c, "t1", "active", "user", "builtin");
+    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], true);
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
+        false
+    );
+    assert_eq!(h.opened.borrow().len(), 1);
+}
+
+#[test]
 fn a_talk_key_open_starts_while_the_keys_are_still_held() {
     // "Open Chrome and go to Pinterest": the brain starts the open from a
     // stable partial transcript while the person is still talking.

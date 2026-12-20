@@ -554,6 +554,8 @@ pub struct Client<T: Transport> {
     /// `launch_task` was matched by the hold authority of this recording:
     /// its release does not take that open away.
     talk_launch: Option<u64>,
+    /// Such an open kept past the release may still run until then.
+    held_task_until: Option<Instant>,
     /// `live.start` went out and no `live.state` came yet (until when it is
     /// waited for): audio now may be Live's, so it grants nothing.
     live_asked: Option<Instant>,
@@ -655,6 +657,7 @@ impl<T: Transport> Client<T> {
             talk_held: None,
             held_grant: None,
             talk_launch: None,
+            held_task_until: None,
             live_asked: None,
             broken: false,
             last_ran: None,
@@ -1211,8 +1214,9 @@ impl<T: Transport> Client<T> {
     /// speaks. Nothing is granted while Live is on or on its way, or while
     /// the microphone belongs to the wake word or its test.
     pub fn begin_talk(&mut self) {
+        // Sound may already have come: the app reports the press once the
+        // microphone records, so `talk_audio` stays as it is.
         self.clear_launch();
-        self.talk_audio = false;
         self.talk_seq = self.talk_seq.wrapping_add(1);
         self.talk_held = None;
         if self.wake_listen || self.wake_test_on || self.live_on() || self.live_pending() {
@@ -1258,6 +1262,7 @@ impl<T: Transport> Client<T> {
         };
         self.talk_held = None;
         self.clear_launch();
+        self.held_task_until = held.as_ref().map(|_| Instant::now() + VOICE_REQUEST_WINDOW);
         self.launch_task = held;
         if talk && (self.launch_step() || self.voice_act_now()) && !self.live_on() && !self.live_pending() {
             self.launch_voice = Some(("user", Instant::now() + VOICE_REQUEST_WINDOW, true));
@@ -2078,10 +2083,18 @@ impl<T: Transport> Client<T> {
                     // wake name included; the confirmed request has the name
                     // stripped off.
                     let heard = without_wake_name(&t.title, self.wake_name.as_deref());
-                    if direct {
+                    if direct && self.held_grant.is_some() {
+                        // A hold authority is spent only by the open itself
+                        // (`launch`), and only while its recording is held
+                        // or just released: a builtin of the person's that
+                        // is not that open can neither use nor spend it.
+                        let origin = self.launch_voice.map_or("user", |(origin, _, _)| origin);
+                        self.launch_task = Some((key.clone(), t.title.clone(), origin));
+                        self.talk_launch = self.held_grant;
+                    } else if direct {
                         let (origin, _, _) = self.launch_voice.take().unwrap();
                         self.launch_task = Some((key.clone(), t.title.clone(), origin));
-                        self.talk_launch = self.held_grant.take().filter(|_| origin == "user");
+                        self.talk_launch = None;
                     } else if let Some((request, origin, _)) = self.launch_request.take() {
                         let matches =
                             builtin && t.origin.as_deref() == Some(origin) && (t.title == request || heard == request);
@@ -2554,6 +2567,7 @@ impl<T: Transport> Client<T> {
         self.launch_heard = None;
         self.held_grant = None;
         self.talk_launch = None;
+        self.held_task_until = None;
     }
 
     /// A real open with one-use authority tied to the person's own request.
@@ -2565,7 +2579,19 @@ impl<T: Transport> Client<T> {
             .launch_task
             .as_ref()
             .is_some_and(|(_, request, _)| open::launch_matches(without_wake_name(request, wake), text));
-        if !self.launch_step() || self.live_on() || !allowed {
+        // An open the hold authority matched: while its own recording is
+        // still held and the authority unspent, or inside the window after
+        // its release.
+        let now = Instant::now();
+        let held_ok = match self.talk_launch {
+            Some(id) => {
+                self.talk_held == Some(id)
+                    && self.held_grant == Some(id)
+                    && self.launch_voice.is_some_and(|(_, until, _)| now < until)
+            }
+            None => self.held_task_until.is_none_or(|until| now < until),
+        };
+        if !self.launch_step() || self.live_on() || !allowed || !held_ok {
             return Err(open::LAUNCH_REFUSED.into());
         }
         let ok = match link {
@@ -2586,6 +2612,12 @@ impl<T: Transport> Client<T> {
             return r;
         }
         self.launch_task = None;
+        self.held_task_until = None;
+        if self.talk_launch.take().is_some() {
+            // One open per hold authority.
+            self.launch_voice = None;
+            self.held_grant = None;
+        }
         let res = self.b.input.open(&open::OpenRequest {
             text,
             link,

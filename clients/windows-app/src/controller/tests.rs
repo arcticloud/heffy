@@ -790,6 +790,37 @@ fn audio_before_the_connection_is_buffered_and_flushed_in_order() {
     assert!(matches!(sent.last(), Some(Inbound::AudioEnd { .. })), "{sent:?}");
 }
 
+/// Stop while the talk key is held and the brain is still connecting: the
+/// sound kept here for that recording is dropped, and none said after the
+/// Stop is kept either, so the connection flushes nothing of it.
+#[test]
+fn stop_drops_the_talk_audio_buffered_while_connecting() {
+    let mut h = harness_with(accepted());
+    h.ctl.start();
+    h.act(UiAction::TalkDown);
+    (lock(&h.mic.1).as_mut().unwrap())(vec![1; 4].into());
+    h.act(UiAction::Stop);
+    (lock(&h.mic.1).as_mut().unwrap())(vec![2; 4].into());
+    h.act(UiAction::TalkUp);
+    h.brain_ready();
+    h.event(SessionEvent::Connected(created()));
+    let sent = h.sent();
+    assert!(!sent.iter().any(|m| matches!(m, Inbound::Audio(_))), "{sent:?}");
+}
+
+/// The talk key whose microphone could not open: no press reaches the
+/// driver, so no launch authority exists to outlive the key.
+#[test]
+fn a_talk_key_whose_microphone_did_not_open_grants_nothing() {
+    let mut h = Harness::connected(accepted());
+    h.rec.borrow_mut().mic_fail = Some("The device is in use by another app.".into());
+    h.act(UiAction::TalkDown);
+    assert!(!h.ctl.view().listening);
+    assert_eq!(h.sent(), vec![Inbound::Resume], "no TalkStart without a microphone");
+    h.act(UiAction::TalkUp);
+    assert!(h.sent().is_empty());
+}
+
 #[test]
 fn only_a_real_click_answers_a_confirmation() {
     let mut h = Harness::connected(accepted());
