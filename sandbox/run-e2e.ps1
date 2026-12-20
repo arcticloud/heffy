@@ -105,6 +105,7 @@ $script:Step = 'setup'
 $script:FailStep = $null
 $script:FailReason = $null
 $script:Dialogs = New-Object System.Collections.ArrayList
+$script:PreexistingDialogs = New-Object System.Collections.ArrayList
 $script:DlgSeen = @{}
 $script:Screenshots = New-Object System.Collections.ArrayList
 $script:FakePid = $null
@@ -303,29 +304,57 @@ public static class HeffyE2E {
   [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int infoClass, out uint value, uint length, out uint returned);
-  [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferCreateLevel(uint scope, uint level, uint openFlags, out IntPtr levelHandle, IntPtr reserved);
+  [StructLayout(LayoutKind.Sequential)] struct LUID { public uint LowPart; public int HighPart; }
+  [StructLayout(LayoutKind.Sequential)] struct LUID_AND_ATTRIBUTES { public LUID Luid; public uint Attributes; }
+  [StructLayout(LayoutKind.Sequential)] struct TOKEN_PRIVILEGES_ONE { public uint Count; public LUID_AND_ATTRIBUTES Priv; }
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TOKEN_PRIVILEGES_ONE newState, uint bufferLength, IntPtr prev, IntPtr retLen);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool LookupPrivilegeValueW(string system, string name, out LUID luid);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern bool SaferCreateLevel(uint scope, uint level, uint openFlags, out IntPtr levelHandle, IntPtr reserved);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferComputeTokenFromLevel(IntPtr levelHandle, IntPtr inToken, out IntPtr outToken, uint flags, IntPtr reserved);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool SaferCloseLevel(IntPtr levelHandle);
   [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+  static extern bool CreateProcessAsUserW(IntPtr token, string appName, StringBuilder cmdLine, IntPtr procAttr, IntPtr threadAttr, bool inherit, uint creationFlags, IntPtr env, string currentDir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+
+  static int EnablePrivilege(IntPtr token, string name) {
+    LUID luid;
+    if (!LookupPrivilegeValueW(null, name, out luid)) { return -1; }
+    TOKEN_PRIVILEGES_ONE tp = new TOKEN_PRIVILEGES_ONE();
+    tp.Count = 1;
+    tp.Priv.Luid = luid;
+    tp.Priv.Attributes = 0x00000002; // SE_PRIVILEGE_ENABLED
+    if (!AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero)) { return -2; }
+    if (Marshal.GetLastWin32Error() == 1300) { return -3; } // ERROR_NOT_ALL_ASSIGNED
+    return 0;
+  }
 
   // Starts a program as the same user with a SAFER normal-user restricted
   // token (what `runas /trustlevel:0x20000` uses): TokenElevation is 0, while
   // the profile, Credential Manager, desktop and environment stay the caller's.
+  // Returns the new process id, or a negative code naming the failing call.
   public static int StartUnelevated(string commandLine) {
     IntPtr procToken = IntPtr.Zero;
+    IntPtr privToken = IntPtr.Zero;
     IntPtr level = IntPtr.Zero;
     IntPtr newToken = IntPtr.Zero;
     try {
-      if (!OpenProcessToken(GetCurrentProcess(), 0x0008, out procToken)) { return -Marshal.GetLastWin32Error(); }
+      if (!OpenProcessToken(GetCurrentProcess(), 0x0028, out privToken)) { return -1000 - Marshal.GetLastWin32Error(); }
+      int p1 = EnablePrivilege(privToken, "SeAssignPrimaryTokenPrivilege");
+      if (p1 != 0) { return -1100 + p1; }
+      int p2 = EnablePrivilege(privToken, "SeIncreaseQuotaPrivilege");
+      if (p2 != 0) { return -1200 + p2; }
+      if (!OpenProcessToken(GetCurrentProcess(), 0x0008, out procToken)) { return -2000 - Marshal.GetLastWin32Error(); }
       // SAFER_SCOPEID_USER = 2, SAFER_LEVELID_NORMALUSER = 0x20000, SAFER_LEVEL_OPEN = 1
-      if (!SaferCreateLevel(2, 0x20000, 1, out level, IntPtr.Zero)) { return -Marshal.GetLastWin32Error(); }
-      if (!SaferComputeTokenFromLevel(level, procToken, out newToken, 0, IntPtr.Zero)) { return -Marshal.GetLastWin32Error(); }
+      if (!SaferCreateLevel(2, 0x20000, 1, out level, IntPtr.Zero)) { return -3000 - Marshal.GetLastWin32Error(); }
+      if (!SaferComputeTokenFromLevel(level, procToken, out newToken, 0, IntPtr.Zero)) { return -4000 - Marshal.GetLastWin32Error(); }
       STARTUPINFO si = new STARTUPINFO();
       si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+      si.lpDesktop = "winsta0\\default";
       PROCESS_INFORMATION pi;
       StringBuilder cmd = new StringBuilder(commandLine);
-      if (!CreateProcessWithTokenW(newToken, 0, null, cmd, 0, IntPtr.Zero, null, ref si, out pi)) { return -Marshal.GetLastWin32Error(); }
+      if (!CreateProcessAsUserW(newToken, null, cmd, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, null, ref si, out pi)) {
+        return -5000 - Marshal.GetLastWin32Error();
+      }
       int started = pi.dwProcessId;
       CloseHandle(pi.hThread);
       CloseHandle(pi.hProcess);
@@ -334,6 +363,7 @@ public static class HeffyE2E {
       if (newToken != IntPtr.Zero) { CloseHandle(newToken); }
       if (level != IntPtr.Zero) { SaferCloseLevel(level); }
       if (procToken != IntPtr.Zero) { CloseHandle(procToken); }
+      if (privToken != IntPtr.Zero) { CloseHandle(privToken); }
     }
   }
   // TokenElevation (info class 20) of a running process: 0 normal, 1 elevated, negative on error.
@@ -456,7 +486,7 @@ function Get-HeffyWindow([string]$Title) {
   return $null
 }
 
-function Update-DialogWatch {
+function Update-DialogWatch([switch]$Baseline) {
   try {
     foreach ($w in (Get-TopWindows)) {
       $isDlg = $false
@@ -473,7 +503,18 @@ function Update-DialogWatch {
       if ($w.Process -match '^(consent|CredentialUIBroker|CredentialDialog)$' -and $w.Title -ne '') { $isDlg = $true; $kind = 'system dialog' }
       if ($isDlg) {
         $key = "{0}|{1}|{2}" -f $w.Process, $w.Class, $w.Title
-        Add-Dialog $key $kind ("{0} [{1}] '{2}'" -f $w.Process, $w.Class, $w.Title)
+        $detail = "{0} [{1}] '{2}' rect {3}" -f $w.Process, $w.Class, $w.Title, ($w.Rect -join ',')
+        if ($Baseline) {
+          # Already open before Heffy starts (e.g. a window the clean VM image
+          # left behind): record it as preexisting, never as Heffy's question.
+          if (-not $script:DlgSeen.ContainsKey($key)) {
+            $script:DlgSeen[$key] = $true
+            [void]$script:PreexistingDialogs.Add([ordered]@{ time = (Get-Date).ToString('o'); kind = $kind; detail = $detail; key = $key })
+            Say ("preexisting window before Heffy (not counted): [$kind] $detail")
+          }
+          continue
+        }
+        Add-Dialog $key $kind $detail
       }
     }
     $panel = Get-HeffyWindow 'Heffy'
@@ -851,6 +892,8 @@ try {
   $script:Step = 'launch'
   $appLog = Get-AppLogPath
   $brainLog = Get-BrainLogPath
+  # Dialogs already open before Heffy starts are not Heffy's questions.
+  Update-DialogWatch -Baseline
   Start-HeffyApp $heffyExe
   $panelWin = Wait-For { Get-HeffyWindow 'Heffy' } 45
   if (-not $panelWin) {
@@ -1116,6 +1159,7 @@ try {
   } catch {}
   $result.clicks = $script:ClicksByPhase
   $result.dialogs = @($script:Dialogs)
+  $result.preexisting_dialogs = @($script:PreexistingDialogs)
   $result.screenshots = @($script:Screenshots)
   $requestClicks = 0
   if ($script:ClicksByPhase.ContainsKey('request')) { $requestClicks = $script:ClicksByPhase['request'] }

@@ -114,8 +114,10 @@ the option is there, and records the reason in `result.json`.
 `result.json` sets `pass` to true only when all of these hold:
 
 - Notepad is open and its text contains `hello`;
-- zero dialogs/questions/confirmations appeared (top-level windows and Heffy's
-  in-panel confirmation cards);
+- zero new dialogs/questions/confirmations appeared after Heffy started
+  (top-level windows and Heffy's in-panel confirmation cards); windows already
+  open on the clean VM before the launch are listed as `preexisting_dialogs`
+  in `result.json` and not counted;
 - zero clicks were needed for the typed request;
 - the panel renders in both "Let the model see Heffy" states (the screenshots
   are not a blank or single-colour rectangle).
