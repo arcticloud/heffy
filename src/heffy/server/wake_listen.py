@@ -41,7 +41,9 @@ WAIT_S = 6.0  # the name alone, then nothing this long: no request
 # 30 s cap ends; nothing buffered after a filler is dropped. A try that hears
 # nothing real ends quietly, and the name listens again.
 TAIL_S = 6.0  # audio kept while a possible filler's transcript is made
-REQUEST_HANGOVER_MS = 1200  # the silence that ends a request (B4: the person may pause between words)
+# The silence that ends a request (B4: people pause between words; MAX_REQUEST_S still bounds the whole request).
+REQUEST_HANGOVER_MS = 3500
+REQUEST_MARGIN_DB = 8.0  # above the noise floor: quiet syllables keep the request open (the VAD default is 12)
 HANGOVER_MS = 700  # the pause that ends a spoken yes/no answer (push to talk ends on release instead)
 JOINED_S = 0.3  # speech this soon after the name runs on from it: keep the words said with it
 # The client plays its own short chime right after wake.detected; the
@@ -183,7 +185,12 @@ class WakeRequest:
     word: str
     prefix: bytes  # what the detector heard right after the name
     vad: EnergyVAD = field(
-        default_factory=lambda: EnergyVAD(rate=RATE, hangover_ms=REQUEST_HANGOVER_MS, max_utterance_s=MAX_REQUEST_S)
+        default_factory=lambda: EnergyVAD(
+            rate=RATE,
+            margin_db=REQUEST_MARGIN_DB,
+            hangover_ms=REQUEST_HANGOVER_MS,
+            max_utterance_s=MAX_REQUEST_S,
+        )
     )
     heard: int = 0  # bytes since the start of this try
     started_at: int | None = None  # bytes fed to this VAD when speech started

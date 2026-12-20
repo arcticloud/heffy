@@ -1049,3 +1049,17 @@ input[type="range"]:disabled { opacity: 0.4; }
 .wt-out.refused .wt-msg { font-weight: 400; }
 .wt-out.refused .wt-ic { color: var(--ink-2); }
 .wt-hint { margin-top: 4px; padding-left: 24px; font-size: 13px; line-height: 19px; color: var(--ink); }
+/* 026-update-glow start */
+/* A new Heffy: the pill in the panel's header and the dot on Settings > System. */
+.upd-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--ok-dot); animation: updglow 2.4s ease-in-out infinite; }
+@keyframes updglow { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.8); } }
+.upd-pill {
+  display: inline-flex; align-items: center; flex: none; max-width: 40%; height: 24px; padding: 0 10px 0 9px; border: 0; border-radius: 12px;
+  background: var(--fill); color: var(--on-fill); font: 600 12.5px/16px var(--font); cursor: pointer;
+}
+.upd-pill:hover { background: var(--fill-hover); }
+.upd-pill:active { background: var(--fill-press); }
+.upd-pill-in { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.nav .nav-dot { margin-left: auto; }
+@media (prefers-reduced-motion: reduce) { .upd-dot { animation: none; } }
+/* 026-update-glow end */
