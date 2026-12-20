@@ -1198,6 +1198,104 @@ fn speech_models_install_select_and_remove() {
     assert_eq!((c.progress, c.error.as_deref()), (None, Some("Download failed")));
 }
 
+/// 027-speech-fallback-app: the brain says push to talk could not be
+/// transcribed and no speech model of its own is installed. The app adds one
+/// sentence with the way out and downloads nothing by itself.
+#[test]
+fn a_speech_fallback_with_no_model_on_this_pc_offers_the_download_and_downloads_nothing() {
+    let mut h = Harness::connected(accepted());
+    let before = h.ctl.settings().clone();
+    h.internal
+        .send(Internal::Speech(SpeechMsg::Status {
+            ready: vec![],
+            problem: None,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    h.event(SessionEvent::Error {
+        code: "audio".into(),
+        message: "No key for OpenAI speech. See Settings.".into(),
+    });
+    h.event(SessionEvent::SpeechFallback);
+    let notices = h.ctl.view().notices.clone();
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.starts_with("Speech to text did not work, and no speech model is on this PC")),
+        "{notices:?}"
+    );
+    // Nothing was installed, selected or switched behind the person's back.
+    assert_eq!(h.rec.borrow().speech, vec![SpeechReq::Status]);
+    assert_eq!(h.ctl.settings().voice_local, before.voice_local);
+    assert_eq!(h.ctl.settings().speech_model, before.speech_model);
+    assert_eq!(h.ctl.settings().stt, before.stt);
+}
+
+#[test]
+fn a_speech_fallback_says_nothing_extra_when_a_model_is_installed_or_unknown() {
+    // Status not answered yet: nothing is known, so nothing is claimed.
+    let mut h = Harness::connected(accepted());
+    h.event(SessionEvent::SpeechFallback);
+    assert!(
+        !h.ctl
+            .view()
+            .notices
+            .iter()
+            .any(|n| n.starts_with("Speech to text did not work")),
+        "{:?}",
+        h.ctl.view().notices
+    );
+    // A model is on this PC: the brain already tried it, so there is nothing
+    // left to offer.
+    h.internal
+        .send(Internal::Speech(SpeechMsg::Status {
+            ready: vec!["parakeet:v3".into()],
+            problem: None,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    h.event(SessionEvent::SpeechFallback);
+    assert!(
+        !h.ctl
+            .view()
+            .notices
+            .iter()
+            .any(|n| n.starts_with("Speech to text did not work")),
+        "{:?}",
+        h.ctl.view().notices
+    );
+}
+
+#[test]
+fn a_speech_fallback_during_a_download_says_the_model_is_still_downloading() {
+    let mut h = Harness::connected(accepted());
+    h.internal
+        .send(Internal::Speech(SpeechMsg::Status {
+            ready: vec![],
+            problem: None,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    h.act(UiAction::InstallSpeechModel {
+        spec: "whisper:small".into(),
+    });
+    h.internal
+        .send(Internal::Speech(SpeechMsg::Progress {
+            spec: "whisper:small".into(),
+            progress: 0.4,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    h.event(SessionEvent::SpeechFallback);
+    let notices = h.ctl.view().notices.clone();
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.starts_with("I can\u{2019}t hear you yet: ") && n.ends_with(" is still downloading.")),
+        "{notices:?}"
+    );
+}
+
 fn offline(h: &mut Harness, m: super::offline::OfflineMsg) {
     h.internal.send(Internal::Speech(SpeechMsg::Offline(m))).unwrap();
     h.ctl.tick();
