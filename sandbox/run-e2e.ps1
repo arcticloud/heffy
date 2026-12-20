@@ -81,13 +81,22 @@ $ShotsDir = Join-Path $Root 'shots'
 New-Item -ItemType Directory -Force -Path $LogsDir, $ShotsDir | Out-Null
 
 $script:RunLog = Join-Path $LogsDir 'run-e2e.log'
+function Boot([string]$Message) {
+  # Early markers of the child run (the temporary standard user): written
+  # directly and unbuffered, so a hang before the first log line is visible.
+  if (-not $AsTestUser) { return }
+  try { [System.IO.File]::AppendAllText((Join-Path $LogsDir 'test-user.boot.log'), ((Get-Date -Format 'HH:mm:ss') + ' ' + $Message + "`r`n"), (New-Object System.Text.UTF8Encoding($false))) } catch {}
+}
 function Say([string]$Message) {
   # Write-Host keeps logs off the pipeline: functions that Say and then return
   # a value must return only that value.
   $line = "[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message
   Write-Host $line
-  try { Add-Content -LiteralPath $script:RunLog -Value $line -Encoding UTF8 } catch {}
+  try { Add-Content -LiteralPath $script:RunLog -Value $line -Encoding UTF8 } catch {
+    if ($AsTestUser) { try { [System.IO.File]::AppendAllText((Join-Path $LogsDir 'test-user.boot.log'), ("say-write-failed: " + $line + "`r`n")) } catch {} }
+  }
 }
+Boot 'script parsed, folders ready'
 
 function Write-E2EOutcome([bool]$Passed, [string]$Step, [string]$Reason) {
   # The final line of the step log: `E2E: PASS` or `E2E: FAIL <step> <reason>`.
@@ -126,6 +135,7 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Security
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Boot 'assemblies loaded'
 
 $nativeCode = @'
 using System;
@@ -313,9 +323,11 @@ public static class HeffyE2E {
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
 
   // Starts a program as another local user with that user's profile loaded
-  // (CreateProcessWithLogonW, LOGON_WITH_PROFILE, CREATE_NO_WINDOW). Used on
-  // an elevated CI runner (UAC off) to run the check as a temporary standard
-  // user, so Heffy starts with TokenElevation 0.
+  // (CreateProcessWithLogonW, LOGON_WITH_PROFILE). Used on an elevated CI
+  // runner (UAC off) to run the check as a temporary standard user, so Heffy
+  // starts with TokenElevation 0. The console is a real but hidden console:
+  // CREATE_NO_WINDOW with a console child hung on the runner before printing
+  // a single line.
   public static string StartAsUserError = "";
   static IntPtr UserProcess = IntPtr.Zero;
   public static int StartAsUser(string user, string password, string appName, string commandLine) {
@@ -323,9 +335,11 @@ public static class HeffyE2E {
     STARTUPINFO si = new STARTUPINFO();
     si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
     si.lpDesktop = "winsta0\\default";
+    si.dwFlags = 0x00000001; // STARTF_USESHOWWINDOW
+    si.wShowWindow = 0; // SW_HIDE
     PROCESS_INFORMATION pi;
     StringBuilder cmd = new StringBuilder(commandLine);
-    if (!CreateProcessWithLogonW(user, null, password, 1, appName, cmd, 0x08000000, IntPtr.Zero, null, ref si, out pi)) {
+    if (!CreateProcessWithLogonW(user, null, password, 1, appName, cmd, 0x00000010, IntPtr.Zero, null, ref si, out pi)) {
       int e = Marshal.GetLastWin32Error();
       StartAsUserError = "CreateProcessWithLogonW error " + e;
       return -e;
@@ -334,9 +348,11 @@ public static class HeffyE2E {
     UserProcess = pi.hProcess;
     return pi.dwProcessId;
   }
-  public static int WaitAsUser() {
+  // Returns the exit code, or -2 if the process did not end within timeoutMs.
+  public static int WaitAsUser(uint timeoutMs) {
     if (UserProcess == IntPtr.Zero) { return -1; }
-    WaitForSingleObject(UserProcess, 0xFFFFFFFF);
+    uint waited = WaitForSingleObject(UserProcess, timeoutMs);
+    if (waited == 0x102) { return -2; } // WAIT_TIMEOUT
     uint code = 0;
     GetExitCodeProcess(UserProcess, out code);
     CloseHandle(UserProcess);
@@ -408,6 +424,7 @@ public static class HeffyE2E {
 }
 '@
 Add-Type -TypeDefinition $nativeCode -Language CSharp
+Boot 'native helper compiled'
 
 # ------------------------------------------------------------------ helpers
 function Test-Elevated {
@@ -732,7 +749,7 @@ function Grant-TestUserRoot([string]$UserName, [string]$Path) {
   $grant = $UserName + ':(OI)(CI)M'
   if ($script:TestUserSid) { $grant = '*' + $script:TestUserSid + ':(OI)(CI)M' }
   $icacls = Join-Path $env:SystemRoot 'System32\icacls.exe'
-  & $icacls $Path /grant $grant /Q | Out-Null
+  & $icacls $Path /grant $grant /T /Q | Out-Null
   if ($LASTEXITCODE -ne 0) { throw ("could not grant {0} modify rights on {1} (icacls exit {2})" -f $UserName, $Path, $LASTEXITCODE) }
 }
 
@@ -807,16 +824,22 @@ if ((Test-Elevated) -and -not $AsTestUser) {
     $scriptPath = $PSCommandPath
     if (-not $scriptPath) { $scriptPath = Join-Path $Root 'run-e2e.ps1' }
     $outLog = Join-Path $LogsDir 'test-user.out.log'
+    $bootLog = Join-Path $LogsDir 'test-user.boot.log'
+    foreach ($old in @($outLog, $bootLog)) { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } }
     $wrapper = Join-Path $LogsDir 'run-as-test-user.cmd'
-    $childLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $scriptPath + '" -Root "' + $Root + '" -Port ' + $Port + ' -SkipInstall -AsTestUser -TaskTimeoutSec ' + $TaskTimeoutSec
-    $wrapperText = '@echo off' + "`r`n" + '"' + $ps + '" ' + $childLine + ' > "' + $outLog + '" 2>&1' + "`r`n"
+    $scriptLiteral = $scriptPath.Replace("'", "''")
+    $rootLiteral = $Root.Replace("'", "''")
+    $bootLiteral = $bootLog.Replace("'", "''")
+    $psCommand = "Add-Content -LiteralPath '" + $bootLiteral + "' -Value 'ps-start'; & '" + $scriptLiteral + "' -Root '" + $rootLiteral + "' -Port " + $Port + " -SkipInstall -AsTestUser -TaskTimeoutSec " + $TaskTimeoutSec + "; exit `$LASTEXITCODE"
+    $wrapperText = '@echo off' + "`r`n" + 'echo cmd-start >> "' + $bootLiteral + '"' + "`r`n" + '"' + $ps + '" -NoProfile -ExecutionPolicy Bypass -Command "' + $psCommand + '" > "' + $outLog + '" 2>&1' + "`r`n" + 'echo cmd-exit %ERRORLEVEL% >> "' + $bootLiteral + '"' + "`r`n"
     [System.IO.File]::WriteAllText($wrapper, $wrapperText, (New-Object System.Text.ASCIIEncoding))
     $cmdExe = Join-Path $env:WINDIR 'System32\cmd.exe'
     $cmdLine = '"' + $cmdExe + '" /d /c "' + $wrapper + '"'
     $childPid = [HeffyE2E]::StartAsUser($testUser.name, $testUser.password, $cmdExe, $cmdLine)
     if ($childPid -le 0) { throw ("could not start the check as the temporary standard user (" + [HeffyE2E]::StartAsUserError + ")") }
-    Say ("running the check as temporary standard user {0} (pid {1}); its console output goes to logs\test-user.out.log" -f $testUser.name, $childPid)
-    $code = [HeffyE2E]::WaitAsUser()
+    Say ("running the check as temporary standard user {0} (pid {1}); milestones go to logs\test-user.boot.log, console output to logs\test-user.out.log" -f $testUser.name, $childPid)
+    $code = [HeffyE2E]::WaitAsUser(1800000)
+    if ($code -eq -2) { throw 'the check as the temporary standard user did not finish within 30 minutes (see logs\test-user.boot.log and logs\test-user.out.log)' }
     exit $code
   } catch {
     $where = ''
