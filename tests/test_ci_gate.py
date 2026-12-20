@@ -184,6 +184,14 @@ def test_a_one_megabyte_line_of_a_at_scan_finishes_under_a_second(gate):
     assert time.perf_counter() - started < 1.0
 
 
+def test_pytest_recipes_make_and_remove_their_own_temp_dir():
+    makefile = (ROOT / "Makefile").read_text()
+    assert "$(shell mktemp" not in makefile
+    setup = "tmp=$$(mktemp -d) && trap 'rm -rf \"$$tmp\"' EXIT"
+    assert makefile.count(setup) == 2
+    assert makefile.count('--basetemp "$$tmp"') == 2
+
+
 def test_the_leak_allowlist_skips_only_the_exact_reviewed_line(gate, tmp_path, monkeypatch):
     path = tmp_path / "fixture.rs"
     line = 'let p = r"' + "C:" + chr(92) + "Users" + chr(92) + "me" + chr(92) + 'x";'
