@@ -454,8 +454,8 @@ public static class HeffyE2E {
         if (GetTokenInformation(token, 2, buf, need, out returned)) {
           int count = Marshal.ReadInt32(buf);
           for (int i = 0; i < count; i++) {
-            IntPtr pa = new IntPtr(buf.ToInt64() + 8 + i * IntPtr.Size + i * 4);
-            if (IntPtr.Size == 8) { pa = new IntPtr(buf.ToInt64() + 8 + i * 16); }
+            IntPtr pa = new IntPtr(buf.ToInt64() + 8 + i * 16);
+            if (IntPtr.Size == 4) { pa = new IntPtr(buf.ToInt64() + 4 + i * 8); }
             IntPtr sid = Marshal.ReadIntPtr(pa);
             uint attr = (uint)Marshal.ReadInt32(new IntPtr(pa.ToInt64() + IntPtr.Size));
             IntPtr str;
@@ -475,18 +475,20 @@ public static class HeffyE2E {
   }
 
   // Starts a program with a restricted copy of the current user's token
-  // marked as a low-profile UAC token (CreateRestrictedToken, LUA_TOKEN):
-  // the copy reports TokenElevation 0, runs on this desktop and keeps this
-  // user's per-user services (Graphics Capture). Used on an elevated CI
+  // marked as a low-profile UAC token (CreateRestrictedToken, LUA_TOKEN),
+  // restricted to the user and the ordinary user groups so access checks
+  // pass for the user's own profile and desktop but not for admin-only
+  // objects. The copy reports TokenElevation 0 and runs on this desktop with
+  // this user's per-user services (Graphics Capture). Used on an elevated CI
   // runner (UAC off) when the caller is already the desktop user.
-  static int StartRestrictedInternal(uint logonFlags, string appName, string commandLine, uint tokenFlags, bool disableAdmin, string desktop, out IntPtr process, out string tokenInfo) {
+  static int StartRestrictedInternal(uint logonFlags, string appName, string commandLine, uint tokenFlags, bool restrictSids, string desktop, out IntPtr process, out string tokenInfo) {
     StartRestrictedError = "";
     process = IntPtr.Zero;
     tokenInfo = "";
     IntPtr token = IntPtr.Zero;
     IntPtr restricted = IntPtr.Zero;
-    IntPtr adminSid = IntPtr.Zero;
     IntPtr sidArray = IntPtr.Zero;
+    System.Collections.Generic.List<IntPtr> sidAllocs = new System.Collections.Generic.List<IntPtr>();
     try {
       if (!OpenProcessToken(GetCurrentProcess(), 0x000F01FF, out token)) {
         StartRestrictedError = "OpenProcessToken error " + Marshal.GetLastWin32Error();
@@ -501,24 +503,50 @@ public static class HeffyE2E {
         tp.Attributes = 2; // SE_PRIVILEGE_ENABLED
         AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
       }
-      uint disableCount = 0;
-      if (disableAdmin) {
-        if (!ConvertStringSidToSidW("S-1-5-32-544", out adminSid)) {
-          StartRestrictedError = "ConvertStringSidToSidW error " + Marshal.GetLastWin32Error();
-          return -1;
+      uint restrictedCount = 0;
+      if (restrictSids) {
+        System.Collections.Generic.List<IntPtr> all = new System.Collections.Generic.List<IntPtr>();
+        uint need = 0;
+        GetTokenInformation(token, 1, IntPtr.Zero, 0, out need);
+        if (need > 0) {
+          IntPtr ubuf = Marshal.AllocHGlobal((int)need);
+          try {
+            uint got;
+            if (GetTokenInformation(token, 1, ubuf, need, out got)) {
+              IntPtr userSid = Marshal.ReadIntPtr(ubuf);
+              IntPtr str;
+              if (ConvertSidToStringSidW(userSid, out str)) {
+                string us = Marshal.PtrToStringUni(str);
+                LocalFree(str);
+                IntPtr s2;
+                if (ConvertStringSidToSidW(us, out s2)) { all.Add(s2); }
+              }
+            }
+          } finally { Marshal.FreeHGlobal(ubuf); }
         }
-        sidArray = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(SID_AND_ATTR)));
-        SID_AND_ATTR saa = new SID_AND_ATTR();
-        saa.Sid = adminSid;
-        saa.Attributes = 0;
-        Marshal.StructureToPtr(saa, sidArray, false);
-        disableCount = 1;
+        string[] names = new string[] { "S-1-1-0", "S-1-5-32-545", "S-1-5-11", "S-1-5-4" };
+        for (int i = 0; i < names.Length; i++) {
+          IntPtr s;
+          if (ConvertStringSidToSidW(names[i], out s)) { all.Add(s); }
+        }
+        restrictedCount = (uint)all.Count;
+        if (restrictedCount > 0) {
+          int stride = Marshal.SizeOf(typeof(SID_AND_ATTR));
+          sidArray = Marshal.AllocHGlobal(stride * all.Count);
+          for (int i = 0; i < all.Count; i++) {
+            SID_AND_ATTR e = new SID_AND_ATTR();
+            e.Sid = all[i];
+            e.Attributes = 0;
+            Marshal.StructureToPtr(e, new IntPtr(sidArray.ToInt64() + stride * i), false);
+          }
+          sidAllocs = all;
+        }
       }
-      if (!CreateRestrictedToken(token, tokenFlags, disableCount, sidArray, 0, IntPtr.Zero, 0, IntPtr.Zero, out restricted)) {
+      if (!CreateRestrictedToken(token, tokenFlags, 0, IntPtr.Zero, 0, IntPtr.Zero, restrictedCount, sidArray, out restricted)) {
         StartRestrictedError = "CreateRestrictedToken error " + Marshal.GetLastWin32Error();
         return -1;
       }
-      tokenInfo = TokenInfo(restricted);
+      tokenInfo = TokenInfo(restricted) + " rsids=" + restrictedCount;
       uint value, returned;
       if (!GetTokenInformation(restricted, 20, out value, 4, out returned)) {
         StartRestrictedError = "TokenElevation query error " + Marshal.GetLastWin32Error();
@@ -542,7 +570,7 @@ public static class HeffyE2E {
       return pi.dwProcessId;
     } finally {
       if (sidArray != IntPtr.Zero) { Marshal.FreeHGlobal(sidArray); }
-      if (adminSid != IntPtr.Zero) { LocalFree(adminSid); }
+      for (int i = 0; i < sidAllocs.Count; i++) { LocalFree(sidAllocs[i]); }
       if (restricted != IntPtr.Zero) { CloseHandle(restricted); }
       if (token != IntPtr.Zero) { CloseHandle(token); }
     }
@@ -552,16 +580,16 @@ public static class HeffyE2E {
   public static int StartAsRestricted(string appName, string commandLine) {
     IntPtr h;
     string ti;
-    int pid = StartRestrictedInternal(0, appName, commandLine, 4, false, "winsta0\\default", out h, out ti);
+    int pid = StartRestrictedInternal(0, appName, commandLine, 4, true, "winsta0\\default", out h, out ti);
     LastTokenInfo = ti;
     if (pid > 0) { ChildProcess = h; }
     return pid;
   }
 
-  public static int StartRestrictedProbe(string appName, string commandLine, uint logonFlags, uint tokenFlags, bool disableAdmin, string desktop) {
+  public static int StartRestrictedProbe(string appName, string commandLine, uint logonFlags, uint tokenFlags, bool restrictSids, string desktop) {
     IntPtr h;
     string ti;
-    int pid = StartRestrictedInternal(logonFlags, appName, commandLine, tokenFlags, disableAdmin, desktop, out h, out ti);
+    int pid = StartRestrictedInternal(logonFlags, appName, commandLine, tokenFlags, restrictSids, desktop, out h, out ti);
     LastTokenInfo = ti;
     if (pid > 0) { ProbeProcess = h; }
     return pid;
@@ -1094,35 +1122,41 @@ if ((Test-Elevated) -and -not $AsRestrictedToken) {
   if (-not (Test-Path -LiteralPath $heffyExe)) { throw "installed app not found: $heffyExe" }
 
   Write-EnvDiagnostics 'env-diag-parent'
-  # Diagnostic probe: which restricted-token setup starts a child that runs?
+  # Diagnostic probe: does a restricted-token child with restricted SIDs run?
   try {
     $cmdExe0 = Join-Path $env:WINDIR 'System32\cmd.exe'
-    $variants = @(
-      @{ n = 'lua-inherit'; f = 4; d = $false; desk = '' },
-      @{ n = 'lua-desktop'; f = 4; d = $false; desk = 'winsta0\default' },
-      @{ n = 'lua-desktop-profile'; f = 4; d = $false; desk = 'winsta0\default'; lf = 1 },
-      @{ n = 'disable-admin-desktop'; f = 0; d = $true; desk = 'winsta0\default' }
-    )
-    foreach ($v in $variants) {
-      $pf = Join-Path $LogsDir ("restricted-probe-{0}.txt" -f $v.n)
-      $pc = Join-Path $LogsDir ("restricted-probe-{0}.cmd" -f $v.n)
-      if (Test-Path -LiteralPath $pf) { Remove-Item -LiteralPath $pf -Force }
-      $pt = '@echo off' + "`r`n" + 'echo probe-ok > "' + $pf + '"' + "`r`n" + 'exit /b 7' + "`r`n"
-      [System.IO.File]::WriteAllText($pc, $pt, (New-Object System.Text.ASCIIEncoding))
-      $pline = '"' + $cmdExe0 + '" /d /c "' + $pc + '"'
-      $lf = 0
-      if ($v.ContainsKey('lf')) { $lf = $v.lf }
-      $desk = $null
-      if ($v.desk -ne '') { $desk = $v.desk }
-      $ppid2 = [HeffyE2E]::StartRestrictedProbe($cmdExe0, $pline, [uint32]$lf, [uint32]$v.f, [bool]$v.d, $desk)
-      if ($ppid2 -le 0) { Say ("probe " + $v.n + ": could not start (" + [HeffyE2E]::StartRestrictedError + ") token " + [HeffyE2E]::LastTokenInfo); continue }
+    $psExe0 = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $pf = Join-Path $LogsDir 'restricted-probe-cmd.txt'
+    $pc = Join-Path $LogsDir 'restricted-probe-cmd.cmd'
+    if (Test-Path -LiteralPath $pf) { Remove-Item -LiteralPath $pf -Force }
+    $pt = '@echo off' + "`r`n" + 'whoami /groups > "' + $pf + '" 2>&1' + "`r`n" + 'echo probe-ok >> "' + $pf + '"' + "`r`n" + 'exit /b 7' + "`r`n"
+    [System.IO.File]::WriteAllText($pc, $pt, (New-Object System.Text.ASCIIEncoding))
+    $pline = '"' + $cmdExe0 + '" /d /c "' + $pc + '"'
+    $ppid2 = [HeffyE2E]::StartRestrictedProbe($cmdExe0, $pline, [uint32]0, [uint32]4, [bool]$true, 'winsta0\default')
+    if ($ppid2 -le 0) { Say ("probe cmd: could not start (" + [HeffyE2E]::StartRestrictedError + ") token " + [HeffyE2E]::LastTokenInfo) }
+    else {
       $pw = -2
       for ($pi2 = 0; $pi2 -lt 5; $pi2++) { $pw = [HeffyE2E]::WaitProbe(2000); if ($pw -ne -2) { break } }
       if ($pw -eq -2) { [HeffyE2E]::KillProbe(); $pw = 'timeout (killed)' }
       $pex = Test-Path -LiteralPath $pf
       $ptxt = ''
       if ($pex) { try { $ptxt = (Read-SharedText $pf).Trim() } catch {} }
-      Say ("probe " + $v.n + ": pid " + $ppid2 + " exit " + $pw + " file " + $pex + " text '" + $ptxt + "' token " + [HeffyE2E]::LastTokenInfo)
+      Say ("probe cmd: pid " + $ppid2 + " exit " + $pw + " file " + $pex + " text '" + ($ptxt -replace "`r?`n", ' | ') + "' token " + [HeffyE2E]::LastTokenInfo)
+    }
+    $pf2 = Join-Path $LogsDir 'restricted-probe-ps.txt'
+    if (Test-Path -LiteralPath $pf2) { Remove-Item -LiteralPath $pf2 -Force }
+    $q = [string][char]39
+    $psLine = '"' + $psExe0 + '" -NoProfile -NonInteractive -Command "[IO.File]::WriteAllText(' + $q + $pf2 + $q + ', ' + $q + 'ps-ok' + $q + ')"'
+    $ppid3 = [HeffyE2E]::StartRestrictedProbe($psExe0, $psLine, [uint32]0, [uint32]4, [bool]$true, 'winsta0\default')
+    if ($ppid3 -le 0) { Say ("probe ps: could not start (" + [HeffyE2E]::StartRestrictedError + ") token " + [HeffyE2E]::LastTokenInfo) }
+    else {
+      $pw2 = -2
+      for ($pi3 = 0; $pi3 -lt 5; $pi3++) { $pw2 = [HeffyE2E]::WaitProbe(2000); if ($pw2 -ne -2) { break } }
+      if ($pw2 -eq -2) { [HeffyE2E]::KillProbe(); $pw2 = 'timeout (killed)' }
+      $pex2 = Test-Path -LiteralPath $pf2
+      $ptxt2 = ''
+      if ($pex2) { try { $ptxt2 = (Read-SharedText $pf2).Trim() } catch {} }
+      Say ("probe ps: pid " + $ppid3 + " exit " + $pw2 + " file " + $pex2 + " text '" + ($ptxt2 -replace "`r?`n", ' | ') + "' token " + [HeffyE2E]::LastTokenInfo)
     }
   } catch { Say ("probe error: " + $_.Exception.Message) }
   try {
