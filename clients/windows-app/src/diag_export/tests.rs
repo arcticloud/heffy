@@ -206,6 +206,8 @@ fn test_python() -> String {
 /// export reads, the finished zip read back entry by entry, the fixture log
 /// present with its redactions, and no fake secret anywhere in the bundle.
 /// It requires a working test CLI and fails on any export error.
+// Windows only: macOS adds its own variables to every child and keeps the logs elsewhere.
+#[cfg(windows)]
 #[test]
 fn no_fake_secret_survives_in_the_finished_zip() {
     let python = test_python();
@@ -391,6 +393,8 @@ impl Drop for EnvSetting {
 /// Finding 1: the spawned export child is created with `env_clear()` and
 /// then only the allowlisted variables plus the app's facts: a variable of
 /// the parent process that is not on the list never reaches the child.
+// Windows only: macOS adds its own variables to every child and keeps the logs elsewhere.
+#[cfg(windows)]
 #[test]
 fn the_spawned_export_child_gets_only_the_allowlist_environment() {
     let python = test_python();
