@@ -71,6 +71,32 @@ _OPPOSED = frozenset(
 )
 
 
+# Heads of multi-word app names whose first word alone is not the app the
+# person is still naming: "Open Microsoft" before "Open Microsoft Edge",
+# "Open Google" before "Open Google Chrome" (and their Russian forms).
+_MULTIWORD_APP_CONTINUATIONS = {
+    "microsoft": frozenset({"edge", "эдж"}),
+    "google": frozenset({"chrome", "хром"}),
+    _norm("майкрософт"): frozenset({"эдж", "edge"}),
+    "гугл": frozenset({"хром", "chrome"}),
+}
+
+
+def _grows_into_app_name(candidate: str, current: str) -> bool:
+    """True when `candidate` stops on the first word of a multi-word app name
+    and `current` has already gone on to the rest of it ("Open Microsoft" ->
+    "Open Microsoft Edge"). Such a partial is not a finished request."""
+    cand = words(candidate)
+    if not cand or cand[-1] not in _MULTIWORD_APP_CONTINUATIONS:
+        return False
+    cur = words(current)
+    for i in range(len(cur) - len(cand) + 1):
+        if cur[i : i + len(cand)] == cand:
+            nxt = i + len(cand)
+            return nxt < len(cur) and cur[nxt] in _MULTIWORD_APP_CONTINUATIONS[cand[-1]]
+    return False
+
+
 def opposed(text: str) -> bool:
     """The words name an alternative or a refusal, not one more target to open."""
     return any(w in _OPPOSED for w in words(text))
@@ -218,6 +244,8 @@ class StableRequest:
             return None
         candidate = trim_connective(stable_prefix(previous, current))
         if not candidate or not actionable(candidate):
+            return None
+        if _grows_into_app_name(candidate, current):
             return None
         size = len(words(candidate))
         if size <= self._given:

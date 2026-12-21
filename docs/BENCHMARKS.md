@@ -176,3 +176,7 @@ behavior and observation method differ, 0.2.6 external timings and new-build row
 one average or presented as a like-for-like speedup; compare only matching scenarios within a build. No
 0.2.6 external numbers and no new-build live results are made up on this page: until real rows are
 recorded and passed through the CLI, both are simply not measured here.
+
+## Diagnostic run, Windows 2026-12-21 (not live results)
+
+This pre-fix diagnostic ran at commit `b9025f2a` on Windows before the prefix fix. It used the real local keyword detector and `gpt-4o-mini-transcribe` with `System.Speech` WAV playback at real time and a fake planner and client. Exactly one Zira sample for `Heffy open Edge` produced the transcript 1661 ms and dispatch 2017 ms after the last voiced sample, with no planner calls or confirmations. Exactly one separate Zira compound utterance 'Heffy. Open Microsoft Edge, and Pinterest.' triggered a premature target Microsoft. The detector missed wake on two synthesized Russian Pavel samples. There was no real microphone or desktop and there are no percentiles.

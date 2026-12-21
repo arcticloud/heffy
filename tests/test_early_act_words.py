@@ -103,6 +103,34 @@ def test_stable_request_never_starts_a_stop():
     assert [req.feed(p) for p in ("Heffy stop", "Heffy stop", "Heffy stop it", "Heffy stop it")] == [None] * 4
 
 
+def test_stable_request_holds_an_incomplete_multi_word_app_name():
+    for first, fuller, done in (
+        ("Open Microsoft", "Open Microsoft Edge", "Open Microsoft Edge and go to Pinterest"),
+        ("Open Google", "Open Google Chrome", "Open Google Chrome and go to Pinterest"),
+    ):
+        req = StableRequest()
+        assert req.feed(first) is None
+        assert req.feed(fuller) is None  # the name has grown past the first word
+        assert req.feed(done) == fuller.rsplit(" and", 1)[0]
+
+    # "open Edge and Pinterest" still starts as soon as the two partials agree
+    edge = StableRequest()
+    assert edge.feed("open Edge") is None
+    assert edge.feed("open Edge and Pinterest") == "open Edge"
+
+
+def test_stable_request_holds_an_incomplete_multi_word_app_name_in_russian():
+    ru_ms = "\u043e\u0442\u043a\u0440\u043e\u0439 \u043c\u0430\u0439\u043a\u0440\u043e\u0441\u043e\u0444\u0442"
+    ru_ms_edge = ru_ms + " \u044d\u0434\u0436"
+    ru_google = "\u043e\u0442\u043a\u0440\u043e\u0439 \u0433\u0443\u0433\u043b"
+    ru_google_chrome = ru_google + " \u0445\u0440\u043e\u043c"
+    for first, fuller in ((ru_ms, ru_ms_edge), (ru_google, ru_google_chrome)):
+        req = StableRequest()
+        assert req.feed(first) is None
+        assert req.feed(fuller) is None
+        assert req.feed(fuller + " \u0438 Pinterest") == fuller
+
+
 def test_stable_request_in_russian():
     req = StableRequest()
     assert req.feed(RU_OPEN) is None
