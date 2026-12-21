@@ -66,9 +66,14 @@ class FakeWake(WakeListening):
     socket, microphone or model. `request` records every question and answers
     `approve` (None means no answer), so approval is never assumed."""
 
+    platform = "windows"
+
     def __init__(self, approve: bool | None = None) -> None:
         self.wake_question = None
         self._wake_question_key = None
+        self._wake_terminal = True
+        self._wake_sound_open = True
+        self.wake_sound = "silent"
         self.approve = approve
         self.asked: list[dict] = []
         self.starts: list[tuple[str, dict]] = []
@@ -85,6 +90,15 @@ class FakeWake(WakeListening):
 
     def launch_direct(self) -> bool:
         return True
+
+    def launch_stage(self) -> bool:
+        return True
+
+    def launch_request(self, text):
+        from heffy import instant
+
+        intent = instant.match(text, platform=self.platform) if self.launch_stage() else None
+        return intent is not None and intent.kind == "open" and instant.launchable(intent.text)
 
     async def wake_sound_report(self) -> str:
         return "silent"
