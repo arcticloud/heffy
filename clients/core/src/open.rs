@@ -24,6 +24,9 @@ pub const LAUNCH_REFUSED: &str = "open_launch_refused: with no app picked, Heffy
      name, a home folder or a web link, and only when you ask for it yourself";
 /// The longest app or folder name the launch step looks up.
 pub const MAX_LAUNCH_NAME: usize = 60;
+/// The one address a plain spoken site name opens: exactly this URL, with
+/// no trailing slash, path, port, query or user info.
+const PINTEREST_URL: &str = "https://www.pinterest.com";
 
 /// What an `open` line opened, as `observed.open` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,6 +267,13 @@ fn launch_matches_single(request: &str, target: &str) -> bool {
             .iter()
             .find_map(|(a, b)| words.strip_prefix(a)?.strip_suffix(b));
         let name = quoted.unwrap_or(words);
+        // One plain spoken site name: an unquoted "Pinterest", "Пинтерест"
+        // or "Пинтерес" (either case, one optional final period or
+        // exclamation) authorizes only the fixed Pinterest front page —
+        // never another address, scheme, subpath, query or quoted form.
+        if quoted.is_none() && target == PINTEREST_URL && spoken_pinterest_name(name) {
+            return true;
+        }
         return target == name
             || target.strip_prefix("https://").is_some_and(|host| {
                 bare_web_name(host)
@@ -290,6 +300,17 @@ fn launch_matches_single(request: &str, target: &str) -> bool {
         }
     }
     launch_name(target) && name.replace('’', "'").eq_ignore_ascii_case(target)
+}
+
+/// The plain spoken names of [`PINTEREST_URL`]: one unquoted word in either
+/// language and either case, an optional single final period or exclamation,
+/// and nothing else — no extra words, suffixes, quotes or punctuation.
+fn spoken_pinterest_name(spoken: &str) -> bool {
+    let name = spoken
+        .strip_suffix('.')
+        .or_else(|| spoken.strip_suffix('!'))
+        .unwrap_or(spoken);
+    matches!(name.to_lowercase().as_str(), "pinterest" | "пинтерест" | "пинтерес")
 }
 
 /// Use the Russian aliases the instant parser uses. An alias authorizes
@@ -631,6 +652,55 @@ mod tests {
             ),
             ("open Edge, open Edge, open Edge.", "Edge"),
             ("open \"Edge\", open \"Edge\".", "Edge"),
+        ] {
+            assert!(!launch_matches(request, target), "{request} {target}");
+        }
+    }
+
+    #[test]
+    fn spoken_pinterest_names_open_only_the_fixed_site() {
+        for (request, target) in [
+            ("open Pinterest", "https://www.pinterest.com"),
+            ("Open pinterest.", "https://www.pinterest.com"),
+            ("OPEN PINTEREST!", "https://www.pinterest.com"),
+            ("Открой Пинтерес", "https://www.pinterest.com"),
+            ("открой Пинтерес.", "https://www.pinterest.com"),
+            ("Открыть ПИНТЕРЕСТ!", "https://www.pinterest.com"),
+            ("Запусти Пинтерест", "https://www.pinterest.com"),
+            ("Please open Pinterest, please.", "https://www.pinterest.com"),
+            ("Хеффи, открой Пинтерес", "https://www.pinterest.com"),
+            ("Пожалуйста, открой пинтерес", "https://www.pinterest.com"),
+            ("Открой Пинтерес, пожалуйста", "https://www.pinterest.com"),
+            ("open www.pinterest.com", "https://www.pinterest.com"),
+        ] {
+            assert!(launch_matches(request, target), "{request} {target}");
+        }
+        for (request, target) in [
+            ("open Pinterest", "http://www.pinterest.com"),
+            ("Открой Пинтерес", "http://www.pinterest.com"),
+            ("open Pinterest", "https://pinterest.com"),
+            ("open Pinterest", "https://www.pinterest.com/"),
+            ("open Pinterest", "https://www.pinterest.com/pin/123"),
+            ("open Pinterest", "https://www.pinterest.com?x=1"),
+            ("open Pinterest", "https://www.pinterest.com:443"),
+            ("open Pinterest", "https://pinterest@www.pinterest.com"),
+            ("open Pinterest", "https://www.pinterest.com.evil.com"),
+            ("open Pinterest", "https://example.com"),
+            ("open Пинтерес", "https://www.google.com"),
+            ("open Instagram", "https://www.pinterest.com"),
+            ("open Пинтерес", "https://example.com"),
+            ("open pinterest.com", "https://www.pinterest.com"),
+            ("open \"Pinterest\"", "https://www.pinterest.com"),
+            ("open 'Pinterest'", "https://www.pinterest.com"),
+            ("open Pinterest app", "https://www.pinterest.com"),
+            ("open the Pinterest", "https://www.pinterest.com"),
+            ("Открой сайт Пинтерес", "https://www.pinterest.com"),
+            ("open Pinterest сайт", "https://www.pinterest.com"),
+            ("open Pinterests", "https://www.pinterest.com"),
+            ("open Пинтерес..", "https://www.pinterest.com"),
+            ("open Pinterest?", "https://www.pinterest.com"),
+            ("search Pinterest", "https://www.pinterest.com"),
+            ("Открой Пинтерес, открой Пинтерес.", "https://www.pinterest.com"),
         ] {
             assert!(!launch_matches(request, target), "{request} {target}");
         }

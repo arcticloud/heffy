@@ -284,6 +284,36 @@ def match(
     return _match_repeated_open(text, platform=platform, app=app)
 
 
+_SITE_ALIASES = {
+    "pinterest": "https://www.pinterest.com",
+    "\u043f\u0438\u043d\u0442\u0435\u0440\u0435\u0441\u0442": "https://www.pinterest.com",
+    "\u043f\u0438\u043d\u0442\u0435\u0440\u0435\u0441": "https://www.pinterest.com",
+}
+_EN_SITE_OPEN = re.compile(r"open\s+([^\s.!,;:?]+)[.!]?$", re.I)
+_RU_SITE_OPEN = re.compile(
+    r"(?:\u043f\u043e\u0436\u0430\u043b\u0443\u0439\u0441\u0442\u0430\s*,\s*)?"
+    r"(?:\u043e\u0442\u043a\u0440\u043e\u0439|\u043e\u0442\u043a\u0440\u044b\u0442\u044c|"
+    r"\u0437\u0430\u043f\u0443\u0441\u0442\u0438|\u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u044c)\s+"
+    r"(?:pinterest|\u043f\u0438\u043d\u0442\u0435\u0440\u0435\u0441\u0442|\u043f\u0438\u043d\u0442\u0435\u0440\u0435\u0441)"
+    r"(?:\s+\u043f\u043e\u0436\u0430\u043b\u0443\u0439\u0441\u0442\u0430)?[.!]?",
+    re.I,
+)
+
+
+def _site_alias(name: str) -> str | None:
+    return _SITE_ALIASES.get(name.strip().casefold())
+
+
+def _english_site_alias(text: str) -> Intent | None:
+    request = _POLITE.sub("", text.strip())
+    if please := _PLEASE_SUFFIX.search(request):
+        request = request[: please.start()].rstrip().removesuffix(",")
+    found = _EN_SITE_OPEN.fullmatch(request.strip())
+    if found and (alias := _site_alias(found.group(1))):
+        return Intent("open", text=alias)
+    return None
+
+
 def _match_once(
     text: str,
     *,
@@ -293,6 +323,9 @@ def _match_once(
     app: str | None = None,
 ) -> Intent | None:
     """One request in the English grammar or the phrase tables (no repeat split)."""
+    alias = _english_site_alias(text)
+    if alias is not None:
+        return alias
     found = _match_en(text, last_scroll=last_scroll, now=now, platform=platform, app=app)
     if found is not None and found.kind != "open":
         return found
@@ -306,6 +339,13 @@ def _match_once(
         # do they all ("label" is a word in English and German alike).
         hits = [h for h in hits if h.command != "label"]
     for hit in hits:
+        if (
+            hit.lang == "ru"
+            and hit.command == "open"
+            and _RU_SITE_OPEN.fullmatch(text.strip()) is not None
+            and (alias := _site_alias(hit.arg or ""))
+        ):
+            return Intent("open", text=alias, lang="ru")
         data = _from_hit(hit, last_scroll=last_scroll, now=now, platform=platform, app=app)
         if data is None:
             continue

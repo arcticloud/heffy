@@ -91,7 +91,7 @@ def test_a_coordinated_open_opens_both_apps_with_no_planner_task(monkeypatch):
         await rig.release()
         await finish_talk(rig)
         assert rig.started() == [RU_OPEN, RU_OPEN_PINTEREST], "the second target inherited the verb"
-        assert [i[:2] for i in rig.instants] == [("open", "Edge"), ("open", "Pinterest")]
+        assert [i[:2] for i in rig.instants] == [("open", "Edge"), ("open", "https://www.pinterest.com")]
         assert all(i[2] for i in rig.instants), "both opens are launches"
         assert rig.brains == [], "no planner task for a bare name"
         assert rig.s.early_act is None
@@ -107,7 +107,7 @@ def test_the_russian_then_form_opens_the_second_app_too(monkeypatch):
         await rig.release()
         await finish_talk(rig)
         assert rig.started() == [RU_OPEN, RU_OPEN_PINTEREST]
-        assert [i[1] for i in rig.instants] == ["Edge", "Pinterest"]
+        assert [i[1] for i in rig.instants] == ["Edge", "https://www.pinterest.com"]
         assert rig.brains == []
 
     run(go())
@@ -121,7 +121,7 @@ def test_an_english_coordinated_open(monkeypatch):
         await rig.release()
         await finish_talk(rig)
         assert rig.started() == ["open Edge", "open Pinterest"]
-        assert [i[1] for i in rig.instants] == ["Edge", "Pinterest"]
+        assert [i[1] for i in rig.instants] == ["Edge", "https://www.pinterest.com"]
         assert rig.brains == []
 
     run(go())
