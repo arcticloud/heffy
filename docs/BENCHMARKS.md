@@ -4,7 +4,8 @@
 The generated [root BENCHMARKS page](../BENCHMARKS.md) holds synthetic and offline fixture runs with
 stand-ins, not live Windows measurements. This page holds the measurement protocol and one reproducible
 offline Windows comparison. No live Windows microphone to visible/action latency results, success counts
-or safety counts are invented or filled in here; add real JSONL rows and run the CLI to report them.
+or safety counts are claimed as passing results here. The isolated 0.2.6 microphone attempt below is a
+diagnostic failure only, not a benchmark result. Add real JSONL rows and run the CLI to report live values.
 
 ## Reproducible offline Windows endpoint-only comparison
 
@@ -180,3 +181,20 @@ recorded and passed through the CLI, both are simply not measured here.
 ## Diagnostic run, Windows 2026-12-21 (not live results)
 
 This pre-fix diagnostic ran at commit `b9025f2a` on Windows before the prefix fix. It used the real local keyword detector and `gpt-4o-mini-transcribe` with `System.Speech` WAV playback at real time and a fake planner and client. Exactly one Zira sample for `Heffy open Edge` produced the transcript 1661 ms and dispatch 2017 ms after the last voiced sample, with no planner calls or confirmations. Exactly one separate Zira compound utterance 'Heffy. Open Microsoft Edge, and Pinterest.' triggered a premature target Microsoft. The detector missed wake on two synthesized Russian Pavel samples. There was no real microphone or desktop and there are no percentiles.
+
+## Observed isolated 0.2.6 microphone failure, Windows 2026-12-21
+
+This is an isolated diagnostic in a non-default configuration, not a release benchmark. Build: installed
+0.2.6 on Windows. Configuration: actual Razer Seiren X microphone, Parakeet local STT, Demo planner and
+Drive, local decider. Exactly one instrumented wake-open attempt was run. After the cue, 500 blocks of
+20 ms were captured and 106 were above threshold. There was no foreground transition to Edge within 10 s.
+The task was refused by Demo with `DryRunOnly`. Success was 0/1. p50 and p95 are unavailable because the
+timeout is not counted as latency.
+
+A separate uninstrumented utterance with repeated "open Edge" became the scripted Safari and failed.
+No timings were recorded for it.
+
+Separately, a synthetic detector replay at normal sensitivity was run. Windows voices in Russian rose
+from 18/31 to 31/31 at 8 paths instead of 4. English stayed at 7/7. The same 1 false activation out of
+48 near-name controls remained. These are synthetic replay diagnostics only and make no claims of
+release success.
