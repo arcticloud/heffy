@@ -333,10 +333,12 @@ def check_base_url(vendor: str, url: str) -> None:
         )
 
 
-# Turn limits when the user has not set max_turns. Drive tasks often need
-# more than six turns: 4 of 14 real Drive runs stopped at 6 before finishing.
-# The repeat detector and Esc twice still stop a run that goes nowhere.
-DEFAULT_MAX_TURNS = 6
+# Turn limits when the user has not set max_turns. A multi-step plan needs
+# more than six turns: 4 of 14 real Drive runs stopped at 6 before finishing,
+# so Drive got ten first (0.2.6); the other modes plan multi-step tasks too,
+# so since 0.2.7 every mode gets ten. The repeat detector and Esc twice still
+# stop a run that goes nowhere.
+DEFAULT_MAX_TURNS = 10
 DRIVE_MAX_TURNS = 10
 
 
@@ -361,8 +363,11 @@ class Config:
     # run), DEFAULT_MAX_TURNS otherwise. Any other value, from the config
     # file, HEFFY_MAX_TURNS or --max-turns, is used in every mode.
     max_turns: int = 0
-    max_seconds: float = 120.0
-    max_tokens: int = 600
+    # 0.2.7: 120 s and 600 tokens cut multi-step plans short — a turn is one
+    # screenshot round trip, and a reply over the token limit arrives cut
+    # mid-line (brain/loop.py drops its last line and plans the turn again).
+    max_seconds: float = 300.0
+    max_tokens: int = 1800
     frames_per_turn: int = 1
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
@@ -423,12 +428,15 @@ class Config:
     # VAD closes an utterance), so the transcript is ready sooner
     # (audio/early.py). "auto": only when speech-to-text stays on this
     # computer; "on": any vendor (a cloud service may be called twice); "off".
+    # "auto" also lets the wake word send approved request audio as bounded
+    # partial transcripts (up to 4 calls, audio/partials.py) to the default
+    # OpenAI transcription endpoint, each a paid call before the final one.
     stt_early: str = "auto"
 
     # live mode (README: Live mode)
     live_provider: str = "gemini-live:gemini-live-1"
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
-    live_silence_ms: int = 300  # end-of-speech silence before the live model answers
+    live_silence_ms: int = 700  # end-of-speech silence before the live model answers (0.2.7: 300 was too eager)
 
     # ChatGPT plan (provider "chatgpt:"): runs the user's own Codex CLI. Off
     # unless that provider is picked. "" = find a trusted `codex` in the usual
@@ -520,8 +528,8 @@ class Config:
 
     def turns_for(self, mode: str) -> int:
         """The turn limit for a run in `mode` (dry-run, background, drive,
-        guide). The user's own max_turns wins; otherwise Drive gets more
-        turns than the other modes."""
+        guide). The user's own max_turns wins; otherwise the mode's default
+        (ten turns for a multi-step plan since 0.2.7)."""
         if self.max_turns > 0:
             return self.max_turns
         return DRIVE_MAX_TURNS if mode == "drive" else DEFAULT_MAX_TURNS

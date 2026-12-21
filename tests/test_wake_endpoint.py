@@ -9,17 +9,24 @@ is cut at the hard cap; the filler list is read from its UTF-8 data file.
 """
 
 import asyncio
+import importlib.util
 import json
 import math
 import struct
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from heffy.audio import wake
+from heffy.audio import read_wav, wake
+from heffy.audio.sources import resample
 from heffy.server import session as session_mod
 from heffy.server import wake_listen
 from test_wake import END, QUIET, RATE, SPEECH, ScriptedDetector, mic, new_session, settle
+
+ROOT = Path(__file__).resolve().parents[1]
+VOICE_BENCH = ROOT / "tests" / "fixtures" / "voice-bench"
 
 
 def test_fillers_are_loaded_from_a_utf8_data_file():
@@ -171,24 +178,206 @@ def test_a_four_second_pause_before_speaking_is_still_captured(monkeypatch):
     asyncio.run(run())
 
 
-def test_a_real_request_ends_3_5_seconds_after_the_last_word(monkeypatch):
+def test_a_short_complete_request_ends_about_750_ms_after_the_last_word(monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(wake_listen, "_monotonic", lambda: clock[0])
 
     async def run():
         s, ws, stt, started, _ = await harness(monkeypatch, ["open notepad"])
         await s.receive(mic(ScriptedDetector.NAME))
-        await feed(s, [SPEECH] * 20, clock)  # 0.4 s of speech
-        await feed(s, [QUIET] * 165, clock)  # 3.3 s silence: not yet
+        await feed(s, [SPEECH] * 20, clock)  # 0.4 s of clear speech
+        await feed(s, [QUIET] * 37, clock)  # 0.74 s silence: not yet
         await quiesce()
         assert started == [] and stt.calls == [] and s.wake_request is not None
         assert [k for k, _ in ws.kinds() if k == "wake.ended"] == []
-        await feed(s, [QUIET] * 15, clock)  # 3.6 s in all
+        await feed(s, [QUIET] * 1, clock)  # 0.76 s in all: the short endpoint
         await quiesce()
         assert started == ["open notepad"] and len(stt.calls) == 1
         assert ws.kinds()[-1] == ("wake.ended", {"heard": True})
 
     asyncio.run(run())
+
+
+def test_resumed_speech_after_a_short_pause_is_one_request(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(wake_listen, "_monotonic", lambda: clock[0])
+
+    async def run():
+        s, ws, stt, started, _ = await harness(monkeypatch, ["open notepad and scroll down"])
+        await s.receive(mic(ScriptedDetector.NAME))
+        await feed(s, [SPEECH] * 20, clock)  # "open ..."
+        await feed(s, [QUIET] * 35, clock)  # 0.7 s pause: inside the short wait
+        await quiesce()
+        assert s.wake_request is not None and stt.calls == []
+        await feed(s, [SPEECH] * 20 + [QUIET] * END, clock)  # "... notepad and scroll down"
+        await quiesce()
+        assert started == ["open notepad and scroll down"] and len(stt.calls) == 1
+        assert len(stt.calls[0]) >= len(SPEECH) * 40, "both parts of the request are kept"
+        assert ws.kinds()[-1] == ("wake.ended", {"heard": True})
+
+    asyncio.run(run())
+
+
+def test_a_mid_sentence_pause_in_longer_speech_waits_the_long_endpoint(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(wake_listen, "_monotonic", lambda: clock[0])
+
+    async def run():
+        s, ws, stt, started, _ = await harness(monkeypatch, ["open notepad and scroll down"])
+        await s.receive(mic(ScriptedDetector.NAME))
+        await feed(s, [SPEECH] * 40, clock)  # 0.8 s: longer speech is not a short complete phrase
+        await feed(s, [QUIET] * 150, clock)  # 3.0 s mid-sentence pause: must stay open
+        await quiesce()
+        assert s.wake_request is not None and stt.calls == []
+        await feed(s, [SPEECH] * 20 + [QUIET] * END, clock)
+        await quiesce()
+        assert started == ["open notepad and scroll down"] and len(stt.calls) == 1
+        assert len(stt.calls[0]) >= len(SPEECH) * 60
+        assert ws.kinds()[-1] == ("wake.ended", {"heard": True})
+
+    asyncio.run(run())
+
+
+def test_quiet_uncertain_speech_keeps_the_long_endpoint(monkeypatch):
+    """Soft speech is never cut at the short endpoint: its pause waits up to 3.5 s."""
+    clock = [1000.0]
+    monkeypatch.setattr(wake_listen, "_monotonic", lambda: clock[0])
+
+    def soft(ms):
+        # A 200 Hz tone at about -35 dBFS RMS: quiet but a real voiced phrase.
+        n = RATE * ms // 1000
+        return b"".join(
+            struct.pack("<h", int(32768 * 0.025 * math.sin(2 * math.pi * 200 * i / RATE))) for i in range(n)
+        )
+
+    async def run():
+        s, ws, stt, started, _ = await harness(monkeypatch, ["open notepad"])
+        await s.receive(mic(ScriptedDetector.NAME))
+        await feed(s, [soft(400)], clock)
+        await feed(s, [QUIET] * 70, clock)  # 1.4 s silence: short endpoint would have closed
+        await quiesce()
+        assert s.wake_request is not None and stt.calls == []
+        await feed(s, [QUIET] * (END - 50), clock)
+        await quiesce()
+        assert started == ["open notepad"] and len(stt.calls) == 1
+        assert ws.kinds()[-1] == ("wake.ended", {"heard": True})
+
+    asyncio.run(run())
+
+
+def test_a_soft_word_after_a_short_pause_stays_in_the_request():
+    """A 600 ms pause and a soft last word over the room are not cut off."""
+    req = wake_listen.WakeRequest("Heffy", b"")
+
+    def tone(db, seconds):
+        amp = 32768 * 10 ** (db / 20) * math.sqrt(2)
+        n = int(RATE * seconds)
+        return b"".join(struct.pack("<h", int(amp * math.sin(2 * math.pi * 200 * i / RATE))) for i in range(n))
+
+    loud, gap, soft, tail = tone(-15, 0.4), tone(-60, 0.6), tone(-38, 0.3), tone(-60, 4.0)
+    events = []
+    step = RATE // 50 * 2
+    for chunk in (loud, gap, soft, tail):
+        for i in range(0, len(chunk), step):
+            events += req.vad.feed(chunk[i : i + step])
+    ends = [e for e in events if e.kind == "end"]
+    assert len(ends) == 1
+    assert len(ends[0].pcm) >= len(loud) + len(gap) + len(soft)
+    assert ends[0].t >= 0.4 + 0.6 + 0.3 + 3.0, "soft speech waited the long endpoint, not the 750 ms one"
+
+
+def test_request_endpoint_defaults_are_kept():
+    from heffy.audio.vad import EnergyVAD
+
+    plain = EnergyVAD(rate=RATE)
+    assert plain.adaptive is False and plain.hangover_ms == 500 and plain.margin_db == 12.0
+    req = wake_listen.WakeRequest("Heffy", b"").vad
+    assert req.adaptive is True
+    assert req.hangover_ms == wake_listen.REQUEST_HANGOVER_MS == 3500
+    assert req.short_hangover_ms == wake_listen.REQUEST_SHORT_HANGOVER_MS == 750
+    assert req.margin_db == wake_listen.REQUEST_MARGIN_DB == 8.0
+    assert req.short_min_speech_ms == wake_listen.REQUEST_SHORT_MIN_SPEECH_MS == 250
+    assert req.short_speech_ms == wake_listen.REQUEST_SHORT_SPEECH_MS == 650
+    assert req.max_speech_ms == wake_listen.REQUEST_MAX_SPEECH_MS == 2500
+    assert req.clear_db == wake_listen.REQUEST_CLEAR_DB == -30.0
+    assert req.soft_drop_db == wake_listen.REQUEST_SOFT_DROP_DB == 10.0
+    assert req.separated_ms == wake_listen.REQUEST_SEPARATED_MS == 200
+    assert req.short_min_speech_ms < req.short_speech_ms < req.max_speech_ms
+
+
+def test_a_quiet_syllable_inside_speech_does_not_make_it_uncertain():
+    """A short dip under the loud level in flowing speech is a syllable, not a
+    soft separated tail: after a strong phrase the request still ends at 750 ms."""
+    req = wake_listen.WakeRequest("heffy", b"")
+
+    def tone(db, seconds):
+        amp = 32768 * 10 ** (db / 20) * math.sqrt(2)
+        n = int(RATE * seconds)
+        return b"".join(struct.pack("<h", int(amp * math.sin(2 * math.pi * 200 * i / RATE))) for i in range(n))
+
+    chunk_stream = tone(-15, 0.3) + tone(-44, 0.2) + tone(-15, 0.3) + tone(-60, 4.0)
+    events = []
+    step = RATE // 50 * 2
+    for i in range(0, len(chunk_stream), step):
+        events += req.vad.feed(chunk_stream[i : i + step])
+    ends = [e for e in events if e.kind == "end"]
+    assert len(ends) == 1
+    assert ends[0].t <= 0.8 + 0.75 + 0.04, "a natural quiet syllable did not force the long endpoint"
+    assert len(ends[0].pcm) >= len(tone(-15, 0.6)) + len(tone(-44, 0.2))
+
+
+@pytest.fixture(scope="module")
+def last_voiced_s():
+    """scripts.bench_speed.last_voiced_s: the benchmark's end of speech."""
+    script = ROOT / "scripts" / "bench_speed.py"
+    name = "_wake_endpoint_bench_speed"
+    spec = importlib.util.spec_from_file_location(name, script)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.modules.pop(name, None)
+    return mod.last_voiced_s
+
+
+REAL_CLIPS = sorted(VOICE_BENCH.glob("*.wav"))
+
+
+def test_real_bundled_windows_scroll_clips_are_present():
+    stems = {p.stem for p in REAL_CLIPS}
+    assert {"scroll-en-windows", "scroll-ru-windows"} <= stems
+
+
+@pytest.mark.parametrize("clip", REAL_CLIPS, ids=lambda p: p.stem)
+def test_a_real_bundled_request_ends_fast_without_clipping(clip, last_voiced_s):
+    """Replay every committed request WAV through the request VAD in 20 ms
+    chunks plus 4 s of quiet, like a real microphone: natural varied speech
+    with strong peaks ends around 750 ms after the last voiced sample, never
+    before it and never at the 3.5 s uncertain endpoint."""
+    pcm, rate = read_wav(clip)
+    pcm = resample(pcm, rate, RATE)
+    speech_end = last_voiced_s(pcm, RATE)
+    vad = wake_listen.WakeRequest("heffy", b"").vad
+    stream = pcm + b"\0\0" * (RATE * 4)
+    step = RATE // 50 * 2  # 20 ms chunks
+    end_t = end_pcm = None
+    for i in range(0, len(stream), step):
+        for ev in vad.feed(stream[i : i + step]):
+            if ev.kind == "end":
+                end_t = min(len(stream), i + step) / 2 / RATE
+                end_pcm = ev.pcm
+                break
+        if end_t is not None:
+            break
+    assert end_t is not None, f"{clip.name}: no endpoint within 4 s of quiet"
+    assert end_t > speech_end, f"{clip.name}: cut off before the last voiced sample"
+    assert end_pcm, f"{clip.name}: empty recording"
+    late_ms = (end_t - speech_end) * 1000
+    assert wake_listen.REQUEST_SHORT_HANGOVER_MS <= late_ms <= wake_listen.REQUEST_SHORT_HANGOVER_MS + 150, (
+        f"{clip.name}: {late_ms:.0f} ms after the last voiced sample"
+    )
+    assert late_ms < wake_listen.REQUEST_HANGOVER_MS - 2000, f"{clip.name}: waited the uncertain endpoint"
 
 
 def test_a_long_request_is_cut_at_30_seconds(monkeypatch):

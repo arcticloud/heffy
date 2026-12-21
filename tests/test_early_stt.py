@@ -182,6 +182,53 @@ def test_auto_is_on_only_when_speech_stays_on_this_computer(stt, mode, expected)
     assert early_enabled(Config(stt=stt, stt_early=mode)) is expected
 
 
+def test_auto_cloud_partials_only_for_default_openai_and_egress():
+    from heffy.audio.early import partials_are_cloud, partials_enabled
+
+    default = Config(stt="openai:gpt-4o-mini-transcribe", stt_early="auto")
+    assert partials_enabled(default) is True and partials_are_cloud(default) is True
+    # off never enables partials, even for the default OpenAI speech model
+    assert partials_enabled(Config(stt="openai:gpt-4o-mini-transcribe", stt_early="off")) is False
+    # local speech models keep working in auto and are not cloud
+    for stt in ("whisper-local", "parakeet:v3"):
+        local = Config(stt=stt, stt_early="auto")
+        assert partials_enabled(local) is True and partials_are_cloud(local) is False
+    # other cloud vendors and other OpenAI models stay off in auto
+    for stt in ("groq:whisper-large-v3-turbo", "openai:gpt-4o-transcribe", "gemini:gemini-3.5-flash-lite"):
+        assert partials_enabled(Config(stt=stt, stt_early="auto")) is False
+    # off/fake speech and a redirected or strict-offline cloud endpoint are refused
+    assert partials_enabled(Config(stt="off", stt_early="auto")) is False
+    assert partials_enabled(Config(stt="fake", stt_early="auto")) is False
+    redirected = Config(stt="openai:gpt-4o-mini-transcribe", stt_early="auto")
+    redirected.base_urls["openai"] = "https://proxy.example.test/v1"
+    assert partials_enabled(redirected) is False
+    strict = Config(provider="local:qwen3-vl-2b", stt="openai:gpt-4o-mini-transcribe", stt_early="auto")
+    assert partials_enabled(strict) is False
+    assert partials_enabled(Config(stt="openai:gpt-4o-mini-transcribe", stt_early="on")) is True
+    assert (
+        partials_enabled(Config(stt="groq:whisper-large-v3-turbo", stt_early="on", provider="local:qwen3-vl-2b"))
+        is False
+    )
+
+
+def test_partial_ticker_for_config_is_bounded_and_honors_the_policy():
+    from heffy.audio.partials import CLOUD_MAX_AUDIO_S, PartialTicker, partial_ticker
+
+    async def on_partial(_text):
+        pass
+
+    async def go():
+        args = dict(stt=CountingSTT(), rate=RATE, snapshot=lambda: b"", on_partial=on_partial)
+        assert partial_ticker(Config(stt="off"), **args) is None
+        assert partial_ticker(Config(stt="groq:whisper-large-v3-turbo"), **args) is None
+        cloud = partial_ticker(Config(stt="openai:gpt-4o-mini-transcribe"), **args)
+        assert isinstance(cloud, PartialTicker) and cloud.max_audio_s == CLOUD_MAX_AUDIO_S
+        assert cloud.max_failures == 3
+        cloud.close()
+
+    asyncio.run(go())
+
+
 def test_an_unknown_setting_is_an_error():
     with pytest.raises(ValueError):
         early_enabled(Config(stt_early="sometimes"))

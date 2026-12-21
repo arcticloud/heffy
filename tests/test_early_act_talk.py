@@ -166,7 +166,9 @@ def make_rig(monkeypatch, stt=None, *, caps=(), mode="drive", early="on", stt_sp
     rig.talk_numbers = "open.launch.early" in caps
     monkeypatch.setattr(session_mod, "make_stt", lambda *a, **k: stt)
     monkeypatch.setattr(early_mod, "make_stt", lambda *a, **k: stt)
-    monkeypatch.setattr(early_mod, "PartialTicker", lambda **kw: PartialTicker(every_s=0.0, min_new_s=0.25, **kw))
+    monkeypatch.setattr(
+        early_mod, "PartialTicker", lambda **kw: PartialTicker(**{**kw, "every_s": 0.0, "min_new_s": 0.25})
+    )
     monkeypatch.setattr(session_mod, "scripted", lambda *_: False)
     monkeypatch.setattr(s, "require_key", lambda *_: None)
 

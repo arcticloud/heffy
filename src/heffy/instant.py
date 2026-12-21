@@ -458,6 +458,51 @@ def _open_intent(lang: str, arg: str) -> Intent | None:
     return None
 
 
+def open_head(text: str) -> str | None:
+    """The words an instant `open` phrase says before its target: "открой" for
+    "открой Edge", "open" for "open Google Chrome" and for "please open Edge"
+    (a polite lead is dropped with the parser's own rules). None when `text`
+    does not read as one open of a name said at its end: no verb is ever
+    inherited from it. The early act uses this to give the words that follow
+    a finished open the same verb ("open Edge and Pinterest" opens Pinterest
+    the same direct way, server/early_act.py)."""
+    s = " ".join((text or "").split())
+    if not s:
+        return None
+    for hit in instant_lang.matches(s):
+        if hit.command != "open":
+            continue
+        arg = " ".join((hit.arg or "").split())
+        if arg and s.casefold().endswith(arg.casefold()):
+            head = s[: len(s) - len(arg)].strip()
+            if head:
+                return head
+        return None  # the name is not the end of what was said: no safe head
+    plain = _POLITE.sub("", s)
+    if please := _PLEASE_SUFFIX.search(plain):
+        plain = plain[: please.start()].rstrip().removesuffix(",")
+    if m := re.fullmatch(r"open\s+(.+)", plain, re.I | re.S):
+        return plain[: m.start(1)].rstrip() or None
+    return None
+
+
+def clear_target(intent: Intent, said: str) -> bool:
+    """True when a matched open names ONE clear thing: a web address, a name
+    of one word, or a folder or app a phrase table names ("Microsoft Edge").
+    Longer free words ("cat pictures") parse as an open too, but they are a
+    matter for the model: the early act never inherits the open verb onto
+    them."""
+    t = (intent.text or "").strip()
+    if not t or not launchable(t):
+        return False
+    if SCHEME.match(t) or " " not in t:
+        return True
+    return any(
+        (found := instant_lang.open_name(code, said)) is not None and found.known is not None
+        for code in instant_lang.LANGS
+    )
+
+
 def _match_en(
     text: str,
     *,

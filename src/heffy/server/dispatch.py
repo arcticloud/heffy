@@ -9,7 +9,7 @@ from dataclasses import replace
 from io import BytesIO
 
 from PIL import Image
-from .. import draw
+from .. import draw, voice_latency
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain, action_key
@@ -1020,7 +1020,12 @@ class WireSink(Executor):
         # uncertain step never compares clocks across machines.
         self.dispatch_t = s.clock.now()
         self.dispatch_client_t = None
+        traced = s.mode != "dry-run" or bool(item.get("launch"))
+        if traced:
+            voice_latency.mark("action_start")
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+        if traced and reply:
+            voice_latency.mark("action_done")
         at = reply.get("at") if isinstance(reply, dict) else None
         if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at):
             self.dispatch_client_t = float(at)

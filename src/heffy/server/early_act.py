@@ -17,8 +17,11 @@ first). It gets no talk-key launch authority: an early open goes through the
 wake launch rules the client already has. The recording after the name goes
 on until its own pause ends it, and its final joins that task.
 
-Cloud speech-to-text keeps today's behaviour (no partials): this uses the
-same `stt_early` switch as audio/early.py.
+The wake request may use bounded partials with the default official OpenAI
+cloud model under `stt_early: auto` (first call after ~0.5 s, then ~0.45 s
+apart, one in flight, at most 4 calls); push to talk keeps `early_enabled`
+and its local partials as before. `off`, strict-offline and unknown settings
+start nothing early.
 
 Nothing said is ever logged here: only counts and states.
 """
@@ -30,9 +33,9 @@ import re
 from dataclasses import dataclass, field
 
 from .. import instant
-from ..audio.early import early_enabled
-from ..audio.early_words import StableRequest, has_quote, rest_after, words
-from ..audio.partials import PartialTicker
+from ..audio.early import early_enabled, partials_enabled
+from ..audio.early_words import StableRequest, has_quote, opposed, rest_after, words
+from ..audio.partials import PartialTicker, partial_ticker
 from ..audio.stt import make_stt
 from ..audio.utterance import is_stop
 from ..audio.wake import is_filler
@@ -111,6 +114,13 @@ def _dangerous_anywhere(text: str) -> bool:
 def _launch_key(target: str) -> str:
     """One spelling of a launch target: lower case, no scheme, no trailing slash."""
     return re.sub(r"^https?://", "", " ".join(target.lower().split())).rstrip("/")
+
+
+def _same_launch(a: str, b: str) -> bool:
+    """Two spellings name the one thing to open: the same key, or one key ends
+    on the other as its own last words ("edge" and "microsoft edge" are one
+    app; "google chrome canary" is not "google chrome")."""
+    return a == b or a.endswith(f" {b}") or b.endswith(f" {a}")
 
 
 def _amend_note(act: "EarlyAct", text: str, rest: str | None) -> str:
@@ -204,8 +214,9 @@ class EarlyActing:
         """Everything that must hold for a partial transcript to start a task (not counting an existing act).
         `wake`: the request after the name, which withdraws a leftover question itself (as wake_heard_request)."""
         try:
+            enabled = partials_enabled(self.cfg) if wake else early_enabled(self.cfg)
             return bool(
-                early_enabled(self.cfg)
+                enabled
                 and self.mode in ("drive", "background")
                 and self.live is None
                 and not self.turn_busy()
@@ -302,12 +313,23 @@ class EarlyActing:
                     self._early_wake_seq += 1
                     number = req.early_number = -self._early_wake_seq
                 act = EarlyAct(kind="wake", recording=number, ticker=None, judge=StableRequest(req.word), request=req)
-                act.ticker = PartialTicker(
+
+                def snapshot():
+                    return self._wake_partial_pcm(req)
+
+                async def callback(text, act=act):
+                    return await self.early_act_partial(act, text)
+
+                act.ticker = partial_ticker(
+                    self.cfg,
                     stt=make_stt(self.cfg.stt, self.cfg),
                     rate=24000,
-                    snapshot=lambda: self._wake_partial_pcm(req),
-                    on_partial=lambda text, act=act: self.early_act_partial(act, text),
+                    snapshot=snapshot,
+                    on_partial=callback,
+                    ticker=PartialTicker,  # this module's symbol: a test can replace it
                 )
+                if act.ticker is None:
+                    return  # the gate turned under us: this try takes today's path
                 self.early_act = act
             if act.kind == "wake" and act.request is req and act.state == "listening" and act.ticker is not None:
                 act.ticker.poke(req.fed)
@@ -617,19 +639,34 @@ class EarlyActing:
         if act.state == "instant":
             # An instant open has no planner to amend: the words after it are a normal new task, started once that
             # open is done.
+            hint = None
             if rest:
                 step = _FOLLOW_ON.sub("", rest, count=1).strip()
+                # An alternative, a negation or a quote is never one more target to open and never a longer
+                # app name: it is never split and never given the verb (the planner decides, told everything).
+                unclear = has_quote(rest) or opposed(rest)
                 if self._instant_command(rest):
                     pass  # "then next tab": a command of its own, kept whole
                 elif step != rest or _GOING.match(rest):
                     rest = step  # "followed by going to Pinterest": a new step after the finished open
+                elif unclear:
+                    pass  # "open Edge or Chrome", "open Edge, not Pinterest": kept whole for the planner
                 elif self._open_target_changed(act, text, rest):
                     rest = None  # "open Google Chrome" then "Canary": the final names another app
+                elif (more := self._coordinated_open(act, rest)) is not None:
+                    rest = more  # "open Edge and Pinterest": one more clear target opens the same direct way
+                if rest and rest != text and (unclear or not imperative(rest) or (wake and self.launch_request(rest))):
+                    # A rest with no action of its own and no clear target ("open Edge and cat pictures"): the
+                    # planner is told the whole request, so a bare name is never all it sees. After the name the
+                    # same holds when the rest is itself a direct open ("open Edge and open Pinterest"): the
+                    # client spent its one launch authority on the early open, so the rest is planned, and the
+                    # planner is told the whole request as well.
+                    hint = self._after_open_hint(act, text, rest)
             if rest is None:
                 rest = text  # the final contradicts the open: do the whole final request
             self._early_act_clear(act)
             if rest:
-                await self._early_rest_task(rest, kind=act.kind)
+                await self._early_rest_task(rest, hints=(hint,) if hint else (), kind=act.kind)
             return True
         if act.run_state == "running" and act.brain is not None and rest != "":
             act.brain.amend_request(text, _amend_note(act, text, rest))
@@ -673,15 +710,73 @@ class EarlyActing:
             return words(clause) != words(act.started_text)
         return now != began  # a different or longer target: the final names another app
 
+    def _coordinated_open(self, act: EarlyAct, rest: str) -> str | None:
+        """The words after a finished instant open may name one more thing to
+        open ("open Edge and Pinterest", "открой Edge, потом Pinterest"): the
+        open verb of the started request is inherited, so the rest opens the
+        same direct way and no planner ever sees a bare name. "" when the rest
+        names what already opened (nothing more to do), None when it is not
+        one clear known target — an alternative ("or Chrome"), a negation
+        ("not Pinterest"), a quote, or free words the parser would read as a
+        name ("cat pictures"): the caller sends those to the planner with the
+        whole request as a private hint. Alternatives, quoted, negated and
+        dangerous words are never split into opens."""
+        began = self._open_key(act.started_text)
+        head = instant.open_head(act.started_text)
+        if began is None or head is None or has_quote(rest) or opposed(rest):
+            return None
+        said = f"{head} {rest}"
+        intent = self._instant_command(said)
+        if intent is None or intent.kind != "open" or not instant.launchable(intent.text):
+            return None
+        if not instant.clear_target(intent, rest):
+            return None
+        return "" if _same_launch(_launch_key(intent.text), began) else said
+
+    def _open_key(self, said: str) -> str | None:
+        """The launch key of the app or address an instant open of `said`
+        names, None when `said` does not read as one."""
+        intent = self._instant_command(said)
+        if intent is None or intent.kind != "open" or not instant.launchable(intent.text):
+            return None
+        return _launch_key(intent.text)
+
+    def _after_open_hint(self, act: EarlyAct, text: str, rest: str) -> str:
+        """What the planner of an unclear rest is told: the whole spoken
+        request, what already opened, and the words still to do. A private
+        hint: it holds the person's words, so it never reaches the run log."""
+        opened = self._instant_command(act.started_text)
+        name = opened.text if opened is not None and opened.kind == "open" else act.started_text
+        return (
+            f"The person's complete spoken request was {text!r}. Its first words, {act.started_text!r}, "
+            f"already opened {name!r}. The remaining words are {rest!r}: do what they ask for, and do not "
+            "open or start anything that is already open."
+        )
+
     async def _early_rest_task(self, rest: str, hints: tuple[str, ...] = (), kind: str = "talk") -> None:
         """The words after an instant open: a normal request, once the open is done. `hints` hold the person's
         words: private hints of the new task. After the name (`kind` "wake") it is a wake request: asked first when
-        any clause of it is dangerous, with the client's sound report."""
+        any clause of it is dangerous, with the client's sound report.
+
+        A wake rest that is itself a direct open ("open Edge and open Pinterest") must be planned, not run as a
+        second instant open: the client spends its one wake launch authority on the early open already made
+        (clients/core/src/session.rs takes launch_voice once on the first task.updated), so another instant open
+        would be refused. Passing the configured provider makes Session.start skip its instant branch (it only
+        runs while provider is None) and go through the regular planner with origin "wake" and confirmations on;
+        no extra launch authority is invented. The planner is told the first open is already handled, to use the
+        opened browser for the site and never to duplicate it; any hint the caller already gave is kept too."""
         async with asyncio.timeout(REST_WAIT_S):
             while self.turn_busy():
                 await asyncio.sleep(0.05)
         if kind == "wake":
             extra = {"private_hints": hints} if hints else {}
+            if self.launch_request(rest):
+                hint = (
+                    "The first open was already handled by the early start. "
+                    f"The remaining request is {rest!r}: use the opened browser for the site and never duplicate "
+                    "that first open (do not open a second browser or repeat a step that is already done)."
+                )
+                extra = {"private_hints": (*hints, hint), "provider": self.cfg.provider}
             await self.wake_heard_request(rest, title=None, origin="wake", ask=_dangerous_anywhere(rest), **extra)
             return
         if hints:

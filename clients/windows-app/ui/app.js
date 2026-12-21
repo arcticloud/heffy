@@ -2537,10 +2537,19 @@
       const tag = h('span');
       const checkBtn = button('Check the key', 'small', () => send({ type: 'check_stt', spec: spec(), base_url: '' }));
       const result = h('div', { class: 'stt-check' });
+      // Partial transcripts (audio/partials.py): only with the wake word on
+      // and only while OpenAI is what hears the voice after the name, up to
+      // four extra paid calls while the person is still speaking, before the
+      // final transcript of the whole request. No measured end-to-end claim.
+      const partialNote = h('div', { class: 'faint', style: { 'font-size': '12px' } },
+        'While you are still speaking after the name, what you said so far may go to OpenAI up to four times, so Heffy can start acting sooner, before the final transcript of the whole request. Each of those extra calls is a paid one. A model on this PC keeps your voice here.');
+      const partialOn = () => !!(S().wake_on && !S().voice_local && !(V && V.speech_by_model) && sttVendor(S().stt) === svc.v);
+      if (svc.v === 'openai') on(() => show(partialNote, partialOn()));
       const more = h('div', { class: 'stt-more' }, keyEditor(svc.key, svc.t),
         h('div', { class: 'row', style: { gap: '10px', 'flex-wrap': 'wrap' } }, checkBtn, result),
         keyHelp(svc.v, { fold: true, short: !ob, open: () => !keySaved(svc.key) || !!(checkOf(spec()) && checkOf(spec()).ok === false && !checkOf(spec()).running) }),
-        h('div', { class: 'faint', style: { 'font-size': '12px' } }, 'The key is kept in Windows Credential Manager and goes only to the brain on this PC.'));
+        h('div', { class: 'faint', style: { 'font-size': '12px' } }, 'The key is kept in Windows Credential Manager and goes only to the brain on this PC.'),
+        svc.v === 'openai' ? partialNote : null);
       const row = h('div', { class: 'model-row stt-svc', onclick: (e) => { if (!e.target.closest('button, input, a')) pick(); } }, radio,
         h('div', { class: 'grow' }, h('div', { class: 'nm' }, svc.t, h('span', { class: 'mb' }, svc.model)),
           h('div', { class: 'sz' }, svc.trial, ' · ', link('Prices', () => openUrl(svc.price))), more),

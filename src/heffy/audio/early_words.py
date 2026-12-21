@@ -7,6 +7,8 @@ Pure functions, no I/O and no logging (nothing said is ever written down here).
   rest_after(started, fin)  what the final transcript adds to a request that
                             was started from a partial one
   trim_connective(text)     "open Chrome and" -> "open Chrome"
+  opposed(text)             True when the words name an alternative or a
+                            refusal, never one more thing to open
   actionable(text)          True when text may start a task
   StableRequest             feeds on the partial transcripts of one recording
                             and answers with the request to start from
@@ -29,6 +31,51 @@ from .wake import is_filler, strip_name
 _CONNECTIVES = frozenset(
     _norm(w) for w in ("and", "then", "also", "so", "plus", "и", "а", "потом", "затем", "ещё", "еще")
 )
+# Words that make the rest of a request its own thought, never one more thing
+# to open: an alternative ("open Edge or Chrome", "открой Edge или Pinterest")
+# or a refusal ("open Edge, not Pinterest", "открой Edge, не Pinterest"). The
+# open verb is never inherited across any of them (server/early_act.py).
+_OPPOSED = frozenset(
+    _norm(w)
+    for w in (
+        "or",
+        "nor",
+        "either",
+        "neither",
+        "not",
+        "no",
+        "never",
+        "without",
+        "but",
+        "except",
+        "don't",
+        "doesn't",
+        "didn't",
+        "won't",
+        "can't",
+        "dont",
+        "doesnt",
+        "didnt",
+        "wont",
+        "cant",
+        "или",
+        "либо",
+        "не",
+        "нет",
+        "но",
+        "без",
+        "кроме",
+        "никогда",
+        "нельзя",
+    )
+)
+
+
+def opposed(text: str) -> bool:
+    """The words name an alternative or a refusal, not one more target to open."""
+    return any(w in _OPPOSED for w in words(text))
+
+
 # Punctuation around a word that is not part of how it is spelled.
 _EDGE = ',.;:!?…"“”„«»¿¡。、，！？'
 # Quote marks open and close a payload ("Thank You"): its words and marks are never trimmed.

@@ -17,6 +17,7 @@ from ..providers.gemini_live import (
     GeminiLiveSession,
     LiveSessionConfig,
     ProviderError,
+    build_tool_response,
 )
 from ..types import Frame, ToolSpec
 from .base import LiveEvent, Usage, resample_pcm16
@@ -55,6 +56,7 @@ class GeminiLiveBackend:
     burst_fps = 1.0
     audio_rate = 16_000  # native rate; the API also resamples other rates
     prefers_crops = False  # frames are a video stream: keep them whole
+    supports_tool_frames = True  # inline JPEG in functionResponses[].parts[]
 
     def __init__(
         self,
@@ -62,7 +64,7 @@ class GeminiLiveBackend:
         *,
         api_key: str | None,
         base_url: str = DEFAULT_BASE_URL,
-        silence_ms: int | None = 300,
+        silence_ms: int | None = 700,
         proactive_video: bool = False,
         thinking_level: str | None = None,
         media_resolution: str | None = "MEDIA_RESOLUTION_LOW",
@@ -119,8 +121,8 @@ class GeminiLiveBackend:
     async def send_text(self, text: str) -> None:
         await self.session.send_text(text)
 
-    async def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
-        await self.session.send_tool_response([{"id": call_id, "name": name, "response": result}])
+    async def send_tool_result(self, call_id: str, name: str, result: dict, frame: Frame | None = None) -> None:
+        await self.session.send_tool_response([build_tool_response(call_id, name, result, frame)])
 
     async def events(self) -> AsyncIterator[LiveEvent]:
         s = self.session
@@ -185,10 +187,11 @@ class GeminiLiveBackend:
             await self.session.close()
 
 
-def create(model: str, config, **kw) -> GeminiLiveBackend:
+def create(model: str, config, silence_ms: int | None = 700, **kw) -> GeminiLiveBackend:
     return GeminiLiveBackend(
         model or "gemini-live-1",
         api_key=config.api_key("gemini"),
         base_url=config.base_url("gemini") or DEFAULT_BASE_URL,
+        silence_ms=silence_ms,
         **kw,
     )

@@ -24,7 +24,7 @@ from ..act.executor import ExecResult, type_refusal
 from ..act.focus import FrontApp, bring_to_front
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
-from .. import draw
+from .. import draw, voice_latency
 from ..brand import words
 from ..commands import (
     STRING_VERBS,
@@ -220,9 +220,13 @@ def sends_keys(cmd: Command) -> bool:
 
 @dataclass
 class BrainConfig:
-    max_turns: int = 6
-    max_seconds: float = 120.0
-    max_tokens: int = 600
+    # The mode defaults of config.py (Config.turns_for): since 0.2.7 ten
+    # turns, five minutes and 1800 tokens for a multi-step plan — the old
+    # 6 / 120 s / 600 cut runs short, and a reply past max_tokens arrives
+    # cut mid-line (the loop drops its last line; see _turn).
+    max_turns: int = 10
+    max_seconds: float = 300.0
+    max_tokens: int = 1800
     frames_per_turn: int = 1
     app_response_timeout_s: float = 1.5
     dry_run: bool = True
@@ -611,6 +615,9 @@ class Brain:
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
         self._model_failed = False  # the last turn ended because the model call failed
+        # The last turn's reply stopped at the token limit before any line of
+        # it went to the dispatcher: _run plans that turn once more (bounded).
+        self._turn_cut = False
         self._turn_commands = 0  # command lines of the current turn handed to the dispatcher
         self._blip_sleep = asyncio.sleep  # the wait before planning a turn again after a model blip; tests replace it
         self.last_point = None  # PointResult of the last `point` line
@@ -2221,6 +2228,7 @@ class Brain:
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
+        first_token_marked = False
 
         done_queued = False
         cut = ""
@@ -2236,6 +2244,7 @@ class Brain:
         # the final say right before done (an answer) or an earlier word
         # while working (progress).
         pending_say: list = []
+        first_tool_marked = False
 
         def enqueue(p, now: float, ls: float | None, say_kind: str | None = None) -> None:
             nonlocal n_cmds, done_queued, question_queued
@@ -2278,8 +2287,11 @@ class Brain:
             enqueue(p, now, ls, say_kind=kind)
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued, rejected, pending_say
+            nonlocal n_cmds, done_queued, rejected, pending_say, first_tool_marked
             for p in parsed:
+                if isinstance(p, Command) and not first_tool_marked:
+                    first_tool_marked = True
+                    voice_latency.mark("first_tool")
                 if done_queued:
                     # `done` ends the turn: lines the model wrote after it never run.
                     self.print(f"ignored after done: {p.raw}")
@@ -2351,6 +2363,9 @@ class Brain:
                     break
                 if not chunk:
                     continue
+                if not first_token_marked:
+                    first_token_marked = True
+                    voice_latency.mark("first_token")
                 text_parts.append(chunk)
                 if line_start is None and chunk.strip():
                     line_start = now
@@ -2382,6 +2397,13 @@ class Brain:
                         f"Your reply was cut off at the token limit, so its last line {cut[:80]!r} did not run. "
                         "Resend that command, and keep replies shorter."
                     )
+                    # A say held back as a possible answer is not lost either:
+                    # nothing of this plan went out, so the re-plan below says
+                    # it again (and classifies it against its own done line).
+                    # With a line already out (n_cmds > 0) there is no re-plan
+                    # — planning again could only repeat an action that ran —
+                    # and the cut feedback rides the next prompt instead.
+                    self._turn_cut = n_cmds == 0
                 else:
                     handle(parser.flush(), self.clock.now(), line_start)
                     flush_pending("progress")
@@ -2792,6 +2814,7 @@ class Brain:
         if frame is None:
             return None
         if self._app_check():
+            voice_latency.mark("verify")
             return 0.0
         answers = await self._decide(
             [dq.step_done()],
@@ -2801,12 +2824,14 @@ class Brain:
         )
         if not answers or answers[0].probability is None:
             return None
+        voice_latency.mark("verify")
         self.print(f"early step_done p={answers[0].probability:.2f} ({answers[0].latency_ms:.0f} ms)")
         return answers[0].probability
 
     async def _verify_done(self, summary: str) -> float | None:
         # The caller settled: the done turn may have acted, judge the frame that shows it.
         if why := self._app_check():
+            voice_latency.mark("verify")
             self.print(f"done refused: {why}")
             self._log("done_check", ok=False, reason=why)
             self.feedback.append(f"You wrote done, but {why}. Check the screen and continue, or say what went wrong.")
@@ -2827,6 +2852,7 @@ class Brain:
         if not answers or answers[0].probability is None:
             return None
         p = answers[0].probability
+        voice_latency.mark("verify")
         self.print(f"step_done p={p:.2f} ({answers[0].backend}, {answers[0].latency_ms:.0f} ms)")
         return p
 
@@ -2874,6 +2900,7 @@ class Brain:
         turn = 0
         reread = False  # this turn was already planned again after an unreadable reply (#1060)
         blip_retried = False  # this turn was already planned again after a model blip
+        cut_retried = False  # this turn was already planned again after a reply cut at the token limit
         while turn < self.cfg.max_turns:
             if self.killswitch.stopped:
                 result.status = "stopped"
@@ -2921,6 +2948,7 @@ class Brain:
             changes0 = getattr(self.ring, "changes", None)
             self._model_failed = False
             self._turn_commands = 0
+            self._turn_cut = False
             # _turn hands these to the model and clears them; a turn planned
             # again after a model blip gets them back.
             feedback_before, images_before = list(self.feedback), list(self.extra_images)
@@ -3001,7 +3029,19 @@ class Brain:
                 if self._model_failed:
                     result.failed_model = str(getattr(self.provider, "name", "") or "the model")[:80]
                 break
-            reread = blip_retried = False
+            if self._turn_cut and not cut_retried and not self.killswitch.stopped:
+                # The reply stopped at the output token limit before any line of
+                # the plan went to the dispatcher: nothing ran, so planning this
+                # turn once more cannot repeat an action (the same guard as the
+                # unreadable-reply and blip retries above). Bounded: once per
+                # turn; a second cut ends the turn and its feedback rides the
+                # next prompt, so a partial plan never counts as a success.
+                cut_retried = True
+                self.print("reply cut at the token limit before any line ran; planning this turn once more")
+                self._log("turn_retry", turn=turn, reason="the reply stopped at the token limit before any line ran")
+                turn -= 1  # the same turn again
+                continue
+            reread = blip_retried = cut_retried = False
             result.commands += n
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"

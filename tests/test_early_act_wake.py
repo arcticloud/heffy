@@ -11,7 +11,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from heffy.audio.partials import PartialTicker
+from heffy.audio.partials import partial_ticker as _partial_ticker
 from heffy.server import early_act as early_mod
 from heffy.server import session as session_mod
 from heffy.server import wake_listen
@@ -140,7 +140,14 @@ async def make_rig(
     rig = Rig(s, ws, partial, whole)
     monkeypatch.setattr(early_mod, "make_stt", lambda *a, **k: partial)
     monkeypatch.setattr(session_mod, "make_stt", lambda *a, **k: whole)
-    monkeypatch.setattr(early_mod, "PartialTicker", lambda **kw: PartialTicker(every_s=0.0, min_new_s=0.1, **kw))
+
+    # A mock ticker for the tests: fast pokes, and any kwargs the caller (the
+    # partial_ticker factory, with its cloud bounds) passed are merged in,
+    # so a cloud rig keeps its caps while the tests run quickly.
+    def fast_ticker(config, **kw):
+        return _partial_ticker(config, **{**kw, "every_s": 0.0, "min_new_s": 0.1})
+
+    monkeypatch.setattr(early_mod, "partial_ticker", fast_ticker)
     monkeypatch.setattr(session_mod, "scripted", lambda *_: False)
     monkeypatch.setattr(s, "require_key", lambda *_: None)
 
@@ -577,15 +584,19 @@ def test_a_talk_key_act_survives_wake_drop(monkeypatch):
     run(go())
 
 
-def test_cloud_speech_makes_no_partial_calls_after_the_name(monkeypatch):
+def test_cloud_speech_in_auto_makes_only_bounded_partial_calls_after_the_name(monkeypatch):
     async def go():
         rig = await make_rig(monkeypatch, early="auto", stt="openai:gpt-4o-mini-transcribe")
         await rig.name()
         await rig.speak(60)
-        assert rig.partial.calls == [] and rig.s.early_act is None and rig.starts == []
+        assert 1 <= len(rig.partial.calls) <= 4, "approved request audio: bounded cloud partials"
+        assert rig.s.early_act is not None and rig.s.early_act.state in ("listening", "starting", "started")
+        await rig.speak(40)
         await rig.end()
         await finish(rig)
-        assert rig.started() == [SENTENCE] and len(rig.final.calls) == 1
+        assert len(rig.partial.calls) <= 4, "the cap holds for the whole request"
+        assert len(rig.started()) == 1 and SENTENCE.startswith(rig.started()[0])
+        assert len(rig.final.calls) == 1
 
     run(go())
 

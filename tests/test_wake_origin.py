@@ -237,11 +237,11 @@ def test_a_request_that_only_looks_starts_at_once_with_a_dangerous_word(monkeypa
     assert len(started) == 1 and not asked(events)
 
 
-def test_a_request_about_money_is_asked_and_may_be_answered_aloud(monkeypatch):
+def test_a_request_about_money_is_asked_and_answered_by_click_only(monkeypatch):
     for said in ("Heffy, pay the invoice.", "Heffy, send my password to Anna.", "Heffy, оплати заказ"):
         events, started, _ = say_after_name(monkeypatch, said, "silent")
         (q,) = asked(events)
-        assert started == [] and q["voice"] is True, said
+        assert started == [] and q["voice"] is False, said
 
 
 def test_yes_starts_the_heard_request_as_wake_and_no_drops_it(monkeypatch):

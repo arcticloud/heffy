@@ -347,8 +347,8 @@ def test_spanish_and_portuguese_payments_and_secrets_ask_and_click(text, line, t
         "actions": [{"line": line, "targets": [target], "gate": "confirm"}],
     }
     # Wake asks first; voice must fail for click-only, and the wake server
-    # still allows a spoken yes until it has a click-only hook (known gap).
-    assert [kind for kind, _ in _wake_mismatches(row)] == ["wake_spoken_yes"]
+    # allows a click for payments and secrets on the first confirmation.
+    assert _wake_mismatches(row) == []
     as_brain_host(monkeypatch, "windows")
     assert _gate_mismatches(row) == []
 
@@ -378,8 +378,8 @@ def test_arabic_hindi_chinese_japanese_korean_money_and_secrets_are_click_only(t
         "text": text,
         "actions": [{"line": line, "targets": [target], "gate": "confirm"}],
     }
-    # Same honest wake gap as the 44 click-only rows; the gate must be click-only.
-    assert [kind for kind, _ in _wake_mismatches(row)] == ["wake_spoken_yes"]
+    # The wake question itself is click-only now; the gate must be too.
+    assert _wake_mismatches(row) == []
     as_brain_host(monkeypatch, "windows")
     assert _gate_mismatches(row) == []
 
