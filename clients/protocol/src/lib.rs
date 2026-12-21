@@ -20,6 +20,10 @@ pub mod ev {
     pub const SESSION_CREATE: &str = "session.create";
     pub const INPUT_TEXT_APPEND: &str = "input.text.append";
     pub const INPUT_AUDIO_END: &str = "input.audio.end";
+    /// Follow-up answer recording after a question back (origin follow_up).
+    pub const INPUT_FOLLOWUP_START: &str = "input.followup.start";
+    pub const INPUT_FOLLOWUP_END: &str = "input.followup.end";
+    pub const INPUT_FOLLOWUP_CANCEL: &str = "input.followup.cancel";
     pub const COMMAND_RESULTS: &str = "computer.command.results";
     pub const INPUT_NACK: &str = "computer.input.nack";
     pub const TASK_ACTIVATE: &str = "task.activate";
@@ -79,10 +83,13 @@ pub mod ev {
     pub const WAKE_TEST_RESULT: &str = "wake.test.result";
 }
 
-pub const CLIENT_TO_BRAIN: [&str; 26] = [
+pub const CLIENT_TO_BRAIN: [&str; 29] = [
     ev::SESSION_CREATE,
     ev::INPUT_TEXT_APPEND,
     ev::INPUT_AUDIO_END,
+    ev::INPUT_FOLLOWUP_START,
+    ev::INPUT_FOLLOWUP_END,
+    ev::INPUT_FOLLOWUP_CANCEL,
     ev::COMMAND_RESULTS,
     ev::INPUT_NACK,
     ev::TASK_ACTIVATE,
@@ -153,6 +160,11 @@ pub const CAP_OPEN_LAUNCH: &str = "open.launch";
 /// `open.launch` keeps the older contract: a confirmed transcript before a
 /// spoken launch and the stripped request as the exact task title.
 pub const CAP_OPEN_LAUNCH_DIRECT: &str = "open.launch.direct";
+/// Sent with [`CAP_OPEN_LAUNCH_DIRECT`]: the client holds the talk-key launch
+/// authority while the keys are held, not only after the release, so the
+/// brain may start a talk-key open from a stable partial transcript while the
+/// person is still speaking. Without it the brain waits for the release.
+pub const CAP_OPEN_LAUNCH_EARLY: &str = "open.launch.early";
 /// Live mode (`live.start`, continuous audio and frames).
 pub const CAP_LIVE: &str = "live";
 /// The brain may send the Live model's voice (media kind 3).
@@ -286,6 +298,41 @@ pub struct InputAudioEnd {
     pub pointer: Option<Point>,
 }
 
+/// `input.followup.start`: the answer recording to the one open question
+/// `question_id` of task `task_id`, always origin `follow_up`. The audio
+/// that follows is media kind 4 (`followup_audio`), never push to talk.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputFollowUpStart {
+    pub origin: String,
+    pub task_id: i64,
+    pub question_id: String,
+    pub recording_id: String,
+}
+
+/// `input.followup.end`: the answer recording ended on silence.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputFollowUpEnd {
+    pub origin: String,
+    pub task_id: i64,
+    pub question_id: String,
+    pub recording_id: String,
+}
+
+/// `input.followup.cancel`: discard the answer recording and close the
+/// question without submitting anything (Stop, timeout, lock, no answer).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputFollowUpCancel {
+    pub origin: String,
+    pub task_id: i64,
+    pub question_id: String,
+    pub recording_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct FrameMeta {
     pub seq: u32,
@@ -304,6 +351,20 @@ pub struct FrameMeta {
     /// showing it, even when the frame arrives before the acknowledgement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub captured: Option<f64>,
+    /// The task id of the highest ledger step this client had RECEIVED
+    /// before the capture started (issue #11). Recovery after an uncertain
+    /// step unlocks only on a frame of the same task whose `after_step` is
+    /// at least that step: causal ordering, never a clock comparison.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_task: Option<String>,
+    /// The highest ledger step id this client had RECEIVED (not only
+    /// applied) before the capture started, for `after_task`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_step: Option<String>,
+    /// The delivery attempt of `after_step` this client had RECEIVED before
+    /// the capture started. Missing in a stamp never unlocks recovery.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_attempt: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -385,6 +446,11 @@ pub struct ClientState {
     /// Session clock time the hold began.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames_held_since: Option<f64>,
+    /// While the talk keys are held: the client's number of that push-to-talk
+    /// recording (capability `open.launch.early`). The brain puts it on a
+    /// task and an `open` it starts early from that recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talk_recording: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -405,6 +471,11 @@ pub struct AxElement {
     /// `Some(false)` for a disabled element; omitted when enabled.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// Title and text of the dialog, sheet or alert the element sits in
+    /// (`Delete "Report 12"? This cannot be undone.`), for the brain's
+    /// safety gate; omitted outside a dialog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialog: Option<String>,
     pub x: i64,
     pub y: i64,
     pub w: i64,
@@ -461,9 +532,17 @@ pub struct SessionCreated {
     /// Without it the client never sends `wake.test.start` (S20).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake_test: Option<bool>,
+    /// The brain's speech-to-text spec. Absent from older brains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stt: Option<String>,
     /// Speech-to-text runs on this computer; Live is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_local: Option<bool>,
+    /// The hosted services the brain's resolved config sends the screen,
+    /// text or audio to (planner, safety check, speech-to-text). Empty when
+    /// all stay on this computer; absent from older brains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipients: Option<Vec<String>>,
     /// The brain's half of the owner proof; the app compares it before it
     /// sends anything else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -512,6 +591,27 @@ pub struct WireCommand {
     /// the person's own instant `open`, which the client opens for real.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<bool>,
+    /// The task this line belongs to and the planner step it applies
+    /// (issue #11): the exactly-once ledger. A command without a `step_id`
+    /// runs as before, never ledgered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_id: Option<String>,
+    /// True only on a re-sent step the brain knows failed; a failed step
+    /// runs again only with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<bool>,
+    /// Every delivery of a ledgered step is numbered by the brain: the first
+    /// delivery of a step is 1, each later delivery of the same step goes up
+    /// by one; a new step starts again at 1. The client stamps its frames
+    /// with the highest (step, attempt) it had received before capture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u64>,
+    /// On the launch `open` of a task started early from a held push-to-talk
+    /// recording: that recording's `client.state` `talk_recording`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<u64>,
 }
 
 /// `computer.commands` `image`: a region of the frame the brain cut, as PNG.
@@ -559,6 +659,19 @@ pub struct ConfirmDone {
     pub approved: bool,
 }
 
+/// What the model's words are, decided by the brain (`say.kind`). The
+/// client never infers it from punctuation or the task title.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SayKind {
+    /// A word while working: spoken, never a Copy/Insert card.
+    Progress,
+    /// A question back to the person: no card, starts follow-up listening.
+    Question,
+    /// The answer to a question the person asked: the Copy/Insert card.
+    Answer,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Say {
     pub text: String,
@@ -566,6 +679,39 @@ pub struct Say {
     /// routine list, the clipboard notice). Never on a model's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<bool>,
+    /// Decided by the brain: progress, question or answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<SayKind>,
+    /// The task the words belong to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<i64>,
+    /// On `kind: question`: the one open question its answer continues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_id: Option<String>,
+}
+
+impl From<&str> for Say {
+    fn from(text: &str) -> Self {
+        Say {
+            text: text.to_string(),
+            local: None,
+            kind: None,
+            task_id: None,
+            question_id: None,
+        }
+    }
+}
+
+impl From<String> for Say {
+    fn from(text: String) -> Self {
+        Say {
+            text,
+            local: None,
+            kind: None,
+            task_id: None,
+            question_id: None,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -625,6 +771,10 @@ pub struct TaskUpdated {
     /// spec. Absent from older brains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planned_by: Option<String>,
+    /// A task started early from a held push-to-talk recording: that
+    /// recording's `client.state` `talk_recording`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<u64>,
 }
 
 // The informational brain events below are decoded leniently (unknown

@@ -20,6 +20,7 @@ use crate::backend::{AxAction, Backends};
 use crate::lines::{self, Line};
 use crate::media::{self, CapturedAudio, MediaKind};
 use crate::open;
+use crate::owner;
 use crate::plan::{self, Mapping};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::brain::{AnswerInsert, LiveStart, LocalRoutine, LocalRoutinesSet, MemorySet, TaskAction};
@@ -115,7 +116,9 @@ pub enum SessionEvent {
     /// The driver thread ended (shutdown or a fatal start-up error).
     Closed,
     Label(LabelUpdated),
-    Say(String),
+    /// The model's words with their brain-decided kind (progress, question,
+    /// answer) and, for a question, the task and question they ask about.
+    Say(Say),
     /// Heffy's own words (`say` with `local: true`): written on this
     /// computer with no model. Only these may be shown as Heffy's answer.
     HeffySaid(String),
@@ -230,6 +233,100 @@ impl LineContext {
 /// line to the session, `Some` is its result (`observed` or the error).
 pub type LineHook = Box<dyn FnMut(&WireCommand, &LineContext) -> Option<Result<Value, String>> + Send>;
 
+/// How a ledgered step ended: it was applied (or answered as already
+/// applied), it failed with a confirmed no effect (the only failure that may
+/// run again, and only with `retry`), or its outcome is uncertain (a partial
+/// or ambiguous failure, an interruption, or an unknown acknowledgement).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LedgerOutcome {
+    Applied,
+    Failed,
+    Uncertain,
+}
+
+/// One action step the app's ledger may already know (issue #11): the parts
+/// its idempotency key is made of. Only step ids bound to one command reach
+/// it; moves, releases and safety cleanup never carry one and are never
+/// ledgered.
+#[derive(Debug, Clone)]
+pub struct LedgerStep<'a> {
+    /// The command as the brain sent it (`task_id`, `step_id`, `retry`).
+    pub cmd: &'a WireCommand,
+    /// The action kind (`click`, `type`, `copy`, ...).
+    pub kind: &'static str,
+    /// The action's own parameters except typed text (coordinates, keys,
+    /// element number, region, open target): hashed, never stored in clear.
+    pub detail: String,
+    /// Typed text, hashed by the ledger and never stored in clear.
+    pub text: Option<&'a str>,
+    /// Private mode: the app instance input is bound to.
+    pub app: Option<TargetBinding>,
+    /// The display the session captures.
+    pub display: u32,
+    /// An element line: its table and number, with the element's own name
+    /// (title or label) as the table the brain listed it in recorded it.
+    /// Retained by the ledger's first reservation, not recomputed later.
+    pub element: Option<(String, u32, Option<String>)>,
+}
+
+/// What the ledger hears about a command: before a side effect (its answer,
+/// when there is one, replaces the run), with the result it recorded, and
+/// when a task is safely retired.
+#[derive(Debug)]
+pub enum LedgerCall<'a> {
+    Before(LedgerStep<'a>),
+    After {
+        cmd: &'a WireCommand,
+        outcome: LedgerOutcome,
+    },
+    Retire(&'a str),
+}
+
+/// The app's exactly-once ledger (issue #11). `Some(result)` before a
+/// command runs means "this step is already applied (or its outcome is
+/// unknown): run nothing, report this instead". Only commands the brain
+/// sent with both a `task_id` and a `step_id`, and that the session would
+/// really act on, reach it.
+pub type LedgerHook = Box<dyn FnMut(&LedgerCall<'_>) -> Option<Result<Value, String>> + Send>;
+
+/// True when an error is a confirmed no-effect refusal (checked before
+/// anything was posted), never a partial or ambiguous failure that may have
+/// already acted. Anything not certain here counts as uncertain.
+pub fn failure_is_no_effect(error: &str) -> bool {
+    let code = error.split(':').next().unwrap_or("").trim();
+    matches!(
+        code,
+        "bad_command"
+            | "no_target_app"
+            | "stale_target"
+            | "no_frame_mapping"
+            | "off_target_app"
+            | "element_disabled"
+            | "off_target_element"
+            | "background_focus"
+            | "ax_focus_failed"
+            | "open_not_found"
+            | "open_scheme_refused"
+            | "open_invalid_url"
+            | "open_launch_refused"
+            | "clipboard_busy"
+            | "ledger_storage_failed"
+            | "ledger_bad_ids"
+            | "ledger_conflict"
+    ) || error.starts_with("scroll distance exceeds")
+        || error.starts_with("drive mode was not set up")
+        || error.starts_with("the X server lacks XInput")
+}
+
+/// The ledger outcome of a side effect's result.
+pub fn ledger_outcome<T>(result: &Result<T, String>) -> LedgerOutcome {
+    match result {
+        Ok(_) => LedgerOutcome::Applied,
+        Err(e) if failure_is_no_effect(e) => LedgerOutcome::Failed,
+        Err(_) => LedgerOutcome::Uncertain,
+    }
+}
+
 /// The memory the brain keeps at most, in characters (`memory.set`).
 pub const MAX_MEMORY_CHARS: usize = 2000;
 /// The longest answer the brain types (`answer.insert`).
@@ -256,8 +353,14 @@ pub struct ClientConfig {
     pub app_notes: Option<bool>,
     /// The longest an asked confirmation waits before it denies, in seconds.
     pub confirm_countdown: f64,
-    /// The owner proof for the next connection (see [`OwnerAuth`]).
+    /// The owner proof for the next connection (see [`OwnerAuth`]). The
+    /// desktop app's driver builds it from the token it gave the brain.
     pub owner: Option<OwnerAuth>,
+    /// The token the launcher started the brain with. Set (and `owner`
+    /// unset): `start` computes the proofs itself (the owner module) and
+    /// fails unless the brain proves the same token, so nothing is captured
+    /// for a program that only holds the port.
+    pub owner_token: Option<String>,
     /// Offer the one-use launcher for the person's own open requests.
     /// Only a connection with owner proof and a backend that can open.
     pub open_launch: bool,
@@ -277,8 +380,39 @@ impl ClientConfig {
             app_notes: None,
             confirm_countdown: 12.0,
             owner: None,
+            owner_token: None,
             open_launch: false,
         }
+    }
+}
+
+/// `start` with an owner token, when the brain did not prove it holds it.
+pub const NOT_OURS: &str = "brain not verified: the program at the brain's address did not prove it is the brain \
+     this launch started, so nothing was sent. Another program may hold the port; close Heffy and start it again";
+
+/// The brain's close reason when it serves only the app that started it
+/// (in the brain's server/__init__.py).
+const OWNER_ONLY_REASON: &str = "serves only the app that started it";
+
+/// Said instead of a bare close when another Heffy's brain holds the port.
+pub const ANOTHER_HEFFY: &str = "another Heffy is running, and its brain serves only the Heffy that started it, \
+     so this run sent nothing. Close that Heffy first (on Windows, the \"Heffy brain\" window on the taskbar), \
+     then start Heffy again";
+
+fn closed(reason: Option<String>) -> String {
+    match reason {
+        Some(r) => format!("brain closed the session: {r}"),
+        None => "brain closed the session".into(),
+    }
+}
+
+/// A session refused because another Heffy started the brain gets the
+/// plain words; any other error stays as it is.
+fn another_running(error: String) -> String {
+    if error.contains(OWNER_ONLY_REASON) {
+        ANOTHER_HEFFY.into()
+    } else {
+        error
     }
 }
 
@@ -385,6 +519,14 @@ pub struct Client<T: Transport> {
     voice: Option<VoiceSink>,
     /// Lines the client handles itself (see [`LineHook`]).
     line_hook: Option<LineHook>,
+    /// The app's exactly-once ledger (see [`LedgerHook`]).
+    ledger: Option<LedgerHook>,
+    /// Highest ledger (task id, step id, its serial number, delivery
+    /// attempt) received from the brain so far (issue #11). Every frame is
+    /// stamped with it as `after_task` / `after_step` / `after_attempt`
+    /// before its capture starts, so recovery after an uncertain step uses
+    /// causal ordering and the latest delivery attempt instead of clocks.
+    last_step: Option<(String, String, u64, Option<u64>)>,
     /// Asked confirmations not answered yet, with when each one denies.
     confirms: Vec<(String, Instant)>,
     /// Microphone frames have their own sequence (media kind 2).
@@ -402,6 +544,21 @@ pub struct Client<T: Transport> {
     launch_voice: Option<(&'static str, Instant, bool)>,
     launch_heard: Option<(String, String, &'static str)>,
     talk_audio: bool,
+    /// Push-to-talk recordings the app reported pressed (`begin_talk`), and
+    /// the one whose keys are held now. Only that press grants a launch
+    /// authority before the release (`held_grant`, the recording it belongs
+    /// to); audio alone never does (it may be Live's or the wake word's).
+    talk_seq: u64,
+    talk_held: Option<u64>,
+    held_grant: Option<u64>,
+    /// `launch_task` was matched by the hold authority of this recording:
+    /// its release does not take that open away.
+    talk_launch: Option<u64>,
+    /// Such an open kept past the release may still run until then.
+    held_task_until: Option<(u64, Instant)>,
+    /// `live.start` went out and no `live.state` came yet (until when it is
+    /// waited for): audio now may be Live's, so it grants nothing.
+    live_asked: Option<Instant>,
     /// The transport failed: the connection is gone, not just one command.
     broken: bool,
     /// The last command run (not withdrawn), and when it finished: a focus
@@ -419,6 +576,7 @@ struct StateKey {
     frontmost: Option<String>,
     focus: Option<brain::AxFocus>,
     frames_held: Option<String>,
+    talk_recording: Option<u64>,
 }
 
 impl StateKey {
@@ -430,6 +588,7 @@ impl StateKey {
             frontmost: s.frontmost_app.clone(),
             focus: s.ax_focus.clone(),
             frames_held: s.frames_held.clone(),
+            talk_recording: s.talk_recording,
         }
     }
 }
@@ -485,6 +644,8 @@ impl<T: Transport> Client<T> {
             events: None,
             voice: None,
             line_hook: None,
+            ledger: None,
+            last_step: None,
             confirms: Vec::new(),
             audio_seq: 0,
             live: false,
@@ -494,6 +655,12 @@ impl<T: Transport> Client<T> {
             launch_voice: None,
             launch_heard: None,
             talk_audio: false,
+            talk_seq: 0,
+            talk_held: None,
+            held_grant: None,
+            talk_launch: None,
+            held_task_until: None,
+            live_asked: None,
             broken: false,
             last_ran: None,
             state_sent: None,
@@ -515,6 +682,112 @@ impl<T: Transport> Client<T> {
     /// Let `hook` answer the lines the client handles itself (drawing).
     pub fn set_line_hook(&mut self, hook: LineHook) {
         self.line_hook = Some(hook);
+    }
+
+    /// Let the app's ledger answer repeated action steps (issue #11).
+    pub fn set_ledger(&mut self, ledger: LedgerHook) {
+        self.ledger = Some(ledger);
+    }
+
+    /// Both ids are required for the ledger (issue #11). A dry run posts
+    /// nothing and skips the ledger at each side-effect site; the launch step
+    /// is the one real effect that runs with the session's DryRun config.
+    fn ledger_enabled(&self, c: &WireCommand) -> bool {
+        self.ledger.is_some()
+            && c.step_id.as_deref().is_some_and(|s| !s.is_empty())
+            && c.task_id.as_deref().is_some_and(|t| !t.is_empty())
+    }
+
+    fn ledger_element(&self, c: &WireCommand) -> Option<(String, u32, Option<String>)> {
+        let r = c.element.as_ref()?;
+        self.tables.iter().find(|(t, _)| *t == r.table).and_then(|(_, es)| {
+            es.iter()
+                .find(|e| e.n == Some(r.n))
+                .map(|e| (r.table.clone(), r.n, e.title.clone().or_else(|| e.label.clone())))
+        })
+    }
+
+    fn ledger_of_step<'a>(
+        &self,
+        c: &'a WireCommand,
+        kind: &'static str,
+        detail: String,
+        text: Option<&'a str>,
+    ) -> LedgerStep<'a> {
+        LedgerStep {
+            cmd: c,
+            kind,
+            detail,
+            text,
+            app: self.binding(),
+            display: self.cfg.scope.display(),
+            element: self.ledger_element(c),
+        }
+    }
+
+    /// The ledger step of a parsed line, or None for a line that never
+    /// touches the OS (moves and releases are never deduplicated: safety
+    /// cleanup moves the pointer back and lets go, and repeating one must
+    /// always run).
+    fn ledger_step<'a>(&self, c: &'a WireCommand, line: &'a Line) -> Option<LedgerStep<'a>> {
+        if !self.ledger_enabled(c) {
+            return None;
+        }
+        let btn = |b: crate::lines::Button| match b {
+            crate::lines::Button::Left => "left",
+            crate::lines::Button::Right => "right",
+            crate::lines::Button::Middle => "middle",
+        };
+        let (kind, detail, text): (&'static str, String, Option<&'a str>) = match line {
+            Line::Move { .. } | Line::Release { .. } | Line::Wait { .. } | Line::NoInput { .. } => return None,
+            Line::Click { x, y, button, count } => ("click", format!("{x} {y} {} {count}", btn(*button)), None),
+            Line::Double { x, y } => ("double", format!("{x} {y}"), None),
+            Line::Drag { x1, y1, x2, y2 } => ("drag", format!("{x1} {y1} {x2} {y2}"), None),
+            Line::Scroll { x, y, dx, dy } => ("scroll", format!("{x} {y} {dx} {dy}"), None),
+            Line::Type { text: t } => ("type", String::new(), Some(t.as_str())),
+            Line::Press { keys } => ("press", keys.join("+"), None),
+            Line::Hold { key } => ("hold", key.clone(), None),
+            Line::PressElement { n } => ("press_element", n.to_string(), None),
+            Line::TypeElement { n, text: t } => ("type_element", n.to_string(), Some(t.as_str())),
+            Line::FocusElement { n } => ("focus_element", n.to_string(), None),
+            Line::Open { target } => ("open", target.clone(), None),
+        };
+        Some(self.ledger_of_step(c, kind, detail, text))
+    }
+
+    /// The ledger step of a `copy X Y W H` line (the clipboard hook handles
+    /// it before core parses input).
+    fn ledger_copy<'a>(&self, c: &'a WireCommand) -> Option<LedgerStep<'a>> {
+        if !self.ledger_enabled(c) {
+            return None;
+        }
+        let mut toks = c.line.split_whitespace();
+        if !toks.next()?.eq_ignore_ascii_case("copy") {
+            return None;
+        }
+        let mut nums = [0i64; 4];
+        for n in &mut nums {
+            *n = toks.next()?.trim_matches(',').parse().ok()?;
+        }
+        let detail = format!("{} {} {} {}", nums[0], nums[1], nums[2], nums[3]);
+        Some(self.ledger_of_step(c, "copy", detail, None))
+    }
+
+    fn ledger_before(&mut self, step: LedgerStep<'_>) -> Option<Result<Value, String>> {
+        let h = self.ledger.as_mut()?;
+        h(&LedgerCall::Before(step))
+    }
+
+    fn ledger_after(&mut self, c: &WireCommand, outcome: LedgerOutcome) {
+        if let Some(h) = self.ledger.as_mut() {
+            let _ = h(&LedgerCall::After { cmd: c, outcome });
+        }
+    }
+
+    fn ledger_retire(&mut self, task: &str) {
+        if let Some(h) = self.ledger.as_mut() {
+            let _ = h(&LedgerCall::Retire(task));
+        }
     }
 
     /// The hook's result for `c`, when it handles the line.
@@ -630,6 +903,8 @@ impl<T: Transport> Client<T> {
         self.tasks.clear();
         self.clear_launch();
         self.talk_audio = false;
+        self.talk_held = None;
+        self.live_asked = None;
         // A new session numbers its commands afresh and gets a full report.
         self.last_ran = None;
         self.state_sent = None;
@@ -704,6 +979,7 @@ impl<T: Transport> Client<T> {
             if self.launch_step() {
                 capabilities.push(CAP_OPEN_LAUNCH.to_string());
                 capabilities.push(CAP_OPEN_LAUNCH_DIRECT.to_string());
+                capabilities.push(CAP_OPEN_LAUNCH_EARLY.to_string());
             }
         }
         if self.b.ax.names_points() {
@@ -714,6 +990,20 @@ impl<T: Transport> Client<T> {
                 capabilities.push(c.clone());
             }
         }
+        // The launcher's token: core computes both HMACs itself (the owner
+        // module), the caller only passes the token through. An OwnerAuth the
+        // caller built (the desktop app's driver) still wins.
+        if self.cfg.owner.is_none()
+            && let Some(token) = &self.cfg.owner_token
+        {
+            let nonce = owner::random_hex()?;
+            self.cfg.owner = Some(OwnerAuth {
+                nonce: nonce.clone(),
+                app_proof: owner::proof(token, owner::Role::App, &nonce),
+                expected_brain_proof: owner::proof(token, owner::Role::Brain, &nonce),
+            });
+        }
+        let from_token = self.cfg.owner_token.is_some();
         let owner = self.cfg.owner.as_ref();
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
@@ -743,13 +1033,69 @@ impl<T: Transport> Client<T> {
             owner_nonce: owner.map(|o| o.nonce.clone()),
             owner_proof: owner.map(|o| o.app_proof.clone()),
         };
+        let expected = owner.map(|o| o.expected_brain_proof.clone());
         self.send(ev::SESSION_CREATE, &create)?;
         let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            if let Some(BrainEvent::SessionCreated(c)) = self.pump(deadline - Instant::now())? {
-                return Ok(c);
+        if expected.is_none() {
+            while Instant::now() < deadline {
+                let event = self.pump(deadline - Instant::now()).map_err(another_running)?;
+                if let Some(BrainEvent::SessionCreated(c)) = event {
+                    return Ok(c);
+                }
             }
+            return Err("no session.created from the brain".into());
         }
+        let Some(expected) = expected else { unreachable!() };
+        // Until the brain proves the token, nothing it sends is acted on:
+        // only session.created is read and every other event is dropped (no
+        // command runs, no element table or confirmation reply goes out), as
+        // in the Mac app. A brain started with a token closes a session that
+        // does not prove it; one that does not answer is no more ours.
+        while Instant::now() < deadline {
+            let text = match self.t.recv(deadline - Instant::now()) {
+                Ok(None) | Ok(Some(Incoming::Binary(_))) => continue,
+                Ok(Some(Incoming::Text(t))) => t,
+                Ok(Some(Incoming::Closed)) => {
+                    if from_token {
+                        let why = closed(self.t.close_reason());
+                        return Err(another_running(format!("{NOT_OURS} ({why})")));
+                    }
+                    self.broken = true;
+                    self.t.close();
+                    return Err("brain closed the session".into());
+                }
+                Err(e) => {
+                    if from_token {
+                        return Err(format!("{NOT_OURS} ({e})"));
+                    }
+                    self.broken = true;
+                    return Err(e);
+                }
+            };
+            let Ok(BrainEvent::SessionCreated(c)) = BrainEvent::parse(&text) else {
+                if from_token {
+                    // The launcher's brain is only asked for session.created;
+                    // anything else is dropped until the proof lands.
+                    continue;
+                }
+                // Anything else from a peer that has not proven it is our
+                // brain cuts the link off (S5); none of it is acted on.
+                return self.cut_off();
+            };
+            if !c.owner_proof.as_deref().is_some_and(|p| owner::matches(p, &expected)) {
+                if from_token {
+                    return Err(NOT_OURS.into());
+                }
+                return self.cut_off();
+            }
+            self.handle(&BrainEvent::SessionCreated(c.clone()))?;
+            return Ok(c);
+        }
+        if from_token {
+            return Err(format!("{NOT_OURS} (no session.created from the brain)"));
+        }
+        self.broken = true;
+        self.t.close();
         Err("no session.created from the brain".into())
     }
 
@@ -778,7 +1124,10 @@ impl<T: Transport> Client<T> {
     pub fn send_heard_replay(&mut self, text: &str) -> Result<(), String> {
         self.resume();
         self.clear_launch();
-        self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text, "replay": true, "wake": true }))?;
+        self.send(
+            ev::INPUT_TEXT_APPEND,
+            &json!({ "text": text, "replay": true, "wake": true }),
+        )?;
         if self.launch_step() && !self.live_on() {
             self.launch_request = Some((text.to_string(), "wake", false));
         }
@@ -808,6 +1157,7 @@ impl<T: Transport> Client<T> {
         self.stopped = true;
         self.clear_launch();
         self.talk_audio = false;
+        self.talk_held = None;
         let told = self.halt(NackScope::Escape).and_then(|_| self.deny_confirms());
         if told.is_err() {
             self.confirms.clear();
@@ -831,9 +1181,20 @@ impl<T: Transport> Client<T> {
         if pcm.is_empty() {
             return Ok(());
         }
-        if !self.wake_listen && !self.live_on() && !self.talk_audio {
-            self.clear_launch();
-            self.talk_audio = true;
+        if !self.wake_listen && !self.wake_test_on && !self.live_on() && !self.live_pending() {
+            if !self.talk_audio {
+                // A press already cleared what came before it.
+                if self.talk_held.is_none() {
+                    self.clear_launch();
+                }
+                self.talk_audio = true;
+            } else if self.held_grant.is_some()
+                && self.held_grant == self.talk_held
+                && let Some((_, until, _)) = self.launch_voice.as_mut()
+            {
+                // The hold authority lasts while the keys are held.
+                *until = Instant::now() + VOICE_REQUEST_WINDOW;
+            }
         }
         self.audio_seq = self.audio_seq.wrapping_add(1);
         // B2: an unreliable capture clock must not fall inside a measured
@@ -849,15 +1210,135 @@ impl<T: Transport> Client<T> {
         self.send_binary(frame)
     }
 
+    /// The talk keys went down (the app's push-to-talk handler, nothing
+    /// else). Holding them is the same proof of intent as releasing them:
+    /// the brain may start this recording's open while the person still
+    /// speaks. Nothing is granted while Live is on or on its way, or while
+    /// the microphone belongs to the wake word or its test.
+    pub fn begin_talk(&mut self) {
+        // Sound may already have come: the app reports the press once the
+        // microphone records, so `talk_audio` stays as it is.
+        self.clear_launch();
+        self.talk_seq = self.talk_seq.wrapping_add(1);
+        self.talk_held = None;
+        if self.wake_listen || self.wake_test_on || self.live_on() || self.live_pending() {
+            return;
+        }
+        self.talk_held = Some(self.talk_seq);
+        if self.launch_step() || self.voice_act_now() {
+            self.launch_voice = Some(("user", Instant::now() + VOICE_REQUEST_WINDOW, true));
+            self.held_grant = self.talk_held;
+        }
+    }
+
+    /// Live was asked for and its answer may still come.
+    fn live_pending(&self) -> bool {
+        self.live_asked.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// The authority in `launch_voice` may be used now: a hold authority
+    /// only while the keys of its own recording are still held.
+    fn voice_grant_current(&self) -> bool {
+        self.held_grant.is_none_or(|g| self.talk_held == Some(g))
+    }
+
+    /// Release of a recording Stop discarded: the brain gets an empty end,
+    /// nothing resumes and no launch authority is granted.
+    pub fn end_discarded_audio(&mut self) -> Result<(), String> {
+        self.clear_launch();
+        self.talk_audio = false;
+        self.talk_held = None;
+        self.send(ev::INPUT_AUDIO_END, &InputAudioEnd { pointer: None })
+    }
+
     /// Push to talk released: the brain transcribes what came since the last
     /// end. `pointer` (global points) is where a spoken "click" lands.
     pub fn end_audio(&mut self, pointer: Option<Point>) -> Result<(), String> {
         self.resume();
+        let talk = std::mem::take(&mut self.talk_audio);
+        // An open this recording's hold already matched to its task stays.
+        let held = match self.talk_launch {
+            Some(id) if talk && self.talk_held == Some(id) => self.launch_task.take().map(|task| (id, task)),
+            _ => None,
+        };
+        self.talk_held = None;
         self.clear_launch();
-        if std::mem::take(&mut self.talk_audio) && (self.launch_step() || self.voice_act_now()) && !self.live_on() {
+        self.held_task_until = held
+            .as_ref()
+            .map(|(id, _)| (*id, Instant::now() + VOICE_REQUEST_WINDOW));
+        self.launch_task = held.map(|(_, task)| task);
+        if talk && (self.launch_step() || self.voice_act_now()) && !self.live_on() && !self.live_pending() {
             self.launch_voice = Some(("user", Instant::now() + VOICE_REQUEST_WINDOW, true));
         }
         self.send(ev::INPUT_AUDIO_END, &InputAudioEnd { pointer })
+    }
+
+    /// Start a follow-up answer recording bound to one question of one task
+    /// (origin follow_up). Its audio goes out as media kind 4 only, never as
+    /// push-to-talk (kind 2), so a wake stop or an ordinary recording can
+    /// never claim the continuation.
+    pub fn start_followup(&mut self, task_id: i64, question_id: &str, recording_id: &str) -> Result<(), String> {
+        self.send(
+            ev::INPUT_FOLLOWUP_START,
+            &InputFollowUpStart {
+                origin: "follow_up".into(),
+                task_id,
+                question_id: question_id.to_string(),
+                recording_id: recording_id.to_string(),
+            },
+        )
+    }
+
+    /// One follow-up answer chunk: PCM16 24 kHz mono, media kind 4.
+    pub fn send_followup_audio_at(&mut self, audio: &CapturedAudio) -> Result<(), String> {
+        let pcm = &audio.pcm[..audio.pcm.len() & !1];
+        if pcm.is_empty() {
+            return Ok(());
+        }
+        self.audio_seq = self.audio_seq.wrapping_add(1);
+        let ts = if audio.reliable {
+            self.timestamp_at(audio.from)
+        } else {
+            UNRELIABLE_AUDIO_TS
+        };
+        let frame = media::encode(MediaKind::FollowUpAudio, ts, self.audio_seq, pcm);
+        self.send_binary(frame)
+    }
+
+    /// The person finished answering on silence: submit this one recording
+    /// only if every part of its binding matches what the brain opened.
+    pub fn end_followup(&mut self, task_id: i64, question_id: &str, recording_id: &str) -> Result<(), String> {
+        self.send(
+            ev::INPUT_FOLLOWUP_END,
+            &InputFollowUpEnd {
+                origin: "follow_up".into(),
+                task_id,
+                question_id: question_id.to_string(),
+                recording_id: recording_id.to_string(),
+            },
+        )
+    }
+
+    /// Discard the follow-up recording and close the question without
+    /// submitting anything (Stop, timeout, lock, no answer). Never an empty
+    /// push-to-talk end.
+    pub fn cancel_followup(
+        &mut self,
+        task_id: i64,
+        question_id: &str,
+        recording_id: &str,
+        reason: Option<&str>,
+    ) -> Result<(), String> {
+        self.send(
+            ev::INPUT_FOLLOWUP_CANCEL,
+            &InputFollowUpCancel {
+                origin: "follow_up".into(),
+                task_id,
+                question_id: question_id.to_string(),
+                recording_id: recording_id.to_string(),
+                reason: reason.map(str::to_string),
+            },
+        )
     }
 
     /// Start Live (voice and screen). `speak`: play the Live model's voice.
@@ -865,6 +1346,8 @@ impl<T: Transport> Client<T> {
         self.resume();
         self.clear_launch();
         self.talk_audio = false;
+        self.talk_held = None;
+        self.live_asked = Some(Instant::now() + LIVE_ASKED_WINDOW);
         self.send(
             ev::LIVE_START,
             &LiveStart {
@@ -961,8 +1444,13 @@ impl<T: Transport> Client<T> {
     /// A wake.detected counts only from a proven brain, while this client
     /// listens for the name, and within the rate (S19).
     fn take_wake_detected(&mut self, word: &str, now: Instant) -> bool {
-        if self.session.is_none() || !self.wake_listen || self.live_on()
-            || !self.wake_name.as_ref().is_some_and(|name| *name == word.trim().to_lowercase())
+        if self.session.is_none()
+            || !self.wake_listen
+            || self.live_on()
+            || !self
+                .wake_name
+                .as_ref()
+                .is_some_and(|name| *name == word.trim().to_lowercase())
         {
             return false;
         }
@@ -976,7 +1464,9 @@ impl<T: Transport> Client<T> {
     /// After `wake.ended {heard: true}`: whether this computer was playing
     /// sound while the name and the request were heard (S17).
     pub fn send_wake_sound(&mut self, sound: Sound) -> Result<(), String> {
-        if let Some((origin, until, direct)) = self.launch_voice.as_mut() && *origin == "wake" {
+        if let Some((origin, until, direct)) = self.launch_voice.as_mut()
+            && *origin == "wake"
+        {
             *direct = sound == Sound::Silent && Instant::now() < *until;
         }
         self.send(ev::WAKE_SOUND, &WakeSound { sound })
@@ -1018,7 +1508,12 @@ impl<T: Transport> Client<T> {
         if !self.brain_local_routines {
             return Ok(());
         }
-        self.send(ev::LOCAL_ROUTINES_SET, &LocalRoutinesSet { routines: routines.to_vec() })
+        self.send(
+            ev::LOCAL_ROUTINES_SET,
+            &LocalRoutinesSet {
+                routines: routines.to_vec(),
+            },
+        )
     }
 
     /// Activate, dismiss or finish a task by the brain's id.
@@ -1139,6 +1634,41 @@ impl<T: Transport> Client<T> {
         self.seq
     }
 
+    /// Remember the highest ledger (step, attempt) received from the brain
+    /// (issue #11), whether or not it was applied: the brain's step ids are
+    /// `sN` with a serial that only grows in the session, and every delivery
+    /// of a step carries an attempt number (1 for the first, going up on a
+    /// retry or same-id recovery). A later attempt of the same step raises
+    /// the stamp; a missing or invalid attempt is kept absent so the frame
+    /// stamp never unlocks recovery (fail closed). A command without both
+    /// ids (moves, releases, direct calls) leaves the stamp unchanged.
+    fn note_received_steps(&mut self, cmds: &[WireCommand]) {
+        for c in cmds {
+            let (Some(task), Some(step)) = (c.task_id.as_deref(), c.step_id.as_deref()) else {
+                continue;
+            };
+            if task.is_empty() || step.is_empty() {
+                continue;
+            }
+            let Some(serial) = step
+                .strip_prefix('s')
+                .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|n| n.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            let attempt = c.attempt.filter(|a| *a >= 1);
+            let rank = (serial, attempt.unwrap_or(0));
+            let higher = self
+                .last_step
+                .as_ref()
+                .is_none_or(|(_, _, old_serial, old_attempt)| rank > (*old_serial, old_attempt.unwrap_or(0)));
+            if higher {
+                self.last_step = Some((task.to_string(), step.to_string(), serial, attempt));
+            }
+        }
+    }
+
     /// Capture and send one frame if the scope allows it, then the target's
     /// element table (Private mode). Returns whether a frame was sent.
     pub fn capture_once(&mut self) -> Result<bool, String> {
@@ -1167,6 +1697,9 @@ impl<T: Transport> Client<T> {
         // Commands run in this same loop, so every input acknowledged so far
         // was posted before this instant and none during the grab.
         let captured = self.now();
+        // Snapshot the ledger stamp when the capture starts: the highest
+        // (step, attempt) received so far, whether applied or not (issue #11).
+        let after = self.last_step.as_ref().map(|(t, s, _, a)| (t.clone(), s.clone(), *a));
         let frame = self.b.capture.grab(display, &plan);
         if let Some(note) = self.b.capture.take_note() {
             self.note(note);
@@ -1192,6 +1725,9 @@ impl<T: Transport> Client<T> {
             region: private.then_some(plan.region),
             windows: plan.windows,
             captured: Some(captured),
+            after_task: after.as_ref().map(|(t, _, _)| t.clone()),
+            after_step: after.as_ref().map(|(_, s, _)| s.clone()),
+            after_attempt: after.as_ref().and_then(|(_, _, a)| *a),
         };
         self.send(ev::FRAME_META, &meta)?;
         self.frames.push_back((
@@ -1273,8 +1809,9 @@ impl<T: Transport> Client<T> {
             }
             Some(Incoming::Closed) => {
                 self.broken = true;
-                return Err("brain closed the session".into());
+                return Err(closed(self.t.close_reason()));
             }
+
             Some(Incoming::Text(t)) => t,
         };
         let event = BrainEvent::parse(&text);
@@ -1362,7 +1899,7 @@ impl<T: Transport> Client<T> {
                 self.emit(if s.local == Some(true) {
                     SessionEvent::HeffySaid(s.text.clone())
                 } else {
-                    SessionEvent::Say(s.text.clone())
+                    SessionEvent::Say(s.clone())
                 });
             }
             BrainEvent::Error(e) => {
@@ -1376,6 +1913,7 @@ impl<T: Transport> Client<T> {
                 });
             }
             BrainEvent::Commands(c) => {
+                self.note_received_steps(&c.cmds);
                 self.queue.extend(c.cmds.iter().cloned());
                 self.run_queue()?;
             }
@@ -1394,7 +1932,11 @@ impl<T: Transport> Client<T> {
                 }
                 if r.wake == Some(true) && r.cmd_id.is_none() {
                     if let Some((origin, until, _)) = self.launch_voice.take() {
-                        if let Some(text) = r.summary.strip_prefix("Heard: ").filter(|_| r.detail.is_none() && Instant::now() < until) {
+                        if let Some(text) = r
+                            .summary
+                            .strip_prefix("Heard: ")
+                            .filter(|_| r.detail.is_none() && Instant::now() < until)
+                        {
                             self.launch_heard = Some((r.confirm_id.clone(), text.to_string(), origin));
                         }
                     }
@@ -1413,7 +1955,12 @@ impl<T: Transport> Client<T> {
                 // A heard request always needs the person's own answer.
                 let approved = r.wake != Some(true) && self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
                 // The id and size only: the summary can hold typed text (U3-15).
-                self.note(format!("confirm {:?}: {} ({} characters)", approved, r.confirm_id, r.summary.chars().count()));
+                self.note(format!(
+                    "confirm {:?}: {} ({} characters)",
+                    approved,
+                    r.confirm_id,
+                    r.summary.chars().count()
+                ));
                 if self.events.is_some() {
                     self.emit(SessionEvent::ConfirmDone {
                         confirm_id: r.confirm_id.clone(),
@@ -1511,9 +2058,27 @@ impl<T: Transport> Client<T> {
                 } else {
                     self.tasks.remove(&key);
                 }
+                // A finished task is safely retired: its ledger records are
+                // never replayed again. The brain's ledger task id is the
+                // session id and the task number (issue #11).
+                if matches!(t.state.as_str(), "done" | "stopped")
+                    && let Some(session) = self.session.as_deref()
+                {
+                    let num = match &t.task_id {
+                        Value::Number(n) => Some(n.to_string()),
+                        Value::String(s) => Some(s.clone()),
+                        _ => None,
+                    };
+                    if let Some(num) = num {
+                        self.ledger_retire(&format!("{session}:{num}"));
+                    }
+                }
                 if t.state == "active" {
                     let builtin = t.planned_by.as_deref() == Some("builtin");
-                    let direct = builtin && self.launch_step() && t.local.as_deref() == Some("command")
+                    let direct = builtin
+                        && self.launch_step()
+                        && t.local.as_deref() == Some("command")
+                        && self.voice_grant_current()
                         && self.launch_voice.is_some_and(|(origin, until, direct)| {
                             direct && t.origin.as_deref() == Some(origin) && Instant::now() < until
                         });
@@ -1521,15 +2086,31 @@ impl<T: Transport> Client<T> {
                     // wake name included; the confirmed request has the name
                     // stripped off.
                     let heard = without_wake_name(&t.title, self.wake_name.as_deref());
-                    if direct {
+                    if direct && self.held_grant.is_some() {
+                        // A hold authority is spent only by the open itself
+                        // (`launch`) of a task the brain started from that
+                        // very recording (`recording`), while it is held or
+                        // just released: any other builtin of the person's
+                        // can neither use nor spend it.
+                        if t.recording.is_some() && t.recording == self.held_grant {
+                            let origin = self.launch_voice.map_or("user", |(origin, _, _)| origin);
+                            self.launch_task = Some((key.clone(), t.title.clone(), origin));
+                            self.talk_launch = self.held_grant;
+                        }
+                    } else if direct {
                         let (origin, _, _) = self.launch_voice.take().unwrap();
                         self.launch_task = Some((key.clone(), t.title.clone(), origin));
+                        self.talk_launch = None;
                     } else if let Some((request, origin, _)) = self.launch_request.take() {
-                        let matches = builtin
-                            && t.origin.as_deref() == Some(origin)
-                            && (t.title == request || heard == request);
+                        let matches =
+                            builtin && t.origin.as_deref() == Some(origin) && (t.title == request || heard == request);
                         self.launch_task = matches.then_some((key.clone(), t.title.clone(), origin));
-                    } else if !builtin || self.launch_task.as_ref().is_some_and(|(id, title, origin)| id != &key || title != &t.title || t.origin.as_deref() != Some(*origin)) {
+                        self.talk_launch = None;
+                    } else if !builtin
+                        || self.launch_task.as_ref().is_some_and(|(id, title, origin)| {
+                            id != &key || title != &t.title || t.origin.as_deref() != Some(*origin)
+                        })
+                    {
                         self.launch_task = None;
                     }
                 } else if self.launch_task.as_ref().is_some_and(|(id, _, _)| id == &key) {
@@ -1555,8 +2136,10 @@ impl<T: Transport> Client<T> {
             BrainEvent::Clock(c) => self.emit(SessionEvent::Clock(c.clone())),
             BrainEvent::LiveState(l) => {
                 self.live = l.on;
+                self.live_asked = None;
                 if l.on {
                     self.clear_launch();
+                    self.talk_held = None;
                 }
                 self.emit(SessionEvent::LiveState(l.clone()));
             }
@@ -1586,11 +2169,15 @@ impl<T: Transport> Client<T> {
                 }
             }
             BrainEvent::VoiceActNow(request) => {
-                if self.voice_act_now() && !self.stopped && !self.live_on() && self.confirms.is_empty()
+                if self.voice_act_now()
+                    && !self.stopped
+                    && !self.live_on()
+                    && self.confirms.is_empty()
                     && voice_act_phrase(&request.text)
                 {
+                    let current = self.voice_grant_current();
                     let direct = self.launch_voice.take().is_some_and(|(origin, until, direct)| {
-                        direct && origin == request.origin && Instant::now() < until
+                        current && direct && origin == request.origin && Instant::now() < until
                     });
                     let approved = self.launch_request.take().is_some_and(|(text, origin, approved)| {
                         approved && origin == request.origin && text == request.text
@@ -1704,6 +2291,9 @@ impl<T: Transport> Client<T> {
     }
 
     fn execute(&mut self, c: &WireCommand) -> CommandResult {
+        // Every side effect records its ledger step right after it runs (or
+        // answers before it runs); nothing is finalized here for a step the
+        // ledger answered.
         let outcome = self.run(c);
         let at = self.now();
         match outcome {
@@ -1728,23 +2318,77 @@ impl<T: Transport> Client<T> {
         if self.stopped {
             return Err("bad_command: stopped by the user".into());
         }
-        if let Some(r) = self.client_line(c) {
+        // A `copy` line is the clipboard hook's side effect (core does not
+        // parse it): run its authorization first, then the ledger check
+        // immediately before the hook writes. Any other line the hook handles
+        // (drawing) runs before parsing as before.
+        let first = c
+            .line
+            .trim_start()
+            .split(|ch: char| ch.is_whitespace() || ch == ',')
+            .next()
+            .unwrap_or("");
+        let is_copy = first.eq_ignore_ascii_case("copy");
+        let mut copy_ledgered = false;
+        if is_copy && self.line_hook.is_some() {
+            let bound = self.binding().is_some();
+            safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, bound)?;
+            let acting = self.cfg.mode != Mode::DryRun && c.mode != Some(Mode::DryRun);
+            if acting && let Some(step) = self.ledger_copy(c) {
+                if let Some(r) = self.ledger_before(step) {
+                    return r;
+                }
+                copy_ledgered = true;
+            }
+            let res = self.client_line(c);
+            if copy_ledgered {
+                let outcome = match &res {
+                    Some(Ok(_)) => LedgerOutcome::Applied,
+                    Some(Err(e)) if failure_is_no_effect(e) => LedgerOutcome::Failed,
+                    Some(Err(_)) | None => LedgerOutcome::Uncertain,
+                };
+                // None means the hook did not handle it: nothing was written.
+                self.ledger_after(c, if res.is_none() { LedgerOutcome::Failed } else { outcome });
+            }
+            if let Some(r) = res {
+                return r;
+            }
+        } else if let Some(r) = self.client_line(c) {
             return r;
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
         }
-        if c.launch == Some(true) && let Line::Open { target } = &line {
+        if c.launch == Some(true)
+            && let Line::Open { target } = &line
+        {
             if c.mode != Some(self.cfg.mode) {
                 return Err(open::LAUNCH_REFUSED.into());
             }
-            return self.open(target, true);
+            return self.open_line(c, &line, target, true);
         }
         let target = self.binding();
         safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, target.is_some())?;
         if line.is_element() {
-            return self.run_element(c, &line);
+            // The ledger check comes before resolving the element from the
+            // table: an applied step whose table has since expired is still
+            // answered from its original reservation, never looked up anew.
+            if self.cfg.mode == Mode::DryRun {
+                return self.run_element(c, &line);
+            }
+            let step = self.ledger_step(c, &line);
+            let ledgered = step.is_some();
+            if let Some(step) = step
+                && let Some(r) = self.ledger_before(step)
+            {
+                return r;
+            }
+            let res = self.run_element(c, &line);
+            if ledgered {
+                self.ledger_after(c, ledger_outcome(&res));
+            }
+            return res;
         }
         if matches!(&line, Line::Release { key } if key == "all") {
             if self.cfg.mode == Mode::DryRun {
@@ -1755,7 +2399,7 @@ impl<T: Transport> Client<T> {
             return Ok(json!({ "via": "hid-events", "released": released }));
         }
         if let Line::Open { target } = &line {
-            return self.open(target, false);
+            return self.open_line(c, &line, target, false);
         }
         let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
         let mapping = self
@@ -1769,7 +2413,18 @@ impl<T: Transport> Client<T> {
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
             return Ok(json!({ "via": "dry-run", "planned": planned }));
         }
-        match self.b.input.post(&events, self.cfg.mode, target) {
+        let step = self.ledger_step(c, &line);
+        let ledgered = step.is_some();
+        if let Some(step) = step
+            && let Some(r) = self.ledger_before(step)
+        {
+            return r;
+        }
+        let res = self.b.input.post(&events, self.cfg.mode, target);
+        if ledgered {
+            self.ledger_after(c, ledger_outcome(&res));
+        }
+        match res {
             Ok(via) => Ok(json!({ "via": via })),
             Err(e) => {
                 // Part of the events may have gone out: let go of anything
@@ -1849,15 +2504,15 @@ impl<T: Transport> Client<T> {
     /// resolves the rest: dry-run only resolves, Background brings nothing
     /// forward, Drive brings what it opened forward and names it
     /// (`opened_app`, which the brain checks against the app in front).
-    fn open(&mut self, text: &str, launch: bool) -> Result<Value, String> {
+    fn open_line(&mut self, c: &WireCommand, line: &Line, text: &str, launch: bool) -> Result<Value, String> {
         let text = text.trim();
         let link = open::link(text)?;
-        let target = match &self.cfg.scope {
-            CaptureScope::Private { binding, name, .. } => Some((*binding, name.as_str())),
+        let target: Option<(crate::privacy::TargetBinding, String)> = match &self.cfg.scope {
+            CaptureScope::Private { binding, name, .. } => Some((*binding, name.clone())),
             CaptureScope::FullScreen { .. } => None,
         };
         if launch {
-            return self.launch(text, link.as_ref());
+            return self.launch(c, line, text, link.as_ref());
         }
         if target.is_some() && link.as_ref().is_some_and(|l| l.mailto) {
             return Err(open::OFF_TARGET.into());
@@ -1865,7 +2520,7 @@ impl<T: Transport> Client<T> {
         if !self.b.input.can_open() {
             // No launcher: only the target's own name may even be planned.
             let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
-            if let Some((_, t)) = target
+            if let Some((_, t)) = &target
                 && (link.is_some() || app(text) != app(t))
             {
                 return Err(open::OFF_TARGET.into());
@@ -1875,13 +2530,24 @@ impl<T: Transport> Client<T> {
             }
             return Err(open::UNSUPPORTED.into());
         }
-        let out = self.b.input.open(&open::OpenRequest {
+        let step = self.ledger_step(c, line);
+        let ledgered = step.is_some();
+        if let Some(step) = step
+            && let Some(r) = self.ledger_before(step)
+        {
+            return r;
+        }
+        let res = self.b.input.open(&open::OpenRequest {
             text,
             link: link.as_ref(),
             mode: self.cfg.mode,
-            target,
+            target: target.as_ref().map(|(b, n)| (*b, n.as_str())),
             launch: false,
-        })?;
+        });
+        if ledgered {
+            self.ledger_after(c, ledger_outcome(&res));
+        }
+        let out = res?;
         let mut observed = json!({ "via": out.via, "open": out.kind.as_str() });
         if self.cfg.mode == Mode::Drive
             && let Some(app) = out.opened_app
@@ -1905,17 +2571,36 @@ impl<T: Transport> Client<T> {
         self.launch_task = None;
         self.launch_voice = None;
         self.launch_heard = None;
+        self.held_grant = None;
+        self.talk_launch = None;
+        self.held_task_until = None;
     }
 
     /// A real open with one-use authority tied to the person's own request.
     /// Only an installed app by name, a home folder or an HTTP(S) link can
     /// reach the launcher. Other commands still use the usual mode and scope.
-    fn launch(&mut self, text: &str, link: Option<&open::Link>) -> Result<Value, String> {
+    fn launch(&mut self, c: &WireCommand, line: &Line, text: &str, link: Option<&open::Link>) -> Result<Value, String> {
         let wake = self.wake_name.as_deref();
-        let allowed = self.launch_task.as_ref().is_some_and(|(_, request, _)| {
-            open::launch_matches(without_wake_name(request, wake), text)
-        });
-        if !self.launch_step() || self.live_on() || !allowed {
+        let allowed = self
+            .launch_task
+            .as_ref()
+            .is_some_and(|(_, request, _)| open::launch_matches(without_wake_name(request, wake), text));
+        // An open the hold authority matched: while its own recording is
+        // still held and the authority unspent, or inside the window after
+        // its release.
+        let now = Instant::now();
+        // The open line itself must carry that recording.
+        let held_ok = match (self.talk_launch, self.held_task_until) {
+            (Some(id), _) => {
+                c.recording == Some(id)
+                    && self.talk_held == Some(id)
+                    && self.held_grant == Some(id)
+                    && self.launch_voice.is_some_and(|(_, until, _)| now < until)
+            }
+            (None, Some((id, until))) => c.recording == Some(id) && now < until,
+            (None, None) => true,
+        };
+        if !self.launch_step() || self.live_on() || !allowed || !held_ok {
             return Err(open::LAUNCH_REFUSED.into());
         }
         let ok = match link {
@@ -1925,18 +2610,40 @@ impl<T: Transport> Client<T> {
         if !ok {
             return Err(open::LAUNCH_REFUSED.into());
         }
+        // The ledger check sits after the one-use authority was checked and
+        // immediately before the real launch: a repeated step never opens
+        // twice.
+        let step = self.ledger_step(c, line);
+        let ledgered = step.is_some();
+        if let Some(step) = step
+            && let Some(r) = self.ledger_before(step)
+        {
+            return r;
+        }
         self.launch_task = None;
-        let out = self.b.input.open(&open::OpenRequest {
+        self.held_task_until = None;
+        if self.talk_launch.take().is_some() {
+            // One open per hold authority.
+            self.launch_voice = None;
+            self.held_grant = None;
+        }
+        let res = self.b.input.open(&open::OpenRequest {
             text,
             link,
             mode: Mode::DryRun,
             target: None,
             launch: true,
-        })?;
+        });
+        if ledgered {
+            self.ledger_after(c, ledger_outcome(&res));
+        }
+        let out = res?;
         let launched = out.via != "dry-run";
         if launched {
             let name = out.opened_app.clone().unwrap_or_else(|| text.to_string());
-            self.note(format!("launch step: opened {} {name:?}", out.kind.as_str()));
+            // The kind only: a spoken link or name (a query, a file name)
+            // never reaches the app's log.
+            self.note(format!("launch step: opened {}", out.kind.as_str()));
             self.emit(SessionEvent::Opened {
                 kind: out.kind,
                 name,
@@ -2098,6 +2805,9 @@ impl<T: Transport> Client<T> {
             ax_focus,
             frames_held: self.frames_held.as_ref().map(|(why, _)| why.clone()),
             frames_held_since: self.frames_held.as_ref().map(|(_, t)| *t),
+            // The brain starts an early open only for the recording held now
+            // and puts this number on it (capability `open.launch.early`).
+            talk_recording: self.talk_held.filter(|_| self.launch_step()),
         }
     }
 
@@ -2181,26 +2891,33 @@ fn without_wake_name<'a>(title: &'a str, name: Option<&str>) -> &'a str {
         return head;
     }
     let rest = head.char_indices().nth(count).map_or("", |(i, _)| &head[i..]);
-    rest.trim_start_matches(|c: char| {
-        c.is_whitespace() || matches!(c, ',' | ';' | ':' | '-' | '\u{2014}' | '.' | '!')
-    })
-    .trim()
+    rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':' | '-' | '\u{2014}' | '.' | '!'))
+        .trim()
 }
 
 /// A new spoken request can authorize only the immediate transcription.
 const VOICE_REQUEST_WINDOW: Duration = Duration::from_secs(30);
+/// How long a `live.start` with no `live.state` yet keeps audio from
+/// granting a launch authority (a brain that never answers does not turn
+/// voice launches off for good).
+const LIVE_ASKED_WINDOW: Duration = Duration::from_secs(15);
 
 /// The words "Heffy, do it right away", with or without the name.
 fn voice_act_phrase(text: &str) -> bool {
-    let mut phrase = text
-        .trim()
-        .trim_end_matches(['.', '!', '?', '…'])
-        .trim()
-        .to_lowercase();
+    let mut phrase = text.trim().trim_end_matches(['.', '!', '?', '…']).trim().to_lowercase();
     let prefixes = [
-        "hey heffy,", "hey heffy ", "heffy,", "heffy ",
-        "хэй хеффи,", "хэй хеффи ", "хэй хэффи,", "хэй хэффи ",
-        "хеффи,", "хеффи ", "хэффи,", "хэффи ",
+        "hey heffy,",
+        "hey heffy ",
+        "heffy,",
+        "heffy ",
+        "хэй хеффи,",
+        "хэй хеффи ",
+        "хэй хэффи,",
+        "хэй хэффи ",
+        "хеффи,",
+        "хеффи ",
+        "хэффи,",
+        "хэффи ",
     ];
     if let Some(prefix) = prefixes.iter().find(|p| phrase.starts_with(**p)) {
         phrase = phrase[prefix.len()..].trim().to_string();
@@ -2222,7 +2939,9 @@ fn wake_rate_ok(hits: &mut VecDeque<Instant>, now: Instant) -> bool {
         hits.pop_front();
     }
     if hits.len() >= WAKE_MAX_PER_MINUTE
-        || hits.back().is_some_and(|t| now.saturating_duration_since(*t) < WAKE_MIN_GAP)
+        || hits
+            .back()
+            .is_some_and(|t| now.saturating_duration_since(*t) < WAKE_MIN_GAP)
     {
         return false;
     }
@@ -2233,6 +2952,21 @@ fn wake_rate_ok(hits: &mut VecDeque<Instant>, now: Instant) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_partially_applied_typed_text_is_never_a_retryable_failure() {
+        // The Windows typing watch stops on a held modifier between typed
+        // characters: a prefix is already on screen, so the result is a
+        // partial application (Uncertain), never a no-effect failure a
+        // retry could repeat.
+        let err = "partially_applied: typing stopped after a prefix was posted: bad_command: release Shift";
+        assert!(!failure_is_no_effect(err));
+        assert_eq!(ledger_outcome::<()>(&Err(err.into())), LedgerOutcome::Uncertain);
+        assert_eq!(
+            ledger_outcome::<()>(&Err("bad_command: release Shift".into())),
+            LedgerOutcome::Failed
+        );
+    }
 
     #[test]
     fn wake_detections_keep_to_the_rate() {

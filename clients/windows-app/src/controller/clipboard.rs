@@ -25,7 +25,9 @@ pub const MAX_PNG_BYTES: usize = 40 * 1024 * 1024;
 pub const MAX_SIDE: u32 = 16_384;
 
 pub fn is_copy_line(line: &str) -> bool {
-    line.split_whitespace().next().is_some_and(|v| v.eq_ignore_ascii_case("copy"))
+    line.split_whitespace()
+        .next()
+        .is_some_and(|v| v.eq_ignore_ascii_case("copy"))
 }
 
 /// Standard base64 (the brain's `base64.b64encode`), padding optional.
@@ -109,12 +111,14 @@ pub fn run(c: &WireCommand, ctx: &LineContext) -> Result<Value, String> {
 
 /// Handles `copy` lines, then hands every other line to `inner` (drawing).
 pub fn hook(mut inner: Option<LineHook>) -> LineHook {
-    Box::new(move |c: &WireCommand, ctx: &LineContext| -> Option<Result<Value, String>> {
-        if is_copy_line(&c.line) {
-            return Some(run(c, ctx));
-        }
-        inner.as_mut().and_then(|h| h(c, ctx))
-    })
+    Box::new(
+        move |c: &WireCommand, ctx: &LineContext| -> Option<Result<Value, String>> {
+            if is_copy_line(&c.line) {
+                return Some(run(c, ctx));
+            }
+            inner.as_mut().and_then(|h| h(c, ctx))
+        },
+    )
 }
 
 #[cfg(windows)]
@@ -129,7 +133,9 @@ mod imp {
         CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
     use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+    };
     use windows::core::w;
 
     /// PNG bytes to (width, height, top-down BGRA rows), with WIC.
@@ -155,11 +161,19 @@ mod imp {
                 return Err("bad_command: the picture has no size or is too large".into());
             }
             let conv = f.CreateFormatConverter().map_err(err("converter"))?;
-            conv.Initialize(&frame, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)
-                .map_err(err("converter"))?;
+            conv.Initialize(
+                &frame,
+                &GUID_WICPixelFormat32bppBGRA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeCustom,
+            )
+            .map_err(err("converter"))?;
             let stride = w * 4;
             let mut buf = vec![0u8; stride as usize * h as usize];
-            conv.CopyPixels(std::ptr::null(), stride, &mut buf).map_err(err("pixels"))?;
+            conv.CopyPixels(std::ptr::null(), stride, &mut buf)
+                .map_err(err("pixels"))?;
             Ok((w, h, buf))
         }
     }
@@ -239,7 +253,9 @@ mod imp {
             }
             let _ = CloseClipboard();
             let _ = DestroyWindow(owner);
-            result.map(|()| (w, h)).map_err(|e| format!("{e}; the clipboard is now empty"))
+            result
+                .map(|()| (w, h))
+                .map_err(|e| format!("{e}; the clipboard is now empty"))
         }
     }
 }
@@ -257,7 +273,13 @@ mod tests {
     use heffy_client_core::protocol::CopyImage;
 
     fn ctx(mode: Mode, drive_consent: bool, bound: bool) -> LineContext {
-        LineContext { mapping: None, element: None, session_mode: mode, drive_consent, bound }
+        LineContext {
+            mapping: None,
+            element: None,
+            session_mode: mode,
+            drive_consent,
+            bound,
+        }
     }
 
     fn cmd(line: &str, mode: Option<Mode>, image: Option<&str>) -> WireCommand {
@@ -269,9 +291,18 @@ mod tests {
             mode,
             target: None,
             element: None,
-            image: image.map(|png| CopyImage { png: png.into(), width: Some(2), height: Some(1) }),
+            image: image.map(|png| CopyImage {
+                png: png.into(),
+                width: Some(2),
+                height: Some(1),
+            }),
 
             launch: None,
+            task_id: None,
+            step_id: None,
+            retry: None,
+            attempt: None,
+            recording: None,
         }
     }
 
@@ -299,7 +330,11 @@ mod tests {
     #[test]
     fn a_dry_run_copies_nothing_and_a_copy_without_its_picture_is_refused() {
         let drive = ctx(Mode::Drive, true, false);
-        let ok = run(&cmd("copy 0 0 2 1", Some(Mode::DryRun), None), &ctx(Mode::DryRun, false, false)).unwrap();
+        let ok = run(
+            &cmd("copy 0 0 2 1", Some(Mode::DryRun), None),
+            &ctx(Mode::DryRun, false, false),
+        )
+        .unwrap();
         assert_eq!(ok["via"], "dry-run");
         let e = run(&cmd("copy 0 0 2 1", Some(Mode::Drive), None), &drive).unwrap_err();
         assert!(e.starts_with("bad_command"), "{e}");
@@ -313,14 +348,29 @@ mod tests {
         // The person switched to a dry run while a Drive task still runs: the
         // brain's line says drive, the session says no, nothing is written.
         let picture = Some("iVBORw0KGgo=");
-        let e = run(&cmd("copy 0 0 2 1", Some(Mode::Drive), picture), &ctx(Mode::DryRun, true, true)).unwrap_err();
+        let e = run(
+            &cmd("copy 0 0 2 1", Some(Mode::Drive), picture),
+            &ctx(Mode::DryRun, true, true),
+        )
+        .unwrap_err();
         assert!(e.contains("dry-run session"), "{e}");
-        let e = run(&cmd("copy 0 0 2 1", Some(Mode::Guide), picture), &ctx(Mode::Guide, true, true)).unwrap_err();
+        let e = run(
+            &cmd("copy 0 0 2 1", Some(Mode::Guide), picture),
+            &ctx(Mode::Guide, true, true),
+        )
+        .unwrap_err();
         assert!(e.contains("guide"), "{e}");
-        let e = run(&cmd("copy 0 0 2 1", Some(Mode::Background), picture), &ctx(Mode::Background, true, false))
-            .unwrap_err();
+        let e = run(
+            &cmd("copy 0 0 2 1", Some(Mode::Background), picture),
+            &ctx(Mode::Background, true, false),
+        )
+        .unwrap_err();
         assert_eq!(e, "no_target_app");
-        let e = run(&cmd("copy 0 0 2 1", Some(Mode::Drive), picture), &ctx(Mode::Drive, false, false)).unwrap_err();
+        let e = run(
+            &cmd("copy 0 0 2 1", Some(Mode::Drive), picture),
+            &ctx(Mode::Drive, false, false),
+        )
+        .unwrap_err();
         assert!(e.contains("consent"), "{e}");
         // A dry-run session reports the copy and writes nothing.
         let ok = run(&cmd("copy 0 0 2 1", None, picture), &ctx(Mode::DryRun, false, false)).unwrap();
@@ -329,14 +379,32 @@ mod tests {
 
     #[test]
     fn the_picture_is_kept_out_of_the_clipboard_history_and_the_cloud() {
-        let f = Formats { png: 0xC001, history: 0xC002, cloud: 0xC003 };
+        let f = Formats {
+            png: 0xC001,
+            history: 0xC002,
+            cloud: 0xC003,
+        };
         let got = items(b"dib", b"png", f);
         assert_eq!(got[0], (CF_DIB, &b"dib"[..]), "the bitmap first");
         assert_eq!(got[1], (0xC001, &b"png"[..]));
-        assert!(got.contains(&(0xC002, &[0u8, 0, 0, 0][..])), "CanIncludeInClipboardHistory = 0");
-        assert!(got.contains(&(0xC003, &[0u8, 0, 0, 0][..])), "CanUploadToCloudClipboard = 0");
+        assert!(
+            got.contains(&(0xC002, &[0u8, 0, 0, 0][..])),
+            "CanIncludeInClipboardHistory = 0"
+        );
+        assert!(
+            got.contains(&(0xC003, &[0u8, 0, 0, 0][..])),
+            "CanUploadToCloudClipboard = 0"
+        );
         // A format Windows did not register is left out, never set as 0.
-        let got = items(b"dib", b"png", Formats { png: 0xC001, history: 0, cloud: 0xC003 });
+        let got = items(
+            b"dib",
+            b"png",
+            Formats {
+                png: 0xC001,
+                history: 0,
+                cloud: 0xC003,
+            },
+        );
         assert_eq!(got.len(), 3);
     }
 

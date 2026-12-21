@@ -168,6 +168,9 @@ jobs:
           python scripts/ci/release_version.py $env:TAG
           if ($LASTEXITCODE -ne 0) { throw "the tag is not the version in the tree" }
           clients/windows/packaging/build-msi.ps1 -HostPython python -Version $version
+          # What the package ships: launchers, Start menu entry, PATH, setup pages.
+          python -I scripts/ci/check_msi.py tables "clients/windows/packaging/out/Heffy-$version-x64.msi"
+          if ($LASTEXITCODE -ne 0) { throw "the MSI is incomplete (see above)" }
           # Install it on this runner, check what a user sees, and remove it.
           clients/windows/packaging/check-msi.ps1 -Msi "clients/windows/packaging/out/Heffy-$version-x64.msi" -Version $version
           New-Item -ItemType Directory -Force -Path out | Out-Null

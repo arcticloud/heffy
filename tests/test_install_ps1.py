@@ -15,7 +15,6 @@ as GitHub does, to check that each hop stays on GitHub (Sol review 2, 3).
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import http.server
 import json
@@ -23,6 +22,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -34,6 +34,7 @@ ASSET = "Heffy-windows-x64.msi"
 
 SHELLS = [s for s in (shutil.which("powershell"), shutil.which("pwsh")) if s]
 pytestmark = pytest.mark.skipif(not SHELLS, reason="no PowerShell here")
+windows = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows, Windows Installer, ACLs or junctions")
 
 JUNCTION_CS = r"""
 using System;
@@ -233,9 +234,28 @@ def install(shell, tmp_path, base, msi_exit=0, temp_link=False, real_elevation=F
     env.pop("HEFFY_VERSION", None)
     env.pop("PSModulePath", None)  # each PowerShell finds its own modules, as in a fresh terminal
     run = subprocess.run(
-        [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(harness),
-         "-Script", str(SCRIPT), "-Base", base, "-Log", str(log), "-MsiExit", str(msi_exit)] + (["-RealElevation"] if real_elevation else []),
-        env=env, capture_output=True, text=True, timeout=180,
+        [
+            shell,
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(harness),
+            "-Script",
+            str(SCRIPT),
+            "-Base",
+            base,
+            "-Log",
+            str(log),
+            "-MsiExit",
+            str(msi_exit),
+        ]
+        + (["-RealElevation"] if real_elevation else []),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
     )
     assert log.exists(), run.stderr + run.stdout
     result = json.loads(log.read_text(encoding="utf-8-sig"))
@@ -248,6 +268,7 @@ def install(shell, tmp_path, base, msi_exit=0, temp_link=False, real_elevation=F
 
 
 @pytest.mark.parametrize("shell", SHELLS)
+@windows
 def test_a_checked_installer_is_run_locked_and_the_next_step_printed(shell, tmp_path, release):
     digest = publish(release.folder, os.urandom(4096))
     r = install(shell, tmp_path, release.base)
@@ -256,11 +277,12 @@ def test_a_checked_installer_is_run_locked_and_the_next_step_printed(shell, tmp_
     assert call["sha"].lower() == digest
     assert Path(call["msi"]).name == ASSET
     assert "matches SHA256SUMS" in r["output"]
-    assert "heffy-cli.exe`\" doctor" not in r["output"] and 'heffy-cli.exe" doctor' in r["output"]
+    assert 'heffy-cli.exe`" doctor' not in r["output"] and 'heffy-cli.exe" doctor' in r["output"]
     assert "mcp --print-config" in r["output"]
 
 
 @pytest.mark.parametrize("shell", SHELLS)
+@windows
 def test_nothing_can_swap_the_checked_installer(shell, tmp_path, release):
     """From the moment the installer is written until Windows Installer has
     finished, it cannot be written, deleted or renamed, its folder cannot be
@@ -280,6 +302,7 @@ def test_nothing_can_swap_the_checked_installer(shell, tmp_path, release):
 
 
 @pytest.mark.parametrize("shell", SHELLS)
+@windows
 def test_the_download_folder_is_held_before_anything_is_written(shell, tmp_path, release):
     """The folder cannot be renamed or deleted (to put a link or another
     folder in its place) while it is still empty, nor the folder above it
@@ -288,24 +311,25 @@ def test_the_download_folder_is_held_before_anything_is_written(shell, tmp_path,
     r = install(shell, tmp_path, release.base)
     assert r["error"] is None, r
     early = dict(r["early"])
-    assert early.pop("junction") != 0, "while the downloads run, the folder cannot be turned into a junction in place (G1)"
+    assert early.pop("junction") != 0, (
+        "while the downloads run, the folder cannot be turned into a junction in place (G1)"
+    )
     assert early == {"stageRenamable": False, "stageDeletable": False, "parentRenamable": False}, r["early"]
 
 
+@windows
 def test_the_junction_attack_of_the_test_works_on_a_folder_nobody_holds(tmp_path):
     """The control for the test above: the same call does turn a plain empty
     folder into a junction, so a refusal there is the installer's doing."""
     victim = tmp_path / "victim"
     victim.mkdir()
-    code = (
-        "Add-Type -TypeDefinition @'\n" + JUNCTION_CS + "\n'@\n"
-        f"[TestJunction]::Convert('{victim}', '{tmp_path}')\n"
-    )
+    code = "Add-Type -TypeDefinition @'\n" + JUNCTION_CS + f"\n'@\n[TestJunction]::Convert('{victim}', '{tmp_path}')\n"
     out = run_ps_file(code, tmp_path)
     assert out.stdout.split() == ["0"], (out.stdout, out.stderr)
 
 
 @pytest.mark.parametrize("shell", SHELLS)
+@windows
 def test_a_temp_folder_that_is_a_link_still_works_and_the_real_path_is_used(shell, tmp_path, release):
     publish(release.folder, os.urandom(1024))
     r = install(shell, tmp_path, release.base, temp_link=True)
@@ -320,6 +344,7 @@ def open_stage(shell_code: str) -> list[str]:
     return out.stdout.split("|")
 
 
+@windows
 def test_a_folder_swapped_in_before_it_was_held_is_refused(tmp_path):
     """Open-HeffyStage fails for a link, a folder that is not empty and a
     folder with other permissions than the ones made for it, and accepts the
@@ -352,6 +377,7 @@ def test_a_folder_swapped_in_before_it_was_held_is_refused(tmp_path):
 
 
 @pytest.mark.parametrize("shell", SHELLS)
+@windows
 def test_a_wrong_hash_installs_nothing(shell, tmp_path, release):
     publish(release.folder, b"the real installer", sums=f"{'a' * 64}  {ASSET}\n")
     r = install(shell, tmp_path, release.base)
@@ -368,30 +394,35 @@ def test_a_wrong_hash_installs_nothing(shell, tmp_path, release):
         "{digest}  ./" + ASSET + ".bak\n",
     ],
 )
+@windows
 def test_sha256sums_must_list_the_installer_exactly_once(tmp_path, release, sums):
     publish(release.folder, b"msi", sums=sums)
     r = install(SHELLS[0], tmp_path, release.base)
     assert r["calls"] == [] and "exactly once" in r["error"], r
 
 
+@windows
 def test_star_lines_and_crlf_are_read(tmp_path, release):
     publish(release.folder, b"msi bytes", sums="{digest} *" + ASSET + "\r\n")
     r = install(SHELLS[0], tmp_path, release.base)
     assert r["error"] is None and len(r["calls"]) == 1, r
 
 
+@windows
 def test_no_release_yet_says_so(tmp_path, release):
     r = install(SHELLS[0], tmp_path, release.base)
     assert r["calls"] == [] and "no published Heffy release" in r["error"], r
 
 
 @pytest.mark.parametrize("code, words", [(1602, "cancelled"), (1223, "Administrator rights"), (1603, "code 1603")])
+@windows
 def test_a_failed_or_cancelled_install_is_reported(tmp_path, release, code, words):
     publish(release.folder, b"msi")
     r = install(SHELLS[0], tmp_path, release.base, msi_exit=code)
     assert len(r["calls"]) == 1 and words in r["error"], r
 
 
+@windows
 def test_only_github_or_this_computer_is_a_source(tmp_path):
     for base in ("http://github.com/arcticloud/heffy", "https://example.com/x", "http://localhost:1", "file:///C:/x"):
         r = install(SHELLS[0], tmp_path, base)
@@ -401,6 +432,7 @@ def test_only_github_or_this_computer_is_a_source(tmp_path):
 @pytest.mark.parametrize("shell", SHELLS)
 @pytest.mark.parametrize("which", [ASSET, "SHA256SUMS"])
 @pytest.mark.parametrize("where", ["other port", "other address", "https elsewhere", "lookalike"])
+@windows
 def test_a_redirect_off_github_installs_nothing(shell, tmp_path, release, elsewhere, which, where):
     """Every hop is checked before it is followed: a redirect to any host
     that is not GitHub (here: not the test release itself) stops the install,
@@ -420,6 +452,7 @@ def test_a_redirect_off_github_installs_nothing(shell, tmp_path, release, elsewh
     assert elsewhere.seen == []
 
 
+@windows
 def test_a_redirect_on_the_same_release_is_followed(tmp_path, release):
     (release.folder / "assets").mkdir()
     digest = publish(release.folder / "assets", os.urandom(2048))
@@ -431,6 +464,7 @@ def test_a_redirect_on_the_same_release_is_followed(tmp_path, release):
     assert f"/assets/{ASSET}" in release.seen
 
 
+@windows
 def test_endless_redirects_stop(tmp_path, release):
     publish(release.folder, b"msi")
     for i in range(10):
@@ -440,6 +474,7 @@ def test_endless_redirects_stop(tmp_path, release):
     assert r["calls"] == [] and "too many redirects" in r["error"], r
 
 
+@windows
 def test_a_huge_sha256sums_is_refused(tmp_path, release):
     digest = publish(release.folder, b"msi")
     (release.folder / "SHA256SUMS").write_text(("0" * 64 + "  x\n") * 2000 + f"{digest}  {ASSET}\n", encoding="ascii")
@@ -477,7 +512,12 @@ def run_ps_file(code: str, tmp_path: Path, shell: str | None = None) -> subproce
     env = {k: v for k, v in os.environ.items() if k != "PSModulePath"}
     return subprocess.run(
         [shell or SHELLS[0], "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(path)],
-        env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
     )
 
 
@@ -485,12 +525,22 @@ def run_ps(code: str) -> subprocess.CompletedProcess:
     lines = SCRIPT.read_text(encoding="utf-8").rstrip().splitlines()[:-1]
     prelude = "\n".join(lines)
     env = {k: v for k, v in os.environ.items() if k != "PSModulePath"}
-    return subprocess.run(
+    run = subprocess.run(
         [SHELLS[0], "-NoProfile", "-NonInteractive", "-Command", "-"],
         env=env,
         input=prelude + "\n$ErrorActionPreference='Stop'\n" + code,
-        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
     )
+    # PowerShell 7 on Linux writes terminal keypad-mode sequences around stdin
+    # commands; they are not part of what the script printed.
+    controls = re.compile(r"\x1b\[\?[0-9]+[hl]")
+    run.stdout = controls.sub("", run.stdout)
+    run.stderr = controls.sub("", run.stderr)
+    return run
 
 
 def test_release_urls():
@@ -517,6 +567,7 @@ def test_the_download_ignores_every_proxy_and_trusts_only_the_computers_roots():
     assert out.stdout.split() == ["False", "False", "True", "True"], (out.stdout, out.stderr)
 
 
+@windows
 def test_the_certificate_must_end_at_a_root_of_the_computer(tmp_path):
     """A chain Windows accepts counts only when its root is in the computer's
     store (LocalMachine), so a root only this user added does not (Sol review 2, 2)."""
@@ -545,14 +596,17 @@ Run $mine $none
 
 
 def elevated() -> bool:
+    if sys.platform != "win32":
+        return False
     import ctypes
 
     return bool(ctypes.windll.shell32.IsUserAnAdmin())
 
 
-needs_admin = pytest.mark.skipif(not elevated(), reason="needs an elevated test run")
+needs_admin = pytest.mark.skipif(sys.platform != "win32" or not elevated(), reason="needs an elevated test run")
 
 
+@windows
 def test_who_may_use_the_download_folder_depends_on_the_elevation(tmp_path):
     """Elevated, the folder is for SYSTEM and Administrators only, so the same
     user's unelevated programs cannot touch it; otherwise the user as well (G2-2)."""
@@ -618,6 +672,7 @@ Initialize-HeffyNative
     assert seen["sids"] == "S-1-5-18,S-1-5-32-544" and seen["protected"] is True, seen
 
 
+@windows
 def test_a_download_folder_turned_into_a_link_before_the_installer_file_is_refused(tmp_path):
     """Between the folder and the installer file there is a moment when the folder
     is empty and a program of the same user can turn it into a link with only
@@ -641,6 +696,7 @@ def test_a_download_folder_turned_into_a_link_before_the_installer_file_is_refus
     assert "cannot be trusted" in lines[1] and "Nothing was installed" in lines[1], lines
 
 
+@windows
 def test_cleanup_does_not_delete_through_a_folder_that_became_a_link(tmp_path):
     """If the download folder was turned into a link by the time of the cleanup,
     the installer file is not deleted through it (G2-2)."""

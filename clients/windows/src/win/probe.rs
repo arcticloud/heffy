@@ -15,8 +15,8 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, CWP_SKIPTRANSPARENT, ChildWindowFromPointEx, EnumChildWindows, EnumWindows,
     GA_ROOT, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetWindowDisplayAffinity, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, WDA_EXCLUDEFROMCAPTURE, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WindowFromPoint,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WDA_EXCLUDEFROMCAPTURE, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WindowFromPoint,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -123,10 +123,19 @@ pub fn class_of(raw: isize) -> String {
     class_name(hwnd(raw))
 }
 
-fn class_name(h: HWND) -> String {
+pub fn class_name(h: HWND) -> String {
     let mut buf = [0u16; 256];
     // SAFETY: buf is a valid out buffer; a stale handle yields 0 characters.
     let n = unsafe { GetClassNameW(h, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+/// A window's title (only read to list the windows `--private NAME`
+/// considered when none matched).
+pub fn title(raw: isize) -> String {
+    let mut buf = [0u16; 256];
+    // SAFETY: buf is a valid out buffer; a stale handle yields 0 characters.
+    let n = unsafe { GetWindowTextW(hwnd(raw), &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
@@ -294,7 +303,9 @@ pub fn is_own_pid(pid: u32) -> bool {
     if protected {
         return true;
     }
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     image_path(pid).is_some_and(|image| winlist::is_own_image(&image, &exe))
 }
 
@@ -309,7 +320,9 @@ pub fn is_own_window(h: HWND) -> bool {
     let root = unsafe { GetAncestor(h, GA_ROOT) };
     let pid = pid_of(h);
     let root_pid = if root.0.is_null() { pid } else { pid_of(root) };
-    is_own_pid(root_pid) || (pid != root_pid && is_own_pid(pid)) || shows_data_folder(if root.0.is_null() { h } else { root })
+    is_own_pid(root_pid)
+        || (pid != root_pid && is_own_pid(pid))
+        || shows_data_folder(if root.0.is_null() { h } else { root })
 }
 
 /// S14c, U3-3: a window showing Heffy's data folder or a folder that holds

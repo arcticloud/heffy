@@ -42,6 +42,32 @@ pub fn system_dirs() -> SystemDirs {
     }
 }
 
+/// True when this process runs with administrator rights. `Err` when the
+/// token could not be read: the caller treats that as a refusal too.
+pub fn process_elevated() -> windows::core::Result<bool> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token = HANDLE::default();
+    let mut elevated = TOKEN_ELEVATION::default();
+    let mut size = 0u32;
+    // SAFETY: the pseudo process handle, an out-token owned on success, and
+    // a buffer sized for TokenElevation.
+    unsafe {
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
+        let result = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some((&mut elevated as *mut TOKEN_ELEVATION).cast()),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut size,
+        );
+        let _ = CloseHandle(token);
+        result?;
+    }
+    Ok(elevated.TokenIsElevated != 0)
+}
+
 /// First thing in `main` of both executables, before any other thread:
 /// DLLs load from System32 only (S4b: not the current folder, not PATH, not
 /// the program's own folder; nothing Heffy needs ships next to it), and the
@@ -52,7 +78,9 @@ pub fn harden_process() -> Result<(), String> {
     use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
     // SAFETY: a process-wide loader setting, made before other threads start.
     let restricted = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }.is_ok();
-    check_startup(restricted, &system_dirs().system32, |dir| std::env::set_current_dir(dir))
+    check_startup(restricted, &system_dirs().system32, |dir| {
+        std::env::set_current_dir(dir)
+    })
 }
 
 fn check_startup(
@@ -89,9 +117,16 @@ pub fn init() -> Result<(), String> {
 }
 
 /// The app instance for `--private NAME`: the process of the topmost visible
-/// window whose executable is NAME.exe.
+/// window whose executable is NAME.exe (a Store app's through its frame).
+/// When none matches, the error lists the windows that were considered.
 pub fn find_target(name: &str) -> Result<TargetBinding, String> {
-    let target = winlist::find_target(&probe::windows(), name, &probe::image_path)?;
+    let target = winlist::find_target_in(
+        &probe::raw_windows(),
+        name,
+        &probe::memo_start_time(),
+        &probe::image_path,
+        &probe::title,
+    )?;
     if probe::is_own_pid(target.pid) {
         return Err("Private mode cannot share this app itself: pick the app you want help with".into());
     }
@@ -117,10 +152,13 @@ mod tests {
         assert!(super::check_startup(false, dir, |_| panic!("loader failed")).is_err());
         assert!(super::check_startup(true, "", |_| panic!("missing System32")).is_err());
         assert!(super::check_startup(true, dir, |_| Err(std::io::ErrorKind::PermissionDenied.into())).is_err());
-        assert!(super::check_startup(true, dir, |path| {
-            assert_eq!(path, dir);
-            Ok(())
-        }).is_ok());
+        assert!(
+            super::check_startup(true, dir, |path| {
+                assert_eq!(path, dir);
+                Ok(())
+            })
+            .is_ok()
+        );
     }
 
     #[test]

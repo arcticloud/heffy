@@ -11,7 +11,7 @@ use heffy_client_core::privacy::TargetBinding;
 use heffy_client_core::protocol::Point;
 use heffy_client_core::session::{ClientConfig, SessionEvent};
 
-use heffy_client_core::session::LineHook;
+use heffy_client_core::session::{LedgerHook, LineHook};
 
 pub use super::connect::{ConnectMsg, ConnectPort, ConnectReq};
 pub use super::speech::{SpeechMsg, SpeechPort, SpeechReq};
@@ -32,7 +32,10 @@ pub enum Internal {
     },
     /// The brain this app started has exited; one line saying why.
     BrainExited(String),
-    HomeAccessRepaired { generation: u64, result: Result<(), String> },
+    HomeAccessRepaired {
+        generation: u64,
+        result: Result<(), String>,
+    },
     /// `BrainReq::Stop` is done: the brain is gone and its files are free.
     BrainStopped,
     /// From the microphone's capture thread.
@@ -46,6 +49,9 @@ pub enum Internal {
     Connect(ConnectMsg),
     /// From the update worker (`heffy update`).
     Update(crate::update::UpdateMsg),
+    /// From "Export diagnostics" (Settings > About): the save dialog and the
+    /// brain's export finished (or were cancelled, or failed).
+    Diag(crate::diag_export::DiagDone),
 }
 
 #[derive(Debug)]
@@ -95,14 +101,21 @@ pub enum BrainReq {
     },
     /// Report `Internal::BrainExited` if ours died.
     Check,
-    RepairHomeAccess { generation: u64 },
+    RepairHomeAccess {
+        generation: u64,
+    },
     Stop,
 }
 
 impl std::fmt::Debug for BrainReq {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            BrainReq::Ensure { generation, settings, keys, private } => f
+            BrainReq::Ensure {
+                generation,
+                settings,
+                keys,
+                private,
+            } => f
                 .debug_struct("Ensure")
                 .field("generation", generation)
                 .field("settings", settings)
@@ -131,6 +144,8 @@ pub struct SessionPlan {
     pub target: Option<TargetBinding>,
     /// Draw lines (when the session advertises `draw`).
     pub line_hook: Option<LineHook>,
+    /// The exactly-once ledger of task actions (issue #11).
+    pub ledger_hook: Option<LedgerHook>,
 }
 
 /// One running session (the core driver, or a test channel pair).
@@ -156,8 +171,52 @@ pub trait Speech {
     fn speaking(&self) -> bool {
         false
     }
-    /// The short soft sound when the wake word is heard.
-    fn chime(&mut self) {}
+    /// The short soft sound when the wake word is heard. Returns how long it
+    /// sounds (zero when nothing played).
+    fn chime(&mut self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+    /// The timeline of sounds Heffy itself plays (issue #12): the sound
+    /// report asks it, so its own sounds are not counted as other sound on
+    /// this computer.
+    fn own_spans(&self) -> std::sync::Arc<crate::audio::OwnSpans> {
+        crate::audio::own_spans::global()
+    }
+}
+
+/// "Export diagnostics" (Settings > About, issue #6). The port asks where
+/// to save and runs the brain's one-shot export on its own thread, so the
+/// UI never waits on the dialog or the subprocess; it reports through
+/// `Internal::Diag`. Tests (and headless runs) answer without a dialog.
+pub trait DiagPort {
+    /// Ask where to save, then export there with these non-secret app
+    /// facts. Reports once through `Internal::Diag` (`DiagDone`). Ignored
+    /// while one is already running: the port counts its own work.
+    fn export(&self, facts: serde_json::Value);
+}
+
+/// A port that reports the export finishing at once (headless runs, which
+/// have no person at the desktop to answer a Save-as dialog): it never
+/// leaves the About row stuck in "exporting".
+pub fn no_diag(internal: Sender<Internal>, wake: Wake) -> Box<dyn DiagPort> {
+    Box::new(NoDiag { internal, wake })
+}
+
+struct NoDiag {
+    internal: Sender<Internal>,
+    wake: Wake,
+}
+
+impl DiagPort for NoDiag {
+    fn export(&self, _facts: serde_json::Value) {
+        let _ = self.internal.send(Internal::Diag(crate::diag_export::DiagDone {
+            path: None,
+            error: Some(
+                "Export diagnostics needs the Heffy desktop window; a headless run has no Save-as window.".into(),
+            ),
+        }));
+        (self.wake)();
+    }
 }
 
 pub trait KeyPort {
@@ -240,6 +299,9 @@ pub struct Ports {
     pub connect: Box<dyn ConnectPort>,
     /// The brain's `update` command (built-in updates).
     pub updates: Box<dyn crate::update::UpdatePort>,
+    /// "Export diagnostics" (Settings > About): the Save-as dialog and the
+    /// brain's one-shot export, off the UI thread ([`DiagPort`]).
+    pub diag: Box<dyn DiagPort>,
     /// settings.json (`%APPDATA%\Heffy`).
     pub data_dir: PathBuf,
     /// history.json, memory.json (`%LOCALAPPDATA%\Heffy`, S10).
@@ -291,6 +353,9 @@ mod debug_tests {
             private: None,
         };
         let d = format!("{r:?}");
-        assert!(!d.contains("topsecret") && d.contains("OPENROUTER_API_KEY") && d.contains('3'), "{d}");
+        assert!(
+            !d.contains("topsecret") && d.contains("OPENROUTER_API_KEY") && d.contains('3'),
+            "{d}"
+        );
     }
 }

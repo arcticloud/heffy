@@ -1654,3 +1654,71 @@ html{scroll-padding-top:84px}
   #soon.so-b.so-compact .fx .fx-list li{padding:11px 14px 12px 12px}
   #soon.so-b.so-compact .fx .fx-list h3{margin:0 0 3px}
 }
+
+/* 026-C14 start */
+.doc{padding-bottom:96px}
+.doc-card{padding:30px 32px}
+.doc-card h3{margin:0 0 10px}
+.doc-p{margin:0 0 16px;color:var(--grey);font-size:16px;line-height:1.55}
+.doc-small{margin:16px 0 0;font-size:14px;color:var(--faint);line-height:1.5}
+.doc-after{margin-top:26px}
+.doc-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:var(--gut);align-items:start}
+.doc-grid-even{grid-template-columns:1fr 1fr;margin-top:var(--gut)}
+.dl-main{display:flex;flex-direction:column;align-items:flex-start}
+.dl-main h3{font-size:30px;letter-spacing:-.03em}
+.dl-icon{width:64px;height:64px;border-radius:18px;display:grid;place-items:center;margin-bottom:22px;background:radial-gradient(120% 120% at 25% 15%,rgba(255,255,255,.28),rgba(255,255,255,.04) 60%),color-mix(in oklab,var(--kami) 46%,var(--inset));box-shadow:inset 0 0 0 1px var(--line2)}
+.dl-icon svg{width:30px;height:30px;fill:var(--text)}
+.dl-main .btns{margin:8px 0 0}
+.doc-list{margin:18px 0 0;padding:0;list-style:none;display:grid;gap:13px;color:var(--grey);font-size:15.5px;line-height:1.5}
+.doc-list li{padding-left:20px;position:relative}
+.doc-list li::before{content:"";position:absolute;left:0;top:.58em;width:7px;height:7px;border-radius:50%;background:var(--kami)}
+.faq-list{display:grid;gap:12px;max-width:920px}
+.faq-item{padding:0;overflow:hidden}
+.faq-item summary{list-style:none;cursor:pointer;padding:20px 24px;font:600 18px/1.3 var(--fd);letter-spacing:-.015em;display:flex;justify-content:space-between;gap:16px;align-items:center}
+.faq-item summary::-webkit-details-marker{display:none}
+.faq-item summary::after{content:"+";font:400 24px/1 var(--fd);color:var(--grey);flex:none;transition:transform .25s var(--ease),color .2s}
+.faq-item[open] summary::after{transform:rotate(45deg);color:var(--text)}
+.faq-item p{margin:0;padding:0 24px 22px;color:var(--grey);font-size:15.5px;line-height:1.6}
+.faq-item code,.doc-card code{font:500 13.5px var(--fm);background:var(--inset2);border-radius:6px;padding:2px 6px;color:var(--text)}
+.doc-actions{margin-top:24px;display:flex;gap:10px;flex-wrap:wrap}
+.md{color:var(--grey);font-size:15.5px;line-height:1.6}
+.md>:first-child{margin-top:0}
+.md h2,.md h3,.md h4{color:var(--text)}
+.md h2{font-size:30px;line-height:1.1;letter-spacing:-.03em;margin:34px 0 12px;padding-top:26px;border-top:1px solid var(--line)}
+.md h2:first-child{margin-top:0;padding-top:0;border-top:0}
+.md h3{font-size:22px;line-height:1.2;letter-spacing:-.02em;margin:24px 0 9px}
+.md h4{font-size:17px;line-height:1.3;margin:20px 0 7px}
+.md p{margin:0 0 14px}
+.md ul,.md ol{margin:0 0 16px;padding-left:22px;display:grid;gap:7px}
+.md li::marker{color:var(--kami-l)}
+.md a{color:var(--kami-l);text-decoration:underline;text-underline-offset:3px}
+.md code{font:500 13px var(--fm);background:var(--inset2);border-radius:6px;padding:2px 6px;color:var(--text)}
+.md pre{margin:0 0 18px;padding:16px 18px;background:var(--inset);border-radius:14px;overflow-x:auto;box-shadow:inset 0 0 0 1px var(--line)}
+.md pre code{background:none;padding:0;font-size:13px;line-height:1.55;white-space:pre}
+.md hr{border:0;border-top:1px solid var(--line);margin:28px 0}
+.md blockquote{margin:0 0 18px;padding:2px 0 2px 18px;border-left:2px solid var(--kami)}
+.md blockquote p{margin:0}
+.md table{width:100%;border-collapse:collapse;margin:0 0 18px;font-size:14.5px}
+.md th,.md td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+.md th{color:var(--text);font-weight:600}
+.foot-links{flex-wrap:wrap;row-gap:10px}
+@media (max-width:1180px) and (min-width:761px){.nav-links{gap:14px}}
+@media (max-width:760px){
+  .doc{padding-bottom:64px}
+  .doc-card{padding:22px 20px}
+  .doc-grid,.doc-grid-even{grid-template-columns:1fr;gap:16px}
+  .doc-grid-even{margin-top:16px}
+  .dl-main h3{font-size:26px}
+  .dl-main .btns{width:100%}
+  .dl-main .btns .btn{flex:1 1 auto}
+  .faq-item summary{padding:17px 18px;font-size:16.5px}
+  .faq-item p{padding:0 18px 18px;font-size:15px}
+  .md h2{font-size:26px}
+  .foot-links{gap:14px 18px}
+}
+.mark-ic{width:34px;height:34px;border-radius:9px;display:block;flex:none}
+@media (max-width:760px){
+  .dl-main .btns{flex-wrap:wrap}
+  .dl-main .btns .btn{flex:1 1 100%;width:100%}
+}
+/* 026-C14 end */

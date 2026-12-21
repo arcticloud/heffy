@@ -23,6 +23,8 @@ never replaced by another backend.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..config import Config, _is_loopback, split_spec
@@ -66,6 +68,46 @@ def is_local(kind: str, spec: str, cfg: Config) -> bool:
 # (push to talk refused, audio/stt.py SpeechOff).
 OFFLINE_STT = frozenset({"fake", "off"})
 
+# The one authoritative host allowlist: `egress_hosts.json` next to this
+# module, shared with the Windows app, which embeds the same file with
+# include_str! (`EGRESS_HOSTS_JSON` in clients/windows-app/src/crash_report.rs).
+# Nothing else may add a host here. The wheel ships the JSON as package data
+# (pyproject.toml [tool.setuptools.package-data]); the same list is compiled in
+# below so an install without the data file still starts instead of failing.
+EGRESS_HOSTS_FILE = Path(__file__).with_name("egress_hosts.json")
+FALLBACK_CRASH_HOSTS = ("REPLACE_WITH_WORKER_HOSTNAME",)
+
+
+def load_egress_hosts(path: Path | None = None) -> dict:
+    """Read the shared allowlist from `path` (default `EGRESS_HOSTS_FILE`);
+    a missing or unreadable file falls back to the list compiled into this module."""
+    target = EGRESS_HOSTS_FILE if path is None else path
+    try:
+        loaded = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        loaded = None
+    if not isinstance(loaded, dict):
+        return {"crash_reports": list(FALLBACK_CRASH_HOSTS)}
+    return loaded
+
+
+_EGRESS_HOSTS = load_egress_hosts()
+CRASH_ALLOWED_HOSTS = frozenset(
+    host.strip() for host in _EGRESS_HOSTS.get("crash_reports", []) if isinstance(host, str) and host.strip()
+)
+CRASH_HOST = sorted(CRASH_ALLOWED_HOSTS)[0] if len(CRASH_ALLOWED_HOSTS) == 1 else ""
+
+
+def crash_host_allowed(host: object) -> bool:
+    """True only for a host in the single shared crash-report allowlist."""
+    return isinstance(host, str) and host.strip().lower() in {h.lower() for h in CRASH_ALLOWED_HOSTS}
+
+
+def crash_send_allowed(host: object, cfg: Config) -> bool:
+    """The shared egress rule for a crash report: the one crash host only,
+    and never while strict offline ("Keep it on this PC") is active."""
+    return crash_host_allowed(host) and not strict_offline(cfg)
+
 
 def stt_is_local(spec: str, cfg: Config) -> bool:
     """True when speech-to-text `spec` keeps the voice on this computer."""
@@ -103,6 +145,19 @@ def keep_local(cfg: Config) -> list[str]:
     """
     if not is_local("provider", cfg.provider, cfg):
         return []
+    return keep_unnamed_local(
+        cfg, f"your model {cfg.provider} runs on this computer", "Settings > Voice, or --stt parakeet:v3"
+    )
+
+
+def keep_unnamed_local(cfg: Config, why: str, voice_hint: str = "--stt parakeet:v3") -> list[str]:
+    """The safety check and speech-to-text the user did not name stay on this
+    computer: the offline 'local' checker, and push to talk off. Used by
+    keep_local, and by `serve --only-named-hosted` (the Windows client's
+    bundled brain, which inherits the shell's keys: a key in the environment
+    alone never sends anything to that company). `why` starts each note.
+    Changes `cfg`; returns what it changed, in plain words.
+    """
     notes = []
     # "Keep it on this PC" (a planner Heffy runs itself) promises that nothing
     # leaves the computer, so a hosted checker or speech service named
@@ -112,15 +167,15 @@ def keep_local(cfg: Config) -> list[str]:
     decider_here = _heffys_own("decider", cfg.decider) if strict else is_local("decider", cfg.decider, cfg)
     if (strict or "decider" not in cfg.named) and not decider_here:
         notes.append(
-            f"your model {cfg.provider} runs on this computer, so the safety check uses the offline 'local' "
+            f"{why}, so the safety check uses the offline 'local' "
             f"checker instead of {cfg.decider} (set decider to choose a hosted one)"
         )
         cfg.decider = "local"
     stt_here = _heffys_own_stt(cfg.stt) if strict else stt_is_local(cfg.stt, cfg)
     if (strict or "stt" not in cfg.named) and not stt_here:
         notes.append(
-            f"your model {cfg.provider} runs on this computer, so push to talk does not send your voice to "
-            f"{cfg.stt}: pick a speech model on this computer (Settings > Voice, or --stt parakeet:v3), "
+            f"{why}, so push to talk does not send your voice to "
+            f"{cfg.stt}: pick a speech model on this computer ({voice_hint}), "
             "or set stt to choose a hosted one"
         )
         cfg.stt = "off"

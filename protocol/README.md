@@ -118,6 +118,57 @@ on one side and not here fails the tests.
   frame at most 3 s old, and is not sent without one.
 - The brain listens on loopback only unless the user opts into a remote brain.
 
+## The action ledger (exactly-once steps, issue #11)
+
+The same planner step must never click, type or launch twice. The brain
+sends every action line with two optional ids: `task_id` (a durable,
+globally unique task id: the brain's session id plus its task number, so it
+never collides with an older brain run's ledger) and `step_id` (a step id
+bound to that one command, unique within the task and never reused for a
+different action of it). Both ids are required for the client to ledger a
+line. Moves, releases and safety cleanup never carry them and are never
+deduplicated; direct Live, MCP and Insert calls outside a task send no ids
+at all.
+
+The client records each step in its own ledger and answers a line whose
+step is already applied with `ok: true` and an `observed`
+`StepObservation` instead of acting again:
+`{"via": "ledger", "status": "already_applied", "step_id": ...}`. The brain
+never re-sends a step whose observation says `already_applied`.
+
+Every delivery of a ledgered action carries an `attempt` number chosen by
+the brain: the first delivery of a step is 1, each later delivery of the
+same step (an explicit retry or a same-id recovery after a lost
+acknowledgement) goes up by one, and a new step starts again at 1.
+
+`status` `uncertain` says the client cannot vouch for the step (it was
+interrupted with it, its effect was partial or ambiguous, or its
+acknowledgement was lost): nothing repeats blindly, the brain waits for a
+fresh capture and the planner reads the screen and decides. Freshness is
+causal, never a clock comparison across two machines: the client stamps
+every `media.frame.meta` with `after_task`, `after_step` and
+`after_attempt`, the highest ledger `(step, attempt)` it had received
+(applied or not) before the capture started. Recovery unlocks only on a
+frame of the same task whose `(after_step, after_attempt)` is at least
+the uncertain step and its latest dispatched attempt; a stamp without an
+attempt never unlocks it (fail closed), whatever its timestamps say. `status`
+`not_retried` says the step failed with a confirmed no effect earlier and
+the line carried no `retry`: such a step runs again only when the brain
+explicitly re-sends the same task and step ids with `retry: true`.
+
+The ledger writes its durable `Started` record before the side effect is
+posted (a failed write blocks the input and says so), retains a task's
+records until the task is safely retired (`done` or `stopped`), and stores
+no screen content and no typed text: its key is a SHA-256 over the action
+kind and parameters, the app or display the line acts on, the target
+element's id and name, the SHA-256 of any typed text, the task id and the
+step id. Records are looked up by the immutable task and step ids first, so
+an expired accessibility table cannot change the target fingerprint.
+
+The fields are optional in both directions, so an older brain keeps the
+current behaviour (no ledger, every line runs) and an older client
+ignores the ids and acts as before.
+
 ## Routines of instant commands
 
 The app can save a short list of instant commands under a name (the person
@@ -223,9 +274,11 @@ is open, and not while the stream is muted for its own voice). Then:
   always, and the brain sends `error {code: "wake_stop"}` saying a spoken
   stop was heard and, when the sound was not `silent`, that the computer was
   playing sound (or that it could not tell).
-- `silent`: the request starts hands-free as a task with origin `wake`.
-- `playing`, `unknown`, or no `wake.sound` within 3 s (an older client): the
-  brain does not start it. It sends `confirm.request {wake: true, summary:
+- A request whose words name nothing dangerous starts at once as a task with
+  origin `wake`, whatever `wake.sound` says (0.2.5).
+- A request with a dangerous word (the gate's risk words), whether the sound
+  was `silent`, `playing`, `unknown` or not reported: the brain does not start
+  it. It sends `confirm.request {wake: true, summary:
   "Heard: <request>"}` (no `cmd_id`; a request over 500 characters shows
   its start and its end, with the whole text as `detail`); `confirm.reply`
   approved starts it as
@@ -248,7 +301,14 @@ permission on the first open. `open.launch` alone keeps the older contract:
 a spoken open waits for the person's confirmed transcript, and that transcript
 (stripped of the wake name) is the exact task title. With `open.launch.direct`,
 a silent paired wake open and a talk-key open start without a question, and a
-wake task title keeps the words as heard, name included.
+wake task title keeps the words as heard, name included. With
+`open.launch.early` as well, the client already holds the talk-key authority
+while the keys are held, so the brain may start that open from a stable partial
+transcript before the release; without it the open waits for the release.
+The client names the held recording in `client.state` `talk_recording`; the
+brain starts such an open only with that number, puts it on the task
+(`task.updated` `recording`) and on its launch `open` (`recording`), and the
+client spends its hold authority only on an open with the same number.
 The launcher accepts installed apps, home folders and HTTP(S) links. Model
 commands, saved routines, History replays, MCP and Live still use the
 session's normal mode and scope. A replay the person explicitly starts from
@@ -267,8 +327,7 @@ last sample; a stale silent sent before the audio ended, or a client without
 coverage, cannot approve it.
 
 A paired wake request can open directly when the client reports silence
-and has a fresh frame. When playback is present or unknown, the Heard
-question still needs the person's approval. The launch path checks the
+and has a fresh frame, whatever the sound. The launch path checks the
 mandatory URL and shell rules without a risk model. Other wake requests
 use the planner with confirmations on and stay out of Memory and the
 planner's history. Re-activating a wake task keeps its origin.

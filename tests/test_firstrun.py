@@ -74,6 +74,10 @@ def test_doctor_explains_missing_permissions_and_keys(monkeypatch):
     assert "No model is reachable" in text and "fake:demo" in text
     assert not any("MISSING" in f for f in fixes)
     assert "offline 'local' checker" in doctor_notes(Config())[0]
+    assert "set OPENAI_API_KEY" in doctor_notes(Config())[0]
+    # A Gemini Decision checker names the key it reads.
+    note = doctor_notes(Config(decider="gemini-decision"))[0]
+    assert "gemini-decision has no key" in note and "set GEMINI_API_KEY" in note and "OPENAI" not in note
 
 
 def test_doctor_points_to_a_model_you_have_a_key_for(monkeypatch):
@@ -93,9 +97,11 @@ def test_serve_falls_back_to_local_decider(monkeypatch):
     _clear_keys(monkeypatch)
     cfg = Config(provider="fake:demo", decider="openai:gpt-6-luna")
     notes = serve_notes(cfg)
-    assert cfg.decider == "local" and len(notes) == 1 and "offline" in notes[0]
+    assert cfg.decider == "local" and "offline" in notes[0]
+    # public #1250: the speech-to-text without its key is off too, said once.
+    assert cfg.stt == "off" and len(notes) == 2 and "push to talk is off" in notes[1]
     cfg = Config(provider="openrouter:google/gemini-3.1-flash-lite", decider="local")
-    assert "OPENROUTER_API_KEY" in serve_notes(cfg)[0]
+    assert any("OPENROUTER_API_KEY" in n for n in serve_notes(cfg))
 
 
 @pytest.mark.parametrize("env", ["OPENAI_API_KEY", "TEST_OPENAI_KEY", None])
@@ -126,7 +132,7 @@ def test_serve_dictates_with_deepseek_only_when_it_is_the_planner(monkeypatch):
     assert any("deepseek:asr" in n for n in serve_notes(cfg)) and cfg.stt == "deepseek:asr"
     other = Config(provider="fake:demo", decider="local")  # voice never goes to a vendor the app did not name
     serve_notes(other)
-    assert other.stt == Config().stt
+    assert other.stt == "off"  # no OpenAI key: off, not DeepSeek (public #1250)
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     cfg = Config(provider="deepseek:deepseek-flash", decider="local")
     serve_notes(cfg)
@@ -145,11 +151,13 @@ def test_serve_says_where_the_key_came_from(monkeypatch, platform, where):
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setenv("OPENROUTER_API_KEY", FAKE_OR_KEY)
     monkeypatch.setenv("HEFFY_APP_KEYS", "OPENROUTER_API_KEY")
-    notes = serve_notes(Config(provider="openrouter:x/y", decider="local"))
+    notes = serve_notes(Config(provider="openrouter:x/y", decider="local", stt="off"))
     assert notes == [f"model openrouter:x/y uses OPENROUTER_API_KEY, {where}"]
     assert not any("sk-or" in n for n in notes)
     monkeypatch.delenv("HEFFY_APP_KEYS")
-    assert serve_notes(Config(provider="openrouter:x/y", decider="local"))[0].endswith("from this environment")
+    assert serve_notes(Config(provider="openrouter:x/y", decider="local", stt="off"))[0].endswith(
+        "from this environment"
+    )
 
 
 @pytest.mark.parametrize(
@@ -163,11 +171,27 @@ def test_serve_without_key_says_who_should_supply_it(monkeypatch, platform, app,
     _clear_keys(monkeypatch)
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setenv("HEFFY_APP_KEYS", "")  # started by the app, nothing saved
-    note = serve_notes(Config(provider="openrouter:x/y", decider="local"))[0]
+    note = serve_notes(Config(provider="openrouter:x/y", decider="local", stt="off"))[0]
     assert f"not saved in {app}: tasks will fail until you paste it in {paste} " in note
     monkeypatch.delenv("HEFFY_APP_KEYS")  # started by hand
-    note = serve_notes(Config(provider="openrouter:x/y", decider="local"))[0]
+    note = serve_notes(Config(provider="openrouter:x/y", decider="local", stt="off"))[0]
     assert setting in note and f"Keys saved in {app} reach only the brain the app starts" in note
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_missing_key_advice_matches_preview_platform(monkeypatch, platform):
+    _clear_keys(monkeypatch)
+    monkeypatch.delenv("HEFFY_APP_KEYS", raising=False)
+    monkeypatch.setattr("sys.platform", platform)
+    note = serve_notes(Config(provider="openrouter:x/y", decider="local", stt="off"))[-1]
+    assert "needs OPENROUTER_API_KEY" in note and "Heffy.app" not in note
+    if platform == "win32":
+        # Our Windows advice points at PowerShell (0.2.x wording), upstream's
+        # at the user environment variables; both name the one fix.
+        assert "$env:OPENROUTER_API_KEY" in note and "export " not in note
+        assert "in PowerShell" in note
+    else:
+        assert "export OPENROUTER_API_KEY=" in note
 
 
 class _Run:
@@ -368,7 +392,7 @@ def test_scripted_model_never_acts_outside_dry_run(mode):
                     assert ev["type"] != "computer.commands", ev
                     if ev["type"] == "error":
                         assert ev["data"]["code"] == "dry_run_only", ev
-                        assert "dry-run only" in ev["data"]["message"]
+                        assert "Demo model only shows what it would do" in ev["data"]["message"]
                         break
             # The MCP/control path and a per-task provider override are refused too.
             with pytest.raises(DryRunOnly):
@@ -442,4 +466,4 @@ def test_voice_that_stays_on_this_mac_is_never_moved_to_deepseek(monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY")
     cfg = Config(provider="deepseek:deepseek-flash", decider="local")
     serve_notes(cfg)
-    assert cfg.stt == Config().stt
+    assert cfg.stt == "off"  # nor OpenAI without its key (public #1250)

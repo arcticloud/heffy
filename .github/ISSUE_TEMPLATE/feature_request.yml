@@ -1,0 +1,60 @@
+{
+  "name": "Feature request",
+  "description": "Suggest a change that would make Heffy more useful.",
+  "title": "[Feature]: ",
+  "labels": [
+    "enhancement"
+  ],
+  "body": [
+    {
+      "type": "markdown",
+      "attributes": {
+        "value": "Thanks for the idea. Tell us what you want to do, not only how you think it should be built."
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "problem",
+      "attributes": {
+        "label": "What is hard today",
+        "description": "What do you want to do in Heffy, and what happens now?"
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "solution",
+      "attributes": {
+        "label": "What would help",
+        "description": "Describe the change you would like to see."
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "alternatives",
+      "attributes": {
+        "label": "Other ways to solve it",
+        "description": "Optional. Are there other ways, or a workaround you use now?"
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "context",
+      "attributes": {
+        "label": "Extra context",
+        "description": "Optional. Screenshots, examples or links that help explain the request."
+      },
+      "validations": {
+        "required": false
+      }
+    }
+  ]
+}

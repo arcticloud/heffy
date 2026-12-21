@@ -1,0 +1,11 @@
+{
+  "mode": "dry-run",
+  "confirm_risky": true,
+  "capture_mode": "full",
+  "private_app": null,
+  "drive_consent": false,
+  "disclosure_accepted": false,
+  "acting_default": true,
+  "onboarded": true,
+  "wake_on": false
+}

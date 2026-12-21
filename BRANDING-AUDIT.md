@@ -42,7 +42,7 @@ Measured with `git grep -I -i heffy` on the tree **excluding `BRANDING-AUDIT.md`
 | `scripts/` (build/CI/release scripts, `check_public_brand.py`) | 142 | 12 |
 | Build/config (`Makefile`, `pyproject.toml`, `.env.example`) | 38 | 3 |
 | Legacy `docs/install.sh` | 38 | 1 |
-| `HANDOFF-0.2.4-*.md` internal handoff docs | 34 | 2 |
+| `docs/history/0.2.4/HANDOFF-0.2.4-*.md` internal handoff docs | 34 | 2 |
 | `.github/` CI workflows | 24 | 2 |
 | Translated READMEs (`docs/i18n/`) — crate names only | 20 | 10 |
 | Root public docs (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `BENCHMARKS.md`, `ARCHITECTURE.md`) | 14 | 5 |
@@ -65,7 +65,7 @@ Measured with `git grep -I -i heffy` on the tree **excluding `BRANDING-AUDIT.md`
 - `clients/*`: technical crate/binary/env names in READMEs (`heffy-app`, `heffy-windows.exe`, `HEFFY_*`, `heffy serve`, etc.); no stale "Heffy's" brand sentences left.
 - `protocol/`: filename `heffy-protocol.v1.json`, `$id` `urn:heffy:protocol:v1`, title "Heffy client-brain protocol v1", examples (`Heffy.app/0.2`, `heffy/0.2`) and `keys.v1.json` about text (asserted by tests).
 - `docs/releasing-updates.md`: `src/heffy/update_keys.json` path.
-- `HANDOFF-0.2.4-*.md`: internal working paths/crates (public repo files, but handoff notes).
+- `docs/history/0.2.4/HANDOFF-0.2.4-*.md`: internal working paths/crates (public repo files, but handoff notes).
 
 ## Checks run
 

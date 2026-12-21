@@ -65,6 +65,39 @@ pub fn load_present(dir: &Path) -> (Settings, bool) {
     (read_json(&path).unwrap_or_default(), exists)
 }
 
+/// The settings, the file's raw JSON document and whether a settings file
+/// exists. The schema version is read from the raw document before any
+/// repair: a document from a newer schema is never moved aside, and a known
+/// field whose type a newer schema changed leaves the session with the
+/// defaults instead of repairing the file. `keep_malformed` is true when
+/// the protected copy is from a newer schema: that session is read-only, so
+/// a damaged file is left exactly as it is and not moved to `.bad`.
+pub fn load_start(dir: &Path, keep_malformed: bool) -> (Settings, Option<serde_json::Value>, bool) {
+    let path = dir.join(FILE);
+    let exists = path.is_file();
+    let Ok(bytes) = std::fs::read(&path) else {
+        return (Settings::default(), None, exists);
+    };
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    let Ok(raw) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        if !keep_malformed {
+            set_aside(&path);
+        }
+        return (Settings::default(), None, exists);
+    };
+    let settings = match serde_json::from_value::<Settings>(raw.clone()) {
+        Ok(s) => s,
+        Err(_) if crate::settings_migrate::version_of(&raw) > crate::settings_migrate::CURRENT => Settings::default(),
+        Err(_) => {
+            if !keep_malformed {
+                set_aside(&path);
+            }
+            Settings::default()
+        }
+    };
+    (settings, Some(raw), exists)
+}
+
 pub fn load_from(dir: &Path) -> Settings {
     read_json(&dir.join(FILE)).unwrap_or_default()
 }
@@ -205,20 +238,60 @@ mod tests {
         let s = load_from(&dir);
         assert_eq!((s.text_size.as_str(), s.font.as_str()), ("default", "system"));
         assert_eq!(s.companion, "paper-arrow");
-        for (size, font) in [("xlarge", "lexend"), ("small", "atkinson"), ("large", "source-sans"), ("default", "system")] {
-            std::fs::write(dir.join(FILE), format!("{{\"mode\": \"guide\", \"text_size\": \"{size}\", \"font\": \"{font}\"}}")).unwrap();
+        for (size, font) in [
+            ("xlarge", "lexend"),
+            ("small", "atkinson"),
+            ("large", "source-sans"),
+            ("default", "system"),
+        ] {
+            std::fs::write(
+                dir.join(FILE),
+                format!("{{\"mode\": \"guide\", \"text_size\": \"{size}\", \"font\": \"{font}\"}}"),
+            )
+            .unwrap();
             let s = load_from(&dir);
             assert_eq!((s.text_size.as_str(), s.font.as_str()), (size, font));
             save_to(&dir, &s).unwrap();
             assert_eq!(load_from(&dir), s, "round trip");
         }
-        for bad in ["\"huge\"", "\"Lexend\"", "3", "null", "[1]", "{\"a\": 1}", "\"../x.ttf\""] {
-            std::fs::write(dir.join(FILE), format!("{{\"mode\": \"guide\", \"text_size\": {bad}, \"font\": {bad}}}")).unwrap();
+        for bad in [
+            "\"huge\"",
+            "\"Lexend\"",
+            "3",
+            "null",
+            "[1]",
+            "{\"a\": 1}",
+            "\"../x.ttf\"",
+        ] {
+            std::fs::write(
+                dir.join(FILE),
+                format!("{{\"mode\": \"guide\", \"text_size\": {bad}, \"font\": {bad}}}"),
+            )
+            .unwrap();
             let s = load_from(&dir);
             assert_eq!((s.text_size.as_str(), s.font.as_str()), ("default", "system"), "{bad}");
             assert_eq!(s.mode, "guide", "{bad}: the rest of the file is kept");
             assert!(!dir.join("settings.json.bad").exists(), "{bad}: not set aside");
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 026-L8-crash-client: crash reports are off in an older file without
+    /// the field and round-trip once the person turns them on.
+    #[test]
+    fn crash_reports_loads_off_from_an_older_file_and_round_trips() {
+        let dir = temp_dir("settings-crash");
+        std::fs::write(dir.join(FILE), "{\"mode\": \"guide\"}").unwrap();
+        let s = load_from(&dir);
+        assert!(!s.crash_reports);
+        let on = Settings {
+            crash_reports: true,
+            ..s
+        };
+        save_to(&dir, &on).unwrap();
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert!(text.contains("\"crash_reports\": true"), "{text}");
+        assert!(load_from(&dir).crash_reports);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

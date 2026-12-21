@@ -136,7 +136,10 @@ mod imp {
             (h.ok(), super::guard_taken(created, existed))
         };
         if !taken {
-            return Some(Instance { handle: h.unwrap_or_default(), notice: None });
+            return Some(Instance {
+                handle: h.unwrap_or_default(),
+                notice: None,
+            });
         }
         let deadline = std::time::Instant::now() + FIND_WAIT;
         loop {
@@ -146,7 +149,15 @@ mod imp {
                 let mut result = 0usize;
                 // SAFETY: a registered message with no pointers in it.
                 let answered = unsafe {
-                    SendMessageTimeoutW(w, open_message(), WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, Some(&mut result))
+                    SendMessageTimeoutW(
+                        w,
+                        open_message(),
+                        WPARAM(0),
+                        LPARAM(0),
+                        SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                        2000,
+                        Some(&mut result),
+                    )
                 };
                 if answered.0 != 0 {
                     return None;
@@ -180,7 +191,9 @@ mod imp {
             let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
             let mut buf = [0u16; 1024];
             let mut len = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+            let ok =
+                QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len)
+                    .is_ok();
             let _ = windows::Win32::Foundation::CloseHandle(p);
             if !ok {
                 return None;
@@ -189,7 +202,8 @@ mod imp {
             let exe = std::env::current_exe().ok()?;
             let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
             let theirs = real(std::path::Path::new(&path));
-            (super::same_image(&path, &exe) || super::same_image(&theirs.to_string_lossy(), &real(&exe))).then_some(hwnd)
+            (super::same_image(&path, &exe) || super::same_image(&theirs.to_string_lossy(), &real(&exe)))
+                .then_some(hwnd)
         }
     }
 
@@ -275,10 +289,16 @@ mod tests {
     fn only_the_same_executable_counts_as_the_running_heffy() {
         let me = Path::new(r"C:\Program Files\Heffy\heffy.exe");
         assert!(same_image(r"C:\Program Files\Heffy\heffy.exe", me));
-        assert!(same_image(r"c:\program files\heffy\HEFFY.EXE", me), "case does not matter on Windows");
+        assert!(
+            same_image(r"c:\program files\heffy\HEFFY.EXE", me),
+            "case does not matter on Windows"
+        );
         assert!(same_image(r"\\?\C:\Program Files\Heffy\heffy.exe", me));
         assert!(same_image(r"C:/Program Files/Heffy/heffy.exe", me));
-        assert!(!same_image(r"C:\Users\x\Downloads\heffy.exe", me), "same name, other place");
+        assert!(
+            !same_image(r"C:\Users\x\Downloads\heffy.exe", me),
+            "same name, other place"
+        );
         assert!(!same_image(r"C:\Program Files\Heffy\heffy.exe.bak", me));
         assert!(!same_image("", me));
     }

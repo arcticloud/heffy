@@ -49,7 +49,9 @@ fn offset(b: &[u8], rva: u32) -> Option<usize> {
     (0..sections).find_map(|i| {
         let s = table + i * 40;
         let (vsize, vaddr, raw) = (u32_at(b, s + 8), u32_at(b, s + 12), u32_at(b, s + 20));
-        (vaddr..vaddr + vsize).contains(&rva).then(|| (rva - vaddr + raw) as usize)
+        (vaddr..vaddr + vsize)
+            .contains(&rva)
+            .then(|| (rva - vaddr + raw) as usize)
     })
 }
 

@@ -24,7 +24,7 @@ mod sheet;
 mod win;
 
 use crate::contracts::{OverlayCmd, UiAction};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::Sender;
 
 /// Posted to the overlay thread when a command is queued.
 #[cfg(windows)]
@@ -98,6 +98,7 @@ fn spawn_with(
     actions: Sender<UiAction>,
     opts: Options,
 ) -> Result<(OverlayHandle, std::thread::JoinHandle<()>), String> {
+    use std::sync::mpsc;
     let (tx, rx) = mpsc::channel();
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     let join = std::thread::Builder::new()
@@ -125,6 +126,11 @@ mod demo;
 #[cfg(windows)]
 pub fn sheet(args: &[String]) -> Result<(), String> {
     sheet::run(args)
+}
+
+#[cfg(not(windows))]
+pub fn sheet(_args: &[String]) -> Result<(), String> {
+    Err("the overlay needs Windows".into())
 }
 
 /// `--overlay-demo [--visible-to-capture]`: every state, mic levels, a

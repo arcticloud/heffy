@@ -24,6 +24,7 @@ pub mod clipboard;
 pub mod connect;
 pub mod drawing;
 pub mod headless;
+pub mod ledger;
 pub mod offline;
 pub mod platform;
 pub mod ports;
@@ -31,15 +32,20 @@ pub mod routines;
 pub mod session;
 pub mod speech;
 pub mod state;
-pub mod wakesound;
 #[cfg(test)]
 mod tests;
+pub mod wakesound;
 
-use std::sync::mpsc::{Receiver, Sender, channel};
+#[cfg(windows)]
+use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, Sender};
+#[cfg(windows)]
 use std::sync::{Arc, Mutex};
 
+#[cfg(windows)]
 use applog::log;
 use ports::*;
+#[cfg(windows)]
 use state::{Controller, Effect};
 
 use crate::contracts::{MicSource, Settings};
@@ -56,7 +62,9 @@ pub fn parse_options(args: &[String]) -> Result<(Options, Vec<(String, String)>)
 /// running as the person can edit: debug builds only.
 fn parse_options_in(args: &[String], debug: bool) -> Result<(Options, Vec<(String, String)>), String> {
     if !debug && let Some(a) = args.iter().find(|a| matches!(a.as_str(), "--brain" | "--no-brain")) {
-        return Err(format!("{a} is in debug builds only; set the brain in Settings\n{USAGE}"));
+        return Err(format!(
+            "{a} is in debug builds only; set the brain in Settings\n{USAGE}"
+        ));
     }
     let mut o = Options::default();
     let mut extra = Vec::new();
@@ -117,7 +125,7 @@ impl Speech for WinSpeech {
         // does the end of a Live reply still playing (GLM W4).
         self.speaker.as_ref().is_some_and(|s| s.is_busy()) || session::voice_playing(&self.voice)
     }
-    fn chime(&mut self) {
+    fn chime(&mut self) -> std::time::Duration {
         if self.speaker.is_none() && !self.tried {
             self.tried = true;
             match crate::audio::Speaker::new(self.voice_name.as_deref(), self.rate) {
@@ -125,8 +133,9 @@ impl Speech for WinSpeech {
                 Err(e) => log(&format!("speech: {e}")),
             }
         }
-        if let Some(s) = &self.speaker {
-            s.chime();
+        match &self.speaker {
+            Some(s) => s.chime(),
+            None => std::time::Duration::ZERO,
         }
     }
     fn configure(&mut self, s: &Settings) {
@@ -201,6 +210,13 @@ pub fn ports_in(
     let brain = brain::BrainWorker::spawn(host, internal.clone(), wake.clone())?;
     let speech_models = speech::SpeechWorker::spawn(internal.clone(), wake.clone())?;
     let updates = crate::update::UpdateWorker::spawn(internal.clone(), wake.clone())?;
+    // "Export diagnostics" (Settings > About): the Save-as dialog and the
+    // brain's one-shot export run on the port's own thread.
+    let diag = crate::diag_export::worker(
+        &std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("heffy.exe")),
+        internal.clone(),
+        wake.clone(),
+    );
     let connect = connect::ConnectWorker::spawn(internal, wake.clone())?;
     let fake = opts.fake;
     Ok(Ports {
@@ -217,6 +233,7 @@ pub fn ports_in(
         speech_models: Box::new(speech_models),
         connect: Box::new(connect),
         updates: Box::new(updates),
+        diag,
         data_dir: store.data_dir,
         local_dir: store.local_dir,
     })
@@ -259,6 +276,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if let Some(n) = &instance.notice {
         log(n);
     }
+    // After the single-instance guard: a second launch has already asked the
+    // running Heffy to open its panel, and only this first instance checks
+    // that this PC can run the app.
+    crate::preflight::startup_gate(args);
     #[cfg(windows)]
     return run_app(opts, instance.notice.clone());
     #[cfg(not(windows))]
@@ -430,13 +451,24 @@ mod option_tests {
     /// U3-13: a release build takes no brain from its command line.
     #[test]
     fn a_release_build_takes_no_brain_from_its_command_line() {
-        for a in [&["--brain", "ws://127.0.0.1:8799/v1/session"][..], &["--no-brain"], &["--fake", "--no-brain"]] {
+        for a in [
+            &["--brain", "ws://127.0.0.1:8799/v1/session"][..],
+            &["--no-brain"],
+            &["--fake", "--no-brain"],
+        ] {
             let e = parse_options_in(&args(a), false).expect_err("refused");
             assert!(e.contains("debug builds only"), "{e}");
         }
         assert!(parse_options_in(&args(&["--fake"]), false).is_ok());
         assert!(parse_options_in(&args(&[]), false).is_ok());
-        let (o, _) = parse_options_in(&args(&["--brain", "ws://127.0.0.1:8799/v1/session", "--no-brain"]), true).unwrap();
-        assert!(o.no_brain && o.brain_url.is_some(), "a developer's build still takes them");
+        let (o, _) = parse_options_in(
+            &args(&["--brain", "ws://127.0.0.1:8799/v1/session", "--no-brain"]),
+            true,
+        )
+        .unwrap();
+        assert!(
+            o.no_brain && o.brain_url.is_some(),
+            "a developer's build still takes them"
+        );
     }
 }

@@ -484,7 +484,9 @@ def test_r1_9_a_folder_others_can_change_is_not_written_into(made, tmp_path, mon
     private, keys, msi, _ = made
     out = tmp_path / "shared"
     out.mkdir()
-    monkeypatch.setattr(rsm, "private_folder", lambda p: (_ for _ in ()).throw(rsm.Refused(f"Other accounts can change {p}.")))
+    monkeypatch.setattr(
+        rsm, "private_folder", lambda p: (_ for _ in ()).throw(rsm.Refused(f"Other accounts can change {p}."))
+    )
     assert sign(private, keys, msi, out, "--allow-unsigned") == 1
     assert "Other accounts can change" in capsys.readouterr().err
     assert list(out.iterdir()) == []
@@ -552,10 +554,13 @@ def checkout(tmp_path, monkeypatch):
     return repo
 
 
-def test_r1_3_signing_needs_the_clean_checkout_of_the_release_tag(made, tmp_path, checkout, capsys):
+def test_r1_3_signing_needs_the_clean_checkout_of_the_release_tag(made, tmp_path, checkout, capsys, monkeypatch):
     """The MSI is the one built from the tagged source on this PC, not one
     taken from the draft: the script refuses to sign from any other checkout."""
     private, keys, msi, _ = made
+    if sys.platform != "win32":
+        # msi.dll is Windows-only, so the fake MSI has no readable ProductVersion.
+        monkeypatch.setattr(rsm, "msi_product_version", lambda _path: "0.3.0")
     args = ("--no-source-flag", "--allow-unsigned")
     assert sign(private, keys, msi, tmp_path / "o", *args) == 1
     assert "no tag v0.3.0" in capsys.readouterr().err

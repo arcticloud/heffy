@@ -52,7 +52,15 @@ mod imp {
         let mut out = CRYPT_INTEGER_BLOB::default();
         // SAFETY: the input blobs point at live slices; DPAPI only reads them.
         unsafe {
-            CryptProtectData(&input, None, Some(&extra), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+            CryptProtectData(
+                &input,
+                None,
+                Some(&extra),
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
         }
         .map_err(|e| format!("Windows could not protect the data: {}", e.message()))?;
         Ok(take(out))
@@ -63,20 +71,68 @@ mod imp {
         let mut out = CRYPT_INTEGER_BLOB::default();
         // SAFETY: as above.
         unsafe {
-            CryptUnprotectData(&input, None, Some(&extra), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+            CryptUnprotectData(
+                &input,
+                None,
+                Some(&extra),
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
         }
         .map_err(|_| "not protected data of this Windows user".to_string())?;
         Ok(take(out))
     }
 }
 
-#[cfg(not(windows))]
+/// Product builds off Windows fail closed instead of pretending XOR is DPAPI.
+#[cfg(all(not(windows), not(test)))]
 mod imp {
     pub fn protect(_: &[u8], _: &[u8]) -> Result<Vec<u8>, String> {
         Err("DPAPI is Windows only".into())
     }
+
     pub fn unprotect(_: &[u8], _: &[u8]) -> Result<Vec<u8>, String> {
         Err("DPAPI is Windows only".into())
+    }
+}
+
+/// Test-only stand-in so the OS-neutral controller tests exercise the
+/// label-bound blob format on Linux without claiming product protection.
+#[cfg(all(test, not(windows)))]
+mod imp {
+    const MAGIC: &[u8] = b"heffy-protect\0";
+
+    pub fn protect(data: &[u8], label: &[u8]) -> Result<Vec<u8>, String> {
+        let mut out = Vec::with_capacity(MAGIC.len() + 1 + label.len() + data.len());
+        out.extend_from_slice(MAGIC);
+        out.push(label.len() as u8);
+        out.extend_from_slice(label);
+        for (i, b) in data.iter().enumerate() {
+            let k = label.get(i % label.len().max(1)).copied().unwrap_or(0x5a) ^ (i as u8).wrapping_mul(31);
+            out.push(b ^ k);
+        }
+        Ok(out)
+    }
+
+    pub fn unprotect(blob: &[u8], label: &[u8]) -> Result<Vec<u8>, String> {
+        let head = MAGIC.len() + 1;
+        if blob.len() < head || &blob[..MAGIC.len()] != MAGIC || blob[MAGIC.len()] as usize != label.len() {
+            return Err("not protected data for this label".into());
+        }
+        if blob.len() < head + label.len() || &blob[head..head + label.len()] != label {
+            return Err("not protected data for this label".into());
+        }
+        let data = &blob[head + label.len()..];
+        Ok(data
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let k = label.get(i % label.len().max(1)).copied().unwrap_or(0x5a) ^ (i as u8).wrapping_mul(31);
+                b ^ k
+            })
+            .collect())
     }
 }
 
@@ -94,8 +150,14 @@ mod tests {
         let n = bent.len() - 5;
         bent[n] ^= 1;
         assert!(unprotect(&bent, "test label").is_err(), "one bit changed");
-        assert!(unprotect(b"{\"memory_enabled\":true}", "test label").is_err(), "text typed by hand");
+        assert!(
+            unprotect(b"{\"memory_enabled\":true}", "test label").is_err(),
+            "text typed by hand"
+        );
         let typed: Vec<u8> = "x".repeat(64).encode_utf16().flat_map(u16::to_le_bytes).collect();
-        assert!(unprotect(&typed, "test label").is_err(), "what Credential Manager's Edit box stores");
+        assert!(
+            unprotect(&typed, "test label").is_err(),
+            "what Credential Manager's Edit box stores"
+        );
     }
 }

@@ -127,6 +127,21 @@ fn env_names(e: &[(OsString, OsString)]) -> Vec<String> {
     v
 }
 
+/// Tests run the recording `msiexec` directly with the waiter's minimal
+/// environment instead of `ShellExecuteExW("runas")`: no UAC prompt ever
+/// shows in a test. Production always elevates through Windows' prompt.
+fn fake_elevated(program: &Path, args: &[OsString], env: &[(OsString, OsString)]) -> Result<i32, u32> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .env_clear()
+        .envs(env.iter().cloned())
+        .current_dir(program.parent().unwrap_or_else(|| Path::new(".")));
+    match cmd.status() {
+        Ok(st) => Ok(st.code().unwrap_or(-1)),
+        Err(_) => Err(1),
+    }
+}
+
 /// A folder standing in for System32 with the recording `msiexec.exe`.
 fn system32(s: &Setup, code: Option<i32>) -> PathBuf {
     let d = s.root.join("system32");
@@ -239,6 +254,7 @@ fn finish_verifies_while_holding_then_runs_msiexec_and_opens_heffy_again() {
         env: env(),
         reopen_env: env(),
         verify: &verify,
+        launch_elevated: &fake_elevated,
     };
     assert_eq!(finish_in(&s.staged, true, &f), Ok(Some(0)));
     assert_eq!(
@@ -282,6 +298,7 @@ fn a_declined_prompt_is_remembered_for_that_version() {
         env: env(),
         reopen_env: env(),
         verify: &verify,
+        launch_elevated: &fake_elevated,
     };
     assert_eq!(finish_in(&s.staged, false, &f), Ok(Some(MSI_DECLINED)));
     let folder = Folder::open(&s.local, false).unwrap().unwrap();
@@ -294,7 +311,15 @@ fn a_declined_prompt_is_remembered_for_that_version() {
 /// leave the mark.
 #[test]
 fn an_install_that_did_not_finish_is_not_started_again_on_every_quit() {
-    for (code, marked) in [(1603, true), (1625, true), (1223, true), (-1, true), (1602, true), (0, false), (3010, false)] {
+    for (code, marked) in [
+        (1603, true),
+        (1625, true),
+        (1223, true),
+        (-1, true),
+        (1602, true),
+        (0, false),
+        (3010, false),
+    ] {
         let s = setup(&format!("failed{code}"), "0.3.0");
         let verify = |_: &Path, _: &str| verified(&s);
         let f = Finish {
@@ -306,6 +331,7 @@ fn an_install_that_did_not_finish_is_not_started_again_on_every_quit() {
             env: env(),
             reopen_env: env(),
             verify: &verify,
+            launch_elevated: &fake_elevated,
         };
         assert_eq!(finish_in(&s.staged, false, &f), Ok(Some(code)));
         let folder = Folder::open(&s.local, false).unwrap().unwrap();
@@ -328,6 +354,7 @@ fn nothing_installs_when_the_last_check_fails() {
             env: env(),
             reopen_env: env(),
             verify,
+            launch_elevated: &fake_elevated,
         };
         finish_in(staged, false, &f)
     };
@@ -365,6 +392,7 @@ fn a_package_whose_own_version_differs_is_refused() {
         env: env(),
         reopen_env: env(),
         verify: &verify,
+        launch_elevated: &fake_elevated,
     };
     assert_eq!(finish_in(&s.staged, false, &f), Ok(None));
     assert!(record(&sys32.join("msiexec.exe"), false).is_none());
@@ -390,6 +418,7 @@ fn the_waiter_does_nothing_as_administrator() {
         env: env(),
         reopen_env: env(),
         verify: &verify,
+        launch_elevated: &fake_elevated,
     };
     assert_eq!(finish_in(&s.staged, true, &f), Ok(None));
     assert!(!called.get() && record(&sys32.join("msiexec.exe"), false).is_none());

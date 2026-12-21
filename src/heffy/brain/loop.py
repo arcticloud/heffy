@@ -15,35 +15,44 @@ import sys
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Callable, TextIO, Protocol
 
+from ..console import pad, truncate
 from ..act.events import HeldState, OSEvent
-from ..act.executor import ExecResult
+from ..act.executor import ExecResult, type_refusal
 from ..act.focus import FrontApp, bring_to_front
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
 from .. import draw
 from ..brand import words
 from ..commands import (
+    STRING_VERBS,
+    VERB_ALIASES,
+    VERBS,
     GUIDE_VERBS,
     MAX_LABEL_CHARS,
     MAX_STROKE_POINTS,
     MAX_STROKES_PER_TURN,
     MUTATING,
     NORM1000,
+    RECT_VERBS,
+    ELEMENT_VERBS,
     Command,
     LineParser,
     Rejected,
     coordinate_space,
+    format_command,
     element_name,
     element_describe,
     parse_line,
     quote,
 )
 from ..decide import base as dq
+from ..decide.acting_tools import TOOLS_INSTRUCTION, acting_tools, is_question_request, looks_like_question
 from ..decide.base import Decider
 from ..open_links import SCHEME
-from ..providers.base import Message, Provider, ProviderError, unreadable_reply
+from ..providers.base import Message, Provider, ProviderError, blip_delay, next_step, unreadable_reply
 from ..redact import error_text
 from ..safety.gate import (
     AX_FOCUS_FAILED,
@@ -54,6 +63,7 @@ from ..safety.gate import (
     SafetyGate,
     Verdict,
     leaves_field_at,
+    secure_element,
 )
 from ..safety.acting import acting_async
 from ..safety.killswitch import KillSwitch
@@ -65,6 +75,42 @@ from .prompt import build_context, system_prompt
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
+# Filler lines such as "Let me check" that a model says right before done on a
+# factual task: progress, never the answer card. Loaded once at import time.
+PROGRESS_PHRASES_PATH = Path(__file__).with_name("progress_phrases.txt")
+
+
+def _load_progress_phrases() -> tuple[str, ...]:
+    """The normalized phrases of progress_phrases.txt; a missing or unreadable
+    file means none."""
+    try:
+        lines = PROGRESS_PHRASES_PATH.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ()
+    phrases = []
+    for line in lines:
+        raw = line.split("#", 1)[0]
+        cleaned = " ".join(re.sub(r"[^\w\s]", "", raw.casefold()).split())
+        if cleaned:
+            phrases.append(cleaned)
+    return tuple(phrases)
+
+
+PROGRESS_PHRASES = _load_progress_phrases()
+
+
+def _is_answer_text(text: str) -> bool:
+    """True when a final say reads as an answer, not a progress filler: it
+    does not start with a phrase from progress_phrases.txt and has at least
+    three words or a digit."""
+    cleaned = " ".join(re.sub(r"[^\w\s]", "", text.casefold()).split())
+    if not cleaned:
+        return False
+    if any(cleaned.startswith(phrase) for phrase in PROGRESS_PHRASES):
+        return False
+    return len(cleaned.split()) >= 3 or any(ch.isdigit() for ch in text)
+
+
 # How long a run or batch that ends on an error, a cancel or a closed
 # connection waits for the move back and release that let go of the mouse.
 LET_GO_TIMEOUT_S = 3.0
@@ -99,6 +145,17 @@ ADOPT_NEVER = frozenset(
     }
 )
 RETARGET_POLL_S = 0.05
+# Turns in a row whose every line was refused before a run stops as stuck
+# (public #1226): a refused line never reaches the client, so the screen
+# cannot change and more turns only repeat the refusal.
+REFUSED_TURNS_LIMIT = 3
+REFUSED_STUCK = "every line was refused"
+# Told after an app opened in Background mode (the client said `open: app`).
+BACKGROUND_OPENED = (
+    "{line} ran. In Background mode the app opens but stays behind the window in front, so the screenshot "
+    "may still show another app in front: that is expected. Keys and typing now go to it. Do not open it "
+    "again to bring it forward; carry on with the task, or write done if opening it was the task."
+)
 
 # Roles that keep keyboard focus once clicked or pressed (Return there
 # submits the field's form or does nothing; it presses no button).
@@ -281,6 +338,31 @@ GLOBAL_COMBOS = {
 SCREENSHOT_COMBOS = [{"cmd", "shift", k} | c for k in ("3", "4", "5") for c in (set(), {"control"})]
 
 
+def action_key(cmd: Command) -> str:
+    """What identifies one planner step to the client's action ledger
+    (issue #11): the action itself, written the same way however the model
+    spelled it (`click 4, 6` and `click 4 6` are one step)."""
+    a = cmd.args
+    if (
+        cmd.verb in {"move", "double", "click", "drag", "scroll", "point_at", "open"}
+        or cmd.verb in RECT_VERBS
+        or cmd.verb in draw.ALL_DRAW_VERBS
+    ):
+        return format_command(cmd)
+    if cmd.verb in ELEMENT_VERBS:
+        text = f" {a['text']!r}" if a.get("text") is not None else ""
+        return f"{cmd.verb} {a.get('table')}:{a['el']}{text}"
+    if cmd.verb == "copy":
+        return f"copy {a['x']} {a['y']} {a['w']} {a['h']}"
+    if cmd.verb == "type":
+        return f"type {a['text']!r}"
+    if cmd.verb == "press":
+        return "press " + "+".join(a["keys"])
+    if cmd.verb in {"hold", "release"}:
+        return f"{cmd.verb} {a.get('key')}"
+    return f"{cmd.verb} {sorted((k, repr(v)) for k, v in a.items())}"
+
+
 def chord_keys(keys: list[str]) -> set[str]:
     """The keys of a chord as compared: right-hand modifiers as left, fn and
     globe dropped (only control, cmd, option, shift and the main key count)."""
@@ -377,6 +459,17 @@ class CommandSink(Protocol):
 
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult: ...
     def release_all(self) -> list[OSEvent]: ...
+
+
+@dataclass
+class GateMark:
+    """The gate's state before `finalize` recorded a line (see Brain._gate_mark)."""
+
+    keys: set
+    records: dict
+    spot: object
+    key: str
+    has_lines: bool
 
 
 class Brain:
@@ -482,6 +575,15 @@ class Brain:
         self.user_idle = user_idle
         self.confirmed: list[str] = []
         self.feedback: list[str] = []
+        self._amended = False  # an amend_request the next prompt has not yet carried
+        # Counts amend_request calls. A completion verdict records the revision it judged and is dropped when
+        # this moved while it was in flight (_amended alone is cleared by the next prompt).
+        self._request_rev = 0
+        self._stale_dropped = False  # this turn dropped a line planned under an older request
+        # What the person said never goes to the session log (telemetry): the task text once the request came from
+        # speech, the notes built from the transcript and the transcript itself are logged as "<speech: N chars>".
+        self._spoken = False
+        self._speech_notes: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
         # Hints that go to the model but stay out of run logs (the user's memory).
@@ -510,6 +612,7 @@ class Brain:
         self._turn_mutated = False
         self._model_failed = False  # the last turn ended because the model call failed
         self._turn_commands = 0  # command lines of the current turn handed to the dispatcher
+        self._blip_sleep = asyncio.sleep  # the wait before planning a turn again after a model blip; tests replace it
         self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
@@ -521,16 +624,26 @@ class Brain:
         self._stroke_points = 0
         self._stroke_capped = False
         self._opened: str | None = None  # name of the last `open "..."` that ran
+        self._open_done: str | None = (
+            None  # the `open` that ran last, with nothing done after it (one request, one open)
+        )
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
         self._turn_verbs: set[str] = set()
+        # 026-B5: this turn's plain-text reply answered the person's question.
+        self._plain_answer = False
+        # 026-B5 review, finding 7: this turn asked the person a question back
+        # (ask_user, or a say that ends with "?"). The turn is over: the
+        # actions it already ran stand, planning waits for the answer.
+        self._turn_question = False
         self.draw_budget = draw.DrawBudget()
         # Repeated-step guard: the action lines of this turn and of the last
         # turn that acted, and how many turns in a row repeated them.
         self._turn_actions: list[str] = []
         self._prev_actions: list[str] = []
         self._repeat_streak = 0
+        self._refused_streak = 0  # turns in a row that ran nothing because every line was refused
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
         # Areas (changed_rect) that changed on their own during this task, not
         # right after an action: a video, a ticker, an animated ad.
@@ -538,8 +651,72 @@ class Brain:
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
 
     # ------------------------------------------------------------------ utils
+    # Verbs whose argument is free text (the rest of a quote-less line goes into the log as a count).
+    _TEXT_VERBS = STRING_VERBS | {"task", "label", "card", "text", "answer"}
+    # Fields of a log record that carry the model's command lines, its raw reply or its free words.
+    _LOG_LINES = ("line", "raw", "command", "text")
+    _LOG_WORDS = ("instruction", "said", "summary")
+
+    @staticmethod
+    def _text_mark(text: str) -> str:
+        return f"<text: {len(text)} chars>"
+
+    def _redact_quotes(self, line: str) -> str:
+        """The quoted text of a line (first quote to last) as `"<text: N chars>"`."""
+        m = re.search(r"[\"\u201c\u201d\u201e]", line)
+        if not m:
+            return line
+        last = max(line.rfind(q) for q in '"\u201c\u201d\u201e')
+        closed = last > m.start()
+        inner = line[m.start() + 1 : last] if closed else line[m.start() + 1 :]
+        return line[: m.start()] + f'"{self._text_mark(inner)}"' + (line[last + 1 :] if closed else "")
+
+    def _redact_line(self, line: str) -> str:
+        """One line of the model's reply for a log of a spoken request, by the command grammar: a verb whose
+        argument is free text (type, write, say, finish, open, note, labels ...) keeps the verb and an element
+        reference and the rest becomes `<text: N chars>`; a verb with no free text keeps its numbers and keys; a
+        line that starts with no known verb is replaced whole."""
+        if not line.strip():
+            return line
+        m = re.match(r"([\s`*\-\d.)]*)([A-Za-z_]+)(.*)", line, re.S)
+        verb = m.group(2).lower() if m else ""
+        verb = VERB_ALIASES.get(verb, verb)
+        if m is None or (verb not in VERBS and verb != "ink"):
+            return self._text_mark(line)
+        if verb in self._TEXT_VERBS:
+            rest = m.group(3).lstrip()
+            ref = re.match(r"#\d+\s*", rest)
+            if ref:
+                rest = rest[ref.end() :]
+            if not rest.strip():
+                return line
+            return f"{m.group(1)}{m.group(2)} {ref.group(0) if ref else ''}{self._text_mark(rest)}"
+        return self._redact_quotes(line)
+
+    def _redact_history(self, entry: str) -> str:
+        """A confirmed-commands entry, `<command> (<status>)`: the command by grammar, the status as it is."""
+        cut = entry.rfind(" (")
+        if cut > 0 and entry.endswith(")"):
+            return self._redact_line(entry[:cut]) + entry[cut:]
+        return self._redact_line(entry)
+
+    def _redact_words(self, value):
+        if isinstance(value, list):
+            return [self._redact_words(v) for v in value]
+        return self._text_mark(value) if isinstance(value, str) and value else value
+
     def _log(self, type_: str, **fields) -> None:
         if self.telemetry:
+            if self.is_spoken():
+                # The model may echo what the person said in a command; the action is unchanged, its log is not.
+                for k in self._LOG_LINES:
+                    if isinstance(fields.get(k), str):
+                        fields[k] = "\n".join(self._redact_line(ln) for ln in fields[k].split("\n"))
+                for k in self._LOG_WORDS:
+                    if k in fields:
+                        fields[k] = self._redact_words(fields[k])
+                if "prose" in fields:
+                    fields["prose"] = self._redact_words(fields["prose"])
             self.telemetry.event(type_, **fields)
 
     def _answers_prompt(self, keycode: int | None, at: float) -> bool:
@@ -585,11 +762,35 @@ class Brain:
     def add_utterance(self, text: str) -> None:
         """Final transcript. If the task started from a partial, upgrade it."""
         self.transcript.append(text)
+        self._spoken = True
         if self.task_from_partial and getattr(self, "task", None):
             self.task_from_partial = False
             if text.strip() != self.task.strip():
-                self.feedback.append(f"The user finished speaking; full request: {text!r}")
+                note = f"The user finished speaking; full request: {text!r}"
+                self.feedback.append(note)
+                self._speech_notes.append(note)
                 self.task = text
+
+    def amend_request(self, request: str, note: str) -> None:
+        """The person kept talking after this run started: `request` is now the whole request. The next prompt
+        carries it and `note` (what changed). A done that was planned before it was read is not accepted."""
+        self.task = request
+        self.feedback.append(note)
+        self._amended = True
+        self._request_rev += 1
+        self._spoken = True  # only a transcript amends a running request
+        self._speech_notes.append(note)
+
+    def mark_spoken(self) -> None:
+        """The request came from speech: the session log keeps no words of it."""
+        self._spoken = True
+
+    def is_spoken(self) -> bool:
+        return self._spoken
+
+    @staticmethod
+    def _speech_mark(text: str) -> str:
+        return f"<speech: {len(text)} chars>"
 
     def _cursor_px(self, frame: Frame) -> tuple[int, int] | None:
         if not self.cursor or frame.display is None:
@@ -660,7 +861,12 @@ class Brain:
     def refuses(self, cmd: Command) -> bool:
         """Guide mode never acts: True for every line it does not allow.
         Background mode: True for global shortcuts and the rest of their turn,
-        but never for the move back and release that let go of the mouse."""
+        but never for the move back and release that let go of the mouse.
+        After a refusal skips the rest of a turn, a release line still runs:
+        letting go of what is held always does (as `_stroke_limit`), so a
+        `hold shift` before the refused line is not left down."""
+        if self._refused_turn and not self.cfg.guide and self._lets_go(cmd):
+            return False
         if (
             self.cfg.background
             and not self._releasing
@@ -673,7 +879,29 @@ class Brain:
             and (self._refused_turn or private_drive_shortcut(cmd, self.cfg.platform))
         ):
             return True
+        if not self.cfg.guide and not self._releasing and (self._refused_turn or self._type_too_long(cmd)):
+            return True  # a type line too long for this backend, and the rest of its turn
         return self.cfg.guide and cmd.verb not in GUIDE_VERBS
+
+    def _lets_go(self, cmd: Command) -> bool:
+        """A release that lets go of something: any key, or the mouse while it is held."""
+        if cmd.verb != "release":
+            return False
+        return cmd.args.get("key") != "mouse" or self._held_at is not None or self.gate.mouse_held()
+
+    def _type_too_long(self, cmd: Command) -> str | None:
+        """The refusal for a `type` line longer than the backend types in one
+        line (Windows: `max_type_chars`, public #1260), else None. Refused here,
+        not by the executor, so the run goes on and the model splits the text."""
+        limit = getattr(getattr(self.executor, "backend", None), "max_type_chars", None)
+        if cmd.verb != "type" or limit is None:
+            return None
+        return type_refusal(len(cmd.args.get("text", "")), limit)
+
+    @staticmethod
+    def _open_key(cmd) -> str:
+        text = " ".join(str(cmd.args.get("text", "")).split())
+        return text if SCHEME.match(text) else text.casefold()
 
     def _not_run(self, cmd: Command) -> None:
         """A line that did not run (refused, skipped, denied or failed) was
@@ -693,6 +921,14 @@ class Brain:
                 self.confirmed.append(f"{cmd.as_written} (skipped: an earlier line was refused)")
             else:
                 self._refused_turn = True
+                if (why := self._type_too_long(cmd)) is not None:
+                    n = len(cmd.args.get("text", ""))
+                    self.confirmed.append(f"type ({n} characters) (refused: too long for one type line)")
+                    self.feedback.append(f"{why} The rest of that turn was skipped.")
+                    self.print(f"  REFUSED type of {n} characters: too long for one type line")
+                    self._log("type_too_long", chars=n)
+                    self._finish_timing(timing)
+                    return
                 if self.cfg.private_drive:
                     self.confirmed.append(f"{cmd.as_written} (refused: private mode)")
                     if resolve_platform(self.cfg.platform) == "macos":
@@ -935,6 +1171,8 @@ class Brain:
             out.append(self._hit(*self._pointer_at))
         elif focus_key or (v == "type" and any(c == " " or c in LINE_BREAKS for c in a["text"])):
             out += self._focused()
+        elif v == "type" and any(e and secure_element(e) for e in self._focused()):
+            out += self._focused()  # typed into a known password field: the gate must see it
         elif v in ("press", "hold", "type") and (self.gate.enters_line(cmd, held) or self.gate.acts_on_item(cmd, held)):
             # Control+M and Control+J run the line like Return (S1): the gate
             # needs the focused element to tell a terminal or a text box. So
@@ -1115,17 +1353,33 @@ class Brain:
         release that let go of a held mouse button (those run after a stop)."""
         return (self.killswitch.stopped or self.interrupted.is_set()) and not self._releasing
 
-    def _skip_stopped(self, cmd: Command, timing: ActionTiming, held: set[str] | None = None) -> None:
+    def _gate_mark(self) -> GateMark:
+        """What the gate's finalize may record for a line (held keys, the typed lines, the place keys go to), taken
+        before it runs, so a line that is then not sent leaves nothing behind."""
+        lines = getattr(self.gate, "lines", None)
+        records = {k: replace(v) for k, v in lines.records.items()} if lines is not None else {}
+        return GateMark(
+            set(self.gate.held), records, getattr(lines, "spot", None), getattr(lines, "key", ""), lines is not None
+        )
+
+    def _skip_stopped(
+        self, cmd: Command, timing: ActionTiming, held: GateMark | None = None, why: str = "interrupted"
+    ) -> None:
         """The run stopped while this line waited for the gate (the decider,
         or the user's answer): it is not sent. Not a failure or a denial, so
         an interrupt stays an interrupt and does not become a stop. `held` is
         the gate's held keys before this line's finalize."""
         timing.dispatched_t = self.clock.now()
-        timing.extra["skipped"] = "interrupted"
-        if held is not None and held != self.gate.held:
-            # finalize counted a hold (or a release) that never reached the OS.
+        timing.extra["skipped"] = why
+        if held is not None:
+            # finalize counted a hold, a release, a typed key or a new place for keys that never reached the OS.
             self.gate.held.clear()
-            self.gate.held.update(held)
+            self.gate.held.update(held.keys)
+            if held.has_lines:
+                lines = self.gate.lines
+                lines.records.clear()
+                lines.records.update(held.records)
+                lines.spot, lines.key = held.spot, held.key
         if cmd.verb in MUTATING and self._turn_actions and self._turn_actions[-1] == cmd.as_written:
             self._turn_actions.pop()  # _repeats recorded a line that never ran
         if cmd.verb in draw.ALL_DRAW_VERBS:
@@ -1133,9 +1387,14 @@ class Brain:
         if cmd.verb == "hold" and cmd.args.get("key") == "mouse":
             self._planned_held.discard("mouse")  # the button never went down
         self._not_run(cmd)
-        self.confirmed.append(f"{cmd.as_written} (skipped: interrupted)")
-        self.print(f"  SKIPPED {cmd.raw}: stopped before it was sent")
-        self._log("stop_skipped", line=cmd.raw)
+        if why == "interrupted":
+            self.confirmed.append(f"{cmd.as_written} (skipped: interrupted)")
+            self.print(f"  SKIPPED {cmd.raw}: stopped before it was sent")
+            self._log("stop_skipped", line=cmd.raw)
+        else:
+            self.confirmed.append(f"{cmd.as_written} (skipped: {why})")
+            self.print(f"  SKIPPED {cmd.raw}: {why}")
+            self._log("stale_skipped", line=cmd.raw, reason=why)
         self._finish_timing(timing)
 
     async def _finalize(self, cmd: Command, assessed: Verdict) -> Verdict:
@@ -1348,6 +1607,7 @@ class Brain:
         frame: Frame,
         assessment: asyncio.Task | None = None,
         plan: dict | None = None,
+        rev: int | None = None,
     ) -> None:
         """Gate and run one line. `plan` is the `_plan(cmd)` the caller made
         for `assessment`; a fast line checked again gets the same keywords."""
@@ -1365,6 +1625,19 @@ class Brain:
             return
         if "stroke_checked" not in timing.extra and self.skips_past_stroke_limit(cmd, timing, assessment):
             return
+        if cmd.verb == "open" and self._open_key(cmd) == self._open_done:
+            # One request, one open: it was opened a moment ago, so the same
+            # line again is not sent (it would open a second window).
+            self._not_run(cmd)
+            if assessment is not None:
+                assessment.cancel()
+            await self.gate.finalize(cmd, Verdict("deny", "already opened"))
+            timing.dispatched_t = self.clock.now()
+            timing.extra["verdict"] = "deny"
+            self.confirmed.append(f"{cmd.as_written} (skipped: already opened in this task)")
+            self.feedback.append(f"{cmd.as_written} was not sent again: it is already open. Say done.")
+            self._finish_timing(timing)
+            return
         if cmd.verb in MUTATING and self._repeats(cmd):
             self._not_run(cmd)
             if assessment is not None:
@@ -1379,6 +1652,8 @@ class Brain:
             self.print(f"  SKIPPED {cmd.raw}: repeated")
             self._log("repeat_skipped", line=cmd.raw)
             self._finish_timing(timing)
+            return
+        if await self._ledger_skip(cmd, timing, assessment, frame):
             return
         self._showed = True
         if cmd.verb == "inspect":
@@ -1402,8 +1677,21 @@ class Brain:
         if cmd.verb == "task":
             self._task_cmd(cmd)
         elif cmd.verb == "say":
+            # 026-B5 review round 2, finding 9, and fix round 3: the brain
+            # decides what its words are and tags them in the protocol:
+            # progress, question or answer. A say is a question back when it
+            # ends with "?", an answer only when the turn's planner marked it
+            # the final say of a factual task (right before done or plain
+            # text), and progress otherwise. The client never infers it.
+            say_kind = cmd.args.get("say_kind") or self._say_kind(cmd.args["text"], getattr(cmd, "full_text", None))
+            cmd = replace(cmd, args={**cmd.args, "say_kind": say_kind})
             self.print(f'say: "{cmd.args["text"]}"')
             self.said.append(cmd.args["text"])
+            # 026-B5 review, finding 7: a say that asks the person a question
+            # back (and the request itself was a task, not a question) ends
+            # the turn for good; the answer arrives while the panel listens.
+            if say_kind == "question":
+                self._turn_question = True
         elif cmd.verb in ("answer", "el_answer"):
             self.print(f"answer: {len(cmd.args['text'])} chars")
             self.said.append(cmd.args["text"])
@@ -1418,7 +1706,7 @@ class Brain:
             assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context, **plan))
         mouse = cmd.verb in ("hold", "release") and cmd.args.get("key") == "mouse"
         hold_at = self._hold_points.pop(id(cmd), None) if mouse and cmd.verb == "hold" else None
-        held = set(self.gate.held)  # restored if a stop skips this line after finalize
+        held = self._gate_mark()  # restored if a stop or a new request skips this line after finalize
         if mouse and cmd.verb == "hold" and hold_at is None:
             # With no known point, a refused release could not move back to
             # where the button went down: refuse the hold instead.
@@ -1453,6 +1741,14 @@ class Brain:
                 self._planned_held.discard("mouse")  # the button never went down
             self._not_run(cmd)  # the planned focus never happened
             self._stop_on_refused(cmd, f"{cmd.verb} denied")  # after the let-go above, which a stop would skip
+            return
+        if rev is not None and rev != self._request_rev and cmd.verb != "release":
+            # The request changed while this line waited for the gate (a confirmation the person answered): it
+            # belongs to the old request, the answer does not carry over, and it is not sent.
+            if cmd.verb == "done":
+                self._done_summary = None
+            self._stale_dropped = True
+            self._skip_stopped(cmd, timing, held, why="the request changed after it was planned")
             return
         self._send_to = None
         refocus_error = await self._refocus(cmd)
@@ -1489,6 +1785,10 @@ class Brain:
                 timing.extra["risk"] = round(verdict.risk, 3)
             if verdict.action == "deny":
                 res = ExecResult(cmd, error=f"denied: {verdict.reason}")
+            elif rev is not None and rev != self._request_rev and cmd.verb != "release":
+                self._stale_dropped = True  # the request changed during the re-check: the old line is not re-sent
+                self._skip_stopped(cmd, timing, held, why="the request changed after it was planned")
+                return
             elif self._stopping():
                 self._skip_stopped(cmd, timing, held)  # stopped during the re-check: no re-send
                 return
@@ -1533,11 +1833,20 @@ class Brain:
         if cmd.verb == "note" and res.error is None:
             self.tasks.note_for(note_task_id, cmd.args["text"])
         if cmd.verb == "open" and res.error is None:
+            self._open_done = self._open_key(cmd)
             # A URL names a resource, not the browser or mail app that handles it.
             if SCHEME.match(cmd.args["text"].strip()):
                 self._opened = None
             else:
                 self._opened = res.opened_app or cmd.args["text"]
+            if self.cfg.background and res.opened_kind == "app":
+                # Background never brings an app forward, so the next
+                # screenshot still shows the old app in front. Without this a
+                # model opened the app again and again ("switch to safari"
+                # repeated for 23 s, public benchmark).
+                self.feedback.append(BACKGROUND_OPENED.format(line=cmd.as_written))
+        elif res.error is None and cmd.verb in MUTATING:
+            self._open_done = None  # something else was done since: opening again is a new request
         if res.error:
             timing.extra["error"] = res.error
             self._not_run(cmd)
@@ -1751,6 +2060,10 @@ class Brain:
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = frames[-1]
         self.draw_budget.new_turn()
+        # The action ledger (issue #11): keep the current step identity across
+        # turns; a fresh id is only allocated for a distinct occurrence.
+        if hasattr(self.executor, "begin_turn"):
+            self.executor.begin_turn(frame.seq)
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
@@ -1783,6 +2096,8 @@ class Brain:
             )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
+        self._amended = False  # no await between this and reading self.task below
+        planned_rev = self._request_rev  # the request revision this turn's lines are planned under
         parts = dict(
             task=self.task,
             frame=frame,
@@ -1805,9 +2120,21 @@ class Brain:
         )
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
-        logged = build_context(
-            **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
-        )
+        logged = {**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
+        if self.is_spoken():
+            logged["task"] = self._speech_mark(self.task)
+            logged["confirmed"] = [self._redact_history(c) for c in self.confirmed]
+            logged["feedback"] = [self._speech_mark(f) if f in self._speech_notes else f for f in self.feedback]
+            # The task list carries the request as the task's title.
+            logged["tasks_summary"] = re.sub(
+                r"(?m)^(#\d+ \[[^\]]*\] )(.*?)(?=\n#\d+ \[|\Z)",
+                lambda m: m.group(1) + self._speech_mark(m.group(2)),
+                self.tasks.summary(),
+                flags=re.S,
+            )
+        # An utterance is speech by definition; a typed task has none.
+        logged["transcript"] = [self._speech_mark(u) for u in self.transcript]
+        logged = build_context(**logged)
         self.feedback = []
         images = list(frames) + self.extra_images
         self.extra_images = []
@@ -1823,6 +2150,15 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
+        # 026-B5: in acting modes a model that accepts tools gets the acting
+        # tools and an acting-first instruction, so it does the task instead
+        # of answering in chat. The tools speak this session's coordinate
+        # space: Gemini and the other norm1000 adapters point on the 0-1000
+        # grid, not in pixels (026-B5 review, finding 11).
+        tool_mode = not self.cfg.dry_run and not self.cfg.guide and getattr(self.provider, "supports_tools", False)
+        tools = list(acting_tools(self.space)) if tool_mode else []
+        if tool_mode:
+            prompt += TOOLS_INSTRUCTION
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
@@ -1848,10 +2184,19 @@ class Brain:
                 item = await queue.get()
                 if item is None:
                     return
-                cmd, timing, assessment, plan = item
+                cmd, timing, assessment, plan, rev = item
                 if self._hold is not None:
                     await self._hold.wait()  # an overlapped step_done may still end the task
-                await self._dispatch(cmd, timing, frame, assessment, plan)
+                if rev != self._request_rev and cmd.verb != "release":
+                    # The person's words changed the request after this line was planned: it belongs to the old
+                    # request and is not sent (lines already sent stay sent; a let-go always runs). The next turn
+                    # plans again with the amended request.
+                    if assessment is not None:
+                        assessment.cancel()
+                    self._stale_dropped = True
+                    self._skip_stopped(cmd, timing, why="the request changed after it was planned")
+                    continue
+                await self._dispatch(cmd, timing, frame, assessment, plan, rev)
                 if self.killswitch.stopped or timing.extra.get("skipped"):
                     continue  # the lines left in the queue are skipped as interrupted
                 if cmd.verb in MUTATING and timing.extra.get("verdict") != "deny":
@@ -1867,48 +2212,123 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        stream = self.provider.stream(
+            messages,
+            images=images,
+            max_tokens=self.cfg.max_tokens,
+            **({"tools": tools} if tool_mode else {}),
+        )
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
 
         done_queued = False
+        cut = ""
+        # A rejected line stops the rest of its reply: the lines after it were
+        # written on the assumption that it ran (`type #7 "..."` refused, then
+        # `press return` submits what the field already held). They are
+        # skipped like lines after `done`; the turn goes on.
+        rejected = False
+        skipped: list[str] = []
+        question_queued = False
+        # 026-B5 fix round 3, finding 9: a say on a factual task is held back
+        # until the next command (or the end of the turn) says whether it is
+        # the final say right before done (an answer) or an earlier word
+        # while working (progress).
+        pending_say: list = []
 
-        def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued
+        def enqueue(p, now: float, ls: float | None, say_kind: str | None = None) -> None:
+            nonlocal n_cmds, done_queued, question_queued
+            n_cmds += 1
+            self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
+            if say_kind is not None:
+                p = replace(p, args={**p.args, "say_kind": say_kind})
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
+            t = ActionTiming(
+                turn=turn,
+                index=n_cmds,
+                command=p.raw,
+                frame_t=obs_t,
+                request_t=request_t,
+                headers_t=headers_t,
+                line_start_t=ls if ls is not None else now,
+                line_done_t=now,
+            )
+            self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
+            context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+            plan = self._plan(p)
+            assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
+            assessments.append(assessment)
+            queue.put_nowait((p, t, assessment, plan, planned_rev))
+            if p.verb == "done":
+                done_queued = True
+            elif (
+                p.verb == "say"
+                and (p.args.get("say_kind") or self._say_kind(p.args["text"], getattr(p, "full_text", None)))
+                == "question"
+            ):
+                question_queued = True
+
+        def flush_pending(kind: str = "progress") -> None:
+            nonlocal pending_say
+            if not pending_say:
+                return
+            p, now, ls = pending_say.pop()
+            enqueue(p, now, ls, say_kind=kind)
+
+        def handle(parsed: list, now: float, ls: float | None) -> None:
+            nonlocal n_cmds, done_queued, rejected, pending_say
             for p in parsed:
                 if done_queued:
                     # `done` ends the turn: lines the model wrote after it never run.
                     self.print(f"ignored after done: {p.raw}")
                     self._log("after_done", turn=turn, raw=p.raw)
                     continue
+                if rejected:
+                    self.print(f"skipped after a rejected line: {p.raw}")
+                    self._log("after_rejected", turn=turn, raw=p.raw)
+                    skipped.append(p.raw)
+                    continue
+                if question_queued:
+                    # 026-B5 review round 2, finding 7: ask_user (a question
+                    # back to the person) ends the turn. Commands the model
+                    # wrote after it in the same reply never run, and the drop
+                    # is logged.
+                    self.print(f"ignored after ask_user: {p.raw}")
+                    self._log("after_ask", turn=turn, raw=p.raw)
+                    continue
                 if isinstance(p, Rejected):
+                    if pending_say:
+                        flush_pending("progress")
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     self._log("rejected", raw=p.raw, reason=p.reason)
+                    rejected = True
                     continue
-                n_cmds += 1
-                self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
-                t = ActionTiming(
-                    turn=turn,
-                    index=n_cmds,
-                    command=p.raw,
-                    frame_t=obs_t,
-                    request_t=request_t,
-                    headers_t=headers_t,
-                    line_start_t=ls if ls is not None else now,
-                    line_done_t=now,
-                )
-                self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
-                context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
-                plan = self._plan(p)
-                assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
-                assessments.append(assessment)
-                queue.put_nowait((p, t, assessment, plan))
-                if p.verb == "done":
-                    done_queued = True
+                if p.verb == "say":
+                    if self._say_kind(p.args["text"], getattr(p, "full_text", None)) == "question":
+                        # A question back is never an answer: it ends the
+                        # reply for good and waits for the person's answer.
+                        flush_pending("progress")
+                        enqueue(p, now, ls, say_kind="question")
+                    elif is_question_request(self.task):
+                        flush_pending("progress")
+                        pending_say.append((p, now, ls))
+                    else:
+                        flush_pending("progress")
+                        enqueue(p, now, ls, say_kind="progress")
+                    continue
+                if pending_say:
+                    # A held say is the final say (answer) only when `done`
+                    # immediately follows it and its text reads as an answer;
+                    # a filler line stays progress. Anything else came earlier.
+                    if p.verb == "done":
+                        text = pending_say[-1][0].args["text"]
+                        flush_pending("answer" if _is_answer_text(text) else "progress")
+                    else:
+                        flush_pending("progress")
+                enqueue(p, now, ls)
 
         guard = StreamGuard()
         try:
@@ -1950,8 +2370,45 @@ class Brain:
                     # A stream of role or usage events can end normally. Sending
                     # the screen again with command feedback would waste a turn.
                     raise ProviderError("the planner returned no text")
+                elif getattr(getattr(self.provider, "timing", None), "truncated", False) and parser.buffer.strip():
+                    # The reply stopped at the token limit in the middle of a
+                    # line: `click 640 300` cut to `click 640 3` is a valid
+                    # command the model never meant. The finished lines ran.
+                    cut = parser.buffer.strip()
+                    parser.buffer = ""
+                    self.print(f"reply cut at the token limit: {cut[:80]!r} did not run")
+                    self._log("reply_cut", turn=turn, raw=cut)
+                    self.feedback.append(
+                        f"Your reply was cut off at the token limit, so its last line {cut[:80]!r} did not run. "
+                        "Resend that command, and keep replies shorter."
+                    )
                 else:
                     handle(parser.flush(), self.clock.now(), line_start)
+                    flush_pending("progress")
+                    # 026-B5: a model with acting tools sometimes replies in
+                    # plain text. A question back to the person, or an answer
+                    # to a question the person asked, is shown as a say line
+                    # (the app keeps listening for the answer or shows the
+                    # answer card). Plain text for an action task stays
+                    # feedback, so it never becomes an answer card.
+                    reply = " ".join("".join(text_parts).split())
+                    if tool_mode and n_cmds == 0 and reply and not self._stopping():
+                        question_back = looks_like_question(reply)
+                        if question_back or is_question_request(self.task):
+                            said = parse_line(
+                                f"say {quote(reply)}",
+                                width=frame.width,
+                                height=frame.height,
+                                elements=table if table else None,
+                            )
+                            if isinstance(said, Command):
+                                handle([said], self.clock.now(), line_start)
+                                self._plain_answer = not question_back
+                                if not question_back:
+                                    # A plain-text answer ends the task: it is
+                                    # the final say of a factual task, unless
+                                    # it is only a progress filler.
+                                    flush_pending("answer" if _is_answer_text(reply) else "progress")
             queue.put_nowait(None)
             await disp_task
         except (asyncio.CancelledError, Exception) as exc:
@@ -1995,7 +2452,13 @@ class Brain:
             reordered_chunks=guard.reordered,
             restarts=guard.restarts,
         )
-        if n_cmds == 0:
+        if skipped:
+            shown = "; ".join(repr(raw[:80]) for raw in skipped[:5]) + ("; ..." if len(skipped) > 5 else "")
+            self.feedback.append(
+                f"The {len(skipped)} line(s) after the rejected line did not run: {shown}. "
+                "Look at the new screenshot and plan from there."
+            )
+        if n_cmds == 0 and not cut and not skipped:
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
             if parser.prose:
                 self.print(f"model prose (ignored): {parser.prose[-1][:160]!r}")
@@ -2008,6 +2471,53 @@ class Brain:
         """This turn said something and did nothing else: no action, no wait,
         no pointing or inspecting, no done."""
         return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task"}
+
+    async def _ledger_skip(self, cmd: Command, timing: ActionTiming, assessment: asyncio.Task | None, frame) -> bool:
+        """The client's action ledger (issue #11), when this executor keeps
+        step ids: the same step twice is sent once. Returns True when this
+        line must not run: its step is on its way, applied (the client
+        answered `already_applied`) or unknown (`uncertain`) — the planner
+        reads the screen, never the same click, type or launch twice.
+        A failed step is re-sent with the explicit `retry` flag while the
+        planner stays on it."""
+        begin = getattr(self.executor, "begin_step", None)
+        if begin is None or cmd.verb not in MUTATING:
+            return False
+        step_id = begin(cmd, frame.seq, frame)
+        if step_id is None:
+            return False  # a direct call outside any task: no ids, no ledger
+        state = self.executor.steps.get(step_id)
+        if state not in ("sent", "applied", "uncertain"):
+            return False
+        why = {
+            "sent": "the same step is already being applied",
+            "applied": "the client reports the step is already applied",
+            "uncertain": "the client cannot yet say whether the step ran",
+        }[state]
+        self._not_run(cmd)
+        if assessment is not None:
+            assessment.cancel()
+        await self.gate.finalize(cmd, Verdict("deny", why))
+        timing.dispatched_t = self.clock.now()
+        timing.extra["verdict"] = "deny"
+        timing.extra["ledger_skipped"] = state
+        self.confirmed.append(f"{cmd.as_written} (skipped: {why})")
+        self.feedback.append(
+            f"{cmd.as_written} was not sent again ({why}). Read the latest screenshot: the step's effect is "
+            "either already on screen or the step never ran; go on, or do it again as a new step."
+        )
+        self.print(f"  SKIPPED {cmd.raw}: {why}")
+        self._log("ledger_skipped", line=cmd.raw, state=state)
+        self._finish_timing(timing)
+        return True
+
+    def _say_kind(self, text: str, full_text: str | None = None) -> str:
+        """A say that ends with "?" is a question back to the person. Every
+        other say is progress here; the turn planner marks the final say of a
+        factual task as the answer (026-B5 fix round 3, finding 9). The
+        question is decided on the untruncated reply text when the display
+        copy was cut at MAX_REPLY_CHARS (fix round 4, finding 7)."""
+        return "question" if looks_like_question(full_text if full_text is not None else text) else "progress"
 
     def _repeats(self, cmd: Command) -> bool:
         """Record an action line; True when it should not run: the last two
@@ -2025,7 +2535,17 @@ class Brain:
         progress, not stuck."""
         acts = self._turn_actions
         if not acts:
+            # A refused line is never recorded as an action, so a planner that
+            # keeps writing one (`press win+r` in Background mode) used to burn
+            # every turn and end as max_turns with nothing sent (public #1226).
+            if self._refused_turn and not self.cfg.guide:
+                self._refused_streak += 1
+                if self._refused_streak >= REFUSED_TURNS_LIMIT:
+                    result.status = "stuck"
+                    result.error = f"{REFUSED_STUCK} in {self._refused_streak} turns in a row, so nothing ran"
+                    return True
             return False  # a turn without actions (say, wait) neither repeats nor resets
+        self._refused_streak = 0
         # Counted, not timed: a changed frame pushed during the turn can carry
         # the same clock reading as the turn's start where the clock is coarse.
         moved = changes0 is not None and getattr(self.ring, "changes", changes0) > changes0
@@ -2167,6 +2687,23 @@ class Brain:
                     )
             self._last_mutating_cmd = None
         return no_change
+
+    async def screen_moved(self) -> bool | None:
+        """After the last action line that ran: True when a changed frame
+        shows it (or one was counted since), False when newer frames came and
+        none changed, None when no newer frame came at all (cannot tell).
+        Waits at most app_response_timeout_s. Used where nothing else checks
+        the screen afterwards: an instant scroll (public benchmark, "scroll
+        down" reported done while the page stayed still)."""
+        if self._last_dispatch_t is None or self._seq_at_mutation is None:
+            return None
+        changed = await self.ring.wait_change_after(
+            self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=self._last_dispatch_client_t
+        )
+        if changed is not None or self._moved_since_mutation(self._last_posted_client_t):
+            return True
+        newest = self.ring.newest()
+        return False if newest is not None and newest.seq > self._seq_at_mutation else None
 
     def _moved_since_mutation(self, client_t: float | None) -> bool:
         """The ring counted a changed frame since the last click or Return.
@@ -2336,6 +2873,7 @@ class Brain:
         result = RunResult("max_turns")
         turn = 0
         reread = False  # this turn was already planned again after an unreadable reply (#1060)
+        blip_retried = False  # this turn was already planned again after a model blip
         while turn < self.cfg.max_turns:
             if self.killswitch.stopped:
                 result.status = "stopped"
@@ -2371,16 +2909,23 @@ class Brain:
                 # Overlap: the planner starts on the same frame while step_done
                 # judges it; the planner's commands wait for the answer.
                 self._hold = asyncio.Event()
+                judged_rev = self._request_rev
                 early = asyncio.create_task(self._early_done())
             self._turn_mutated = False
             self._inspected = self._showed = self._refused_turn = False
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
             self._turn_verbs = set()
+            self._stale_dropped = False
             self._turn_actions, self._repeat_blocked = [], []
             changes0 = getattr(self.ring, "changes", None)
             self._model_failed = False
             self._turn_commands = 0
+            # _turn hands these to the model and clears them; a turn planned
+            # again after a model blip gets them back.
+            feedback_before, images_before = list(self.feedback), list(self.extra_images)
+            self._plain_answer = False
+            self._turn_question = False
             turn_task = asyncio.create_task(self._turn(turn))
             if early is not None:
                 try:
@@ -2389,7 +2934,12 @@ class Brain:
                     turn_task.cancel()
                     await asyncio.gather(turn_task, return_exceptions=True)
                     raise
-                if p is not None and p >= self.cfg.early_done_threshold:
+                if (
+                    p is not None
+                    and p >= self.cfg.early_done_threshold
+                    and not self._amended
+                    and self._request_rev == judged_rev  # a verdict on the old request is not a verdict
+                ):
                     turn_task.cancel()
                     await asyncio.gather(turn_task, return_exceptions=True)
                     self._hold = None
@@ -2418,7 +2968,31 @@ class Brain:
                     )
                     turn -= 1  # the same turn again
                     continue
+                wait = blip_delay(exc) if self._model_failed else None
+                if wait is not None and not blip_retried and self._turn_commands == 0 and not self.killswitch.stopped:
+                    # A model blip (busy, a 5xx, a timeout, a dropped stream)
+                    # before any line of this turn went to the dispatcher:
+                    # nothing ran, so planning the turn once more is safe.
+                    # Once per turn; a second failure ends the run below.
+                    blip_retried = True
+                    self.print(
+                        f"model call failed ({error_text(exc, limit=200)}); trying this turn once more in {wait:g} s"
+                    )
+                    self._log("turn_retry", turn=turn, error=error_text(exc, limit=500), wait_s=wait)
+                    await self._blip_sleep(wait)
+                    if self.killswitch.stopped:
+                        result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                        break
+                    # The failed call took the previous turn's feedback and
+                    # extra pictures with it: the same turn gets them again.
+                    self.feedback = feedback_before + [f for f in self.feedback if f not in feedback_before]
+                    self.extra_images = images_before + self.extra_images
+                    turn -= 1  # the same turn again
+                    continue
                 result.status, result.error = "error", error_text(exc)
+                if self._model_failed and (step := next_step(exc)):
+                    tried = " after one retry" if blip_retried else ""
+                    result.error = f"{step} (the model call failed{tried}: {error_text(exc, limit=200)})"
                 if unreadable and reread:
                     result.error = (
                         "the model server could not read the model's reply twice in a row, so the task "
@@ -2427,11 +3001,18 @@ class Brain:
                 if self._model_failed:
                     result.failed_model = str(getattr(self.provider, "name", "") or "the model")[:80]
                 break
-            reread = False
+            reread = blip_retried = False
             result.commands += n
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
                 break
+            if self._stale_dropped and self._amended:
+                # Lines (a done among them) planned for the old request were dropped and the amendment is still
+                # unread: this turn did not plan the request, so it does not use up a turn of the limit.
+                self._done_summary = None
+                self._log("amend_replan", turn=turn)
+                turn -= 1
+                continue
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
                 # Answered (or nothing more to look at): the user acts next.
                 # Nothing changed on screen, so there is nothing to verify.
@@ -2440,15 +3021,35 @@ class Brain:
                 result.status = "done"
                 result.summary = self._done_summary or " ".join(self.said[-2:]) or "answered"
                 break
+            if self._turn_question:
+                # 026-B5 review, finding 7: a clarification is a terminal turn
+                # outcome even when the same turn ran actions first: the
+                # client opens its microphone for the answer while anything
+                # planned after the question would race it. The answer
+                # continues this task (the server binds it to the question).
+                result.status, result.summary = "asked", self.said[-1] if self.said else ""
+                self._log("asked", turn=turn, said=result.summary)
+                break
             if self._done_summary is None and self._asked():
                 # The model needs the user (the prompt says: use say). Another
                 # turn would only ask again on the same screen; the user
-                # answers with a new request.
+                # answers with a new request. A plain-text answer to the
+                # person's question is a finished task, not a question back.
+                if self._plain_answer:
+                    result.status, result.summary = "done", self.said[-1] if self.said else ""
+                    self._log("answered", turn=turn, said=result.summary)
+                    break
                 result.status, result.summary = "asked", self.said[-1]
                 self._log("asked", turn=turn, said=self.said[-1])
                 break
             if self._done_summary is not None:
+                if self._amended and turn < self.cfg.max_turns:
+                    # The request changed while this turn was being planned; the model has not seen the new words.
+                    self._done_summary = None
+                    self._log("amend_not_done", turn=turn)
+                    continue
                 summary = self._done_summary
+                judged_rev = self._request_rev
                 acted = self._last_mutating_cmd is not None
                 if (self.cfg.verify_done or acted) and await self._settle():
                     # The done turn's own action changed nothing on screen
@@ -2457,7 +3058,7 @@ class Brain:
                     self._log("done_check", ok=False, reason="no visible change after the last action")
                     self.feedback.append(
                         "You wrote done, but your last action changed nothing on screen, so it did not take "
-                        "effect. If the task was already complete before it, reply with done alone; "
+                        'effect. If the task was already complete before it, reply with done "already complete"; '
                         "otherwise try another way."
                     )
                     if self._after_repeat(changes0, result):
@@ -2469,6 +3070,11 @@ class Brain:
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
                     break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
+                if self._request_rev != judged_rev and turn < self.cfg.max_turns:
+                    # The request changed while the verifier judged the old one: its verdict does not count.
+                    self._done_summary = None
+                    self._log("amend_not_done", turn=turn)
+                    continue
                 result.verified_p = p
                 if self.cfg.verify_done and not self.cfg.dry_run and p is None:
                     # The action may have succeeded. A missing verdict is no reason to repeat it.
@@ -2533,11 +3139,13 @@ class Brain:
 def timing_table(timings: list[ActionTiming]) -> str:
     cols = ["observation", "transport", "inference", "line", "dispatch", "app_response", "feedback", "total"]
     short = ["obs", "net", "inf", "line", "disp", "app", "fb", "total"]
-    head = f"{'#':>5}  {'command':<34}" + "".join(f"{s:>7}" for s in short)
+    head = pad("#", 5, ">") + "  " + pad("command", 34) + "".join(pad(s, 7, ">") for s in short)
     rows = [head, "-" * len(head)]
     for t in timings:
         c = t.clocks()
-        cells = "".join(f"{'-' if c[k] is None else f'{c[k]:.0f}':>7}" for k in cols)
-        cmd = t.command if len(t.command) <= 34 else t.command[:31] + "..."
-        rows.append(f"{t.turn}.{t.index:<3}  {cmd:<34}{cells}")
+        cells = "".join(pad("-" if c[k] is None else f"{c[k]:.0f}", 7, ">") for k in cols)
+        # By columns, not characters: a CJK command is twice as wide as it is
+        # long, and cutting it by length pushes every number out of its column.
+        cmd = pad(truncate(t.command, 34), 34)
+        rows.append(pad(f"{t.turn}.{t.index}", 5) + "  " + cmd + cells)
     return "\n".join(rows)

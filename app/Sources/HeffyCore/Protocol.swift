@@ -6,6 +6,10 @@ public enum EventType {
     public static let sessionCreate = "session.create"
     public static let inputTextAppend = "input.text.append"
     public static let inputAudioEnd = "input.audio.end"
+    /// Follow-up answer recording to a question back (origin follow_up, bound).
+    public static let inputFollowupStart = "input.followup.start"
+    public static let inputFollowupEnd = "input.followup.end"
+    public static let inputFollowupCancel = "input.followup.cancel"
     public static let commandResults = "computer.command.results"
     public static let inputNack = "computer.input.nack"
     public static let taskActivate = "task.activate"
@@ -755,7 +759,7 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
 }
 
 public enum Heffy {
-    public static let version = "0.2.0"
+    public static let version = "0.2.6"
     public static let clientName = "Heffy.app/0.2"
     /// Value put in kCGEventSourceUserData on every event Heffy posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.

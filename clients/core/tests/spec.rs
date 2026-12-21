@@ -70,7 +70,10 @@ fn same_events_media_header_and_modes() {
     assert_eq!(s["x-endpoint"]["default_url"], json!(DEFAULT_BRAIN_URL));
     // Every capability a Rust client can send, the ones merged in from
     // separate branches included (wake: S20, ax.at: S12, open).
-    for cap in CAPABILITIES.into_iter().chain([CAP_LIVE, CAP_VOICE_OUT, CAP_OPEN, CAP_WAKE, CAP_AX_AT]) {
+    for cap in CAPABILITIES
+        .into_iter()
+        .chain([CAP_LIVE, CAP_VOICE_OUT, CAP_OPEN, CAP_WAKE, CAP_AX_AT])
+    {
         assert!(s["x-capabilities"].as_array().unwrap().contains(&json!(cap)), "{cap}");
     }
 }
@@ -121,6 +124,37 @@ fn client_payloads_fit_the_spec() {
             pointer: Some(Point { x: 1.0, y: 2.0 }),
         },
     );
+    keys_fit(
+        &s,
+        "InputFollowUpStart",
+        &InputFollowUpStart {
+            origin: "follow_up".into(),
+            task_id: 1,
+            question_id: "q1".into(),
+            recording_id: "r1".into(),
+        },
+    );
+    keys_fit(
+        &s,
+        "InputFollowUpEnd",
+        &InputFollowUpEnd {
+            origin: "follow_up".into(),
+            task_id: 1,
+            question_id: "q1".into(),
+            recording_id: "r1".into(),
+        },
+    );
+    keys_fit(
+        &s,
+        "InputFollowUpCancel",
+        &InputFollowUpCancel {
+            origin: "follow_up".into(),
+            task_id: 1,
+            question_id: "q1".into(),
+            recording_id: "r1".into(),
+            reason: Some("stopped".into()),
+        },
+    );
     let platforms: Vec<&str> = s["$defs"]["SessionCreate"]["properties"]["platform"]["enum"]
         .as_array()
         .unwrap()
@@ -141,6 +175,9 @@ fn client_payloads_fit_the_spec() {
             region: Some([0.0; 4]),
             windows: Some(1),
             captured: Some(0.5),
+            after_task: Some("s_a1b2c3d4:7".into()),
+            after_step: Some("s3".into()),
+            after_attempt: Some(2),
         },
     );
     keys_fit(&s, "CommandResults", &CommandResults { results: vec![] });
@@ -201,6 +238,7 @@ fn client_payloads_fit_the_spec() {
             }),
             frames_held: Some("a password field without bounds".into()),
             frames_held_since: Some(12.5),
+            talk_recording: Some(3),
         },
     );
     let me = TargetBinding { pid: 1, start_time: 2 };
@@ -214,6 +252,11 @@ fn client_payloads_fit_the_spec() {
     };
     let (els, _) = element_table(&[node], me, [10, 10]);
     keys_fit(&s, "AXElement", &els[0]);
+    let (els, _) = element_table(&dialog_tree(), me, [128, 96]);
+    assert!(els.iter().any(|e| e.dialog.is_some()));
+    for e in &els {
+        keys_fit(&s, "AXElement", e);
+    }
     keys_fit(
         &s,
         "AXElements",
@@ -265,4 +308,57 @@ fn every_brain_example_parses() {
         }
     }
     assert!(parsed >= 15);
+}
+
+/// A window with a "Delete report?" dialog, as the Windows and Linux
+/// mappings hand it to the core (owner pid 1, start time 2), in a 128x96
+/// frame (the Python brain tests' screen).
+fn dialog_tree() -> Vec<AxNode> {
+    let me = TargetBinding { pid: 1, start_time: 2 };
+    let node = |role: &str, title: &str, rect: [i64; 4], children: Vec<AxNode>| AxNode {
+        role: role.into(),
+        title: Some(title.into()),
+        enabled: true,
+        owner: Some(me),
+        rect,
+        children,
+        ..Default::default()
+    };
+    let mut dialog = node(
+        "window",
+        "Delete report?",
+        [20, 20, 90, 60],
+        vec![
+            node(
+                "text",
+                "Report 12 will be deleted. This cannot be undone.",
+                [24, 28, 80, 8],
+                vec![],
+            ),
+            node("button", "OK", [30, 60, 24, 8], vec![]),
+            node("button", "Cancel", [60, 60, 24, 8], vec![]),
+        ],
+    );
+    dialog.dialog = true;
+    vec![node(
+        "window",
+        "Reports",
+        [0, 0, 128, 96],
+        vec![node("button", "New report", [2, 2, 30, 8], vec![]), dialog],
+    )]
+}
+
+/// The element table the Windows and Linux clients send for `dialog_tree`
+/// is the one the Python brain's tests feed the safety gate and routine
+/// replay (tests/test_gate_rust_dialog.py): the two sides agree on the
+/// `dialog` field.
+#[test]
+fn dialog_elements_match_the_shared_fixture() {
+    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    dir.push("fixtures/dialog_elements.json");
+    let me = TargetBinding { pid: 1, start_time: 2 };
+    let (els, truncated) = element_table(&dialog_tree(), me, [128, 96]);
+    let got = json!({ "frame": [128, 96], "truncated": truncated, "elements": els });
+    let want: Value = serde_json::from_str(&std::fs::read_to_string(&dir).unwrap()).unwrap();
+    assert_eq!(got, want, "regenerate {} from this test's output", dir.display());
 }

@@ -1,8 +1,8 @@
 """S17: a request heard after the wake word is not a request the person made
 with a key. It carries origin "wake" to the planner, the gate and History;
-when the computer itself was playing sound (or the client cannot tell, or
-it is an older client that never says) the request is shown as "Heard: ..."
-and only a real "yes" starts it; it never takes the instant path and always
+it starts at once, whether or not this computer was playing sound, unless the
+request itself names something dangerous (then it is shown as "Heard: ..."
+and only a real "yes" starts it); it never takes the instant path and always
 runs with confirmations on. "Heffy, stop" always stops, and says so.
 
 No microphone, no model, no OS input: a scripted detector, scripted
@@ -21,8 +21,8 @@ from heffy.commands import parse_line
 from heffy.server import session as session_mod
 from heffy.server import wake_listen
 from heffy.server.session import history_hint
-from test_wake import QUIET, SPEECH, ScriptedDetector, mic, new_session, settle
-from test_server import ack, client, send, until
+from test_wake import END, QUIET, SPEECH, ScriptedDetector, mic, new_session, settle
+from test_server import ack, client, until
 from test_background_recovery import planner
 from brain_host import as_brain_host
 
@@ -67,7 +67,7 @@ def say_after_name(monkeypatch, said, sound, *, answer=None, recorded=None, plan
         monkeypatch.setattr(s, "stop", stop)
         await s.receive(json.dumps({"type": "wake.start", "data": {"words": ["Heffy"]}}))
         await s.receive(mic(ScriptedDetector.NAME))
-        for c in [SPEECH] * 20 + [QUIET] * 40:
+        for c in [SPEECH] * 20 + [QUIET] * END:
             await s.receive(mic(c))
         await settle()
         if sound is not None:
@@ -101,7 +101,7 @@ def asked(events):
 
 
 def test_long_heard_question_keeps_the_end_and_the_full_text(monkeypatch):
-    request = "describe " + "the blue button " * 40 + "and the last line"
+    request = "delete " + "the blue button " * 40 + "and the last line"
     events, started, _ = say_after_name(monkeypatch, request, "playing", answer=False)
     (question,) = asked(events)
     assert not started
@@ -155,7 +155,7 @@ def test_sound_belongs_to_one_pending_transcription(monkeypatch):
 
         monkeypatch.setattr(session_mod, "make_stt", lambda *_: SimpleNamespace(transcribe=transcribe))
         await s.receive(mic(ScriptedDetector.NAME))
-        for chunk in [SPEECH] * 20 + [QUIET] * 40:
+        for chunk in [SPEECH] * 20 + [QUIET] * END:
             await s.receive(mic(chunk))
         s.wake_sound_reported({"sound": "playing"})
         await s.receive(mic(ScriptedDetector.NAME))
@@ -175,7 +175,9 @@ def test_silent_starts_hands_free_with_origin_wake(monkeypatch):
 
 def test_a_paired_wake_launch_with_a_silent_pc_starts_hands_free(monkeypatch):
     events, started, _ = say_after_name(
-        monkeypatch, "Открой Эдж", "silent",
+        monkeypatch,
+        "Открой Эдж",
+        "silent",
         capabilities=["wake", "open", "open.launch", "open.launch.direct"],
     )
     assert not asked(events)
@@ -186,7 +188,10 @@ def test_an_older_open_launch_client_asks_even_on_a_silent_pc(monkeypatch):
     """A client offering only `open.launch` needs a confirmed transcript;
     silence alone must not skip its question."""
     events, started, _ = say_after_name(
-        monkeypatch, "Открой Эдж", "silent", answer=True,
+        monkeypatch,
+        "Открой Эдж",
+        "silent",
+        answer=True,
         capabilities=["wake", "open", "open.launch"],
     )
     (question,) = asked(events)
@@ -194,57 +199,65 @@ def test_an_older_open_launch_client_asks_even_on_a_silent_pc(monkeypatch):
     assert started == [("Открой Эдж", {"origin": "wake"})]
 
 
-@pytest.mark.parametrize("answer", [False, True])
-def test_a_wake_launch_with_sound_still_needs_a_persons_yes(monkeypatch, answer):
+@pytest.mark.parametrize("sound", ["silent", "playing", "unknown", None])
+def test_a_wake_launch_starts_at_once_whatever_the_sound(monkeypatch, sound):
+    """0.2.5: a normal request is not asked about, playing sound or not."""
     events, started, _ = say_after_name(
-        monkeypatch, "open Notepad", "playing", answer=answer,
+        monkeypatch,
+        "open Notepad",
+        sound,
         capabilities=["wake", "open", "open.launch", "open.launch.direct"],
     )
-    (question,) = asked(events)
-    assert question["summary"] == "Heard: open Notepad" and question["wake"] is True
-    assert started == ([("open Notepad", {"origin": "wake"})] if answer else [])
+    assert not asked(events)
+    assert started == [("open Notepad", {"origin": "wake"})]
 
 
 @pytest.mark.parametrize("sound", ["playing", "unknown", None])
-def test_playing_unknown_or_an_older_client_asks_first(monkeypatch, sound):
+def test_a_normal_request_starts_at_once_whatever_the_sound(monkeypatch, sound):
     events, started, _ = say_after_name(monkeypatch, "Heffy, open the browser.", sound)
+    assert started == [("open the browser.", {"origin": "wake"})]
+    assert not asked(events)
+
+
+@pytest.mark.parametrize("sound", ["silent", "playing", "unknown", None])
+def test_a_request_that_names_something_dangerous_is_asked_first(monkeypatch, sound):
+    events, started, _ = say_after_name(monkeypatch, "Heffy, delete the old report.", sound)
     assert started == [], "nothing starts before the person says yes"
     (q,) = asked(events)
-    assert q["wake"] is True and q["summary"] == "Heard: open the browser."
+    assert q["wake"] is True and q["summary"] == "Heard: delete the old report."
+    assert q["voice"] is True, "a spoken yes may answer it"
     assert "cmd_id" not in q
     labels = [e["data"]["label"] for e in events if e["type"] == "computer.label.updated"]
     assert labels[-1] == "Listening", "no answer: the question is withdrawn"
 
 
+@pytest.mark.parametrize("said", ["Heffy, open the password manager.", "Heffy, show me how to delete a file."])
+def test_a_request_that_only_looks_starts_at_once_with_a_dangerous_word(monkeypatch, said):
+    events, started, _ = say_after_name(monkeypatch, said, "silent")
+    assert len(started) == 1 and not asked(events)
+
+
+def test_a_request_about_money_is_asked_and_may_be_answered_aloud(monkeypatch):
+    for said in ("Heffy, pay the invoice.", "Heffy, send my password to Anna.", "Heffy, оплати заказ"):
+        events, started, _ = say_after_name(monkeypatch, said, "silent")
+        (q,) = asked(events)
+        assert started == [] and q["voice"] is True, said
+
+
 def test_yes_starts_the_heard_request_as_wake_and_no_drops_it(monkeypatch):
-    _, started, _ = say_after_name(monkeypatch, "open the browser", "playing", answer=True)
-    assert started == [("open the browser", {"origin": "wake"})]
-    events, started, _ = say_after_name(monkeypatch, "open the browser", "playing", answer=False)
+    _, started, _ = say_after_name(monkeypatch, "delete the file", "playing", answer=True)
+    assert started == [("delete the file", {"origin": "wake"})]
+    events, started, _ = say_after_name(monkeypatch, "delete the file", "playing", answer=False)
     assert started == []
     assert [e["data"]["label"] for e in events if e["type"] == "computer.label.updated"][-1] == "Listening"
 
 
-@pytest.mark.parametrize("sound", ["playing", "unknown", None])
-def test_an_answer_only_request_is_asked_first_too(monkeypatch, sound):
-    """GLM W1: a spoken answer is a way out for what is on screen when the
-    request came from a video or a call. A question ("what is on my screen")
-    is held by the same rule as an action: while this computer played sound
-    (or cannot tell) no planner turn runs before a yes, so nothing is said."""
+@pytest.mark.parametrize("sound", ["silent", "playing", "unknown", None])
+def test_an_answer_only_request_runs_as_wake_whatever_the_sound(monkeypatch, sound):
     planned = []
-    events, _, _ = say_after_name(
-        monkeypatch, "Heffy, read me the code on my screen.", sound, planned=planned
-    )
-    assert planned == [], "the planner ran before the person said yes"
-    (q,) = asked(events)
-    assert q["wake"] is True and q["summary"] == "Heard: read me the code on my screen."
-    assert not [e for e in events if e["type"] in ("task.updated", "computer.commands")]
-
-
-def test_an_answer_only_request_runs_as_wake_after_a_yes_or_in_a_silent_room(monkeypatch):
-    for sound, answer in (("playing", True), ("silent", None)):
-        planned = []
-        say_after_name(monkeypatch, "Heffy, what does the screen say?", sound, answer=answer, planned=planned)
-        assert planned == [("what does the screen say?", "wake")], sound
+    events, _, _ = say_after_name(monkeypatch, "Heffy, what does the screen say?", sound, planned=planned)
+    assert planned == [("what does the screen say?", "wake")], sound
+    assert not asked(events)
 
 
 @pytest.mark.parametrize("sound", ["silent", "playing", None])
@@ -333,7 +346,10 @@ def test_a_wake_task_keeps_the_name_as_heard_in_its_title(monkeypatch):
         capabilities=["wake", "open", "open.launch", "open.launch.direct"],
     )
     assert recorded and planned
-    assert recorded[0].tasks.list()[-1].title == "\u0425\u044d\u0444\u0444\u0438 \u044d\u0442\u043e \u0442\u0443\u0442. \u041e\u0442\u043a\u0440\u043e\u0439 \u042d\u0434\u0436, \u041c\u0430\u0439\u043a\u0440\u043e\u0441\u043e\u0444\u0442."
+    assert (
+        recorded[0].tasks.list()[-1].title
+        == "\u0425\u044d\u0444\u0444\u0438 \u044d\u0442\u043e \u0442\u0443\u0442. \u041e\u0442\u043a\u0440\u043e\u0439 \u042d\u0434\u0436, \u041c\u0430\u0439\u043a\u0440\u043e\u0441\u043e\u0444\u0442."
+    )
 
 
 def test_a_typed_task_has_origin_user_at_the_gate(monkeypatch):

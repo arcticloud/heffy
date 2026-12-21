@@ -286,9 +286,14 @@ def models_root() -> Path:
         return Path(root).expanduser()
     if sys.platform == "darwin":
         return Path.home() / "Library/Application Support/Heffy/models"
-    from ..home import home_dir
+    from ..home import home_dir, legacy_dir
 
-    return home_dir() / "models"  # ~/.heffy/models on Windows
+    root = home_dir() / "models"  # ~/.heffy/models on Windows
+    old = legacy_dir()
+    if not root.exists() and old is not None and (old / "models").is_dir():
+        # An older build's models, until the app's brain moves them (home.migrate_legacy).
+        return old / "models"
+    return root
 
 
 def model_dir(spec: str) -> Path:
@@ -330,6 +335,15 @@ def problem(spec: str) -> str | None:
 
 def _complete(folder: Path, files: dict[str, tuple[str, int, str]]) -> bool:
     return all((folder / n).is_file() and (folder / n).stat().st_size == size for n, (_, size, _) in files.items())
+
+
+def downloaded(exclude: str = "") -> str | None:
+    """A speech model on this computer that can run now, other than `exclude`:
+    push to talk's fallback when the configured speech-to-text cannot work."""
+    for spec in MODELS:
+        if spec != exclude and problem(spec) is None:
+            return spec
+    return None
 
 
 def installed(spec: str) -> bool:
@@ -416,7 +430,9 @@ def install(
             mismatch = False
             for revision in () if ok else model.revisions():
                 try:
-                    with client.stream("GET", f"https://huggingface.co/{model.repo}/resolve/{revision}/{remote}") as resp:
+                    with client.stream(
+                        "GET", f"https://huggingface.co/{model.repo}/resolve/{revision}/{remote}"
+                    ) as resp:
                         resp.raise_for_status()
                         ok = save(resp.iter_bytes(CHUNK))
                 except httpx.HTTPStatusError as exc:

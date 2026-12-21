@@ -10,6 +10,7 @@ from ..commands import model_space
 from ..config import _is_loopback
 from ..redact import redact_provider_text
 from ._http import sse_json
+from ._tools import openai_tool_defs, tool_call_line
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 OLLAMA_PORT = 11434
@@ -43,7 +44,13 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
 class OpenAICompatibleProvider:
     supports_images = True
     supports_audio_in = False
+    supports_tools = True
     vendor = "openai-compatible"
+    # 026-B5 review, finding 12: tools are offered until the endpoint itself
+    # refuses them (None = untested, False = this server cannot take them).
+    # An arbitrary local model behind a compatible URL keeps working through
+    # the plain command grammar.
+    tools_ok: bool | None = None
 
     def __init__(
         self,
@@ -83,6 +90,55 @@ class OpenAICompatibleProvider:
             p["reasoning_effort"] = self.reasoning_effort
         return p
 
+    def _chat(self, payload: dict, tools: Sequence[ToolSpec]):
+        """One streamed request: the model's text, then its tool calls as
+        command lines. Sets `self.produced` once anything was yielded, so a
+        caller can tell a refusal at the start from a broken stream."""
+
+        async def gen():
+            calls: dict[int, dict[str, str]] = {}
+            async for ev in sse_json(
+                f"{self.base_url}/chat/completions",
+                headers=self.headers(),
+                payload=payload,
+                timing=self.timing,
+                base_url=self.base_url,
+                model_spec=self.name,
+            ):
+                if "error" in ev:
+                    err = ev["error"]
+                    msg = err.get("message", "") if isinstance(err, dict) else str(err)
+                    raise ProviderError(f"{self.vendor} error: {redact_provider_text(msg)[:200]}")
+                for choice in ev.get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    text = delta.get("content")
+                    if text:
+                        self.produced = True
+                        self.timing.mark_token()
+                        yield text
+                    for tc in delta.get("tool_calls") or []:
+                        slot = calls.setdefault(int(tc.get("index", len(calls))), {"name": "", "arguments": ""})
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            slot["name"] += fn["name"]
+                        if fn.get("arguments"):
+                            slot["arguments"] += fn["arguments"]
+                    if choice.get("finish_reason") == "length":
+                        self.timing.truncated = True
+                usage = ev.get("usage")
+                if usage:
+                    self.timing.input_tokens = usage.get("prompt_tokens")
+                    self.timing.output_tokens = usage.get("completion_tokens")
+            for _, call in sorted(calls.items()):
+                if call["name"]:
+                    line = tool_call_line(call["name"], call["arguments"], tools)
+                    if line.strip():
+                        self.produced = True
+                        self.timing.mark_token()
+                        yield f"\n{line}\n"
+
+        return gen()
+
     async def stream(
         self,
         messages: list[Message],
@@ -93,28 +149,45 @@ class OpenAICompatibleProvider:
     ) -> AsyncIterator[str]:
         if not self.base_url:
             raise ProviderError(f"no base URL for {self.vendor}")
+        self.produced = False
         self.timing = StreamTiming()
-        async for ev in sse_json(
-            f"{self.base_url}/chat/completions",
-            headers=self.headers(),
-            payload=self.payload(messages, images, max_tokens),
-            timing=self.timing,
-            base_url=self.base_url,
-        ):
-            if "error" in ev:
-                err = ev["error"]
-                msg = err.get("message", "") if isinstance(err, dict) else str(err)
-                raise ProviderError(f"{self.vendor} error: {redact_provider_text(msg)[:200]}")
-            for choice in ev.get("choices") or []:
-                text = (choice.get("delta") or {}).get("content")
-                if text:
-                    self.timing.mark_token()
+        payload = self.payload(messages, images, max_tokens)
+        sent_tools = bool(tools) and self.tools_ok is not False
+        if sent_tools:
+            payload["tools"] = openai_tool_defs(tools)
+            payload["tool_choice"] = "auto"
+        try:
+            async for text in self._chat(payload, tools):
+                yield text
+        except ProviderError as first:
+            # 026-B5 review, finding 12: a compatible endpoint that refuses
+            # the request with tools (an arbitrary local model, an old
+            # server) gets the request again without them, once, and the
+            # rest of this task plans in the plain command grammar.
+            retryable = sent_tools and self.tools_ok is None and not self.produced and _looks_like_refusal(str(first))
+            if not retryable:
+                raise
+            self.tools_ok = False
+            self.supports_tools = False
+            self.timing = StreamTiming()
+            self.produced = False
+            try:
+                async for text in self._chat(self.payload(messages, images, max_tokens), tools):
                     yield text
-            usage = ev.get("usage")
-            if usage:
-                self.timing.input_tokens = usage.get("prompt_tokens")
-                self.timing.output_tokens = usage.get("completion_tokens")
+            except ProviderError:
+                raise first from None
         self.timing.mark_done()
+
+
+def _looks_like_refusal(error: str) -> bool:
+    """The endpoint rejected the request itself (HTTP 4xx), or named tools
+    as the problem. A 5xx or a dropped connection is not evidence."""
+    low = error.lower()
+    if "http 4" in low and "http 408" not in low and "http 429" not in low:
+        return True
+    return ("tool" in low or "function" in low) and any(
+        w in low for w in ("not support", "unsupported", "unknown", "unrecognized", "invalid", "denied", "not allowed")
+    )
 
 
 def is_ollama(vendor: str, base_url: str) -> bool:

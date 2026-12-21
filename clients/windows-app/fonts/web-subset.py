@@ -15,6 +15,7 @@ TTF files next to the cuts are the published ones, unchanged.
     python web-subset.py --rename <fonts folder>   (rename existing cuts only)
 Needs fonttools and brotli (pip install fonttools brotli).
 """
+
 import io
 import sys
 from pathlib import Path
@@ -32,8 +33,18 @@ FAMILIES = {
 RENAMED = {"source-sans-3": ("Heffy Sans Narrow", "Source")}
 # Copyright, trademark, licence and licence URL: kept word for word.
 KEEP_IDS = {0, 7, 13, 14}
-RANGES = [(0x20, 0x7E), (0xA0, 0x17F), (0x2000, 0x206F), (0x20AC, 0x20AC), (0x2122, 0x2122),
-          (0x2190, 0x2193), (0x2212, 0x2212), (0x2026, 0x2026), (0x400, 0x45F), (0x490, 0x491)]
+RANGES = [
+    (0x20, 0x7E),
+    (0xA0, 0x17F),
+    (0x2000, 0x206F),
+    (0x20AC, 0x20AC),
+    (0x2122, 0x2122),
+    (0x2190, 0x2193),
+    (0x2212, 0x2212),
+    (0x2026, 0x2026),
+    (0x400, 0x45F),
+    (0x490, 0x491),
+]
 
 
 def rename(font, family, reserved):

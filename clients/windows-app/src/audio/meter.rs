@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     DEVICE_STATE, DEVICE_STATE_ACTIVE, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient,
     IMMNotificationClient_Impl, eRender,
@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn silence_needs_every_active_output() {
-        assert_eq!(collect_all(2, |i| Some(i)), Some(vec![0, 1]));
+        assert_eq!(collect_all(2, Some), Some(vec![0, 1]));
         assert_eq!(collect_all(2, |i| (i == 0).then_some(i)), None);
         assert_eq!(collect_all(0, Some), None);
         assert_eq!(collect_all(MAX_DEVICES + 1, Some), None);
@@ -104,7 +104,8 @@ mod tests {
         };
         assert_eq!(meter.since(now), vec![(now, 0.0)]);
         let callback: IMMNotificationClient = EndpointChanges(changed).into();
-        unsafe { callback.OnDefaultDeviceChanged(eRender, windows::Win32::Media::Audio::eConsole, PCWSTR::null()) }.unwrap();
+        unsafe { callback.OnDefaultDeviceChanged(eRender, windows::Win32::Media::Audio::eConsole, PCWSTR::null()) }
+            .unwrap();
         assert!(meter.since(now).is_empty());
     }
 }

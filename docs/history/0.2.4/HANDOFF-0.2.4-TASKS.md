@@ -118,7 +118,7 @@ Heffy сам подсказывает, как убрать вопросы: по�
   честный. Оформить как тест/сценарий в репо, прогнать после B1–B3, написать отчёт.
 
 Готовый промпт B1:
-> Прочитай `/code/heffy/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (раздел 0 и «Главный принцип»).
+> Прочитай `/code/heffy/docs/history/0.2.4/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (раздел 0 и «Главный принцип»).
 > Задача B1: в dry-run/guide Heffy пишет «Opened…/Открыл…», хотя ничего не делает — сделай честные формулировки
 > («Открою…»/«Would open…», итог «Я только показал, ничего не делал», `DRY_RUN_LINE`, `DRY_RUN_PILL`). Простые
 > безопасные действия (открыть приложение/папку/ссылку через `open.launch` и команды без модели) должны выполняться
@@ -133,7 +133,7 @@ Heffy сам подсказывает, как убрать вопросы: по�
 > `C:\ft-app\REPORT-0.2.4-b1.md`.
 
 Готовый промпт B2:
-> Прочитай `/code/heffy/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (раздел 0). Задача B2: голосовое «да/нет»
+> Прочитай `/code/heffy/docs/history/0.2.4/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (раздел 0). Задача B2: голосовое «да/нет»
 > на подтверждение Heffy. Сейчас окно «Heard: …» ждёт только физического Yes. Нужно: Heffy спрашивает голосом и на
 > панели, человек отвечает «да / давай / yes» или «нет / отмена» голосом; «да» принимается только в течение
 > нескольких секунд после вопроса и не одновременно со звуком из динамиков (проверка по уровню); самые опасные
@@ -146,7 +146,7 @@ Heffy сам подсказывает, как убрать вопросы: по�
 > `room-cli mac run` (CARGO_TARGET_DIR=E:/ft-build/heffy-024/b2/target). Отчёт `C:\ft-app\REPORT-0.2.4-b2.md`.
 
 Готовый промпт B3:
-> Прочитай `/code/heffy/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (раздел 0). Задача B3, три бага:
+> Прочитай `/code/heffy/docs/history/0.2.4/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (раздел 0). Задача B3, три бага:
 > (1) «Открой Эдж, Майкрософт» открывает Edge и ещё microsoft.com — это один Edge, «Майкрософт» часть названия
 > приложения (планировщик делает ровно просимое; `src/heffy/instant_lang.py`, `instant_phrases/ru.json`; не
 > сломай `tests/test_launch_every_language.py`); (2) «Хэффи это тут» не попадает в заголовок задачи — должно;
@@ -158,7 +158,7 @@ Heffy сам подсказывает, как убрать вопросы: по�
 > (CARGO_TARGET_DIR=E:/ft-build/heffy-024/b3/target). Отчёт `C:\ft-app\REPORT-0.2.4-b3.md`.
 
 Готовый промпт B4:
-> Прочитай `/code/heffy/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (раздел 0). Задача B4: тест «как у
+> Прочитай `/code/heffy/docs/history/0.2.4/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (раздел 0). Задача B4: тест «как у
 > человека» (headless, фейковые аудио и модель): имя → «открой Edge» без звука выполняется сразу; со звуком → вопрос
 > → голосовое «да» → выполняется по-настоящему (фейковый запуск), итог честный. Сначала дождись/подтяни ветки
 > `arcticloud/024-b1-honest`, `arcticloud/024-b2-voice`, `arcticloud/024-b3-frames` (или забери их изменения), собери
@@ -174,7 +174,7 @@ Snipping Tool видят пустоту. Сделать: прятать окна
 S8/S11c (кадры держатся, если окно спрятать не удалось) не ослаблять.
 
 Промпт:
-> Прочитай `/code/heffy/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (пункт 2). Задача C: окна Heffy прячутся
+> Прочитай `/code/heffy/docs/history/0.2.4/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (пункт 2). Задача C: окна Heffy прячутся
 > от захвата (`WDA_EXCLUDEFROMCAPTURE` в `clients/windows-app/src/ui/shield.rs`), поэтому обычные скриншоты (Win+Shift+S,
 > OBS, Snipping Tool) пустые. Прячь окна только когда агент снимает кадр для модели; иначе окна видны. Если безопасно
 > нельзя — настройка «Можно делать скриншоты Heffy» с понятной подсказкой в Настройках. Защиту S8/S11c (кадры держатся,
@@ -190,7 +190,7 @@ S8/S11c (кадры держатся, если окно спрятать не у
 `account/read`, `mcpServerStatus/list`, `thread/start`, `turn/start`). `connect.py` `ranked()`/`TESTED_FILE` уже есть.
 
 Промпт:
-> Прочитай `/code/heffy/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (пункт 3). Задача D: вместо голого поля
+> Прочитай `/code/heffy/docs/history/0.2.4/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (пункт 3). Задача D: вместо голого поля
 > «Model» — выпадающий список готовых моделей у каждого провайдера (источник — `src/heffy/providers/__init__.py`,
 > у Codex — реально доступные по подписке, при необходимости добавь JSON-RPC запрос в `CodexClient`), рекомендуемая
 > выбрана сразу, последний пункт «Другая…» открывает текстовое поле. То же в Настройки → Модели. Файлы:
@@ -209,7 +209,7 @@ explorer). Автозапуск в `HKCU` пишется от имени чел�
 Обновление поверх сохраняет выбор. MSI не собирать; можно сборку WiX без установки, если не нужны права.
 
 Промпт:
-> Прочитай `/code/heffy/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (пункт 4). Задача E: доработать
+> Прочитай `/code/heffy/docs/history/0.2.4/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (пункт 4). Задача E: доработать
 > `clients/windows/packaging/Heffy.wxs` (+ `build-msi.ps1`, `autostart.rs`, при необходимости `controller/`): страница
 > опций с галочками «Запускать Heffy вместе с Windows» (по умолчанию вкл.), «Ярлык на рабочем столе» (вкл.),
 > «Открыть Heffy после установки» (вкл.), при смысле ярлык в Пуске; запуск приложения после установки НЕ от админа
@@ -228,7 +228,7 @@ explorer). Автозапуск в `HKCU` пишется от имени чел�
 - Medium: update G3 (ключ подтверждения в трее), instant G2 пункты G1–G3, agent — Low. Файлы `C:\ft-app\REVIEW-ALT7-*-G*.md`.
 
 Промпт:
-> Прочитай `/code/heffy/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (пункт 5). Задача F1: в worktree
+> Прочитай `/code/heffy/docs/history/0.2.4/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (пункт 5). Задача F1: в worktree
 > `C:\Users\User\orca\workspaces\heffy\alt-handsoff` (ветка `arcticloud/alt-handsoff`, голова `273a69c`) проверить
 > ревью `C:\ft-app\REVIEW-ALT7-HANDSOFF-G2.md`: все четыре High должны быть закрыты коммитами `[G2-2]`…`[G2-4]`. Прогнать
 > полное ревью изменений (сначала прочитай G1/G2), исправить остатки, отчитаться `C:\ft-app\REPORT-0.2.4-handsoff.md`.
@@ -248,7 +248,7 @@ desktop, Claude desktop). Для каждого: первый запуск, вы
 `ui\index.html` с фейковым состоянием, живое приложение не запускать.
 
 Промпт:
-> Прочитай `/code/heffy/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (пункт 6). Задача G: UX/UI-исследование по
+> Прочитай `/code/heffy/docs/history/0.2.4/HANDOFF-0.2.4-TASKS.md` и `HANDOFF-0.2.3-UX.md` (пункт 6). Задача G: UX/UI-исследование по
 > конкурентам — Opensky и DeskDive (`E:\ft-build\ref\opensky\`, `E:\ft-build\ref\DeskDive\`), плюс 3–5 похожих
 > приложений (голосовые/экранные агенты, Raycast, ChatGPT desktop, Claude desktop). Материалы только открытые, живое
 > приложение Heffy не запускать (headless-рендер `clients/windows-app/ui/index.html` с фейковым состоянием можно).

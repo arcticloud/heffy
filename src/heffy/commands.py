@@ -222,6 +222,14 @@ class Command:
     # The line as the model wrote it, when `raw` was rewritten (coordinates
     # converted from the model's grid). Shown back to that model.
     source: str | None = None
+    # The action ledger's step id bound to this one command (issue #11), set
+    # by WireSink.begin_step; copied by dataclasses.replace. None for moves,
+    # releases and safety cleanup, which are never deduplicated.
+    step_id: str | None = field(default=None, compare=False, repr=False)
+    # The model's reply text before the display cap (`args["text"]` above is
+    # cut at MAX_REPLY_CHARS). Used to classify the reply on its untruncated
+    # words (026-B5 fix round 4, finding 7).
+    full_text: str | None = None
 
     def summary(self) -> str:
         return self.raw
@@ -455,9 +463,10 @@ def parse_line(
                 return bad(f"open needs an app, folder or link (1-{MAX_OPEN_CHARS} printable chars)")
             if error := link_error(text):
                 return bad(error)
+        full_text = text if verb in REPLY_VERBS else None
         if verb in REPLY_VERBS and len(text) > MAX_REPLY_CHARS:
             text = text[: MAX_REPLY_CHARS - len(CUT_MARK)] + CUT_MARK
-        return Command(verb, {"text": text}, raw, index)
+        return Command(verb, {"text": text}, raw, index, full_text=full_text if full_text != text else None)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]
 
@@ -749,8 +758,9 @@ def coordinate_space(provider, override: str | None = None) -> str:
 def model_space(model: str) -> str:
     """Convention by model id, for adapters that serve many vendors' models."""
     model = model.lower()
-    # Qwen3-VL uses relative coordinates. Qwen2.5-VL uses pixels.
+    # Qwen3-VL, Qwen3.5 and Holo3 (H Company's Qwen3.5 fine-tune, e.g.
+    # holo-3.1) point on a 0-1000 grid. Qwen2.5-VL uses pixels.
     name = model.rsplit("/", 1)[-1]
-    if re.match(r"qwen3-vl(?:$|[:-])", name):
+    if re.match(r"(?:qwen3-vl|qwen3\.5|holo-?3(?:\.\d+)?)(?:$|[:-])", name):
         return NORM1000
     return NORM1000 if "gemini" in model else PIXELS

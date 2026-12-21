@@ -12,16 +12,16 @@ use crate::contracts::{AppView, BrainState, BuddyState, Shortcut, UiAction, Upda
 use crate::hotkeys;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler, WebMessageReceivedEventHandler,
-    take_pwstr,
+    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    ProcessFailedEventHandler, WebMessageReceivedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -44,8 +44,8 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_LARGE_ICON, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
-    Shell_NotifyIconGetRect, Shell_NotifyIconW, ShellExecuteW,
+    NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect,
+    Shell_NotifyIconW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Interface, PCSTR, PCWSTR, PWSTR, w};
@@ -136,7 +136,11 @@ fn pop() -> Option<Ev> {
 }
 
 fn controller_for(hwnd: HWND) -> Option<ICoreWebView2Controller> {
-    CONTROLLERS.with(|c| c.try_borrow().ok().and_then(|c| c.iter().find(|(h, _)| *h == hwnd.0 as isize).map(|(_, c)| c.clone())))
+    CONTROLLERS.with(|c| {
+        c.try_borrow()
+            .ok()
+            .and_then(|c| c.iter().find(|(h, _)| *h == hwnd.0 as isize).map(|(_, c)| c.clone()))
+    })
 }
 
 /// WebView2 fills the client area. Only translate its origin, since the
@@ -209,11 +213,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if let Some((w, h)) = min {
                 let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
                 let style = WINDOW_STYLE(unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32);
-                let mut r = RECT { left: 0, top: 0, right: geom::scale(w as f64, dpi), bottom: geom::scale(h as f64, dpi) };
+                let mut r = RECT {
+                    left: 0,
+                    top: 0,
+                    right: geom::scale(w as f64, dpi),
+                    bottom: geom::scale(h as f64, dpi),
+                };
                 unsafe {
                     let _ = AdjustWindowRectExForDpi(&mut r, style, false, WINDOW_EX_STYLE::default(), dpi);
                     let info = &mut *(lp.0 as *mut MINMAXINFO);
-                    info.ptMinTrackSize = POINT { x: r.right - r.left, y: r.bottom - r.top };
+                    info.ptMinTrackSize = POINT {
+                        x: r.right - r.left,
+                        y: r.bottom - r.top,
+                    };
                 }
                 return LRESULT(0);
             }
@@ -221,7 +233,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_DPICHANGED if role == ROLE_WINDOW => {
             let r = unsafe { &*(lp.0 as *const RECT) };
             unsafe {
-                let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
             }
             return LRESULT(0);
         }
@@ -289,7 +309,8 @@ fn tray_pick_is_real(
     key: bool,
     mut click: impl FnMut(super::clicks::Button, &[i32; 4]) -> bool,
 ) -> bool {
-    let by_click = rect.is_some_and(|r| click(super::clicks::Button::Left, &r) || click(super::clicks::Button::Right, &r));
+    let by_click =
+        rect.is_some_and(|r| click(super::clicks::Button::Left, &r) || click(super::clicks::Button::Right, &r));
     key || by_click
 }
 
@@ -363,7 +384,10 @@ pub struct Shell {
     recording: bool,
     /// The model may see Heffy's windows (`see_heffy`): their
     /// display affinity, as the overlay's.
-    see_heffy: bool,
+    see_heffy: SeeHeffy,
+    /// WebView2 refreshes owed after the display affinity changed, with the
+    /// shield's affinity epoch last answered for.
+    refresh: RefreshQueue,
     panel_visible: bool,
     panel_hidden_at: Option<Instant>,
     /// The question the panel last showed while it was open (U3-10).
@@ -476,10 +500,19 @@ fn style_window(hwnd: HWND, panel: bool, want_backdrop: bool) -> bool {
         if !want_backdrop {
             return false;
         }
-        let kind = if panel { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_MAINWINDOW };
+        let kind = if panel {
+            DWMSBT_TRANSIENTWINDOW
+        } else {
+            DWMSBT_MAINWINDOW
+        };
         let ok = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const _ as _, 4).is_ok();
         if ok {
-            let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+            let m = MARGINS {
+                cxLeftWidth: -1,
+                cxRightWidth: -1,
+                cyTopHeight: -1,
+                cyBottomHeight: -1,
+            };
             let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
         }
         ok
@@ -497,11 +530,205 @@ fn set_capture_affinity(hwnd: HWND, visible: bool) {
     }
 }
 
+/// Tells a WebView2 host to look again at where its parent window is and how
+/// big its surface is. After a window's display affinity changes, WebView2
+/// can stop compositing and leave a grey empty rectangle until it is told
+/// again (the "Let the model see Heffy" toggle did this to the panel). The
+/// page itself stays: no reload, no pause, `painted` stays as it was.
+fn refresh_webview(controller: &ICoreWebView2Controller, hwnd: HWND) -> bool {
+    unsafe {
+        let r = client_rect(hwnd);
+        refresh_flow(
+            || controller.NotifyParentWindowPositionChanged().is_ok(),
+            |n| controller.SetBounds(n).is_ok(),
+            |b| controller.SetBounds(b).is_ok(),
+            r,
+        )
+    }
+}
+
+/// The steps of one WebView2 refresh over injected controller calls
+/// (`notify` = NotifyParentWindowPositionChanged, `nudge` and `restore` =
+/// SetBounds with a one-pixel nudge and the real rect). A refused step does
+/// not stop the following ones: the bounds are restored even when the
+/// notify or the nudge was refused, so an earlier failed refresh cannot
+/// leave the host undersized forever. The refresh only counts as done when
+/// the notify, the required nudge (for a normal rect), and the real bounds
+/// restore all went through.
+fn refresh_flow(
+    mut notify: impl FnMut() -> bool,
+    mut nudge: impl FnMut(RECT) -> bool,
+    mut restore: impl FnMut(RECT) -> bool,
+    r: RECT,
+) -> bool {
+    let notified = notify();
+    let bounds_ok = if r.right - r.left > 2 && r.bottom - r.top > 2 {
+        // SetBounds with the very same rect can be dropped as a no-op,
+        // so nudge one pixel and set the real rect right after.
+        let shifted = RECT {
+            left: r.left,
+            top: r.top,
+            right: r.right - 1,
+            bottom: r.bottom - 1,
+        };
+        let nudged = nudge(shifted);
+        // The restore always runs, even when the nudge was refused, so an
+        // earlier failed refresh cannot leave the host undersized forever.
+        let restored = restore(r);
+        nudged && restored
+    } else {
+        restore(r)
+    };
+    notified && bounds_ok
+}
+
+/// One hosted window as the "Let the model see Heffy" toggle and the
+/// refresh queue see it. The real `Host` answers from its WebView2
+/// controller; tests inject a fake one.
+trait PaintHost {
+    fn hwnd(&self) -> isize;
+    /// A WebView2 controller is attached to this window.
+    fn live(&self) -> bool;
+    /// Tells the WebView2 to look again at its parent position and bounds.
+    /// False when the refresh was refused (it is retried later).
+    fn refresh(&mut self) -> bool;
+}
+
+impl PaintHost for Host {
+    fn hwnd(&self) -> isize {
+        self.hwnd.0 as isize
+    }
+
+    fn live(&self) -> bool {
+        self.controller.is_some()
+    }
+
+    fn refresh(&mut self) -> bool {
+        match &self.controller {
+            Some(c) => refresh_webview(c, self.hwnd),
+            None => true, // the window has no WebView now: done
+        }
+    }
+}
+
+/// The "Let the model see Heffy" toggle as the shell applies it. The display
+/// affinity goes on each top-level window only, and each live WebView2 host
+/// is refreshed right after so it keeps painting. A page that has painted
+/// stays painted: the toggle never resets or reloads it.
+#[derive(Debug)]
+struct SeeHeffy {
+    on: bool,
+}
+
+impl SeeHeffy {
+    fn new(on: bool) -> Self {
+        SeeHeffy { on }
+    }
+
+    fn on(&self) -> bool {
+        self.on
+    }
+
+    /// Applies `on` when it changed, in two phases so a capture that starts
+    /// during the change cannot mix the two policies (owner bug 4, review):
+    /// first the affinity of every top-level window is set in one shield
+    /// transaction, then every live WebView2 host is refreshed. Every host
+    /// keeps its `painted` state. Answers whether the toggle changed, and
+    /// which live hosts failed to refresh (they are retried on the next UI
+    /// ticks).
+    fn apply(
+        &mut self,
+        on: bool,
+        hosts: &mut [&mut dyn PaintHost],
+        affinity: impl FnOnce(&[isize], bool),
+    ) -> (bool, Vec<isize>) {
+        if self.on == on {
+            return (false, Vec::new());
+        }
+        self.on = on;
+        let hwnds: Vec<isize> = hosts.iter().map(|h| h.hwnd()).collect();
+        affinity(&hwnds, on);
+        let mut failed = Vec::new();
+        for h in hosts.iter_mut() {
+            if h.live() && !h.refresh() {
+                failed.push(h.hwnd());
+            }
+        }
+        (true, failed)
+    }
+}
+
+/// WebView2 refreshes owed after the display affinity changed: on a new
+/// affinity epoch every live host is queued, and a host whose refresh failed
+/// (a refused nudge or bounds restore) stays queued and is retried on the
+/// next UI ticks, so it cannot sit undersized until the next change (owner
+/// bug 4, review).
+#[derive(Debug)]
+struct RefreshQueue {
+    /// The shield's affinity epoch the queue last answered for.
+    seen: u64,
+    /// Hosts (by HWND) still owed a successful refresh.
+    pending: Vec<isize>,
+}
+
+impl RefreshQueue {
+    fn new(seen: u64) -> Self {
+        RefreshQueue {
+            seen,
+            pending: Vec::new(),
+        }
+    }
+
+    /// One UI tick: a new affinity epoch queues every live host first, then
+    /// every queued host is tried once and the ones that fail stay for the
+    /// next tick. Answers whether any refresh was asked.
+    fn tick(&mut self, epoch: u64, hosts: &mut [&mut dyn PaintHost]) -> bool {
+        if epoch != self.seen {
+            self.seen = epoch;
+            for h in hosts.iter() {
+                if h.live() && !self.pending.contains(&h.hwnd()) {
+                    self.pending.push(h.hwnd());
+                }
+            }
+        }
+        if self.pending.is_empty() {
+            return false;
+        }
+        let queue = std::mem::take(&mut self.pending);
+        let mut failed = Vec::new();
+        for hwnd in queue {
+            match hosts.iter_mut().find(|h| h.hwnd() == hwnd) {
+                Some(h) if h.live() => {
+                    if !h.refresh() {
+                        failed.push(hwnd);
+                    }
+                }
+                _ => {} // the host is gone or has no WebView now: done
+            }
+        }
+        self.pending = failed;
+        true
+    }
+
+    /// The toggle just queued its own immediate refreshes: failed hosts
+    /// land here and are retried like every other owed refresh.
+    fn hold(&mut self, failed: &[isize]) {
+        for &hwnd in failed {
+            if !self.pending.contains(&hwnd) {
+                self.pending.push(hwnd);
+            }
+        }
+    }
+}
+
 /// The monitor under a point: (monitor, work area, DPI).
 fn monitor_at(x: i32, y: i32) -> (Rect, Rect, u32) {
     unsafe {
         let mon = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
-        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
         let _ = GetMonitorInfoW(mon, &mut mi);
         let (mut dx, mut dy) = (96u32, 96u32);
         let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
@@ -546,7 +773,8 @@ pub(crate) fn set_clipboard(owner: HWND, text: &str) -> bool {
 /// Private mode picker.
 fn running_apps() -> Vec<String> {
     use windows::Win32::System::Threading::{
-        GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
     };
     unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
         unsafe {
@@ -570,8 +798,16 @@ fn running_apps() -> Vec<String> {
     }
     let own = unsafe { GetCurrentProcessId() };
     let skip = [
-        "applicationframehost", "textinputhost", "shellexperiencehost", "searchhost", "startmenuexperiencehost",
-        "lockapp", "heffy", "heffy-app", "heffy-brain", "systemsettingsbroker",
+        "applicationframehost",
+        "textinputhost",
+        "shellexperiencehost",
+        "searchhost",
+        "startmenuexperiencehost",
+        "lockapp",
+        "heffy",
+        "heffy-app",
+        "heffy-brain",
+        "systemsettingsbroker",
     ];
     let mut names: Vec<String> = Vec::new();
     for pid in pids {
@@ -579,14 +815,22 @@ fn running_apps() -> Vec<String> {
             continue;
         }
         unsafe {
-            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { continue };
+            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                continue;
+            };
             let mut buf = [0u16; 520];
             let mut len = buf.len() as u32;
             if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok() {
                 let path = String::from_utf16_lossy(&buf[..len as usize]);
-                let stem = std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                let stem = std::path::Path::new(&path)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
                 let low = stem.to_lowercase();
-                if !stem.is_empty() && !skip.contains(&low.as_str()) && !names.iter().any(|n| n.eq_ignore_ascii_case(&stem)) {
+                if !stem.is_empty()
+                    && !skip.contains(&low.as_str())
+                    && !names.iter().any(|n| n.eq_ignore_ascii_case(&stem))
+                {
                     names.push(low);
                 }
             }
@@ -600,7 +844,9 @@ fn running_apps() -> Vec<String> {
 /// Windows voices for spoken replies (Settings > Time & language > Speech).
 fn system_voices() -> Vec<String> {
     use windows::Media::SpeechSynthesis::SpeechSynthesizer;
-    let Ok(all) = SpeechSynthesizer::AllVoices() else { return Vec::new() };
+    let Ok(all) = SpeechSynthesizer::AllVoices() else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     if let Ok(n) = all.Size() {
         for i in 0..n {
@@ -622,7 +868,15 @@ fn mic_access() -> String {
         let mut size = (buf.len() * 2) as u32;
         let k = HSTRING::from(key);
         let r = unsafe {
-            RegGetValueW(HKEY_CURRENT_USER, &k, w!("Value"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as _), Some(&mut size))
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                &k,
+                w!("Value"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr() as _),
+                Some(&mut size),
+            )
         };
         if r.is_ok() {
             let n = (size as usize / 2).saturating_sub(1);
@@ -656,10 +910,28 @@ impl Shell {
         TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
 
         let make = |class: PCWSTR, ex: WINDOW_EX_STYLE, style: WINDOW_STYLE, parent: Option<HWND>| unsafe {
-            CreateWindowExW(ex, class, w!("Heffy"), style, 0, 0, 0, 0, parent, None, instance(), None)
-                .map_err(|e| format!("could not create a window: {e}"))
+            CreateWindowExW(
+                ex,
+                class,
+                w!("Heffy"),
+                style,
+                0,
+                0,
+                0,
+                0,
+                parent,
+                None,
+                instance(),
+                None,
+            )
+            .map_err(|e| format!("could not create a window: {e}"))
         };
-        let msg_hwnd = make(w!("HeffyShellMsg"), WINDOW_EX_STYLE::default(), WINDOW_STYLE::default(), Some(HWND_MESSAGE))?;
+        let msg_hwnd = make(
+            w!("HeffyShellMsg"),
+            WINDOW_EX_STYLE::default(),
+            WINDOW_STYLE::default(),
+            Some(HWND_MESSAGE),
+        )?;
         set_role(msg_hwnd, ROLE_MSG);
         let tray_hwnd = make(w!("HeffyShellMsg"), WS_EX_TOOLWINDOW, WS_POPUP, None)?;
         set_role(tray_hwnd, ROLE_TRAY);
@@ -674,7 +946,12 @@ impl Shell {
         } {
             eprintln!("heffy: no session notifications: {e}");
         }
-        let panel = make(w!("HeffyPanel"), WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WS_POPUP | WS_CLIPCHILDREN, None)?;
+        let panel = make(
+            w!("HeffyPanel"),
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            WS_POPUP | WS_CLIPCHILDREN,
+            None,
+        )?;
         set_role(panel, ROLE_PANEL);
         set_capture_affinity(panel, false);
 
@@ -708,7 +985,8 @@ impl Shell {
             open: Shortcut::ALT_SHIFT_SPACE,
             hook: None,
             recording: false,
-            see_heffy: false,
+            see_heffy: SeeHeffy::new(false),
+            refresh: RefreshQueue::new(super::shield::affinity_epoch()),
             panel_visible: false,
             panel_hidden_at: None,
             confirm_seen: None,
@@ -727,7 +1005,10 @@ impl Shell {
 
     /// Wakes the UI thread so `run`'s tick closure runs soon.
     pub fn waker(&self) -> Arc<dyn Waker> {
-        Arc::new(WakeHandle { hwnd: self.msg_hwnd.0 as isize, pending: self.wake_pending.clone() })
+        Arc::new(WakeHandle {
+            hwnd: self.msg_hwnd.0 as isize,
+            pending: self.wake_pending.clone(),
+        })
     }
 
     /// The message loop. `tick` runs on the UI thread after every wake and
@@ -744,7 +1025,10 @@ impl Shell {
                 break;
             }
             if r == -1 {
-                result = Err(format!("the message loop failed: {}", windows::core::Error::from_thread()));
+                result = Err(format!(
+                    "the message loop failed: {}",
+                    windows::core::Error::from_thread()
+                ));
                 break;
             }
             unsafe {
@@ -756,6 +1040,7 @@ impl Shell {
                 self.wake_pending.store(false, Ordering::Release);
                 tick(self);
                 self.drain();
+                self.refresh_after_affinity();
             }
         }
         unsafe {
@@ -779,11 +1064,24 @@ impl Shell {
             super::clicks::reset();
         }
         self.view = view.clone();
-        if view.settings.see_heffy != self.see_heffy {
-            self.see_heffy = view.settings.see_heffy;
-            for h in &self.hosts {
-                set_capture_affinity(h.hwnd, self.see_heffy);
-            }
+        if view.settings.see_heffy != self.see_heffy.on() {
+            let mut hosts: Vec<&mut dyn PaintHost> =
+                self.hosts.iter_mut().map(|h| -> &mut dyn PaintHost { h }).collect();
+            let (_, failed) = self.see_heffy.apply(
+                view.settings.see_heffy,
+                hosts.as_mut_slice(),
+                // One shield transaction: every top-level window's affinity
+                // (top-level windows only, WebView2 keeps painting the page)
+                // is set before any WebView2 call, so a capture that starts
+                // during the change sees the finished policy, never a mix.
+                |hwnds, see| {
+                    let hwnds: Vec<HWND> = hwnds.iter().map(|h| HWND(*h as *mut _)).collect();
+                    super::shield::set_all(&hwnds, see);
+                },
+            );
+            // A host that could not be refreshed is retried on the next UI
+            // ticks instead of sitting undersized until the next change.
+            self.refresh.hold(&failed);
         }
         self.update_tip();
         self.push_view();
@@ -797,6 +1095,16 @@ impl Shell {
     /// The panel shows the updates notice now (open, its page loaded): the
     /// controller is told once per run. That decides nothing: automatic
     /// updates start only from the person's own answer.
+    /// After Windows really changed a Heffy window's display affinity (a
+    /// frame grab hides the windows and restores them), every live WebView2
+    /// host is told to refresh its placement and bounds, so the window keeps
+    /// painting instead of turning into a grey rectangle.
+    fn refresh_after_affinity(&mut self) {
+        let epoch = super::shield::affinity_epoch();
+        let mut hosts: Vec<&mut dyn PaintHost> = self.hosts.iter_mut().map(|h| -> &mut dyn PaintHost { h }).collect();
+        self.refresh.tick(epoch, hosts.as_mut_slice());
+    }
+
     fn note_update_notice(&mut self) {
         if self.update_notice_told || !self.panel_visible || !self.hosts[0].ready || !self.view.update.notice {
             return;
@@ -814,7 +1122,9 @@ impl Shell {
             return;
         }
         self.confirm_seen = id.clone();
-        let _ = self.actions.send(UiAction::ConfirmShown { id: id.unwrap_or_default() });
+        let _ = self.actions.send(UiAction::ConfirmShown {
+            id: id.unwrap_or_default(),
+        });
     }
 
     pub fn show_panel(&mut self) {
@@ -860,7 +1170,10 @@ impl Shell {
         if kind == PageKind::Panel {
             self.show_panel();
         } else {
-            self.open_window(kind, nav.map(|t| serde_json::json!({"type": "ui_nav", "to": t}).to_string()));
+            self.open_window(
+                kind,
+                nav.map(|t| serde_json::json!({"type": "ui_nav", "to": t}).to_string()),
+            );
         }
     }
 
@@ -905,7 +1218,11 @@ impl Shell {
         if talk != Shortcut::CTRL_SHIFT_SPACE {
             self.extras.talk_note = None;
         }
-        self.extras.shortcut_error = if problems.is_empty() { None } else { Some(problems.join(" ")) };
+        self.extras.shortcut_error = if problems.is_empty() {
+            None
+        } else {
+            Some(problems.join(" "))
+        };
         self.update_tip();
         self.push_view();
         match problems.is_empty() {
@@ -985,7 +1302,11 @@ impl Shell {
                 }
             }
         }
-        let tip = if self.view.wake.listening {
+        /* 026-update-glow start */
+        let tip = if let Some(t) = tray_update_tip(&self.view.update) {
+            t
+        } else if self.view.wake.listening {
+            /* 026-update-glow end */
             // Wake word on: the tray says the microphone is open for the name.
             format!(
                 "Heffy: {state}. Microphone on: listening for \u{201C}{}\u{201D}, or hold {} to talk.",
@@ -1048,9 +1369,9 @@ impl Shell {
     /// inside the tray icon, or with None a key the person pressed just now.
     fn tray_input_real(&self, button: Option<super::clicks::Button>) -> bool {
         match button {
-            Some(b) => self.tray_rect().is_some_and(|r| {
-                super::clicks::take_real_click(b, Some(&[r.left, r.top, r.right, r.bottom]))
-            }),
+            Some(b) => self
+                .tray_rect()
+                .is_some_and(|r| super::clicks::take_real_click(b, Some(&[r.left, r.top, r.right, r.bottom]))),
             None => crate::hotkeys::recent_real_key(super::clicks::MAX_AGE),
         }
     }
@@ -1071,11 +1392,7 @@ impl Shell {
     }
 
     fn start_environment(&mut self) {
-        let folder = std::env::var_os("LOCALAPPDATA")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Heffy")
-            .join("WebView2");
+        let folder = crate::settings::local_dir().join(crate::preflight::WEBVIEW2_PROFILE_DIR);
         let _ = std::fs::create_dir_all(&folder);
         let folder = HSTRING::from(folder.as_os_str());
         let options = CoreWebView2EnvironmentOptions::default();
@@ -1134,9 +1451,19 @@ impl Shell {
                 let bg = if self.backdrop {
                     COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 }
                 } else if apps_dark() {
-                    COREWEBVIEW2_COLOR { A: 255, R: 0x20, G: 0x20, B: 0x23 }
+                    COREWEBVIEW2_COLOR {
+                        A: 255,
+                        R: 0x20,
+                        G: 0x20,
+                        B: 0x23,
+                    }
                 } else {
-                    COREWEBVIEW2_COLOR { A: 255, R: 0xF1, G: 0xF2, B: 0xF4 }
+                    COREWEBVIEW2_COLOR {
+                        A: 255,
+                        R: 0xF1,
+                        G: 0xF2,
+                        B: 0xF4,
+                    }
                 };
                 let _ = c2.SetDefaultBackgroundColor(bg);
             }
@@ -1176,12 +1503,24 @@ impl Shell {
                 &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
                     if let Some(args) = args {
                         let mut s = PWSTR::null();
-                        let source = if args.Source(&mut s).is_ok() { take_pwstr(s) } else { String::new() };
+                        let source = if args.Source(&mut s).is_ok() {
+                            take_pwstr(s)
+                        } else {
+                            String::new()
+                        };
                         let mut p = PWSTR::null();
                         if args.WebMessageAsJson(&mut p).is_ok() {
                             let json = take_pwstr(p);
-                            let ok = ours_msg.lock().ok().and_then(|o| o.clone()).is_some_and(|o| page::same_source(&o, &source));
-                            push(if ok { Ev::Message(key, json) } else { Ev::Foreign(key, source) });
+                            let ok = ours_msg
+                                .lock()
+                                .ok()
+                                .and_then(|o| o.clone())
+                                .is_some_and(|o| page::same_source(&o, &source));
+                            push(if ok {
+                                Ev::Message(key, json)
+                            } else {
+                                Ev::Foreign(key, source)
+                            });
                         }
                     }
                     Ok(())
@@ -1195,13 +1534,21 @@ impl Shell {
                 &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                     if let Some(args) = args {
                         let mut p = PWSTR::null();
-                        let uri = if args.Uri(&mut p).is_ok() { take_pwstr(p) } else { String::new() };
+                        let uri = if args.Uri(&mut p).is_ok() {
+                            take_pwstr(p)
+                        } else {
+                            String::new()
+                        };
                         let allow = match ours.lock() {
                             Ok(mut o) => page::first_navigation(&mut o, &uri),
                             Err(_) => false,
                         };
                         if page::dev_env("HEFFY_UI_DEBUG").is_some() {
-                            eprintln!("heffy: navigation {} {}", if allow { "allowed" } else { "refused" }, uri.chars().take(40).collect::<String>());
+                            eprintln!(
+                                "heffy: navigation {} {}",
+                                if allow { "allowed" } else { "refused" },
+                                uri.chars().take(40).collect::<String>()
+                            );
                         }
                         if !allow {
                             let _ = args.SetCancel(true);
@@ -1261,9 +1608,7 @@ impl Shell {
             // S14e: the tray answers a person, not a program's SendInput.
             Ev::TrayClick if self.tray_input_real(Some(super::clicks::Button::Left)) => self.toggle_panel(true),
             Ev::TrayKey if self.tray_input_real(None) => self.toggle_panel(true),
-            Ev::TrayMenu
-                if self.tray_input_real(Some(super::clicks::Button::Right)) || self.tray_input_real(None) =>
-            {
+            Ev::TrayMenu if self.tray_input_real(Some(super::clicks::Button::Right)) || self.tray_input_real(None) => {
                 self.tray_menu()
             }
             Ev::TrayClick | Ev::TrayKey | Ev::TrayMenu => {
@@ -1316,7 +1661,10 @@ impl Shell {
                 }
             }
             Ev::Foreign(_, source) => {
-                eprintln!("heffy: ignored a message from {}", source.chars().take(60).collect::<String>());
+                eprintln!(
+                    "heffy: ignored a message from {}",
+                    source.chars().take(60).collect::<String>()
+                );
             }
             Ev::Crashed(key) => {
                 // The page's renderer died: start it over in the same window.
@@ -1334,7 +1682,11 @@ impl Shell {
     fn on_page(&mut self, i: usize, json: &str) {
         let kind = self.hosts[i].kind;
         if page::dev_env("HEFFY_UI_DEBUG").is_some() {
-            eprintln!("heffy: {} page -> {}", kind.name(), json.chars().take(160).collect::<String>());
+            eprintln!(
+                "heffy: {} page -> {}",
+                kind.name(),
+                json.chars().take(160).collect::<String>()
+            );
         }
         match page::parse_message(json) {
             PageMsg::Ready => {
@@ -1384,6 +1736,20 @@ impl Shell {
                     ShellExecuteW(None, w!("open"), &target, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
                 }
             }
+            PageMsg::OpenFolder => {
+                // "Open folder" under "Saved to <path>" (026-L6): only the
+                // folder of the zip the last export wrote, never a path the
+                // page named.
+                let folder = std::path::Path::new(&self.view.diag.path)
+                    .parent()
+                    .filter(|d| d.is_dir())
+                    .map(|d| HSTRING::from(d.as_os_str()));
+                if let Some(f) = folder {
+                    unsafe {
+                        ShellExecuteW(None, w!("open"), &f, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+                    }
+                }
+            }
             PageMsg::Close => {
                 if kind == PageKind::Panel {
                     self.hide_panel();
@@ -1420,13 +1786,21 @@ impl Shell {
                     // it shows, and only a click from the mouse (not
                     // SendInput) answers it there.
                     let shown = self.view.confirm.as_ref().is_some_and(|c| c.id == *id);
-                    if kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                    if kind != PageKind::Panel
+                        || !self.panel_visible
+                        || !shown
+                        || !panel_click(self.hosts[i].hwnd, json)
+                    {
                         *injected = true;
                     }
                 }
                 if let UiAction::BackgroundHint { id, injected, .. } = &mut a {
                     let shown = self.view.background_hint.as_ref() == Some(id);
-                    if kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                    if kind != PageKind::Panel
+                        || !self.panel_visible
+                        || !shown
+                        || !panel_click(self.hosts[i].hwnd, json)
+                    {
                         *injected = true;
                     }
                 }
@@ -1435,15 +1809,27 @@ impl Shell {
                     // request again: the same rule as a question's Yes. The
                     // panel shows that result, and one real click on it.
                     let shown = self.view.dry_run.as_ref().is_some_and(|d| d.task_id == *task_id);
-                    if kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                    if kind != PageKind::Panel
+                        || !self.panel_visible
+                        || !shown
+                        || !panel_click(self.hosts[i].hwnd, json)
+                    {
                         *injected = true;
                     }
                 }
                 if let UiAction::WorkIn { task_id, injected } = &mut a {
                     // "Work in <app>" picks the app the launch step opened
                     // for Background: the same rule as a question's Yes.
-                    let shown = self.view.opened.as_ref().is_some_and(|d| d.task_id == *task_id && d.button.is_some());
-                    if kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                    let shown = self
+                        .view
+                        .opened
+                        .as_ref()
+                        .is_some_and(|d| d.task_id == *task_id && d.button.is_some());
+                    if kind != PageKind::Panel
+                        || !self.panel_visible
+                        || !shown
+                        || !panel_click(self.hosts[i].hwnd, json)
+                    {
                         *injected = true;
                     }
                 }
@@ -1451,7 +1837,8 @@ impl Shell {
                     // "Test the name" opens the microphone: the same rule as
                     // a question's Yes, in the visible panel or the Settings
                     // window, while the page offers the test.
-                    let shown = self.view.wake_test.available && !self.view.wake_test.on && !self.view.wake_test.starting;
+                    let shown =
+                        self.view.wake_test.available && !self.view.wake_test.on && !self.view.wake_test.starting;
                     let here = match kind {
                         PageKind::Panel => self.panel_visible,
                         PageKind::Settings => true,
@@ -1465,7 +1852,11 @@ impl Shell {
                     // The first-check notice opts into network checks: the
                     // same rule as a question's Yes, in the visible panel,
                     // while it shows the notice.
-                    if kind != PageKind::Panel || !self.panel_visible || !self.view.update.notice || !panel_click(self.hosts[i].hwnd, json) {
+                    if kind != PageKind::Panel
+                        || !self.panel_visible
+                        || !self.view.update.notice
+                        || !panel_click(self.hosts[i].hwnd, json)
+                    {
                         *injected = true;
                     }
                 }
@@ -1505,6 +1896,15 @@ impl Shell {
                         *injected = true;
                     }
                 }
+                if let UiAction::RepairInstallation { injected } = &mut a {
+                    // "Repair installation" can start the installer: the same
+                    // native click check as Restart, in the Settings window,
+                    // while the repair button is offered there.
+                    let shown = self.view.update.repair;
+                    if kind != PageKind::Settings || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                        *injected = true;
+                    }
+                }
                 if let UiAction::Quit { injected } = &mut a {
                     // Quit installs a downloaded update: only a real click on
                     // the panel's Quit counts for that; Quit itself always works.
@@ -1516,7 +1916,11 @@ impl Shell {
                     // U3-2: the same rule for "keep the file's settings?":
                     // the panel shows it, and one real click answers.
                     let shown = self.view.settings_ask.is_some();
-                    if kind != PageKind::Panel || !self.panel_visible || !shown || !panel_click(self.hosts[i].hwnd, json) {
+                    if kind != PageKind::Panel
+                        || !self.panel_visible
+                        || !shown
+                        || !panel_click(self.hosts[i].hwnd, json)
+                    {
                         *injected = true;
                     }
                 }
@@ -1610,7 +2014,11 @@ impl Shell {
         }
         // The click on the tray icon that took focus from the panel hid it a
         // moment ago: that click meant "close".
-        if from_tray && self.panel_hidden_at.is_some_and(|t| t.elapsed() < Duration::from_millis(300)) {
+        if from_tray
+            && self
+                .panel_hidden_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
+        {
             return;
         }
         let anchor = self.tray_rect();
@@ -1673,20 +2081,22 @@ impl Shell {
         let w = geom::scale(PANEL_WIDTH, dpi);
         let h = geom::scale(self.panel_css_height, dpi);
         let (x, y, h) = geom::place_panel(w, h, anchor, mon, work, geom::scale(PANEL_GAP, dpi));
-        let flags = if raise { SWP_NOACTIVATE } else { SWP_NOACTIVATE | SWP_NOZORDER };
+        let flags = if raise {
+            SWP_NOACTIVATE
+        } else {
+            SWP_NOACTIVATE | SWP_NOZORDER
+        };
         unsafe {
             let _ = SetWindowPos(self.hosts[0].hwnd, Some(HWND_TOPMOST), x, y, w, h, flags);
         }
     }
 
     fn open_window(&mut self, kind: PageKind, nav: Option<String>) {
-        if kind != PageKind::Panel {
-            if matches!(kind, PageKind::Settings | PageKind::Onboarding) {
-                self.extras.apps = running_apps();
-                self.extras.mic_access = mic_access();
-                if self.extras.voices.is_empty() {
-                    self.extras.voices = system_voices();
-                }
+        if matches!(kind, PageKind::Settings | PageKind::Onboarding) {
+            self.extras.apps = running_apps();
+            self.extras.mic_access = mic_access();
+            if self.extras.voices.is_empty() {
+                self.extras.voices = system_voices();
             }
         }
         if let Some(i) = self.hosts.iter().position(|h| h.kind == kind) {
@@ -1718,12 +2128,24 @@ impl Shell {
         };
         let (cx, cy) = cursor();
         let (_, work, dpi) = monitor_at(cx, cy);
-        let style = if resizable { WS_OVERLAPPEDWINDOW } else { WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX };
-        let mut r = RECT { left: 0, top: 0, right: geom::scale(w as f64, dpi), bottom: geom::scale(h as f64, dpi) };
+        let style = if resizable {
+            WS_OVERLAPPEDWINDOW
+        } else {
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+        };
+        let mut r = RECT {
+            left: 0,
+            top: 0,
+            right: geom::scale(w as f64, dpi),
+            bottom: geom::scale(h as f64, dpi),
+        };
         unsafe {
             let _ = AdjustWindowRectExForDpi(&mut r, style, false, WINDOW_EX_STYLE::default(), dpi);
         }
-        let (ww, wh) = ((r.right - r.left).min(work.width()), (r.bottom - r.top).min(work.height()));
+        let (ww, wh) = (
+            (r.right - r.left).min(work.width()),
+            (r.bottom - r.top).min(work.height()),
+        );
         let x = work.left + (work.width() - ww) / 2;
         let y = work.top + (work.height() - wh) / 2;
         let title = HSTRING::from(kind.title());
@@ -1745,7 +2167,7 @@ impl Shell {
         };
         let Ok(hwnd) = hwnd else { return };
         set_role(hwnd, ROLE_WINDOW);
-        set_capture_affinity(hwnd, self.see_heffy);
+        set_capture_affinity(hwnd, self.see_heffy.on());
         MIN_SIZE.with(|m| m.borrow_mut().push((hwnd.0 as isize, (minw, minh))));
         let solid = std::env::var("HEFFY_SOLID").is_ok_and(|v| v == "1");
         style_window(hwnd, false, !solid && self.backdrop);
@@ -1996,7 +2418,17 @@ impl Drop for Shell {
 
 impl Host {
     fn new(kind: PageKind, hwnd: HWND) -> Host {
-        Host { kind, hwnd, controller: None, webview: None, ready: false, painted: false, sent: String::new(), show_when_painted: false, nav: None }
+        Host {
+            kind,
+            hwnd,
+            controller: None,
+            webview: None,
+            ready: false,
+            painted: false,
+            sent: String::new(),
+            show_when_painted: false,
+            nav: None,
+        }
     }
 }
 
@@ -2024,7 +2456,10 @@ pub(super) enum TrayItem {
     Open,
     Settings,
     History,
-    Update { label: String, enabled: bool },
+    Update {
+        label: String,
+        enabled: bool,
+    },
     Quit,
 }
 
@@ -2053,15 +2488,54 @@ fn tray_can_stop(v: &AppView) -> bool {
     v.listening
         || v.task.is_some()
         || v.live_on
-        || matches!(v.buddy, BuddyState::Listening | BuddyState::Thinking | BuddyState::Working)
+        || matches!(
+            v.buddy,
+            BuddyState::Listening | BuddyState::Thinking | BuddyState::Working
+        )
         || matches!(v.label.as_str(), "Listening" | "Thinking" | "Working")
 }
 
 /// The updates item is shown only while something is actually happening or
 /// an update waits; an idle "Check for updates..." lives in Settings.
 fn tray_update_visible(u: &UpdateView) -> bool {
-    u.error || matches!(u.phase.as_str(), "checking" | "verifying" | "downloading" | "ready" | "installing")
+    update_glow(u).is_some()
+        || u.error
+        || matches!(
+            u.phase.as_str(),
+            "checking" | "verifying" | "downloading" | "ready" | "installing"
+        )
 }
+
+/* 026-update-glow start */
+/// The newer version the person should notice, and whether it is downloaded
+/// and ready: a download in progress or ready, or a newer release this copy
+/// only reports. Never for an error alone and never while Heffy runs as
+/// administrator.
+fn update_glow(u: &UpdateView) -> Option<(&str, bool)> {
+    if u.admin {
+        return None;
+    }
+    let ready = u.phase == "ready";
+    if matches!(u.phase.as_str(), "downloading" | "verifying" | "ready") && !u.version.is_empty() {
+        return Some((u.version.as_str(), ready));
+    }
+    if u.phase == "idle" && !u.available.is_empty() {
+        return Some((u.available.as_str(), false));
+    }
+    None
+}
+
+/// The tray tooltip while a new version is available, `None` otherwise.
+pub(super) fn tray_update_tip(u: &UpdateView) -> Option<String> {
+    update_glow(u).map(|(version, ready)| {
+        if ready {
+            format!("Heffy \u{2013} update {version} ready")
+        } else {
+            format!("Heffy \u{2013} version {version} is out")
+        }
+    })
+}
+/* 026-update-glow end */
 
 /// The tray menu's items in order: status, what needs an answer now (fix,
 /// question, Stop), then the everyday items that are current, then Quit.
@@ -2107,6 +2581,9 @@ pub(super) fn tray_update_item(u: &crate::contracts::UpdateView) -> (String, boo
         },
         "ready" => (format!("Restart to update to {}...", u.version), true),
         "installing" => ("Installing the update...".into(), false),
+        /* 026-update-glow start */
+        _ if update_glow(u).is_some() => (format!("Heffy {} is out...", u.available), true),
+        /* 026-update-glow end */
         _ => ("Check for updates...".into(), true),
     }
 }
@@ -2122,7 +2599,13 @@ mod tray_tests {
     use super::TrayItem;
 
     fn ready_view() -> AppView {
-        AppView { brain: BrainView { state: BrainState::Ready, detail: None }, ..AppView::default() }
+        AppView {
+            brain: BrainView {
+                state: BrainState::Ready,
+                detail: None,
+            },
+            ..AppView::default()
+        }
     }
 
     /// G2-1: no place for the item means no click counts (it fails closed);
@@ -2133,7 +2616,10 @@ mod tray_tests {
         let item = Some([100, 200, 300, 230]);
         let always = |_: Button, _: &[i32; 4]| true;
         let never = |_: Button, _: &[i32; 4]| false;
-        assert!(!super::tray_pick_is_real(None, false, always), "a click with no place to check it against");
+        assert!(
+            !super::tray_pick_is_real(None, false, always),
+            "a click with no place to check it against"
+        );
         assert!(super::tray_pick_is_real(item, false, always));
         assert!(!super::tray_pick_is_real(item, false, never));
         assert!(super::tray_pick_is_real(None, true, never), "a real confirm key");
@@ -2148,14 +2634,72 @@ mod tray_tests {
         assert_eq!(asked, vec![[100, 200, 300, 230]; 2]);
     }
 
+    /* 026-update-glow start */
+    #[test]
+    fn the_tray_tooltip_and_item_say_a_new_version_is_available() {
+        let glow = |phase: &str, version: &str, available: &str| UpdateView {
+            phase: phase.into(),
+            version: version.into(),
+            available: available.into(),
+            ..UpdateView::default()
+        };
+        assert_eq!(
+            super::tray_update_tip(&glow("ready", "0.2.7", "")).as_deref(),
+            Some("Heffy \u{2013} update 0.2.7 ready")
+        );
+        assert_eq!(
+            super::tray_update_tip(&glow("downloading", "0.2.7", "")).as_deref(),
+            Some("Heffy \u{2013} version 0.2.7 is out")
+        );
+        assert_eq!(
+            super::tray_update_tip(&glow("idle", "", "0.2.7")).as_deref(),
+            Some("Heffy \u{2013} version 0.2.7 is out")
+        );
+        assert_eq!(super::tray_update_tip(&glow("idle", "", "")), None);
+        assert_eq!(super::tray_update_tip(&glow("checking", "", "")), None);
+        let mut err = glow("idle", "", "");
+        err.error = true;
+        assert_eq!(super::tray_update_tip(&err), None, "an error alone does not light up");
+        let mut admin = glow("ready", "0.2.7", "0.2.7");
+        admin.admin = true;
+        assert_eq!(
+            super::tray_update_tip(&admin),
+            None,
+            "not while Heffy runs as administrator"
+        );
+
+        // The menu shows the item for an idle view with a newer version.
+        assert!(super::tray_update_visible(&glow("idle", "", "0.2.7")));
+        assert!(!super::tray_update_visible(&glow("idle", "", "")));
+        assert_eq!(
+            super::tray_update_item(&glow("idle", "", "0.2.7")),
+            ("Heffy 0.2.7 is out...".into(), true)
+        );
+        let mut v = ready_view();
+        v.update = glow("idle", "", "0.2.7");
+        assert!(super::tray_items(&v).contains(&TrayItem::Update {
+            label: "Heffy 0.2.7 is out...".into(),
+            enabled: true,
+        }));
+    }
+    /* 026-update-glow end */
+
     #[test]
     fn the_tray_item_follows_the_update() {
         let at = |phase: &str, progress: Option<f64>| {
-            super::tray_update_item(&UpdateView { phase: phase.into(), version: "0.3.0".into(), progress, ..UpdateView::default() })
+            super::tray_update_item(&UpdateView {
+                phase: phase.into(),
+                version: "0.3.0".into(),
+                progress,
+                ..UpdateView::default()
+            })
         };
         assert_eq!(at("idle", None), ("Check for updates...".into(), true));
         assert_eq!(at("checking", None), ("Checking for updates...".into(), false));
-        assert_eq!(at("downloading", Some(0.42)), ("Downloading Heffy 0.3.0 (42%)".into(), false));
+        assert_eq!(
+            at("downloading", Some(0.42)),
+            ("Downloading Heffy 0.3.0 (42%)".into(), false)
+        );
         assert_eq!(at("ready", None), ("Restart to update to 0.3.0...".into(), true));
         assert_eq!(at("installing", None), ("Installing the update...".into(), false));
         assert_eq!(at("verifying", None), ("Checking for updates...".into(), false));
@@ -2175,10 +2719,17 @@ mod tray_tests {
         v.confirm = Some(ConfirmView::default());
         assert_eq!(super::tray_status(&v), "\u{25cf} Waiting for you");
         v.confirm = None;
-        v.settings_ask = Some(SettingsAsk { reason: "unsafe".into(), ..SettingsAsk::default() });
+        v.settings_ask = Some(SettingsAsk {
+            reason: "unsafe".into(),
+            ..SettingsAsk::default()
+        });
         assert_eq!(super::tray_status(&v), "\u{25cf} Waiting for you");
         v.settings_ask = None;
-        v.cant_think = Some(CantThink { short: "No brain connected".into(), fix: "connect".into(), ..CantThink::default() });
+        v.cant_think = Some(CantThink {
+            short: "No brain connected".into(),
+            fix: "connect".into(),
+            ..CantThink::default()
+        });
         assert_eq!(super::tray_status(&v), "\u{25cf} The brain isn't running");
         v.cant_think = None;
         v.brain.state = BrainState::Starting;
@@ -2198,7 +2749,10 @@ mod tray_tests {
         assert_eq!(items[2], TrayItem::Open);
         assert!(items.contains(&TrayItem::Settings));
         assert!(!items.contains(&TrayItem::History), "empty history is hidden");
-        assert!(!items.iter().any(|i| matches!(i, TrayItem::Update { .. })), "idle updates are hidden");
+        assert!(
+            !items.iter().any(|i| matches!(i, TrayItem::Update { .. })),
+            "idle updates are hidden"
+        );
         assert_eq!(items.last(), Some(&TrayItem::Quit));
 
         v.cant_think = Some(CantThink {
@@ -2207,7 +2761,11 @@ mod tray_tests {
             ..CantThink::default()
         });
         let items = super::tray_items(&v);
-        assert_eq!(items[2], TrayItem::Fix("Fix: Another program has my port".into()), "fix is first");
+        assert_eq!(
+            items[2],
+            TrayItem::Fix("Fix: Another program has my port".into()),
+            "fix is first"
+        );
 
         let mut v = ready_view();
         v.confirm = Some(ConfirmView::default());
@@ -2248,14 +2806,30 @@ mod tray_tests {
         v.recent = vec![HistoryItem::default()];
         assert!(super::tray_items(&v).contains(&TrayItem::History));
 
-        v.update = UpdateView { phase: "idle".into(), ..UpdateView::default() };
-        assert!(!super::tray_items(&v).iter().any(|i| matches!(i, TrayItem::Update { .. })));
-        v.update = UpdateView { phase: "downloading".into(), version: "0.3.0".into(), progress: Some(0.42), ..UpdateView::default() };
+        v.update = UpdateView {
+            phase: "idle".into(),
+            ..UpdateView::default()
+        };
+        assert!(
+            !super::tray_items(&v)
+                .iter()
+                .any(|i| matches!(i, TrayItem::Update { .. }))
+        );
+        v.update = UpdateView {
+            phase: "downloading".into(),
+            version: "0.3.0".into(),
+            progress: Some(0.42),
+            ..UpdateView::default()
+        };
         assert!(super::tray_items(&v).contains(&TrayItem::Update {
             label: "Downloading Heffy 0.3.0 (42%)".into(),
             enabled: false,
         }));
-        v.update = UpdateView { phase: "ready".into(), version: "0.3.0".into(), ..UpdateView::default() };
+        v.update = UpdateView {
+            phase: "ready".into(),
+            version: "0.3.0".into(),
+            ..UpdateView::default()
+        };
         assert!(super::tray_items(&v).contains(&TrayItem::Update {
             label: "Restart to update to 0.3.0...".into(),
             enabled: true,
@@ -2265,14 +2839,26 @@ mod tray_tests {
 
 #[cfg(test)]
 mod panel_tests {
+    use super::{Cell, RECT};
     use crate::contracts::{AppView, CantThink, ConfirmView};
 
     fn confirm(id: &str) -> ConfirmView {
-        ConfirmView { id: id.into(), summary: "Send the email?".into(), seconds_left: 12.0, voice: false, detail: None }
+        ConfirmView {
+            id: id.into(),
+            summary: "Send the email?".into(),
+            seconds_left: 12.0,
+            voice: false,
+            detail: None,
+        }
     }
 
     fn cant_think(short: &str) -> CantThink {
-        CantThink { short: short.into(), line: format!("I can\u{2019}t think right now: {short}."), fix: "retry".into(), saved: false }
+        CantThink {
+            short: short.into(),
+            line: format!("I can\u{2019}t think right now: {short}."),
+            fix: "retry".into(),
+            saved: false,
+        }
     }
 
     /// UX-3a: only a new question id or a new brain error asks for the panel;
@@ -2288,7 +2874,10 @@ mod panel_tests {
         let first = new.clone();
         let mut later = new.clone();
         later.confirm.as_mut().unwrap().seconds_left = 7.0;
-        assert!(!super::needs_panel_for(&first, &later), "the same question ticking down");
+        assert!(
+            !super::needs_panel_for(&first, &later),
+            "the same question ticking down"
+        );
         let mut second = later.clone();
         second.confirm = Some(confirm("c2"));
         assert!(super::needs_panel_for(&later, &second), "a new question id");
@@ -2297,8 +2886,10 @@ mod panel_tests {
         assert!(!super::needs_panel_for(&second, &gone), "a question ended");
 
         let old = AppView::default();
-        let mut new = AppView::default();
-        new.cant_think = Some(cant_think("No brain connected"));
+        let new = AppView {
+            cant_think: Some(cant_think("No brain connected")),
+            ..AppView::default()
+        };
         assert!(super::needs_panel_for(&old, &new), "a brain error appeared");
         let first = new.clone();
         let mut same = new.clone();
@@ -2310,5 +2901,426 @@ mod panel_tests {
         let mut cleared = changed.clone();
         cleared.cant_think = None;
         assert!(!super::needs_panel_for(&changed, &cleared), "the error cleared");
+    }
+
+    /// The outcomes a fake WebView2 controller answers with on each refresh.
+    /// Clones share the same flags, so a test can change what the next
+    /// refresh does.
+    #[derive(Clone)]
+    struct FakeController {
+        notify_ok: std::rc::Rc<Cell<bool>>,
+        nudge_ok: std::rc::Rc<Cell<bool>>,
+        restore_ok: std::rc::Rc<Cell<bool>>,
+    }
+
+    impl FakeController {
+        fn new(ok: bool) -> Self {
+            FakeController {
+                notify_ok: std::rc::Rc::new(Cell::new(ok)),
+                nudge_ok: std::rc::Rc::new(Cell::new(ok)),
+                restore_ok: std::rc::Rc::new(Cell::new(ok)),
+            }
+        }
+
+        fn set(&self, ok: bool) {
+            self.notify_ok.set(ok);
+            self.nudge_ok.set(ok);
+            self.restore_ok.set(ok);
+        }
+    }
+
+    /// A stand-in for one hosted window with a fake WebView2 behind the
+    /// real [`super::PaintHost`] interface: the toggle and the refresh
+    /// queue work on THIS host (not on copies of its fields), its refresh
+    /// goes through the production refresh flow, and it records what was
+    /// asked of it.
+    struct FakeHost {
+        hwnd: isize,
+        live: bool,
+        /// The page has a painted WebView; a failed refresh leaves it in
+        /// the grey, unpainted state instead.
+        painted: bool,
+        refreshes: usize,
+        rect: RECT,
+        controller: FakeController,
+        log: std::rc::Rc<std::cell::RefCell<Vec<Call>>>,
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Call {
+        /// One shield transaction with the affinity for every window.
+        Affinity(bool, Vec<isize>),
+        /// One WebView2 host refresh; the bool is the refresh result.
+        Refresh(isize, bool),
+    }
+
+    impl super::PaintHost for FakeHost {
+        fn hwnd(&self) -> isize {
+            self.hwnd
+        }
+
+        fn live(&self) -> bool {
+            self.live
+        }
+
+        fn refresh(&mut self) -> bool {
+            self.refreshes += 1;
+            let notify_ok = self.controller.notify_ok.clone();
+            let nudge_ok = self.controller.nudge_ok.clone();
+            let restore_ok = self.controller.restore_ok.clone();
+            let ok = super::refresh_flow(|| notify_ok.get(), |_| nudge_ok.get(), |_| restore_ok.get(), self.rect);
+            if !ok {
+                self.painted = false;
+            } else if self.live {
+                self.painted = true;
+            }
+            self.log.borrow_mut().push(Call::Refresh(self.hwnd, ok));
+            ok
+        }
+    }
+
+    /// Owner bug 4: toggling "Let the model see Heffy" on, off and on again
+    /// sets the affinity of every top-level window in one shield transaction
+    /// BEFORE any WebView2 call (a capture that starts during the change
+    /// cannot include a window under the old policy), refreshes each live
+    /// WebView2 host so it keeps painting, reports the hosts whose refresh
+    /// failed, and never resets the panel's painted state (no grey empty
+    /// rectangle).
+    #[test]
+    fn toggling_see_heffy_keeps_the_panel_painted_and_refreshes_the_webview() {
+        let mut toggle = super::SeeHeffy::new(false);
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Call>::new()));
+        let controller = FakeController::new(true);
+        let mut panel = fake(10, true, true, &log, &controller); // the panel
+        let mut settings = fake(20, true, true, &log, &controller); // the Settings window
+        let mut plain = fake(30, false, false, &log, &controller); // no controller yet
+        let step = |toggle: &mut super::SeeHeffy,
+                    on: bool,
+                    panel: &mut FakeHost,
+                    settings: &mut FakeHost,
+                    plain: &mut FakeHost,
+                    log: &std::rc::Rc<std::cell::RefCell<Vec<Call>>>|
+         -> (bool, Vec<isize>) {
+            let mut hosts: Vec<&mut dyn super::PaintHost> = vec![panel, settings, plain];
+            let l = log.clone();
+            let (changed, failed) = toggle.apply(on, &mut hosts, move |hwnds, on| {
+                l.borrow_mut().push(Call::Affinity(on, hwnds.to_vec()));
+            });
+            (changed, failed)
+        };
+
+        // The first view already carries the value the shell started with.
+        let (changed, failed) = step(&mut toggle, false, &mut panel, &mut settings, &mut plain, &log);
+        assert!(!changed);
+        assert!(failed.is_empty());
+        assert!(log.borrow().is_empty(), "no change, no work");
+        assert_eq!(panel.refreshes, 0);
+
+        // Off -> on: ONE affinity transaction over every window comes before
+        // any WebView2 refresh; only hosts with a WebView2 are refreshed,
+        // and the painted pages stay painted.
+        let (changed, failed) = step(&mut toggle, true, &mut panel, &mut settings, &mut plain, &log);
+        assert!(changed && failed.is_empty());
+        assert_eq!(
+            *log.borrow(),
+            vec![
+                Call::Affinity(true, vec![10, 20, 30]),
+                Call::Refresh(10, true),
+                Call::Refresh(20, true),
+            ],
+            "every window protected in one transaction, then the WebViews"
+        );
+        assert_eq!(panel.refreshes, 1);
+        assert!(panel.painted, "the panel stays painted");
+        assert!(toggle.on());
+
+        // On -> off: same phases, with false; the panel still stays painted.
+        log.borrow_mut().clear();
+        let (changed, failed) = step(&mut toggle, false, &mut panel, &mut settings, &mut plain, &log);
+        assert!(changed && failed.is_empty());
+        assert!(!toggle.on());
+        assert_eq!(
+            *log.borrow(),
+            vec![
+                Call::Affinity(false, vec![10, 20, 30]),
+                Call::Refresh(10, true),
+                Call::Refresh(20, true),
+            ]
+        );
+        assert_eq!(panel.refreshes, 2);
+        assert!(panel.painted, "the panel stays painted when the toggle is turned off");
+
+        // Off -> on again: still painted, refreshed again.
+        log.borrow_mut().clear();
+        let (changed, failed) = step(&mut toggle, true, &mut panel, &mut settings, &mut plain, &log);
+        assert!(changed && failed.is_empty());
+        assert_eq!(log.borrow().len(), 3);
+        assert_eq!(panel.refreshes, 3);
+        assert!(panel.painted && settings.painted, "both painted pages stay painted");
+        assert!(
+            !plain.painted,
+            "a host that had not painted is not marked painted by the toggle"
+        );
+
+        // Viewing the same value again does nothing.
+        log.borrow_mut().clear();
+        let (changed, failed) = step(&mut toggle, true, &mut panel, &mut settings, &mut plain, &log);
+        assert!(!changed && failed.is_empty());
+        assert!(log.borrow().is_empty());
+        assert_eq!(panel.refreshes, 3);
+
+        // A host whose refresh fails is reported for the retry queue, after
+        // the affinity transaction has already protected every window. The
+        // failed refresh leaves its live WebView in the grey, unpainted state.
+        log.borrow_mut().clear();
+        controller.set(false);
+        let (changed, failed) = step(&mut toggle, false, &mut panel, &mut settings, &mut plain, &log);
+        assert!(changed);
+        assert_eq!(
+            *log.borrow(),
+            vec![
+                Call::Affinity(false, vec![10, 20, 30]),
+                Call::Refresh(10, false),
+                Call::Refresh(20, false),
+            ],
+            "protection first, then the failed refreshes"
+        );
+        assert_eq!(failed, vec![10, 20], "both live hosts failed and are retried later");
+        assert!(
+            !panel.painted && !settings.painted,
+            "a failed refresh leaves a painted WebView grey and unpainted"
+        );
+        assert!(!plain.painted, "a host without a WebView is not painted");
+
+        // The failed hosts are queued and the next tick retries them; once
+        // the controller accepts the refresh they are painted again.
+        let mut queue = super::RefreshQueue::new(0);
+        queue.hold(&failed);
+        controller.set(true);
+        log.borrow_mut().clear();
+        let mut hosts: Vec<&mut dyn super::PaintHost> = vec![&mut panel, &mut settings, &mut plain];
+        assert!(queue.tick(0, &mut hosts), "the queued hosts are retried");
+        assert_eq!(
+            *log.borrow(),
+            vec![Call::Refresh(10, true), Call::Refresh(20, true)],
+            "only the failed live hosts are retried"
+        );
+        assert!(
+            panel.painted && settings.painted,
+            "a successful retry paints the WebViews again"
+        );
+        assert!(!plain.painted, "the host without a WebView stays unpainted");
+    }
+
+    /// Owner bug 4, review: a WebView2 refresh that fails (a refused nudge
+    /// or bounds restore) is retried on the next UI ticks until it
+    /// succeeds, so a host cannot sit undersized until the next change. A
+    /// new affinity epoch queues every live host again.
+    #[test]
+    fn a_failed_webview_refresh_is_retried_on_the_next_ticks_until_it_succeeds() {
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Call>::new()));
+        let ten_controller = FakeController::new(true);
+        ten_controller.restore_ok.set(false);
+        let controller = FakeController::new(true);
+        let mut ten = fake(10, true, true, &log, &ten_controller);
+        let mut twenty = fake(20, true, true, &log, &controller);
+        let mut plain = fake(30, false, false, &log, &controller);
+        let step = |queue: &mut super::RefreshQueue,
+                    epoch: u64,
+                    ten: &mut FakeHost,
+                    twenty: &mut FakeHost,
+                    plain: &mut FakeHost|
+         -> bool {
+            let mut hosts: Vec<&mut dyn super::PaintHost> = vec![ten, twenty, plain];
+            queue.tick(epoch, &mut hosts)
+        };
+        let mut queue = super::RefreshQueue::new(0);
+        // New epoch: every live host is queued and tried once; the failed
+        // one stays queued and its WebView turns grey and unpainted.
+        assert!(
+            step(&mut queue, 1, &mut ten, &mut twenty, &mut plain),
+            "refreshes were asked"
+        );
+        assert_eq!(
+            *log.borrow(),
+            vec![Call::Refresh(10, false), Call::Refresh(20, true)],
+            "only live hosts are tried"
+        );
+        assert!(!ten.painted, "a failed refresh leaves ten unpainted");
+        assert!(twenty.painted, "a successful refresh keeps twenty painted");
+        assert!(!plain.painted, "a host without a WebView never becomes painted");
+        // Same epoch, one tick later: only the failed host is retried, and
+        // it succeeds now, painting its WebView again.
+        ten_controller.restore_ok.set(true);
+        log.borrow_mut().clear();
+        assert!(step(&mut queue, 1, &mut ten, &mut twenty, &mut plain));
+        assert_eq!(
+            *log.borrow(),
+            vec![Call::Refresh(10, true)],
+            "only the failed host is retried"
+        );
+        assert!(ten.painted, "the successful retry paints ten again");
+        // Nothing is owed any more: a tick on the same epoch asks nothing.
+        log.borrow_mut().clear();
+        assert!(!step(&mut queue, 1, &mut ten, &mut twenty, &mut plain));
+        assert!(log.borrow().is_empty(), "nothing is owed any more");
+        // A later epoch queues every live host again.
+        assert!(step(&mut queue, 2, &mut ten, &mut twenty, &mut plain));
+        assert_eq!(
+            *log.borrow(),
+            vec![Call::Refresh(10, true), Call::Refresh(20, true)],
+            "a new affinity epoch refreshes every live host"
+        );
+        // Hosts the toggle's own immediate refresh failed for join the
+        // queue and are retried without waiting for a new epoch. A handle
+        // that no longer belongs to a hosted window is not tried (a window
+        // that was closed needs no refresh).
+        log.borrow_mut().clear();
+        queue.hold(&[15, 10]);
+        assert!(step(&mut queue, 2, &mut ten, &mut twenty, &mut plain));
+        assert_eq!(*log.borrow(), vec![Call::Refresh(10, true)]);
+        assert!(ten.painted && twenty.painted && !plain.painted);
+    }
+
+    fn normal_rect() -> RECT {
+        RECT {
+            left: 0,
+            top: 0,
+            right: 400,
+            bottom: 300,
+        }
+    }
+
+    /// Review round 2, finding 3: a refused position notify must not stop
+    /// the bounds restoration, so a host left undersized by an earlier
+    /// failed refresh is still given its real rect; the refresh only counts
+    /// as done when the notify, the nudge and the real bounds went through.
+    #[test]
+    fn a_refused_notify_still_restores_the_bounds() {
+        let rect = normal_rect();
+        let bounds = std::rc::Rc::new(std::cell::RefCell::new(Vec::<RECT>::new()));
+        // Notify refused: the nudge and the real bounds are still set, but
+        // the refresh is not done and will be retried.
+        let pushed = bounds.clone();
+        let mut nudge = move |n: RECT| {
+            pushed.borrow_mut().push(n);
+            true
+        };
+        let pushed = bounds.clone();
+        let mut restore = move |b: RECT| {
+            pushed.borrow_mut().push(b);
+            true
+        };
+        let mut notify = || false;
+        assert!(!super::refresh_flow(&mut notify, &mut nudge, &mut restore, rect));
+        assert_eq!(bounds.borrow().len(), 2, "nudge and restore were attempted");
+        assert_eq!(bounds.borrow()[1], rect, "the real rect was restored");
+    }
+
+    /// Review round 2, finding 2: a refused bounds nudge is not a successful
+    /// refresh, so the queue retries the host, but the real bounds are still
+    /// restored.
+    #[test]
+    fn a_refused_nudge_is_not_done_and_still_restores_the_bounds() {
+        let rect = normal_rect();
+        let bounds = std::rc::Rc::new(std::cell::RefCell::new(Vec::<RECT>::new()));
+        let pushed = bounds.clone();
+        let mut nudge = move |n: RECT| {
+            pushed.borrow_mut().push(n);
+            false
+        };
+        let pushed = bounds.clone();
+        let mut restore = move |b: RECT| {
+            pushed.borrow_mut().push(b);
+            true
+        };
+        let mut notify = || true;
+        assert!(!super::refresh_flow(&mut notify, &mut nudge, &mut restore, rect));
+        assert_eq!(bounds.borrow().len(), 2, "nudge and restore were attempted");
+        assert_eq!(bounds.borrow()[1], rect, "the real rect was restored");
+    }
+
+    #[test]
+    fn a_successful_nudge_and_restore_counts_as_done() {
+        let rect = normal_rect();
+        let bounds = std::rc::Rc::new(std::cell::RefCell::new(Vec::<RECT>::new()));
+        let pushed = bounds.clone();
+        let mut nudge = move |n: RECT| {
+            pushed.borrow_mut().push(n);
+            true
+        };
+        let pushed = bounds.clone();
+        let mut restore = move |b: RECT| {
+            pushed.borrow_mut().push(b);
+            true
+        };
+        let mut notify = || true;
+        assert!(super::refresh_flow(&mut notify, &mut nudge, &mut restore, rect));
+        assert_eq!(bounds.borrow().len(), 2, "nudge and restore were attempted");
+        assert_eq!(
+            bounds.borrow()[0],
+            RECT {
+                left: rect.left,
+                top: rect.top,
+                right: rect.right - 1,
+                bottom: rect.bottom - 1,
+            },
+            "the nudge shifted the rect by one pixel"
+        );
+        assert_eq!(bounds.borrow()[1], rect, "the real rect was restored");
+    }
+
+    #[test]
+    fn a_tiny_rect_is_restored_without_a_nudge() {
+        let tiny = RECT {
+            left: 0,
+            top: 0,
+            right: 2,
+            bottom: 2,
+        };
+        let mut nudged = 0;
+        let mut restored = Vec::<RECT>::new();
+        assert!(super::refresh_flow(
+            || true,
+            |_| {
+                nudged += 1;
+                true
+            },
+            |b| {
+                restored.push(b);
+                true
+            },
+            tiny
+        ));
+        assert_eq!(nudged, 0);
+        assert_eq!(restored, vec![tiny]);
+    }
+
+    #[test]
+    fn a_refused_restore_is_not_done() {
+        assert!(!super::refresh_flow(|| true, |_| true, |_| false, normal_rect()));
+    }
+
+    fn fake(
+        hwnd: isize,
+        live: bool,
+        painted: bool,
+        log: &std::rc::Rc<std::cell::RefCell<Vec<Call>>>,
+        controller: &FakeController,
+    ) -> FakeHost {
+        FakeHost {
+            hwnd,
+            live,
+            painted,
+            refreshes: 0,
+            rect: RECT {
+                left: 0,
+                top: 0,
+                right: 400,
+                bottom: 300,
+            },
+            controller: controller.clone(),
+            log: log.clone(),
+        }
     }
 }

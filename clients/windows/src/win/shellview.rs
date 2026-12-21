@@ -24,8 +24,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::{
-    IFolderView, IPersistFolder2, IShellBrowser, IShellWindows, IWebBrowserApp, SHGetPathFromIDListW, SID_STopLevelBrowser,
-    ShellWindows,
+    IFolderView, IPersistFolder2, IShellBrowser, IShellWindows, IWebBrowserApp, SHGetPathFromIDListW,
+    SID_STopLevelBrowser, ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, GA_ROOT, GetAncestor, GetClassNameW, InternalGetWindowText, SMTO_ABORTIFHUNG, SMTO_BLOCK,
@@ -90,8 +90,12 @@ fn list_folders() -> Folders {
             let shell: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
             let mut out: HashMap<isize, Vec<String>> = HashMap::new();
             for i in 0..shell.Count()? {
-                let Ok(item) = shell.Item(&VARIANT::from(i)) else { continue };
-                let Ok(app) = item.cast::<IWebBrowserApp>() else { continue };
+                let Ok(item) = shell.Item(&VARIANT::from(i)) else {
+                    continue;
+                };
+                let Ok(app) = item.cast::<IWebBrowserApp>() else {
+                    continue;
+                };
                 let Ok(hwnd) = app.HWND() else { continue };
                 let top = GetAncestor(HWND(hwnd.0 as _), GA_ROOT);
                 let top = if top.0.is_null() { hwnd.0 } else { top.0 as isize };
@@ -183,7 +187,11 @@ pub fn dialog_texts(root: HWND) -> (Option<String>, Vec<String>) {
         }
         true.into()
     }
-    let mut acc = Acc { address: None, edits: Vec::new(), seen: 0 };
+    let mut acc = Acc {
+        address: None,
+        edits: Vec::new(),
+        seen: 0,
+    };
     // SAFETY: the callback only touches `acc` through the LPARAM.
     unsafe {
         let _ = EnumChildWindows(Some(root), Some(each), LPARAM(&mut acc as *mut Acc as isize));

@@ -26,7 +26,7 @@
   Both msiexec logs are written next to the MSI.
 
 .EXAMPLE
-  pwsh clients/windows/packaging/check-msi.ps1 -Msi clients/windows/packaging/out/Heffy-0.2.0-x64.msi
+  pwsh clients/windows/packaging/check-msi.ps1 -Msi clients/windows/packaging/out/Heffy-0.2.6-x64.msi
 #>
 param(
   [Parameter(Mandatory = $true)] [string] $Msi,
@@ -36,6 +36,57 @@ param(
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+
+$script:IsElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+  [Security.Principal.WindowsBuiltInRole]::Administrator)
+$script:SelfTestUser = $null
+$script:SelfTestSid = $null
+$script:SelfTestPassword = $null
+# Paths the elevated checker creates itself; cleanup removes only these.
+$script:SelfTestAppHome = $null
+$script:SelfTestScriptDir = $null
+
+# Start the installed heffy.exe as a temporary standard user: the command
+# line's --self-test refuses administrator rights by design, while the CI
+# runner runs this checker elevated (with UAC off there is no medium token of
+# the runner's own to borrow from the desktop shell).
+$HeffyLauncherSource = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class HeffySelfTestLauncher {
+    [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct STARTUPINFO {
+        public int cb; public string lpReserved; public string lpDesktop; public string lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+    [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+    static extern bool CreateProcessWithLogonW(string user, string domain, string password, uint logonFlags,
+        string appName, StringBuilder cmdLine, uint creationFlags, IntPtr env, string currentDir,
+        ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+    [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+    static extern uint GetLongPathNameW(string shortPath, StringBuilder longPath, uint size);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    public static string Long(string path) {
+        var sb = new StringBuilder(1024);
+        uint n = GetLongPathNameW(path, sb, (uint) sb.Capacity);
+        return n > 0 && n < sb.Capacity ? sb.ToString(0, (int) n) : path;
+    }
+    public static int Start(string user, string password, string exe, string args) {
+        var si = new STARTUPINFO();
+        si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+        var cmd = new StringBuilder("\"" + exe + "\" " + args);
+        PROCESS_INFORMATION pi;
+        bool ok = CreateProcessWithLogonW(user, null, password, 1, exe, cmd, 0x08000000, IntPtr.Zero, null, ref si, out pi);
+        if (!ok) { int e = Marshal.GetLastWin32Error(); return e == 0 ? -1 : -e; }
+        int started = pi.dwProcessId;
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        return started;
+    }
+}
+'@
+Add-Type -TypeDefinition $HeffyLauncherSource
 
 $Msi = (Resolve-Path -LiteralPath $Msi).Path
 if (-not $Version) {
@@ -68,6 +119,118 @@ function Invoke-Msiexec([string[]] $Arguments) {
 function Get-Installed {
   @(Get-CimInstance Win32_Process -Filter "Name = 'heffy.exe' OR Name = 'python.exe'" |
     Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($InstallDir + "\", [StringComparison]::OrdinalIgnoreCase) })
+}
+
+function New-SelfTestUser {
+  if (-not $script:IsElevated -or $script:SelfTestUser) { return }
+  $Name = "hf" + [Guid]::NewGuid().ToString("N").Substring(0, 8)
+  $Alphabet = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+  $Bytes = New-Object byte[] 10
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($Bytes)
+  $Password = "Hf!" + (-join ($Bytes | ForEach-Object { $Alphabet[$_ % $Alphabet.Length] }))
+  $Net = Join-Path $env:SystemRoot "System32\net.exe"
+  $Created = & $Net user $Name $Password /add 2>&1
+  if ($LASTEXITCODE -ne 0) { throw "could not create the self-test user (exit $LASTEXITCODE): $Created" }
+  $script:SelfTestUser = $Name
+  $script:SelfTestPassword = $Password
+  $script:SelfTestSid = (New-Object System.Security.Principal.NTAccount($Name)).Translate(
+    [System.Security.Principal.SecurityIdentifier]).Value
+}
+
+# Remove everything the checker created: the temporary account and its
+# profile (by SID, never by a path read from the trace), and the two folders
+# this script made. Any failure is reported; nothing is swallowed.
+function Remove-SelfTestUser {
+  $Failures = @()
+  foreach ($p in @(Get-Installed)) {
+    try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { }
+  }
+  Start-Sleep -Milliseconds 300
+  if ($script:SelfTestUser) {
+    $User = $script:SelfTestUser
+    $sid = $script:SelfTestSid
+    if ($sid) {
+      $Deadline = (Get-Date).AddSeconds(10)
+      $ProfileError = $null
+      while ($true) {
+        $Profiles = @(Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid })
+        if ($Profiles.Count -eq 0) { break }
+        foreach ($ProfileInfo in $Profiles) {
+          try {
+            Remove-CimInstance -InputObject $ProfileInfo -Confirm:$false -ErrorAction Stop
+          } catch {
+            $ProfileError = $_.Exception.Message
+          }
+        }
+        Start-Sleep -Milliseconds 500
+        if (@(Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid }).Count -eq 0) { break }
+        if ((Get-Date) -ge $Deadline) {
+          $Failures += "could not remove the self-test profile $sid ($ProfileError)"
+          break
+        }
+      }
+    }
+    $Net = Join-Path $env:SystemRoot "System32\net.exe"
+    $Deleted = & $Net user $User /delete 2>&1
+    if ($LASTEXITCODE -ne 0) {
+      $Failures += "could not delete the self-test account $User (net user exit $LASTEXITCODE): $Deleted"
+    }
+    $UserExists = $true
+    try {
+      $null = Get-LocalUser -Name $User -ErrorAction Stop
+    } catch {
+      $UserExists = $false
+    }
+    if ($UserExists) { $Failures += "the self-test account $User is still there after cleanup" }
+    if ($sid -and @(Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid }).Count -gt 0) {
+      $Failures += "the self-test profile $sid is still there after cleanup"
+    }
+    if ($Failures.Count -eq 0) {
+      $script:SelfTestUser = $null
+      $script:SelfTestSid = $null
+      $script:SelfTestPassword = $null
+    }
+  }
+  foreach ($Dir in @($script:SelfTestAppHome, $script:SelfTestScriptDir)) {
+    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir)) { continue }
+    $Removed = $false
+    for ($Attempt = 0; $Attempt -lt 25 -and -not $Removed; $Attempt++) {
+      try {
+        Remove-Item -LiteralPath $Dir -Recurse -Force -ErrorAction Stop
+        $Removed = $true
+      } catch {
+        if ($Attempt -eq 24) {
+          $Failures += "could not remove $Dir ($($_.Exception.Message))"
+        } else {
+          Start-Sleep -Milliseconds 200
+        }
+      }
+    }
+    if (-not $Removed -and (Test-Path -LiteralPath $Dir)) { $Failures += "could not remove $Dir" }
+  }
+  if ($Failures.Count -gt 0) { throw ($Failures -join "; ") }
+  $script:SelfTestAppHome = $null
+  $script:SelfTestScriptDir = $null
+}
+
+function Start-HeffySelfTest([string] $Exe, [string] $Out) {
+  $arguments = "--self-test --out `"$Out`" --timeout 900"
+  if (-not $script:IsElevated) {
+    Start-Process -FilePath $Exe -WindowStyle Hidden `
+      -ArgumentList @("--self-test", "--out", "`"$Out`"", "--timeout", "900") | Out-Null
+    return
+  }
+  if (-not $script:SelfTestUser -or -not $script:SelfTestScriptDir) {
+    throw "the self-test account or its launcher folder was not created"
+  }
+  $Wrapper = Join-Path $script:SelfTestScriptDir "self-test.cmd"
+  $Line = '@"' + $Exe + '" ' + $arguments + ' > "' + $Out + '.log" 2>&1'
+  [IO.File]::WriteAllText($Wrapper, "@echo off`r`n" + $Line + "`r`n", [Text.Encoding]::ASCII)
+  $Cmd = Join-Path $env:SystemRoot "System32\cmd.exe"
+  $Started = [HeffySelfTestLauncher]::Start($script:SelfTestUser, $script:SelfTestPassword, $Cmd, "/d /c `"$Wrapper`"")
+  if ($Started -le 0) {
+    throw "could not start the self-test as the standard user (error $(-$Started))"
+  }
 }
 
 if (Get-AppsEntry) { throw "Heffy is already installed on this machine; this check needs a clean one" }
@@ -185,15 +348,42 @@ if ($LASTEXITCODE -ne 0) { throw "on-device speech does not load from the instal
 # settings, History and logs in a new folder of its own under %TEMP% (the
 # "start" line of the trace names it). Its last step keeps it running for
 # the uninstall below.
-$AppHome = Join-Path ([IO.Path]::GetTempPath()) ("heffy-check-" + [Guid]::NewGuid().ToString("N"))
+$CheckPassed = $false
+try {
+$AppHome = if ($script:IsElevated) {
+  Join-Path $env:ProgramData ("HeffyCheck-" + [Guid]::NewGuid().ToString("N"))
+} else {
+  Join-Path ([IO.Path]::GetTempPath()) ("heffy-check-" + [Guid]::NewGuid().ToString("N"))
+}
+$script:SelfTestAppHome = $AppHome
+if ($script:IsElevated) { New-SelfTestUser }
 New-Item -ItemType Directory -Force -Path $AppHome | Out-Null
+if ($script:IsElevated) {
+  & icacls.exe $AppHome /inheritance:r /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "could not restrict access to $AppHome" }
+  & icacls.exe $AppHome /grant "*S-1-5-18:(OI)(CI)F" /grant "*S-1-5-32-544:(OI)(CI)F" /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "could not keep administrators in control of $AppHome" }
+  & icacls.exe $AppHome /grant "$($script:SelfTestUser):(OI)(CI)M" /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "could not grant the self-test account access to $AppHome" }
+  # The launcher is admin-owned and read-only for the test account.
+  $ScriptDir = "$AppHome-run"
+  $script:SelfTestScriptDir = $ScriptDir
+  New-Item -ItemType Directory -Force -Path $ScriptDir | Out-Null
+  & icacls.exe $ScriptDir /inheritance:r /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "could not restrict access to $ScriptDir" }
+  & icacls.exe $ScriptDir /grant "*S-1-5-18:(OI)(CI)F" /grant "*S-1-5-32-544:(OI)(CI)F" /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "could not keep administrators in control of $ScriptDir" }
+  & icacls.exe $ScriptDir /grant "$($script:SelfTestUser):(OI)(CI)RX" /Q | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "could not let the self-test account run its launcher" }
+}
 $Trace = Join-Path $AppHome "self-test.jsonl"
-$App = Start-Process -FilePath (Join-Path $InstallDir "bin\heffy.exe") -PassThru -WindowStyle Hidden `
-  -ArgumentList @("--self-test", "--out", "`"$Trace`"", "--timeout", "900")
-$Deadline = (Get-Date).AddSeconds(150)
+Start-HeffySelfTest -Exe (Join-Path $InstallDir "bin\heffy.exe") -Out $Trace
+$Started = Get-Date
+$Deadline = $Started.AddSeconds(150)
 $Connected = $false
-while ((Get-Date) -lt $Deadline -and -not $App.HasExited) {
+while ((Get-Date) -lt $Deadline) {
   if ((Test-Path -LiteralPath $Trace) -and (Select-String -LiteralPath $Trace -SimpleMatch '"n":4' -Quiet)) { $Connected = $true; break }
+  if ((Get-Date) -gt $Started.AddSeconds(8) -and @(Get-Installed | Where-Object { $_.Name -eq "heffy.exe" }).Count -eq 0) { break }
   Start-Sleep -Milliseconds 500
 }
 $SelfTestHome = $null
@@ -207,30 +397,55 @@ if (Test-Path -LiteralPath $Trace) {
 }
 if (-not $Connected) {
   if (Test-Path -LiteralPath $Trace) { Get-Content -LiteralPath $Trace -Tail 20 | ForEach-Object { Write-Host "  $_" } }
+  $TestLog = "$Trace.log"
+  if (Test-Path -LiteralPath $TestLog) { Get-Content -LiteralPath $TestLog -Tail 20 | ForEach-Object { Write-Host "  self-test: $_" } }
   if ($SelfTestHome) {
     $BrainLog = Join-Path $SelfTestHome "Local\logs\brain.log"
     if (Test-Path -LiteralPath $BrainLog) { Get-Content -LiteralPath $BrainLog -Tail 20 | ForEach-Object { Write-Host "  brain: $_" } }
   }
-  if (-not $App.HasExited) { Stop-Process -Id $App.Id -Force }
+  foreach ($p in @(Get-Installed)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
   throw "the installed heffy.exe did not start and connect to the bundled brain"
 }
-if (-not $SelfTestHome -or -not $SelfTestHome.StartsWith([IO.Path]::GetTempPath(), [StringComparison]::OrdinalIgnoreCase)) {
+$SelfTestTemp = [IO.Path]::GetTempPath()
+if ($script:SelfTestSid) {
+  $ProfileInfo = Get-CimInstance Win32_UserProfile -Filter "SID='$($script:SelfTestSid)'" -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($ProfileInfo -and $ProfileInfo.LocalPath) { $SelfTestTemp = Join-Path $ProfileInfo.LocalPath "AppData\Local\Temp" }
+}
+if (-not $SelfTestHome -or -not [HeffySelfTestLauncher]::Long($SelfTestHome).StartsWith(
+    [HeffySelfTestLauncher]::Long($SelfTestTemp), [StringComparison]::OrdinalIgnoreCase)) {
   throw "the self-test did not keep its files in a folder of its own under TEMP ('$SelfTestHome')"
 }
 $Running = @(Get-Installed)
+$App = @($Running | Where-Object { $_.Name -eq "heffy.exe" })
 $Brain = @($Running | Where-Object { $_.Name -eq "python.exe" })
+if ($App.Count -lt 1) { throw "the app connected, but no heffy.exe runs from $InstallDir" }
 if ($Brain.Count -lt 1) { throw "the app connected, but no brain runs from $InstallDir" }
+# Record the identities of the two processes the self-test started; the
+# uninstall check follows these PIDs, not just any process of the same name.
+$SelfTestPids = @($App | ForEach-Object { [int] $_.ProcessId })
+$BrainPids = @($Brain | ForEach-Object { [int] $_.ProcessId })
 Write-Host "installed app: started the bundled brain ($($Brain[0].ExecutablePath)) on port $Port and connected"
 
 # What the app writes when "Open Heffy when I sign in" is on.
 New-ItemProperty -LiteralPath $RunKey -Name "Heffy" -PropertyType String -Value "`"$(Join-Path $InstallDir 'bin\heffy.exe')`"" -Force | Out-Null
 
 Write-Host "uninstall, with the app and its brain running"
+foreach ($ProcId in @($SelfTestPids + $BrainPids)) {
+  if (-not (Get-Process -Id $ProcId -ErrorAction SilentlyContinue)) {
+    throw "the app or its brain (PID $ProcId) exited before the uninstall"
+  }
+}
 $Code = Invoke-Msiexec @("/x", "`"$Msi`"", "/qn", "/norestart", "/l*v", "`"$(Join-Path $Logs 'uninstall.log')`"")
 if ($Code -ne 0) { throw "the uninstall needs a restart (exit $Code): something still held the installed files" }
-if (-not $App.WaitForExit(10000)) { throw "the uninstall did not end heffy.exe" }
-$Left = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.ProcessId -in @($Brain | ForEach-Object { $_.ProcessId }) })
-if ($Left) { throw "the brain (python.exe $($Left[0].ProcessId)) still runs after the uninstall" }
+$ExitDeadline = (Get-Date).AddSeconds(10)
+while ((Get-Date) -lt $ExitDeadline -and @(@($SelfTestPids + $BrainPids) | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue }).Count -gt 0) {
+  Start-Sleep -Milliseconds 200
+}
+$AliveApp = @($SelfTestPids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+if ($AliveApp.Count -gt 0) { throw "the uninstall did not end heffy.exe (PID $($AliveApp[0]))" }
+$AliveBrain = @($BrainPids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+if ($AliveBrain.Count -gt 0) { throw "the brain (python.exe $($AliveBrain[0])) still runs after the uninstall" }
+if (@(Get-Installed | Where-Object { $_.Name -eq "heffy.exe" }).Count -gt 0) { throw "the uninstall did not end heffy.exe" }
 Write-Host "the uninstall ended the app and its brain"
 if (Get-AppsEntry) { throw "Apps and features still lists Heffy after uninstall" }
 if (Test-Path -LiteralPath $Shortcut) { throw "the Start menu entry is still there after uninstall" }
@@ -242,6 +457,17 @@ if (Get-ItemProperty -LiteralPath $RunKey -Name "Heffy" -ErrorAction SilentlyCon
   Remove-ItemProperty -LiteralPath $RunKey -Name "Heffy"
   throw "the Open Heffy when I sign in value is still there after uninstall"
 }
-Remove-Item -LiteralPath $AppHome -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $SelfTestHome -Recurse -Force -ErrorAction SilentlyContinue
-Write-Host "install check: PASS"
+$CheckPassed = $true
+} finally {
+  $CleanupError = $null
+  try {
+    Remove-SelfTestUser
+  } catch {
+    $CleanupError = $_.Exception.Message
+  }
+  if ($CleanupError) {
+    Write-Host "install check: FAIL: cleanup failed: $CleanupError"
+    throw $CleanupError
+  }
+  if ($CheckPassed) { Write-Host "install check: PASS" }
+}

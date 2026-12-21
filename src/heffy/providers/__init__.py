@@ -6,7 +6,7 @@ import importlib
 import inspect
 from typing import Any
 
-from ..config import Config, split_spec
+from ..config import Config, ConfigError, split_spec
 from .base import Frame, Message, Provider, ProviderError, StreamTiming, ToolSpec
 
 __all__ = [
@@ -55,7 +55,12 @@ MODEL_CHOICES: dict[str, tuple[dict[str, Any], ...]] = {
     ),
     "groq": (
         {"id": "qwen/qwen3.8-27b", "name": "Qwen3.8 27B", "vision": True, "recommended": True},
-        {"id": "meta-llama/llama-4-scout-17b-16e-instruct", "name": "Llama 4 Scout 17B", "vision": True, "recommended": False},
+        {
+            "id": "meta-llama/llama-4-scout-17b-16e-instruct",
+            "name": "Llama 4 Scout 17B",
+            "vision": True,
+            "recommended": False,
+        },
     ),
     "ollama": (
         {"id": "qwen2.5vl:7b", "name": "Qwen2.5 VL 7B", "vision": True, "recommended": True},
@@ -65,18 +70,12 @@ MODEL_CHOICES: dict[str, tuple[dict[str, Any], ...]] = {
         {"id": "qwen2.5-vl-7b-instruct", "name": "Qwen2.5 VL 7B Instruct", "vision": True, "recommended": True},
         {"id": "qwen3-vl-8b", "name": "Qwen3 VL 8B", "vision": True, "recommended": False},
     ),
-    "local": (
-        {"id": "qwen3-vl-2b", "name": "Qwen3 VL 2B, built into Heffy", "vision": True, "recommended": True},
-    ),
+    "local": ({"id": "qwen3-vl-2b", "name": "Qwen3 VL 2B, built into Heffy", "vision": True, "recommended": True},),
     # The ChatGPT plan is read live from Codex (`model/list`); this is only
     # shown before sign-in or when Codex cannot answer, and means "let Codex
     # pick its own default model".
-    "chatgpt": (
-        {"id": "", "name": "Codex’s default model", "vision": None, "recommended": True},
-    ),
-    "codex": (
-        {"id": "", "name": "Codex’s default model", "vision": None, "recommended": True},
-    ),
+    "chatgpt": ({"id": "", "name": "Codex’s default model", "vision": None, "recommended": True},),
+    "codex": ({"id": "", "name": "Codex’s default model", "vision": None, "recommended": True},),
 }
 
 
@@ -136,12 +135,12 @@ def get_provider(spec: str, config: Config | None = None) -> Provider:
     vendor, model = split_spec(spec)
     mod_name = VENDORS.get(vendor)
     if mod_name is None:
-        raise ValueError(f"unknown provider vendor {vendor!r}; known: {', '.join(sorted(VENDORS))}")
+        raise ConfigError(f"unknown provider vendor {vendor!r}; known: {', '.join(sorted(VENDORS))}")
     if not model and vendor not in ("fake", "chatgpt", "codex"):  # chatgpt: = Codex's default model
-        raise ValueError(f"provider spec {spec!r} needs a model, e.g. {vendor}:<model>")
+        raise ConfigError(f"provider spec {spec!r} needs a model, e.g. {vendor}:<model>")
     try:
         module = importlib.import_module(f"{__name__}.{mod_name}")
     except ModuleNotFoundError as exc:
-        raise ValueError(f"provider {vendor!r} is not available in this build ({exc.name})") from exc
+        raise ConfigError(f"provider {vendor!r} is not available in this build ({exc.name})") from exc
     extra = {"vendor": vendor} if mod_name == "openai_compatible" else {}
     return instantiate(module, "Provider", model, config, **extra)

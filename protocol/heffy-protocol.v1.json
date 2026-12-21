@@ -14,19 +14,20 @@
     "header_bytes": 13,
     "header_fields": ["kind:uint8", "ts:float64", "seq:uint32"],
     "byte_order": "header big endian, PCM16 samples little endian",
-    "ts_semantics": "For audio_in (kind 2), ts is the client-clock capture time of the first PCM sample in the chunk (not the later send time); the end of the last sample follows from the payload length at 24 kHz mono PCM16 (payload bytes / 2 / 24000). For screen_frame (kind 1), ts is the capture time of the frame. For voice_out (kind 3), ts is the brain clock time.",
+    "ts_semantics": "For audio_in (kind 2), ts is the client-clock capture time of the first PCM sample in the chunk (not the later send time); the end of the last sample follows from the payload length at 24 kHz mono PCM16 (payload bytes / 2 / 24000). followup_audio (kind 4) has the same ts and payload as audio_in but belongs to the open follow-up recording named by input.followup.start, never to push to talk. For screen_frame (kind 1), ts is the capture time of the frame. For voice_out (kind 3), ts is the brain clock time.",
     "kinds": {
       "1": {"name": "screen_frame", "direction": "client-to-brain", "payload": "JPEG"},
       "2": {"name": "audio_in", "direction": "client-to-brain", "payload": "PCM16 24 kHz mono"},
-      "3": {"name": "voice_out", "direction": "brain-to-client", "payload": "PCM16 24 kHz mono"}
+      "3": {"name": "voice_out", "direction": "brain-to-client", "payload": "PCM16 24 kHz mono"},
+      "4": {"name": "followup_audio", "direction": "client-to-brain", "payload": "PCM16 24 kHz mono, only while a follow-up recording started by input.followup.start is active; origin follow_up, never push to talk"}
     },
     "frame_meta_event": "media.frame.meta"
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "ax.at", "live", "voice.out", "draw", "draw.visible", "routines", "open", "open.launch", "open.launch.direct", "wake", "voice.mode"],
+  "x-capabilities": ["ax.query", "ax.elements", "ax.at", "live", "voice.out", "draw", "draw.visible", "routines", "open", "open.launch", "open.launch.direct", "open.launch.early", "wake", "voice.mode"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "off_target_app", "open_not_found", "open_scheme_refused", "open_invalid_url", "open_failed"],
-  "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay", "workspace", "shell"],
+  "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay", "workspace", "shell", "ledger"],
   "x-open": {
     "description": "open \"TEXT\" (1-200 printable characters): an app, a folder, or an http, https or mailto link (mailto opens a draft, never sends). The brain plans it for macOS app clients and for clients whose session.create capabilities include open (the Windows client). It posts no input events. Dry-run only resolves the text. Background never brings anything forward (Windows: with its bound target the app is already where keys go, so opening it does nothing, and a web link is refused with background_focus). Drive brings what it opened forward and names it in observed.opened_app, which the brain checks against client.state.frontmost_app. A session with a target app opens only that app, or a web link in it when it is a browser; a folder, a mail draft or another app is off_target_app. Other schemes (file:, javascript:, ms-settings:, shell:) are refused before any lookup.",
     "observed": {"via": "dry-run | workspace (macOS) | shell (Windows)", "open": "app | folder | url | draft", "opened_app": "Drive only: the opened app's name (Windows: the target's name with a target, else the program's description)"},
@@ -78,7 +79,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {"enum": [
-          "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
+          "session.create", "input.text.append", "input.audio.end", "input.followup.start", "input.followup.end", "input.followup.cancel", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "confirm.voice", "client.state", "media.frame.meta",
           "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
           "local_routines.set", "wake.start", "wake.stop", "wake.sound", "wake.test.start", "wake.test.stop",
@@ -96,6 +97,9 @@
         {"if": {"properties": {"type": {"const": "session.create"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/SessionCreate"}}}},
         {"if": {"properties": {"type": {"const": "input.text.append"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputTextAppend"}}}},
         {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputAudioEnd"}}}},
+        {"if": {"properties": {"type": {"const": "input.followup.start"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputFollowUpStart"}}}},
+        {"if": {"properties": {"type": {"const": "input.followup.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputFollowUpEnd"}}}},
+        {"if": {"properties": {"type": {"const": "input.followup.cancel"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputFollowUpCancel"}}}},
         {"if": {"properties": {"type": {"const": "computer.command.results"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/CommandResults"}}}},
         {"if": {"properties": {"type": {"const": "computer.input.nack"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputNack"}}}},
         {"if": {"properties": {"type": {"enum": ["task.activate", "task.dismiss", "task.finish"]}}}, "then": {"properties": {"data": {"$ref": "#/$defs/TaskAction"}}}},
@@ -162,13 +166,51 @@
       "properties": {"pointer": {"$ref": "#/$defs/Pointer"}},
       "examples": [{}, {"pointer": {"x": 600, "y": 400}}]
     },
+    "InputFollowUpStart": {
+      "x-events": ["input.followup.start"], "x-direction": "client-to-brain",
+      "description": "Start the answer recording to a question the brain asked (say kind question, task_id and question_id) in an acting mode. origin is always follow_up. The recording_id names this one recording; from now on the client sends its audio as media kind 4 (followup_audio), never as push-to-talk kind 2. The brain accepts it only while that exact question is open and unused; the recording is bound to task_id, question_id and recording_id.",
+      "type": "object", "required": ["origin", "task_id", "question_id", "recording_id"], "additionalProperties": false,
+      "properties": {
+        "origin": {"enum": ["follow_up"]},
+        "task_id": {"type": "integer", "minimum": 1},
+        "question_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "recording_id": {"type": "string", "minLength": 1, "maxLength": 128}
+      },
+      "examples": [{"origin": "follow_up", "task_id": 1, "question_id": "q1", "recording_id": "r1"}]
+    },
+    "InputFollowUpEnd": {
+      "x-events": ["input.followup.end"], "x-direction": "client-to-brain",
+      "description": "The person finished answering the open question (silence after speech). Submits the recording only when origin is follow_up and task_id, question_id and recording_id match the one active recording started by input.followup.start and the question was not used yet. The question is then consumed and cannot be claimed again.",
+      "type": "object", "required": ["origin", "task_id", "question_id", "recording_id"], "additionalProperties": false,
+      "properties": {
+        "origin": {"enum": ["follow_up"]},
+        "task_id": {"type": "integer", "minimum": 1},
+        "question_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "recording_id": {"type": "string", "minLength": 1, "maxLength": 128}
+      },
+      "examples": [{"origin": "follow_up", "task_id": 1, "question_id": "q1", "recording_id": "r1"}]
+    },
+    "InputFollowUpCancel": {
+      "x-events": ["input.followup.cancel"], "x-direction": "client-to-brain",
+      "description": "Discard the follow-up recording and close the question without submitting anything (Stop, the follow-up timeout, a lock or a closed microphone). Never input.audio.end: the brain drops all buffered PCM and cancels any early transcription of this recording, and the question and continuation token become invalid.",
+      "type": "object", "required": ["origin", "task_id", "question_id", "recording_id"], "additionalProperties": false,
+      "properties": {
+        "origin": {"enum": ["follow_up"]},
+        "task_id": {"type": "integer", "minimum": 1},
+        "question_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "recording_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "reason": {"type": "string", "maxLength": 64}
+      },
+      "examples": [{"origin": "follow_up", "task_id": 1, "question_id": "q1", "recording_id": "r1"},
+                   {"origin": "follow_up", "task_id": 1, "question_id": "q1", "recording_id": "r1", "reason": "stopped"}]
+    },
     "Rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4},
     "Size": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2},
     "DisplayId": {"type": "integer", "minimum": 0, "maximum": 4294967295},
 
     "SessionCreate": {
       "x-events": ["session.create"], "x-direction": "client-to-brain", "x-swift": "SessionCreate",
-      "description": "First event of every session. capture \"screen\" (the default) sends the full display; \"app\" (Private mode) only target_app's windows. Without capture, a client that names target_app is treated as \"app\" (older clients). confirmations false: the brain never asks for confirmation (deny rules still apply). app_notes false: the user's per-app notes are never sent to the model in this session. Guide explains and points, never acts.",
+      "description": "First event of every session. capture \"screen\" (the default) sends the full display; \"app\" (Private mode) only target_app's windows. Without capture, a client that names target_app is treated as \"app\" (older clients). confirmations false: the brain asks for confirmation only before quit and close shortcuts (deny rules still apply). app_notes false: the user's per-app notes are never sent to the model in this session. Guide explains and points, never acts.",
       "type": "object",
       "required": ["mode", "modes"],
       "additionalProperties": false,
@@ -188,7 +230,7 @@
         "owner_nonce": {"type": "string", "pattern": "^[A-Za-z0-9]{32,128}$", "description": "Fresh per session, from the app that started the brain only."},
         "owner_proof": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "hex HMAC-SHA256(owner token, \"heffy owner app\\n\" + owner_nonce). The token itself is never sent."}
       },
-      "examples": [{"client": "Heffy.app/0.2", "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}], "modes": ["dry-run"], "mode": "dry-run", "input_backend": "dry-run", "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]}]
+      "examples": [{"client": "Heffy.app/0.3", "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}], "modes": ["dry-run"], "mode": "dry-run", "input_backend": "dry-run", "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]}]
     },
     "Display": {
       "x-swift": "DisplayInfo", "x-direction": "client-to-brain",
@@ -211,10 +253,9 @@
         "text": {"type": "string"},
         "routine_only": {"type": "boolean", "description": "Explicit Run button. Reject if the named routine is absent. Never treat the name as a new planner prompt."},
         "replay": {"type": "boolean", "description": "true: a History replay. The title may be model text, so the task starts with origin model and is never remembered. Absent or false: typed by the user."},
-        "wake": {"type": "boolean", "description": "Only with replay: the request was heard after the name and the person pressed Do it for real on its Dry-run result. The brain starts it as a wake request again (origin wake, every wake rule but the Heard question, which that click answered)."},
-        "pointer": {"$ref": "#/$defs/Pointer", "description": "Where a typed click lands. The apps leave it out: while the user types, the pointer is on the app's own panel."}
+        "spoken": {"type": "boolean", "description": "true: the app transcribed a push to talk on device after the brain answered error speech_fallback. Handled like the brain's own transcript: noise tags dropped, a stop word stops, the pointer from input.audio.end is kept. Never with replay or routine_only."}
       },
-      "examples": [{"text": "show me a dry run"}, {"text": "show me a dry run", "replay": true}, {"text": "run weekly report", "routine_only": true}]
+      "examples": [{"text": "show me a dry run"}, {"text": "show me a dry run", "replay": true}, {"text": "run weekly report", "routine_only": true}, {"text": "open safari", "spoken": true}]
     },
     "RoutineStep": {
       "description": "Resolve a role and label in the live table. A type step uses a one-based word in the original request, never an arbitrary command or a field value. A plan step hands off to the normal planner.",
@@ -306,9 +347,10 @@
         "ok": {"type": "boolean"},
         "at": {"type": "number", "description": "Client clock (the session ts clock) when the OS event was posted."},
         "error": {"type": "string"},
-        "observed": {"type": "object"}
+        "observed": {"type": "object", "description": "What the client did. A line the action ledger answered instead of acting (issue #11) reports a StepObservation here."}
       },
-      "examples": [{"cmd_id": "0002", "ok": false, "at": 2.5, "error": "stale_target"}]
+      "examples": [{"cmd_id": "0002", "ok": false, "at": 2.5, "error": "stale_target"},
+                   {"cmd_id": "0005", "ok": true, "at": 3.0, "observed": {"via": "ledger", "status": "already_applied", "step_id": "s3", "task_id": "s_a1b2c3d4:7"}}]
     },
     "InputNack": {
       "x-events": ["computer.input.nack"], "x-direction": "client-to-brain", "x-swift": "InputNack",
@@ -351,7 +393,7 @@
       "description": "Sent on change. With a target app, frontmost_app is the target's name or null: another app's name is never sent.",
       "type": "object", "required": ["held", "pointer"], "additionalProperties": false,
       "properties": {
-        "held": {"type": "array", "items": {"type": "string"}},
+        "talk_recording": {"type": "integer", "minimum": 1, "description": "While the talk keys are held, from a client with open.launch.early: its number of that push-to-talk recording. The brain starts an early open only with it and puts it on that task and its launch open; it forgets it at input.audio.end."}, "held": {"type": "array", "items": {"type": "string"}},
         "frontmost_app": {"type": ["string", "null"]},
         "frontmost_bundle": {"type": ["string", "null"], "maxLength": 255, "description": "The macOS bundle id of the app frontmost_app names, under the same rule (with a target app, only the target's), and only while key lines go to that app (in Background mode keys go to the app last acted on, which may be behind). The safety gate lets Return in a text area run without asking only in a short list of document and editor apps it names. Absent: unknown."},
         "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
@@ -377,9 +419,12 @@
         "changed_rect": {"type": "array", "items": {"type": "integer"}, "maxItems": 4},
         "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
         "windows": {"type": "integer", "minimum": 0},
-        "captured": {"type": "number", "description": "When the frame's pixels were captured, on the same client clock as the frame's ts and a command result's at (never later than ts). The brain counts a frame captured after an input's at as showing that input, even when it arrives before the acknowledgement, and never one captured before. Without it the brain counts frames that arrive after the acknowledgement."}
+        "captured": {"type": "number", "description": "When the frame's pixels were captured, on the same client clock as the frame's ts and a command result's at (never later than ts). The brain counts a frame captured after an input's at as showing that input, even when it arrives before the acknowledgement, and never one captured before. Without it the brain counts frames that arrive after the acknowledgement."},
+        "after_task": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional (the exactly-once action ledger, issue #11): the task id of the highest ledger (step, attempt) this client had RECEIVED before the frame's capture started. Sent together with after_step and after_attempt. Recovery after an uncertain step compares this stamp with the uncertain step's task: clocks on two machines are never compared."},
+        "after_step": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Optional (issue #11): the highest ledger step id this client had RECEIVED (not only applied) before the frame's capture started, for after_task. The client stamps every frame with it. Recovery after a lost acknowledgement or an uncertain result unlocks only on a frame of the same task whose (after_step, after_attempt) is at least the uncertain step and its LATEST dispatched attempt; a frame without the stamp or without its attempt never unlocks (fail closed), whatever its timestamps say."},
+        "after_attempt": {"type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Optional (issue #11): the delivery attempt number of after_step this client had RECEIVED before the capture started (1 for a step's first delivery, going up on a retry or same-id recovery). Missing in a stamp never unlocks recovery (fail closed)."}
       },
-      "examples": [{"seq": 17, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": []}, {"seq": 18, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.483}]
+      "examples": [{"seq": 17, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": []}, {"seq": 18, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.483}, {"seq": 19, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": [], "captured": 12.5, "after_task": "s_a1b2c3d4:7", "after_step": "s3", "after_attempt": 2}]
     },
     "WakeStart": {
       "x-events": ["wake.start"], "x-direction": "client-to-brain",
@@ -554,14 +599,16 @@
         "brain": {"type": "string"},
         "provider": {"type": ["string", "null"]},
         "decider": {"type": ["string", "null"]},
+        "stt": {"type": ["string", "null"], "description": "speech-to-text spec; the app names its company in the disclosure unless voice_local"},
         "routines": {"type": "boolean", "description": "The brain accepts routines.set from this client."},
         "local_routines": {"type": "boolean", "description": "The brain accepts local_routines.set: routines of instant commands the app saved."},
         "wake": {"type": "boolean", "description": "The brain listens for a name (wake.start) for this client: sent only when the client advertised the wake capability. A client never sends wake.start, nor a wake stream, to a brain without it (S20)."},
         "wake_test": {"type": "boolean", "description": "The brain can test the name (wake.test.start): sent with wake. An older brain without it gets no wake.test.start."},
         "voice_local": {"type": "boolean", "description": "speech-to-text runs on this Mac (whisper-local); Live is refused"},
+        "recipients": {"type": "array", "items": {"type": "string"}, "description": "The hosted services the brain's resolved config sends the screen, text or audio to, in order: planner, safety check, speech-to-text. Empty when all stay on this computer. Clients disclose and ask consent for these names."},
         "owner_proof": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Only to the session that proved the owner token: hex HMAC-SHA256(owner token, \"heffy owner brain\\n\" + owner_nonce). The app sends nothing else until it checks."}
       },
-      "examples": [{"session": "s_1", "brain": "heffy/0.2", "provider": "fake:demo", "decider": "local", "voice_local": false}]
+      "examples": [{"session": "s_1", "brain": "heffy/0.3", "provider": "fake:demo", "decider": "local", "stt": "off", "voice_local": false}]
     },
     "LabelUpdated": {
       "x-events": ["computer.label.updated"], "x-direction": "brain-to-client", "x-swift": "LabelUpdated",
@@ -586,7 +633,7 @@
       "x-swift": "WireCommand", "x-direction": "brain-to-client",
       "type": "object", "required": ["cmd_id", "line"], "additionalProperties": false,
       "properties": {
-        "cmd_id": {"type": "string"},
+        "recording": {"type": "integer", "minimum": 1, "description": "Only on the launch open of a task started early from a held push-to-talk recording: that recording's client.state talk_recording."}, "cmd_id": {"type": "string"},
         "line": {"type": "string"},
         "seq": {"type": "integer", "minimum": 0},
         "frame_seq": {"type": "integer", "minimum": 0},
@@ -601,9 +648,33 @@
                     "type": "boolean"},
         "image": {"description": "Only with a `copy X Y W H` line: that region of frame `frame_seq`, cut by the brain, for the client to put on the clipboard.",
                   "type": "object", "required": ["png"], "additionalProperties": false,
-                  "properties": {"png": {"type": "string", "description": "base64 PNG"}, "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1}}}
+                  "properties": {"png": {"type": "string", "description": "base64 PNG"}, "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1}}},
+        "task_id": {"description": "Optional (the exactly-once action ledger, issue #11): the task this line belongs to, a durable, globally unique id (the brain's session id and its task number, never reused across a brain restart). The client's ledger is kept per task and its records are retained until the brain reports the task done or stopped. Both `task_id` and `step_id` are required for the client to ledger a line; moves, releases and safety cleanup never carry them. Optional so old brains and old clients keep today's behaviour.",
+                   "type": "string"},
+        "step_id": {"description": "Optional (issue #11): a step id bound to this one command, unique within `task_id` and never reused for a different action of the same task. The client records each step once in its ledger and answers a line whose step is already applied with an `observed` `StepObservation` of `already_applied` instead of acting again. Both `task_id` and `step_id` are required for ledgering.",
+                    "type": "string"},
+        "retry": {"description": "Optional (issue #11): true only when the brain explicitly re-sends a step it knows the client reported failed with no effect. A failed step runs again only with this flag; without it the client answers `not_retried`. A partial or ambiguous outcome is `uncertain`, never retried without a fresh capture.",
+                   "type": "boolean"},
+        "attempt": {"description": "Optional (issue #11): every delivery of a ledgered action carries an attempt number chosen by the brain. The first delivery of a step is 1; each later delivery of the same step (an explicit retry, a same-id recovery after a lost acknowledgement) goes up by one; a new step starts again at 1. The client stamps every frame with the highest (step, attempt) it had received before capture, so recovery after an uncertain step needs a capture taken after the latest dispatched attempt.",
+                    "type": "integer", "minimum": 1, "maximum": 9007199254740991}
       },
-      "examples": [{"cmd_id": "0003", "line": "press #2", "seq": 18, "frame_seq": 18, "mode": "background", "element": {"table": "t1", "n": 2}}]
+      "examples": [{"cmd_id": "0003", "line": "press #2", "seq": 18, "frame_seq": 18, "mode": "background", "element": {"table": "t1", "n": 2}},
+                   {"cmd_id": "0004", "line": "type #2 \"Heffy\"", "seq": 19, "frame_seq": 19, "mode": "background", "element": {"table": "t1", "n": 2}, "task_id": "s_a1b2c3d4:7", "step_id": "s3", "retry": false, "attempt": 1},
+                   {"cmd_id": "0005", "line": "type #2 \"Heffy\"", "seq": 20, "frame_seq": 20, "mode": "background", "element": {"table": "t1", "n": 2}, "task_id": "s_a1b2c3d4:7", "step_id": "s3", "retry": true, "attempt": 2}]
+    },
+    "StepObservation": {
+      "x-direction": "client-to-brain",
+      "description": "The `observed` object of a command result that the client's action ledger answered (issue #11) instead of posting input: the step was already applied (a repeated line for the same step), the client cannot say whether it ran (it was interrupted or the outcome was partial or ambiguous), or it failed with no effect earlier and this line carried no `retry`. The brain never re-sends a step whose observation says `already_applied`; for `uncertain` it requires a fresh capture and lets the planner read the screen and decide.",
+      "type": "object", "required": ["via", "status"], "additionalProperties": false,
+      "properties": {
+        "via": {"const": "ledger"},
+        "status": {"enum": ["already_applied", "uncertain", "not_retried"]},
+        "step_id": {"type": "string"},
+        "task_id": {"type": "string"}
+      },
+      "examples": [{"via": "ledger", "status": "already_applied", "step_id": "s3", "task_id": "s_a1b2c3d4:7"},
+                   {"via": "ledger", "status": "uncertain"},
+                   {"via": "ledger", "status": "not_retried", "step_id": "s3"}]
     },
     "SafetyEvent": {
       "x-events": ["computer.safety.started", "computer.safety.finished"], "x-direction": "brain-to-client", "x-swift": "SafetyEvent",
@@ -666,15 +737,21 @@
       "type": "object", "required": ["text"], "additionalProperties": false,
       "properties": {
         "text": {"type": "string"},
-        "local": {"const": true, "description": "Heffy's own words, written on this computer with no model (\"what can I say\", the routine list, the clipboard notice). Absent on everything a model says: clients show only these as Heffy's own answer."}
+        "local": {"const": true, "description": "Heffy's own words, written on this computer with no model (\"what can I say\", the routine list, the clipboard notice). Absent on everything a model says: clients show only these as Heffy's own answer."},
+        "kind": {"enum": ["progress", "question", "answer"], "description": "What the model's words are, decided by the brain: progress (a word while working; spoken, never a Copy/Insert card), question (a question back to the person; spoken, no card, opens the follow-up listening named by task_id and question_id), answer (the reply to a question the person asked; shown with Copy/Insert). The client never infers this from punctuation or from the task title."},
+        "task_id": {"type": "integer", "description": "The task the words belong to (present on a model's kind question)."},
+        "question_id": {"type": "string", "minLength": 1, "maxLength": 128, "description": "On kind question: the one open question this follow-up recording answers, sent back with input.followup.start/end/cancel."}
       },
-      "examples": [{"text": "This is a dry run."}, {"text": "Your routines:", "local": true}]
+      "examples": [{"text": "This is a dry run."}, {"text": "Your routines:", "local": true},
+                   {"text": "Opening Notepad", "kind": "progress", "task_id": 1},
+                   {"text": "Which file should I open?", "kind": "question", "task_id": 1, "question_id": "q1"},
+                   {"text": "The capital of France is Paris.", "kind": "answer", "task_id": 2}]
     },
     "TaskUpdated": {
       "x-events": ["task.updated"], "x-direction": "brain-to-client", "x-swift": "TaskUpdated",
       "type": "object", "required": ["task_id", "state", "title"], "additionalProperties": false,
       "properties": {
-        "task_id": {"type": ["integer", "string"]},
+        "recording": {"type": "integer", "minimum": 1, "description": "A task started early (keys still held) from a push-to-talk recording: that recording's client.state talk_recording. The client spends the hold launch authority only on this task's launch open with the same recording."}, "task_id": {"type": ["integer", "string"]},
         "state": {"enum": ["active", "queued", "done", "stopped"]},
         "title": {"type": "string"},
         "notes": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}]},
@@ -701,8 +778,8 @@
     "Error": {
       "x-events": ["error"], "x-direction": "brain-to-client", "x-swift": "ErrorEvent",
       "type": "object", "required": ["code", "message"], "additionalProperties": false,
-      "properties": {"code": {"type": "string"}, "message": {"type": "string"}},
-      "examples": [{"code": "dry_run_only", "message": "a scripted model plans in dry-run only"}]
+      "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "speech_fallback": {"type": "boolean"}},
+      "examples": [{"code": "dry_run_only", "message": "a scripted model plans in dry-run only"}, {"code": "audio", "message": "No key for OpenAI speech. See Settings.", "speech_fallback": true}]
     },
     "LiveState": {
       "x-events": ["live.state"], "x-direction": "brain-to-client", "x-swift": "LiveState",

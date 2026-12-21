@@ -113,15 +113,42 @@ mod win {
                     (!p.is_null()).then_some(p)
                 };
                 Some(Msi {
-                    open_database: std::mem::transmute(f(b"MsiOpenDatabaseW\0")?),
-                    open_view: std::mem::transmute(f(b"MsiDatabaseOpenViewW\0")?),
-                    execute: std::mem::transmute(f(b"MsiViewExecute\0")?),
-                    fetch: std::mem::transmute(f(b"MsiViewFetch\0")?),
-                    get_string: std::mem::transmute(f(b"MsiRecordGetStringW\0")?),
-                    close: std::mem::transmute(f(b"MsiCloseHandle\0")?),
-                    commit: std::mem::transmute(f(b"MsiDatabaseCommit\0")?),
-                    related: std::mem::transmute(f(b"MsiEnumRelatedProductsW\0")?),
-                    product_info: std::mem::transmute(f(b"MsiGetProductInfoW\0")?),
+                    open_database: std::mem::transmute::<
+                        *mut std::ffi::c_void,
+                        unsafe extern "system" fn(*const u16, *const u16, *mut u32) -> u32,
+                    >(f(b"MsiOpenDatabaseW\0")?),
+                    open_view: std::mem::transmute::<
+                        *mut std::ffi::c_void,
+                        unsafe extern "system" fn(u32, *const u16, *mut u32) -> u32,
+                    >(f(b"MsiDatabaseOpenViewW\0")?),
+                    execute: std::mem::transmute::<
+                        *mut std::ffi::c_void,
+                        unsafe extern "system" fn(u32, u32) -> u32,
+                    >(f(b"MsiViewExecute\0")?),
+                    fetch: std::mem::transmute::<
+                        *mut std::ffi::c_void,
+                        unsafe extern "system" fn(u32, *mut u32) -> u32,
+                    >(f(b"MsiViewFetch\0")?),
+                    get_string: std::mem::transmute::<
+                        *mut std::ffi::c_void,
+                        unsafe extern "system" fn(u32, u32, *mut u16, *mut u32) -> u32,
+                    >(f(b"MsiRecordGetStringW\0")?),
+                    close: std::mem::transmute::<
+                        *mut std::ffi::c_void,
+                        unsafe extern "system" fn(u32) -> u32,
+                    >(f(b"MsiCloseHandle\0")?),
+                    commit: std::mem::transmute::<
+                        *mut std::ffi::c_void,
+                        unsafe extern "system" fn(u32) -> u32,
+                    >(f(b"MsiDatabaseCommit\0")?),
+                    related: std::mem::transmute::<
+                        *mut std::ffi::c_void,
+                        unsafe extern "system" fn(*const u16, u32, u32, *mut u16) -> u32,
+                    >(f(b"MsiEnumRelatedProductsW\0")?),
+                    product_info: std::mem::transmute::<
+                        *mut std::ffi::c_void,
+                        unsafe extern "system" fn(*const u16, *const u16, *mut u16, *mut u32) -> u32,
+                    >(f(b"MsiGetProductInfoW\0")?),
                 })
             }
         })

@@ -46,6 +46,8 @@ pub struct History {
     dirty: bool,
     last_save: Option<Instant>,
     writer: Option<Writer>,
+    /// Snapshots the debounce let through (tests assert one for a burst).
+    saves: usize,
 }
 
 impl Default for History {
@@ -138,7 +140,11 @@ impl History {
         items.iter_mut().for_each(clamp_item);
         // Scrubbed or clamped: written back (U3-15).
         let dirty = items != before;
-        History { items, dirty, ..History::empty(path) }
+        History {
+            items,
+            dirty,
+            ..History::empty(path)
+        }
     }
 
     fn empty(path: PathBuf) -> Self {
@@ -148,6 +154,7 @@ impl History {
             dirty: false,
             last_save: None,
             writer: None,
+            saves: 0,
         }
     }
 
@@ -209,11 +216,22 @@ impl History {
     /// Sends a snapshot to the writer thread when changed and the last save
     /// is [`SAVE_EVERY`] ago. Call often (every UI tick).
     pub fn save_due(&mut self) {
-        if !self.dirty || self.last_save.is_some_and(|t| t.elapsed() < SAVE_EVERY) {
+        self.save_due_at(Instant::now());
+    }
+
+    /// [`History::save_due`] read at the clock time `now` (tests pass a
+    /// simulated clock so debounce does not depend on the PC's speed).
+    fn save_due_at(&mut self, now: Instant) {
+        if !self.dirty
+            || self
+                .last_save
+                .is_some_and(|t| now.saturating_duration_since(t) < SAVE_EVERY)
+        {
             return;
         }
         self.dirty = false;
-        self.last_save = Some(Instant::now());
+        self.last_save = Some(now);
+        self.saves += 1;
         let snapshot = self.items.clone();
         if self.writer.is_none() {
             let (tx, rx) = channel::<Vec<HistoryItem>>();
@@ -271,8 +289,10 @@ fn item(v: Value) -> Option<HistoryItem> {
         // `origin`, `local` and `how` are left out of the defaults when absent;
         // only "wake" (S17) and the three local kinds mean anything.
         let known = obj.contains_key(&k)
-            || (k == "origin" && v == Value::from("wake"))
-            || (k == "local" && ["command", "routine", "answer"].iter().any(|l| v == Value::from(*l)))
+            || (k == "origin" && v.as_str() == Some("wake"))
+            || (k == "local"
+                && v.as_str()
+                    .is_some_and(|s| ["command", "routine", "answer"].contains(&s)))
             || (k == "how" && v.is_string());
         if known && !v.is_null() {
             obj.insert(k, v);
@@ -330,12 +350,13 @@ mod tests {
     }
 
     /// M4: 2000 commands in one task are not 2000 writes, and the model's
-    /// long titles, answers and step lists are cut.
+    /// long titles, answers and step lists are cut. The clock is simulated,
+    /// so debounce does not depend on how fast this PC runs the loop.
     #[test]
     fn saves_are_debounced_and_items_bounded() {
         let dir = temp_dir("history-debounce");
         let mut h = History::load_from(&dir);
-        let t0 = Instant::now();
+        let base = Instant::now();
         let mut item = task("s/1", 1.0);
         item.title = "x".repeat(10_000);
         item.answer = Some("y".repeat(100_000));
@@ -343,16 +364,20 @@ mod tests {
             item.steps.push(format!("Clicked #{i}"));
             h.upsert(item.clone());
             h.mark();
-            h.save_due();
+            // One command every 500 microseconds: all 2000 commands fall
+            // inside a single SAVE_EVERY window.
+            h.save_due_at(base + Duration::from_micros(500 * i as u64));
         }
-        let ui = t0.elapsed();
-        println!("2000 commands: {ui:?} on the UI thread");
-        assert!(ui < Duration::from_millis(1500), "{ui:?}");
+        assert_eq!(h.saves, 1, "2000 commands inside one SAVE_EVERY window make one save");
         h.flush().unwrap();
         let back = History::load_from(&dir);
         let i = &back.items()[0];
         assert_eq!(i.steps.len(), MAX_STEPS);
-        assert_eq!(i.steps.last().map(String::as_str), Some("Clicked #1999"), "the newest steps are kept");
+        assert_eq!(
+            i.steps.last().map(String::as_str),
+            Some("Clicked #1999"),
+            "the newest steps are kept"
+        );
         assert_eq!(i.title.chars().count(), MAX_TITLE_CHARS);
         assert_eq!(i.answer.as_ref().unwrap().chars().count(), MAX_ANSWER_CHARS);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -386,7 +411,13 @@ mod tests {
         assert_eq!(h.items().len(), 1);
         assert_eq!(
             h.items()[0].steps,
-            ["Typed 18 characters", "Typed more than 298 characters", "Clicked", "Typed 7 characters", "Typed 7 characters"]
+            [
+                "Typed 18 characters",
+                "Typed more than 298 characters",
+                "Clicked",
+                "Typed 7 characters",
+                "Typed 7 characters"
+            ]
         );
         h.save().unwrap();
         let disk = std::fs::read_to_string(local.join(FILE)).unwrap();
@@ -409,14 +440,21 @@ mod tests {
         let mut t = task("t", 2_000_000_000.0);
         t.steps = vec!["Typed \"hunter2\"".into()];
         write_json(&roaming.join(FILE), &vec![t.clone()]).unwrap();
-        std::fs::write(roaming.join("history.json.bad"), b"[{\"steps\": [\"Typed \\\"hunter2\\\"\"]}]").unwrap();
+        std::fs::write(
+            roaming.join("history.json.bad"),
+            b"[{\"steps\": [\"Typed \\\"hunter2\\\"\"]}]",
+        )
+        .unwrap();
         move_to_local(&roaming, &local);
         assert!(!roaming.join("history.json.bad").exists() && !local.join("history.json.bad").exists());
         let mut h = History::load_from(&local);
         assert_eq!(h.prune(2_000_000_000.0), 0);
         h.flush().unwrap();
         let disk = std::fs::read_to_string(local.join(FILE)).unwrap();
-        assert!(!disk.contains("hunter2") && disk.contains("Typed 7 characters"), "{disk}");
+        assert!(
+            !disk.contains("hunter2") && disk.contains("Typed 7 characters"),
+            "{disk}"
+        );
         // A roaming copy comes back (another PC): deleted, the local one kept.
         write_json(&roaming.join(FILE), &vec![t]).unwrap();
         move_to_local(&roaming, &local);

@@ -63,7 +63,11 @@ impl BrainWorker {
                                     })
                                 });
                                 let owned = host.is_ours() && settings.auto_start_brain;
-                                let (url, moved) = if owned { (host.url(), host.moved()) } else { (None, None) };
+                                let (url, moved) = if owned {
+                                    (host.url(), host.moved())
+                                } else {
+                                    (None, None)
+                                };
                                 let held_by = host.held_by();
                                 for note in host.notes() {
                                     log(&format!("brain {note}"));
@@ -78,7 +82,13 @@ impl BrainWorker {
                                 send(Internal::Brain {
                                     generation,
                                     view,
-                                    done: Some(BrainDone { owned, target, url, moved, held_by }),
+                                    done: Some(BrainDone {
+                                        owned,
+                                        target,
+                                        url,
+                                        moved,
+                                        held_by,
+                                    }),
                                 });
                             }
                             BrainReq::Check => {
@@ -114,7 +124,9 @@ impl BrainPort for BrainWorker {
         Some(Box::new(move |endpoints| {
             // A start or restart holds this lock. Retry on a new socket
             // instead of keeping the current one waiting for up to 60 s.
-            let host = host.try_lock().map_err(|_| "The brain is busy. Retrying.".to_string())?;
+            let host = host
+                .try_lock()
+                .map_err(|_| "The brain is busy. Retrying.".to_string())?;
             let o = host.owner_for(endpoints).ok_or_else(|| OWNER_REFUSED.to_string())?;
             Ok(OwnerAuth {
                 nonce: o.nonce,

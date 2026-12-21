@@ -19,9 +19,9 @@
 mod geom_impl {
     include!("geom.rs");
 }
-pub use geom_impl::{Seg, bounds_of, parse_colour, parse_d};
 #[cfg(test)]
 use geom_impl::flatten;
+pub use geom_impl::{Seg, bounds_of, parse_colour, parse_d};
 
 pub mod raster {
     use super::geom_impl::*;
@@ -39,7 +39,16 @@ pub const DEFAULT_ID: &str = "paper-plane";
 pub const FORMAT: u32 = 1;
 
 /// Every state a companion draws (asset keys), in the order the picker shows them.
-pub const STATES: [&str; 8] = ["idle", "listening", "thinking", "acting", "asking", "done", "stopped", "error"];
+pub const STATES: [&str; 8] = [
+    "idle",
+    "listening",
+    "thinking",
+    "acting",
+    "asking",
+    "done",
+    "stopped",
+    "error",
+];
 /// Drawn instead of `idle` while the wake word is on, when the asset has it.
 pub const IDLE_WAKE: &str = "idle_wake";
 
@@ -137,7 +146,12 @@ pub type Colour = [f32; 4];
 
 fn colour(s: &str) -> Result<Colour, String> {
     let c = parse_colour(s)?;
-    Ok([c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, c[3] as f32 / 255.0])
+    Ok([
+        c[0] as f32 / 255.0,
+        c[1] as f32 / 255.0,
+        c[2] as f32 / 255.0,
+        c[3] as f32 / 255.0,
+    ])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -321,7 +335,14 @@ fn track(t: TrackFile, at: &str) -> Result<Track, String> {
     if !(0.0..60.0).contains(&delay) {
         return Err(format!("{at}: delay 0 to 60 s"));
     }
-    Ok(Track { ch, src, looped: t.looped, ease, every, delay })
+    Ok(Track {
+        ch,
+        src,
+        looped: t.looped,
+        ease,
+        every,
+        delay,
+    })
 }
 
 fn tracks(v: Vec<TrackFile>, at: &str) -> Result<Vec<Track>, String> {
@@ -338,7 +359,12 @@ fn layers(v: Vec<LayerFile>, at: &str) -> Result<Vec<Layer>, String> {
         let mut shapes = Vec::new();
         for s in l.shapes {
             let segs = parse_d(&s.d).map_err(|e| format!("{lat}: {e}"))?;
-            let fill = s.fill.as_deref().map(colour).transpose().map_err(|e| format!("{lat}: {e}"))?;
+            let fill = s
+                .fill
+                .as_deref()
+                .map(colour)
+                .transpose()
+                .map_err(|e| format!("{lat}: {e}"))?;
             let stroke = match s.stroke.as_deref() {
                 Some(c) => {
                     let w = s.width.unwrap_or(1.0);
@@ -361,7 +387,12 @@ fn layers(v: Vec<LayerFile>, at: &str) -> Result<Vec<Layer>, String> {
                 }
                 None => None,
             };
-            shapes.push(Shape { segs, fill, stroke, d: s.d });
+            shapes.push(Shape {
+                segs,
+                fill,
+                stroke,
+                d: s.d,
+            });
         }
         out.push(Layer {
             id: l.id,
@@ -382,7 +413,9 @@ fn layers(v: Vec<LayerFile>, at: &str) -> Result<Vec<Layer>, String> {
 
 fn layer_bounds(ls: &[Layer]) -> (f64, f64, f64, f64) {
     bounds_of(ls.iter().flat_map(|l| {
-        l.shapes.iter().map(|s| (s.segs.as_slice(), s.stroke.map_or(0.0, |(_, w, _, _)| w / 2.0)))
+        l.shapes
+            .iter()
+            .map(|s| (s.segs.as_slice(), s.stroke.map_or(0.0, |(_, w, _, _)| w / 2.0)))
     }))
     .unwrap_or((0.0, 0.0, 1.0, 1.0))
 }
@@ -394,14 +427,36 @@ impl Companion {
         if f.format != FORMAT {
             return Err(format!("{}: format {} (this build reads {FORMAT})", f.id, f.format));
         }
-        if f.id.is_empty() || f.id.len() > 32 || !f.id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-') {
+        if f.id.is_empty()
+            || f.id.len() > 32
+            || !f
+                .id
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        {
             return Err(format!("id {:?}", f.id));
         }
         if f.name.trim().is_empty() || f.name.chars().count() > 40 || f.blurb.chars().count() > 200 {
             return Err(format!("{}: name or blurb", f.id));
         }
-        let finite = [f.box_[0], f.box_[1], f.hotspot[0], f.hotspot[1], f.center[0], f.center[1], f.length, f.size, f.small_below, f.heading, f.max_tilt];
-        if finite.iter().any(|v| !v.is_finite()) || f.length <= 0.0 || !(12.0..=96.0).contains(&f.size) || !(0.0..=180.0).contains(&f.max_tilt) {
+        let finite = [
+            f.box_[0],
+            f.box_[1],
+            f.hotspot[0],
+            f.hotspot[1],
+            f.center[0],
+            f.center[1],
+            f.length,
+            f.size,
+            f.small_below,
+            f.heading,
+            f.max_tilt,
+        ];
+        if finite.iter().any(|v| !v.is_finite())
+            || f.length <= 0.0
+            || !(12.0..=96.0).contains(&f.size)
+            || !(0.0..=180.0).contains(&f.max_tilt)
+        {
             return Err(format!("{}: geometry", f.id));
         }
         let mut art = BTreeMap::new();
@@ -448,7 +503,10 @@ impl Companion {
 
     /// The drawing for `key`, or idle's when the asset has none (`idle_wake`).
     pub fn art(&self, key: &str) -> &Art {
-        self.art.get(key).or_else(|| self.art.get("idle")).expect("idle is checked at load")
+        self.art
+            .get(key)
+            .or_else(|| self.art.get("idle"))
+            .expect("idle is checked at load")
     }
 
     /// Points per asset unit.
@@ -464,7 +522,10 @@ impl Companion {
     /// The hotspot-to-centre offset, points.
     pub fn center_offset(&self) -> (f64, f64) {
         let k = self.pt_per_unit();
-        ((self.center.0 - self.hotspot.0) * k, (self.center.1 - self.hotspot.1) * k)
+        (
+            (self.center.0 - self.hotspot.0) * k,
+            (self.center.1 - self.hotspot.1) * k,
+        )
     }
 
     /// Everything any of its drawings covers, props included, full and
@@ -499,7 +560,11 @@ impl Companion {
 /// weighs 400 to 700 KB and WebView2 loads about 1.4 MB of page, so the page
 /// asks for them (`ui_companion`) and gets [`art_message`] over the bridge.
 pub fn page_json(with_companions: bool) -> String {
-    let list: Vec<String> = if with_companions { all().iter().map(|c| catalogue_entry(c.json)).collect() } else { Vec::new() };
+    let list: Vec<String> = if with_companions {
+        all().iter().map(|c| catalogue_entry(c.json)).collect()
+    } else {
+        Vec::new()
+    };
     format!("{{\"mark\":{},\"companions\":[{}]}}", MARK.trim(), list.join(",")).replace('<', "\\u003c")
 }
 
@@ -542,7 +607,10 @@ pub fn pose_message(name: &str) -> Option<String> {
 pub fn all() -> &'static [Companion] {
     static ALL: OnceLock<Vec<Companion>> = OnceLock::new();
     ALL.get_or_init(|| {
-        let mut v: Vec<Companion> = BUILTIN.iter().filter_map(|(_, json)| Companion::parse(json).ok()).collect();
+        let mut v: Vec<Companion> = BUILTIN
+            .iter()
+            .filter_map(|(_, json)| Companion::parse(json).ok())
+            .collect();
         v.sort_by_key(|c| (c.id != DEFAULT_ID, c.id.clone()));
         v
     })
@@ -551,7 +619,10 @@ pub fn all() -> &'static [Companion] {
 /// The companion called `id`, or the default for an id no build has.
 pub fn by_id(id: &str) -> &'static Companion {
     let all = all();
-    all.iter().find(|c| c.id == id).or_else(|| all.iter().find(|c| c.id == DEFAULT_ID)).unwrap_or(&all[0])
+    all.iter()
+        .find(|c| c.id == id)
+        .or_else(|| all.iter().find(|c| c.id == DEFAULT_ID))
+        .unwrap_or(&all[0])
 }
 
 /// Whether `id` names a built-in companion.
@@ -574,15 +645,27 @@ pub fn mark_paint_of(json: &str, px: u32) -> Vec<raster::Paint> {
         medium: Vec<ShapeFile>,
         large: Vec<ShapeFile>,
     }
-    let Ok(m) = serde_json::from_str::<MarkFile>(json) else { return Vec::new() };
-    let shapes = if px <= 24 { m.small } else if px <= 48 { m.medium } else { m.large };
+    let Ok(m) = serde_json::from_str::<MarkFile>(json) else {
+        return Vec::new();
+    };
+    let shapes = if px <= 24 {
+        m.small
+    } else if px <= 48 {
+        m.medium
+    } else {
+        m.large
+    };
     shapes
         .into_iter()
         .filter_map(|s| {
             Some(raster::Paint {
                 segs: parse_d(&s.d).ok()?,
                 fill: s.fill.as_deref().and_then(|c| parse_colour(c).ok()),
-                stroke: s.stroke.as_deref().and_then(|c| parse_colour(c).ok()).map(|c| (c, s.width.unwrap_or(1.0))),
+                stroke: s
+                    .stroke
+                    .as_deref()
+                    .and_then(|c| parse_colour(c).ok())
+                    .map(|c| (c, s.width.unwrap_or(1.0))),
             })
         })
         .collect()
@@ -600,7 +683,13 @@ pub fn mark_bgra_listening(size: u32) -> Vec<u8> {
 
 /// [`mark_bgra`] of another mark file.
 pub fn mark_bgra_of(json: &str, size: u32) -> Vec<u8> {
-    raster::rasterize(&mark_paint_of(json, size), 256.0, 256.0, size, if size > 64 { 3 } else { 6 })
+    raster::rasterize(
+        &mark_paint_of(json, size),
+        256.0,
+        256.0,
+        size,
+        if size > 64 { 3 } else { 6 },
+    )
 }
 
 /// [`mark_bgra_listening`] of another mark file.
@@ -664,12 +753,12 @@ impl Track {
     /// The track's value `t` seconds into the state.
     pub fn value(&self, t: f64, mic: f64) -> f64 {
         let t = t - self.delay;
-        let raw = match &self.src {
+        match &self.src {
             Source::Wave(a, p, ph) => {
                 let s = a * (std::f64::consts::TAU * (t / p + ph)).sin();
-                return if self.ch.factor() { 1.0 + s } else { s };
+                if self.ch.factor() { 1.0 + s } else { s }
             }
-            Source::Mic(b, g) => return b + g * mic.clamp(0.0, 1.0),
+            Source::Mic(b, g) => b + g * mic.clamp(0.0, 1.0),
             Source::Keys(k) => {
                 let d = duration(k);
                 if let Some((lo, hi)) = self.every {
@@ -689,13 +778,16 @@ impl Track {
                         keys_at(k, local, self.ease)
                     }
                 } else if self.looped {
-                    if t < 0.0 { keys_at(k, (t % d + d) % d, self.ease) } else { keys_at(k, t % d, self.ease) }
+                    if t < 0.0 {
+                        keys_at(k, (t % d + d) % d, self.ease)
+                    } else {
+                        keys_at(k, t % d, self.ease)
+                    }
                 } else {
                     keys_at(k, t, self.ease)
                 }
             }
-        };
-        raw
+        }
     }
 
     /// Whether the track moves at `t`, and when it next starts to if not.
@@ -784,7 +876,10 @@ pub fn motion(tracks: &[Track], pivot: (f64, f64), heading: f64, t: f64, mic: f6
     dx += fwd * hc;
     dy += fwd * hs;
     let m = aff_mul(
-        aff_mul(aff_mul(aff_translate(-pivot.0, -pivot.1), aff_scale(sc * sx, sc * sy)), aff_rotate(rot)),
+        aff_mul(
+            aff_mul(aff_translate(-pivot.0, -pivot.1), aff_scale(sc * sx, sc * sy)),
+            aff_rotate(rot),
+        ),
         aff_translate(pivot.0 + dx, pivot.1 + dy),
     );
     (m, op.clamp(0.0, 1.0))
@@ -809,7 +904,10 @@ pub fn pose(c: &Companion, art: &Art, small: bool, t: f64, mic: f64) -> Vec<(Aff
 /// frames while nothing moves.
 pub fn activity(art: &Art, t: f64) -> (bool, Option<f64>) {
     let mut next: Option<f64> = None;
-    let all = art.motion.iter().chain(art.full.iter().chain(art.small.iter()).flat_map(|l| l.motion.iter()));
+    let all = art
+        .motion
+        .iter()
+        .chain(art.full.iter().chain(art.small.iter()).flat_map(|l| l.motion.iter()));
     for tr in all {
         let (on, n) = tr.activity(t);
         if on {
@@ -833,7 +931,13 @@ mod tests {
             return 0.0;
         }
         let d = hi - lo;
-        let h = if hi == r { 60.0 * ((g - b) / d) } else if hi == g { 60.0 * ((b - r) / d + 2.0) } else { 60.0 * ((r - g) / d + 4.0) };
+        let h = if hi == r {
+            60.0 * ((g - b) / d)
+        } else if hi == g {
+            60.0 * ((b - r) / d + 2.0)
+        } else {
+            60.0 * ((r - g) / d + 4.0)
+        };
         (h + 360.0) % 360.0
     }
 
@@ -850,14 +954,27 @@ mod tests {
             // sits above or left of where it points (an arrow's barb may).
             let (x0, y0, _, _) = c.art("idle").bounds(false);
             let slack = c.length * 0.2;
-            assert!(x0 > c.hotspot.0 - slack && y0 > c.hotspot.1 - slack, "{file}: ({x0}, {y0}) is far above or left of the tip");
+            assert!(
+                x0 > c.hotspot.0 - slack && y0 > c.hotspot.1 - slack,
+                "{file}: ({x0}, {y0}) is far above or left of the tip"
+            );
         }
         assert_eq!(all()[0].id, DEFAULT_ID);
         assert_eq!(by_id("no-such-companion").id, DEFAULT_ID);
         assert!(known("paper-plane") && !known("drop"));
         // The whole cobalt family of the art set, all built in; robot-finger
         // is held back by the art's owner.
-        for id in ["paper-plane", "paper-crane", "paper-arrow", "paw-cat", "paw-dog", "paw-gecko", "hedgehog", "robot-pincer", "robot-glove"] {
+        for id in [
+            "paper-plane",
+            "paper-crane",
+            "paper-arrow",
+            "paw-cat",
+            "paw-dog",
+            "paw-gecko",
+            "hedgehog",
+            "robot-pincer",
+            "robot-glove",
+        ] {
             assert!(known(id), "{id} is not built in");
         }
         assert!(!known("robot-finger"));
@@ -874,21 +991,35 @@ mod tests {
         assert_eq!(list.len(), all().len());
         for (entry, c) in list.iter().zip(all()) {
             assert_eq!(entry["id"], c.id.as_str());
-            assert!(entry.get("states").is_none(), "{}: the drawings stay out of the page", c.id);
+            assert!(
+                entry.get("states").is_none(),
+                "{}: the drawings stay out of the page",
+                c.id
+            );
             assert!(entry["name"].is_string() && entry["box"].is_array() && entry["length"].is_number());
-            let m: serde_json::Value = serde_json::from_str(&art_message(&c.id).expect("a built-in has drawings")).unwrap();
+            let m: serde_json::Value =
+                serde_json::from_str(&art_message(&c.id).expect("a built-in has drawings")).unwrap();
             assert_eq!(m["type"], "companion");
             assert_eq!(m["id"], c.id.as_str());
             for s in STATES {
                 for v in ["full", "small"] {
-                    assert!(m["states"][s][v].as_array().is_some_and(|a| !a.is_empty()), "{} {s} {v}", c.id);
+                    assert!(
+                        m["states"][s][v].as_array().is_some_and(|a| !a.is_empty()),
+                        "{} {s} {v}",
+                        c.id
+                    );
                 }
             }
         }
         for id in ["", "drop", "../paper-plane", "paper-plane.json", "PAPER-PLANE"] {
             assert!(art_message(id).is_none(), "{id:?}");
         }
-        assert!(serde_json::from_str::<serde_json::Value>(&page_json(false)).unwrap()["companions"].as_array().unwrap().is_empty());
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&page_json(false)).unwrap()["companions"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// The plane's poses the pages use come over the bridge too, each a
@@ -900,8 +1031,22 @@ mod tests {
             assert_eq!(m["type"], "pose");
             assert_eq!(m["name"], name);
             assert!(m["pose"]["full"].as_array().is_some_and(|a| !a.is_empty()), "{name}");
-            let b: Vec<f64> = m["pose"]["bounds"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
-            assert!(b.len() == 4 && b[0] >= 0.0 && b[1] >= 0.0 && b[2] <= 600.0 && b[3] <= 400.0 && b[2] > b[0] && b[3] > b[1], "{name}: {b:?}");
+            let b: Vec<f64> = m["pose"]["bounds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect();
+            assert!(
+                b.len() == 4
+                    && b[0] >= 0.0
+                    && b[1] >= 0.0
+                    && b[2] <= 600.0
+                    && b[3] <= 400.0
+                    && b[2] > b[0]
+                    && b[3] > b[1],
+                "{name}: {b:?}"
+            );
         }
         for name in ["", "robot-finger", "states", "../mark", "WAVE-HELLO"] {
             assert!(pose_message(name).is_none(), "{name:?}");
@@ -915,8 +1060,11 @@ mod tests {
     /// cast) and the paper whites are not violet.
     #[test]
     fn no_companion_and_not_the_mark_draws_violet() {
-        let files: Vec<(&str, &str)> =
-            BUILTIN.iter().map(|(f, j)| (*f, *j)).chain([("mark.json", MARK), ("poses/paper-plane.json", POSES)]).collect();
+        let files: Vec<(&str, &str)> = BUILTIN
+            .iter()
+            .map(|(f, j)| (*f, *j))
+            .chain([("mark.json", MARK), ("poses/paper-plane.json", POSES)])
+            .collect();
         for (file, json) in files {
             let b = json.as_bytes();
             for i in 0..b.len().saturating_sub(6) {
@@ -932,7 +1080,11 @@ mod tests {
                 }
                 let sat = (hi - lo) / (1.0 - (2.0 * light - 1.0).abs());
                 let hue = hue_of(r, g, bl);
-                assert!(!(sat > 0.35 && (236.0..=300.0).contains(&hue)), "{file}: {} is violet (hue {hue:.0})", &json[i..i + 7]);
+                assert!(
+                    !(sat > 0.35 && (236.0..=300.0).contains(&hue)),
+                    "{file}: {} is violet (hue {hue:.0})",
+                    &json[i..i + 7]
+                );
             }
         }
     }
@@ -981,11 +1133,20 @@ mod tests {
             assert!(((x - 10.0).hypot(y - 10.0) - 10.0).abs() < 0.05);
         }
         let b = bounds_of(std::iter::once((segs.as_slice(), 0.0))).unwrap();
-        assert!((b.0 - 0.0).abs() < 0.1 && (b.2 - 20.0).abs() < 0.1 && (b.1 - 0.0).abs() < 0.1 && (b.3 - 20.0).abs() < 0.1);
+        assert!(
+            (b.0 - 0.0).abs() < 0.1 && (b.2 - 20.0).abs() < 0.1 && (b.1 - 0.0).abs() < 0.1 && (b.3 - 20.0).abs() < 0.1
+        );
     }
 
     fn keys(k: &[(f64, f64)], looped: bool, every: Option<(f64, f64)>) -> Track {
-        Track { ch: Channel::Sy, src: Source::Keys(k.to_vec()), looped, ease: Ease::Linear, every, delay: 0.0 }
+        Track {
+            ch: Channel::Sy,
+            src: Source::Keys(k.to_vec()),
+            looped,
+            ease: Ease::Linear,
+            every,
+            delay: 0.0,
+        }
     }
 
     #[test]
@@ -1007,7 +1168,13 @@ mod tests {
         let s3 = starts[2];
         assert!((blink.value(s3 + 0.1, 0.0) - 0.0).abs() < 1e-9);
         // Between blinks nothing moves, and the next blink is known.
-        let a = Art { full: vec![], small: vec![], motion: vec![blink], full_bounds: (0.0, 0.0, 1.0, 1.0), small_bounds: (0.0, 0.0, 1.0, 1.0) };
+        let a = Art {
+            full: vec![],
+            small: vec![],
+            motion: vec![blink],
+            full_bounds: (0.0, 0.0, 1.0, 1.0),
+            small_bounds: (0.0, 0.0, 1.0, 1.0),
+        };
         let (on, next) = activity(&a, s3 + 0.5);
         assert!(!on);
         assert!((next.unwrap() - starts[3]).abs() < 1e-9);
@@ -1016,9 +1183,23 @@ mod tests {
 
     #[test]
     fn waves_and_the_microphone_drive_their_channels() {
-        let w = Track { ch: Channel::Y, src: Source::Wave(4.0, 2.0, 0.25), looped: false, ease: Ease::Smooth, every: None, delay: 0.0 };
+        let w = Track {
+            ch: Channel::Y,
+            src: Source::Wave(4.0, 2.0, 0.25),
+            looped: false,
+            ease: Ease::Smooth,
+            every: None,
+            delay: 0.0,
+        };
         assert!((w.value(0.0, 0.0) - 4.0).abs() < 1e-9);
-        let op = Track { ch: Channel::Opacity, src: Source::Mic(0.2, 0.8), looped: false, ease: Ease::Smooth, every: None, delay: 0.0 };
+        let op = Track {
+            ch: Channel::Opacity,
+            src: Source::Mic(0.2, 0.8),
+            looped: false,
+            ease: Ease::Smooth,
+            every: None,
+            delay: 0.0,
+        };
         assert!((op.value(3.0, 0.5) - 0.6).abs() < 1e-9);
         let (m, o) = motion(&[w, op], (10.0, 10.0), 0.0, 0.0, 1.0);
         assert_eq!(aff_apply(m, (10.0, 10.0)), (10.0, 14.0));
@@ -1027,11 +1208,25 @@ mod tests {
 
     #[test]
     fn fwd_moves_along_the_heading_and_rotation_keeps_the_pivot() {
-        let f = Track { ch: Channel::Fwd, src: Source::Keys(vec![(0.0, 10.0), (1.0, 10.0)]), looped: false, ease: Ease::Linear, every: None, delay: 0.0 };
+        let f = Track {
+            ch: Channel::Fwd,
+            src: Source::Keys(vec![(0.0, 10.0), (1.0, 10.0)]),
+            looped: false,
+            ease: Ease::Linear,
+            every: None,
+            delay: 0.0,
+        };
         let (m, _) = motion(&[f], (0.0, 0.0), -90.0, 0.5, 0.0);
         let p = aff_apply(m, (0.0, 0.0));
         assert!(p.0.abs() < 1e-9 && (p.1 + 10.0).abs() < 1e-9);
-        let r = Track { ch: Channel::Rot, src: Source::Keys(vec![(0.0, 90.0), (1.0, 90.0)]), looped: false, ease: Ease::Linear, every: None, delay: 0.0 };
+        let r = Track {
+            ch: Channel::Rot,
+            src: Source::Keys(vec![(0.0, 90.0), (1.0, 90.0)]),
+            looped: false,
+            ease: Ease::Linear,
+            every: None,
+            delay: 0.0,
+        };
         let (m, _) = motion(&[r], (5.0, 5.0), 0.0, 0.0, 0.0);
         let p = aff_apply(m, (5.0, 5.0));
         assert!((p.0 - 5.0).abs() < 1e-9 && (p.1 - 5.0).abs() < 1e-9);
@@ -1052,8 +1247,17 @@ mod tests {
             let idle = c.art("idle");
             let (on, next) = activity(idle, 0.5);
             assert!(!on, "{}: idle is still", c.id);
-            let eyes = idle.full.iter().chain(&idle.small).any(|l| l.id == "eyes" && !l.motion.is_empty());
-            assert_eq!(next.is_some(), eyes, "{}: a blink is scheduled exactly when there are eyes to blink", c.id);
+            let eyes = idle
+                .full
+                .iter()
+                .chain(&idle.small)
+                .any(|l| l.id == "eyes" && !l.motion.is_empty());
+            assert_eq!(
+                next.is_some(),
+                eyes,
+                "{}: a blink is scheduled exactly when there are eyes to blink",
+                c.id
+            );
         }
     }
 
@@ -1079,11 +1283,24 @@ mod tests {
                 let (b, g, r) = (p[0] as f64, p[1] as f64, p[2] as f64);
                 let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
                 let sat = if hi > 0.0 { (hi - lo) / hi } else { 0.0 };
-                let hue = if hi == r && hi > lo { 60.0 * (g - b) / (hi - lo) } else { -1.0 };
-                assert!(!(hi > 180.0 && sat > 0.6 && (4.0..30.0).contains(&hue)), "orange pixel at {size}: {p:?}");
+                let hue = if hi == r && hi > lo {
+                    60.0 * (g - b) / (hi - lo)
+                } else {
+                    -1.0
+                };
+                assert!(
+                    !(hi > 180.0 && sat > 0.6 && (4.0..30.0).contains(&hue)),
+                    "orange pixel at {size}: {p:?}"
+                );
                 let h = hue_of(r, g, b);
-                assert!(!(hi > 120.0 && sat > 0.35 && (245.0..300.0).contains(&h)), "violet pixel at {size}: {p:?}");
-                assert!(r + g + b > 40.0 || (b > 0.0 && b >= r && b >= g), "black pixel at {size}: {p:?}");
+                assert!(
+                    !(hi > 120.0 && sat > 0.35 && (245.0..300.0).contains(&h)),
+                    "violet pixel at {size}: {p:?}"
+                );
+                assert!(
+                    r + g + b > 40.0 || (b > 0.0 && b >= r && b >= g),
+                    "black pixel at {size}: {p:?}"
+                );
             }
         }
     }
@@ -1096,14 +1313,22 @@ mod tests {
             let (x, y) = ((size as f64 * 0.79) as u32, (size as f64 * 0.21) as u32);
             let o = ((y * size + x) * 4) as usize;
             assert!(plain[o + 3] < 40, "the corner is clear at {size}");
-            assert!(lit[o + 2] > 200 && lit[o + 1] < 90 && lit[o + 3] > 240, "a red dot at {size}: {:?}", &lit[o..o + 4]);
+            assert!(
+                lit[o + 2] > 200 && lit[o + 1] < 90 && lit[o + 3] > 240,
+                "a red dot at {size}: {:?}",
+                &lit[o..o + 4]
+            );
         }
     }
 
     #[test]
     fn an_open_path_fills_as_if_each_subpath_were_closed_on_its_own() {
         let black = Some([0, 0, 0, 255]);
-        let paint = |d: &str| raster::Paint { segs: parse_d(d).unwrap(), fill: black, stroke: None };
+        let paint = |d: &str| raster::Paint {
+            segs: parse_d(d).unwrap(),
+            fill: black,
+            stroke: None,
+        };
         // Two crease lines with the default (black) fill: no area at all.
         let lines = raster::rasterize(&[paint("M2,2 L30,2 M30,30 L2,30")], 32.0, 32.0, 32, 2);
         assert!(lines.chunks(4).all(|p| p[3] == 0), "lines with a fill paint nothing");

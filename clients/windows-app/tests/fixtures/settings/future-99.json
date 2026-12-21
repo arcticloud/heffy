@@ -1,0 +1,12 @@
+{
+  "schema_version": 99,
+  "mode": "background",
+  "confirm_risky": true,
+  "capture_mode": "full",
+  "private_app": null,
+  "drive_consent": false,
+  "disclosure_accepted": true,
+  "onboarded": true,
+  "start_mode_chosen": true,
+  "wake_on": false
+}

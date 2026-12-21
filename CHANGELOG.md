@@ -1,0 +1,142 @@
+# Changelog
+
+All notable changes to Heffy are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses semantic versioning.
+
+## [Unreleased]
+
+### Added
+
+### Changed
+
+### Fixed
+
+## [0.2.6] - 2026-12-21
+
+### Added
+
+- When a new version is out, the panel shows a lit Update pill, Settings > System shows a dot, and the tray tooltip says so.
+- Settings now shows the result of the last update, with a Repair installation button, and after a declined update it offers one button to recover.
+- Settings > About can export a redacted diagnostics zip to a place you choose, and nothing is sent anywhere.
+- You can turn on anonymous crash reports, which are off by default and have secrets removed before anything leaves your computer.
+
+### Changed
+
+- Picking Drive mode is now your OK, so Heffy always acts and never falls back to a silent dry run.
+- Push to talk and the wake word now start the task while you are still speaking, and a changed request takes over a task that is already running.
+- The wake word now waits through a 3.5 second pause, hears quieter speech, and keeps listening after the name until you say the request.
+- When Heffy cannot start, it now says in one plain sentence what is missing and what single step fixes it, for example a missing WebView2 runtime.
+- Updates now retry short failures by themselves and can fall back to a mirror listed in the signed manifest.
+- Live voice answers faster, there is an option to talk and listen at the same time, and push to talk now always hears you.
+
+### Fixed
+
+- Every message in the panel now says what happened and shows the button that fixes it, and Live stays hidden until its key exists.
+- A repeated step in a task now runs only once instead of acting twice.
+- Turning Let the model see Heffy on or off no longer leaves the panel blank.
+- Heffy's helper programs no longer pop up error dialogs, and an administrator copy of Heffy now restarts itself without administrator rights.
+## [0.2.5] - 2026-12-19
+
+### Changed
+
+- Heffy now does the task at once and asks first only before dangerous steps: deleting, sending or posting, paying, entering a password or card number, changing system settings, installing something or running a terminal command.
+- A new install starts acting on the whole screen in Drive mode after one OK in setup, and an existing profile that finished setup does the same.
+- A request heard after the wake word starts at once like a typed request, and only a request that names something dangerous asks first.
+- A spoken yes answers every question except typing into a password field or a payment, and it still does not count while this computer is playing sound.
+
+### Fixed
+
+- Heffy's own wake chime no longer counts as this computer playing sound, so the request after the name starts without a question in a quiet room.
+- One request now opens an app only once even when two steps ask for the same launch.
+- A task started by the wake word now opens web addresses like a typed request, while text typed into an address bar still asks first.
+
+## [0.2.4] - 2026-12-18
+
+### Added
+
+- Heffy now asks in plain words when a step needs your OK, and it can take a spoken yes for ordinary questions while payment, sending, deleting and passwords still need a real click.
+- The panel opens by itself for a question or an error, shows the reason and the next step in an error card, and keeps your request safe while you fix it.
+- Setup now has four visible steps with a voice test, and Settings has five clear tabs with the keys inside the Models tab.
+- Model lists now offer the ready models for each provider with a recommended choice and an Other field.
+- The Windows installer now has an options page for starting Heffy with Windows, a desktop shortcut and opening Heffy after install, and it opens Heffy without administrator rights.
+- A Repair access button now fixes the Windows folder Heffy uses when another program left it with the wrong owner.
+
+### Changed
+
+- A new install now asks once whether to Do it for me in Background mode or Only show me in Dry run, and safe opens from your own words now happen at once in any mode.
+- Dry run now says Would open instead of Opened so the preview matches what really happened.
+- The top of the screen now has a small status pill with Stop, and the tray menu shows status, the first thing to fix, Answer, Stop and History when each one applies.
+- Heffy's own windows now stay visible in normal screenshots and only hide during the frames Heffy takes for the model.
+- The confirmation card now offers Don't send and Allow with a short countdown, and a long question shows the whole text in the panel.
+- The sound detector for wake requests now checks the real audio level, so a quiet browser stream or Heffy's own voice no longer counts as this computer playing sound.
+
+### Fixed
+
+- Saying Open Edge, Microsoft in Russian now opens only Edge without also opening microsoft.com, and a name used as a wake word now stays in the task title.
+- The closing confirmation window no longer holds the next frames, so the first step after a yes has a fresh screenshot.
+- A Yes on the confirmation pill now needs a fresh mouse press and release after the pill is drawn, and the agent cannot press its own question.
+
+## [0.2.3] - 2026-12-18
+
+### Added
+
+- Keep it on this PC now downloads a pinned vision model and a speech model, runs them on your own computer, and lets you work with no key and no internet.
+- Simple commands now run without a model in eleven languages, including open, scroll, click, type, press keys, take a screenshot to the clipboard and place a label, and you can save a few of them as a routine.
+- You can say or type what can I say to see the commands Heffy knows without a model.
+- Heffy now checks for updates from GitHub, downloads only a version signed with the update key, and installs it when you quit or press Restart.
+- The one-line Windows installer now checks the download against the release's SHA256SUMS before it starts the installer, and one pasted line sets Heffy up for a coding agent through MCP.
+- The wake word now has a Test the name button in Settings > Voice and a red dot in the tray while the microphone listens.
+- You can choose a companion (a paper plane, a paper arrow or none) and the app now uses Heffy's cobalt blue instead of orange.
+- A new setup now connects a brain first, saves a key only after the provider accepts it, and checks every speech service.
+
+### Changed
+
+- The Windows app now shows Heffy's name everywhere a person looks, including its windows, About page and licences.
+- History now keeps how many characters were typed instead of the text, and History and memory stay in %LOCALAPPDATA% for 30 days.
+- Heffy now keeps its safety settings in a protected copy in Windows Credential Manager, and a change made outside the app is reset at the next start with a note.
+- The Windows installer now installs only under Program Files, uses pinned build tools, and builds both programs with Control Flow Guard and CET.
+
+### Fixed
+
+- Heffy now stops only the exact installed copy on upgrade or uninstall instead of every process with the same name.
+- Heffy now says plainly when it is connected to a brain it did not start, and the About page no longer promises an update check that is missing.
+- When Windows refuses to hide one of Heffy's windows from capture, Heffy now takes no frame while that window shows and says why in the panel.
+- A wake request now plans on a screen captured after the request, and a request heard after the name no longer runs as an instant command.
+- Speech recognition, speech models and memory changes now wait until the current task stops.
+
+## [0.2.0] - 2026-12-15
+
+### Added
+
+- Heffy can now draw boxes, circles, arrows, numbered steps, labels and ink on your screen, and answers can appear as a written card while Guide mode shows where to click without acting.
+- Push to talk can run on your Mac with a local speech model, and Heffy now supports Windows and Linux as previews with an MSI installer and an AppImage.
+- Short notes for one app are now followed in that app only and can be managed in Settings.
+- Heffy now supports OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, the Vercel AI Gateway and local models through Ollama or an OpenAI-compatible server, and it can use a ChatGPT plan through the Codex CLI.
+- The Live mode preview now works through a SOCKS proxy, and doctor now checks permissions, keys and models and explains each fix.
+- A new setup now asks for the microphone first, offers a Demo model with no key or network and runs a dry run before anything is clicked.
+- The Mac app now has a built-in update check that accepts only builds signed by the release key.
+
+### Fixed
+
+- The safety gate now asks before running a downloaded script through more shell forms, and a refused action goes back to the planner before a task can end.
+- An incomplete final audio frame is now rejected before transcription, a language setting now applies to the on-device Canary model, and a speech model removal now reports storage failures.
+- The Mac app now says why screen capture could not start and why removing a speech model failed, and Live now reconnects after the audio mode changes.
+- The Mac app now removes the microphone tap when audio fails to start, and a modifier key that changes nothing no longer stops a task.
+- Per-app notes now retry a file rename or delete while another program holds the file.
+- Live and voice now handle a lost connection and an empty reply without leaving the session stuck.
+
+## [0.1.0] - 2026-12-15
+
+### Added
+
+- The first public release is an open-source voice and screen agent for macOS that works with any model and runs commands as they stream from the planner.
+- Heffy can watch a changing screen, take voice from the microphone or a WAV file, ask a fast decision model about risky or finished steps, and support OpenAI Realtime, Gemini Live and Gemini Computer Use.
+- It now includes an MCP server for other agents, a local WebSocket brain server for native clients, timing logs and replay, and a dry run that injects nothing until you pass --live.
+- Heffy now asks before sending, deleting or paying, stops when you press Esc twice, pauses when you touch the keyboard or mouse and hides any app you name from capture.
+
+[Unreleased]: https://github.com/arcticloud/heffy/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/arcticloud/heffy/releases/tag/v0.2.6
+[0.2.5]: https://github.com/arcticloud/heffy/releases/tag/v0.2.5
+[0.2.4]: https://github.com/arcticloud/heffy/releases/tag/v0.2.4
+[0.2.3]: https://github.com/arcticloud/heffy/releases/tag/v0.2.3
+[0.2.0]: https://github.com/arcticloud/heffy/releases/tag/v0.2.0
+[0.1.0]: https://github.com/arcticloud/heffy/releases/tag/v0.1.0

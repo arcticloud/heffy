@@ -16,7 +16,7 @@ def test_missing_key_is_raised_before_any_work(monkeypatch):
         async with _session(Config(provider="openai:gpt-4o", decider="local"), "dry-run") as (_, s):
             with pytest.raises(MissingKey) as e:
                 await s.call("run_task", text="write a long poem about my cat")
-            assert "OPENAI_API_KEY" in str(e.value)
+            assert "OpenAI" in str(e.value) and "Settings > Models" in str(e.value)
             assert s.job is None
 
     asyncio.run(run())

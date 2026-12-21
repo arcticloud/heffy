@@ -1,0 +1,8 @@
+{
+  "mode": "dry-run",
+  "confirm_risky": true,
+  "capture_mode": "full",
+  "private_app": null,
+  "drive_consent": false,
+  "disclosure_accepted": false
+}

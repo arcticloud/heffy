@@ -124,7 +124,11 @@ pub fn open(cfg: &OpenConfig, req: &OpenRequest) -> Result<OpenOutcome, String> 
         .spawn(move || {
             // SAFETY: COM for this thread only, undone before it ends.
             let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
-            let out = if launch { launch_only(&cfg, &job) } else { run(&cfg, &job) };
+            let out = if launch {
+                launch_only(&cfg, &job)
+            } else {
+                run(&cfg, &job)
+            };
             if com {
                 // SAFETY: pairs the successful CoInitializeEx above.
                 unsafe { CoUninitialize() };
@@ -179,10 +183,22 @@ fn the_launch_step_refuses_before_it_looks_anything_up() {
         mode: Mode::DryRun,
         target,
     };
-    let me = TargetBinding { pid: std::process::id(), start_time: probe::start_time(std::process::id()).unwrap() };
-    assert_eq!(launch_only(&cfg, &job("Notepad", None, Some((me, "x".into())))).unwrap_err(), OFF_TARGET);
-    let mail = Link { url: "mailto:a@example.org".into(), mailto: true };
-    assert_eq!(launch_only(&cfg, &job("mailto:a@example.org", Some(mail), None)).unwrap_err(), LAUNCH_REFUSED);
+    let me = TargetBinding {
+        pid: std::process::id(),
+        start_time: probe::start_time(std::process::id()).unwrap(),
+    };
+    assert_eq!(
+        launch_only(&cfg, &job("Notepad", None, Some((me, "x".into())))).unwrap_err(),
+        OFF_TARGET
+    );
+    let mail = Link {
+        url: "mailto:a@example.org".into(),
+        mailto: true,
+    };
+    assert_eq!(
+        launch_only(&cfg, &job("mailto:a@example.org", Some(mail), None)).unwrap_err(),
+        LAUNCH_REFUSED
+    );
     for bad in [
         "notepad.exe",
         "C:\\Windows\\System32\\notepad.exe",
@@ -193,9 +209,16 @@ fn the_launch_step_refuses_before_it_looks_anything_up() {
         "notepad C:\\secret.txt",
         "cmd /c whoami",
     ] {
-        assert_eq!(launch_only(&cfg, &job(bad, None, None)).unwrap_err(), LAUNCH_REFUSED, "{bad}");
+        assert_eq!(
+            launch_only(&cfg, &job(bad, None, None)).unwrap_err(),
+            LAUNCH_REFUSED,
+            "{bad}"
+        );
     }
-    assert_eq!(launch_only(&cfg, &job("Zz No Such App", None, None)).unwrap_err(), NOT_FOUND);
+    assert_eq!(
+        launch_only(&cfg, &job("Zz No Such App", None, None)).unwrap_err(),
+        NOT_FOUND
+    );
 }
 
 fn run(cfg: &OpenConfig, job: &Job) -> Result<OpenOutcome, String> {
@@ -370,10 +393,14 @@ fn resolve_launch_app(cfg: &OpenConfig, text: &str) -> Result<AppEntry, String> 
         return Err(rules::OWN_APP.into());
     }
     if let Launch::AppsFolder(id) = &entry.launch {
-        if entry.package.as_ref() == Some(id) && id.split_once('!').is_some_and(|(family, app)| {
-            !family.is_empty() && !app.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || "._-!".contains(c))
-                && !app.contains('!')
-        }) {
+        if entry.package.as_ref() == Some(id)
+            && id.split_once('!').is_some_and(|(family, app)| {
+                !family.is_empty()
+                    && !app.is_empty()
+                    && id.chars().all(|c| c.is_ascii_alphanumeric() || "._-!".contains(c))
+                    && !app.contains('!')
+            })
+        {
             return Ok(entry);
         }
         if cfg.apps_folder && entry.exe.as_deref().is_none_or(|p| !rules::app_path_value(p)) {
@@ -790,7 +817,9 @@ fn launch(entry: &AppEntry, wait: Duration) -> Result<(isize, u32), String> {
 
 /// A program file that is Heffy's ([`winlist::is_own_image`]).
 fn is_own_file(path: &str) -> bool {
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     winlist::is_own_image(path, &exe)
 }
 

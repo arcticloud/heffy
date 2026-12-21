@@ -110,6 +110,8 @@ a new session there.
 
 ## Tests
 
+For a clean Windows 11 test machine, the smoke path and the `scripts/windows/smoke.ps1` checker, see [the Windows test stand guide](../../docs/testing/windows-stand.md).
+
 ```
 make test-windows      # every decision above, on any OS
 make check-windows     # the real backends type-check for x86_64-pc-windows-msvc, warnings denied

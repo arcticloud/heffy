@@ -599,7 +599,12 @@ _ZH_FINAL = {
     "EH": ("ēi",), "EY": ("ēi",), "IY": ("ī",), "IH": ("ī",), "AA": ("ā",), "AH": ("ā",), "AE": ("āi",),
     "AY": ("āi",), "AO": ("ō",), "OW": ("ōu",), "UW": ("ū",), "UH": ("ū",), "ER": ("ēr",),
 }  # fmt: skip
-_ZH_SYLLABLE = {("F", "IY"): ("f ēi", "x ī"), ("F", "IH"): ("f ēi", "x ī"), ("S", "IY"): ("x ī",), ("SH", "IY"): ("x ī",)}
+_ZH_SYLLABLE = {
+    ("F", "IY"): ("f ēi", "x ī"),
+    ("F", "IH"): ("f ēi", "x ī"),
+    ("S", "IY"): ("x ī",),
+    ("SH", "IY"): ("x ī",),
+}
 _ZH_TOKENS = frozenset(_ZH_INITIAL.values()) | {f for v in _ZH_FINAL.values() for f in v} | {"x"}
 
 
@@ -999,29 +1004,112 @@ class WakeDetector:
 
 # ---------------------------------------------------------------- the request
 
-_LEAD_NAME = r"^(?:(?:hey|hi|ok|okay|эй|ну|окей)[\s,]+)?{name}[\s,.!?:;-]*"
+_LEAD_NAME = r"^(?:(?:hey|hi|ok|okay|эй|ну|окей)[\s,]+)?{name}[\s,.!?:;\"'()\-]*"
+
+
+def _plain(text: str) -> str:
+    """Unicode punctuation folded to plain forms (curly quotes, ellipsis,
+    dashes; NFKC width forms) so classifiers see what the speaker meant."""
+    s = unicodedata.normalize("NFKC", text or "")
+    return s.translate(
+        {
+            0x2018: "'",
+            0x2019: "'",
+            0x201A: "'",
+            0x201B: "'",
+            0x201C: '"',
+            0x201D: '"',
+            0x201E: '"',
+            0x201F: '"',
+            0x2013: "-",
+            0x2014: "-",
+            0x2212: "-",
+            0x2026: "...",
+            0x00A0: " ",
+        }
+    )
+
+
+def _bare(word: str) -> str:
+    """A word without punctuation or symbols around/inside it, folded."""
+    s = _plain(word).casefold()
+    return "".join(ch for ch in s if unicodedata.category(ch)[0] not in "PS")
+
+
+def _name_forms(word: str) -> set[str]:
+    word = _plain(word).strip()
+    forms = {word.lower(), _ru_from_latin(word).lower() if _LATIN.match(word) else word.lower()}
+    return forms | {_collapse(f) for f in forms}
 
 
 def strip_name(text: str, word: str) -> str:
     """The request without the name it may start with ("Heffy, open mail" is
-    "open mail"). Speech-to-text may spell a made-up name its own way, so the
-    first word is dropped when it sounds like the name in letters (Heffy,
-    Hefi, Хеффи)."""
-    forms = {word.lower(), _ru_from_latin(word).lower() if _LATIN.match(word) else word.lower()}
-    forms |= {_collapse(f) for f in forms}
+    "open mail"). Speech-to-text may spell a made-up name its own way, so a
+    leading word that sounds like the name in letters (Heffy, Hefi, Хеффи) is
+    dropped too, and a transcript of only name spellings becomes empty."""
+    forms = _name_forms(word)
     names = "|".join(sorted((re.escape(f) for f in forms), key=len, reverse=True))
-    out = re.sub(_LEAD_NAME.format(name=f"(?:{names})"), "", text.strip(), count=1, flags=re.IGNORECASE)
-    if out != text.strip():
-        return out.strip()
-    first, _, rest = text.strip().partition(" ")
-    if rest and _sounds_like(first.strip(",.!?:;").lower(), forms):
-        return rest.strip(" ,.!?:;-")
-    return text.strip()
+    lead = re.compile(_LEAD_NAME.format(name=f"(?:{names})"), re.IGNORECASE)
+    plain = _plain(text).strip()
+    out = plain
+    for _ in range(3):
+        before = out
+        out = lead.sub("", out, count=1).strip()
+        if out == before:
+            break
+    parts = out.split()
+    heard_name = out != plain
+    while parts and _sounds_like(_bare(parts[0]), forms):
+        parts.pop(0)
+        heard_name = True
+    if heard_name:
+        return " ".join(parts).lstrip(" ,.!?:;\"'-")
+    return out
 
 
 def _sounds_like(a: str, forms: set[str]) -> bool:
     a = _collapse(_ru_from_latin(a) if a.isascii() else a)
     return any(_distance(a, _collapse(f)) <= max(1, len(f) // 4) for f in forms)
+
+
+# B4: words that on their own are not a request after the name ("Okay.").
+# The list lives in a UTF-8 data file, never in code.
+FILLERS_PATH = Path(__file__).with_name("fillers.txt")
+_fillers: frozenset[str] | None = None
+
+
+def filler_words() -> frozenset[str]:
+    """The filler words of fillers.txt, lower case; an unreadable or missing
+    file means none (then no transcript counts as filler only)."""
+    global _fillers
+    if _fillers is None:
+        try:
+            _fillers = frozenset(
+                w
+                for line in FILLERS_PATH.read_text(encoding="utf-8").splitlines()
+                if (w := line.split("#", 1)[0].strip().casefold())
+            )
+        except OSError:
+            _fillers = frozenset()
+    return _fillers
+
+
+def is_filler(text: str) -> bool:
+    """True when everything the transcript says is filler words ("Okay.",
+    "Okay…", "ну, так") and nothing else: not a request yet. Empty is not
+    filler. A real word ("open notepad") is not. Unicode punctuation and
+    curly quotes are folded first (STT writes \u201cOkay.\u201d or Okay\u2026)."""
+    plain = _plain(text)
+    words = [_bare(t) for t in plain.split()]
+    words = [w for w in words if w]
+    return bool(words) and all(w in filler_words() for w in words)
+
+
+def is_request(text: str, word: str) -> bool:
+    """True when what was heard after the name is a request: not empty, not
+    the name alone (stripped away), not only filler words."""
+    stripped = strip_name(text, word) if text else ""
+    return bool(stripped) and not is_filler(stripped)
 
 
 def _distance(a: str, b: str) -> int:

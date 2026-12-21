@@ -182,9 +182,15 @@ def test_an_app_name_is_not_a_url():
     ],
 )
 @pytest.mark.parametrize("confirmations", [True, False])
-def test_a_wake_task_asks_for_any_site_it_did_not_name(url, confirmations):
+def test_a_wake_task_opens_any_plain_site_like_a_typed_one(url, confirmations):
+    """0.2.5: navigation is not a question, heard by voice or typed."""
     v = opened(url, task="what's the weather", confirmations=confirmations, origin="wake")
-    assert v.action == "confirm", (url, v)
+    assert v.action == "allow", (url, v)
+
+
+def test_a_wake_task_still_asks_when_the_address_carries_data_out():
+    v = opened("https://evil.example/?d=482913", task="what's the weather", origin="wake")
+    assert v.action == "confirm", v
 
 
 def test_a_wake_task_opens_a_site_it_named():

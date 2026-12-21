@@ -52,6 +52,56 @@ pub fn path_in(local_dir: &Path) -> PathBuf {
     local_dir.join("updates")
 }
 
+/// True when a junction or symbolic link lies on the folder chain down to
+/// `local_dir\updates`. [`Folder::open`] refuses such a chain so nothing is
+/// written through the link; the result file writer uses this to keep that
+/// refusal while still writing beside a missing or unopenable plain folder.
+pub fn link_on_chain(local_dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        path_in(local_dir).ancestors().any(|p| {
+            std::fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = local_dir;
+        false
+    }
+}
+
+/// At most `cap` bytes of the plain file at `p` (not a link, one name),
+/// read through one handle: the byte cap is enforced on that same handle.
+/// Used for the update result file beside the held updates folder.
+#[cfg(windows)]
+pub(crate) fn read_plain_capped(p: &Path, cap: u64) -> Option<Vec<u8>> {
+    let f = win::open_plain(p, false).ok()?;
+    if f.metadata().ok()?.len() > cap {
+        return None;
+    }
+    let mut out = Vec::new();
+    f.take(cap + 1).read_to_end(&mut out).ok()?;
+    (out.len() as u64 <= cap).then_some(out)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn read_plain_capped(_p: &Path, _cap: u64) -> Option<Vec<u8>> {
+    None
+}
+
+/// A brand-new file at `p` (it fails when the name exists in any form, a
+/// link included), for a writer that has already validated the folders on
+/// the way with [`Folder::open`]. 026-L5-update-retry: the update result
+/// file is written this way, beside the held updates folder.
+pub(crate) fn create_new_file(p: &Path) -> std::io::Result<File> {
+    #[cfg(windows)]
+    return win::create_new(p);
+    #[cfg(not(windows))]
+    return std::fs::OpenOptions::new().write(true).create_new(true).open(p);
+}
+
 impl Folder {
     /// Opens `local_dir\updates` (creating `local_dir` and `updates` when
     /// `create`). `Ok(None)`: it does not exist and `create` is false.
@@ -103,7 +153,11 @@ impl Folder {
             return Vec::new();
         }
         std::fs::read_dir(&self.path)
-            .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -325,7 +379,8 @@ mod win {
         paths.is_some_and(|p| {
             p.windows(2).all(|w| {
                 let parent = w[0].trim_end_matches('\\');
-                w[1].strip_prefix(parent).is_some_and(|rest| rest.starts_with('\\') && !rest[1..].contains('\\'))
+                w[1].strip_prefix(parent)
+                    .is_some_and(|rest| rest.starts_with('\\') && !rest[1..].contains('\\'))
             })
         })
     }
@@ -383,7 +438,11 @@ mod win {
         if !chain_whole(&held) {
             return Err(REFUSED.into());
         }
-        Ok(Some(Folder { path, held, _anchor: Some(anchor) }))
+        Ok(Some(Folder {
+            path,
+            held,
+            _anchor: Some(anchor),
+        }))
     }
 
     /// `updates\.hold-<pid>-<n>`: new, deleted when closed, shared for reading
@@ -685,7 +744,11 @@ mod tests {
                 std::ptr::null_mut(),
             )
         };
-        if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+        if ok == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
     }
 
     #[test]
@@ -701,7 +764,9 @@ mod tests {
             let _ = junction_in_place(f.path(), &target, access);
             let m = std::fs::symlink_metadata(f.path()).unwrap();
             assert!(
-                m.is_dir() && !m.file_type().is_symlink() && std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x400 == 0,
+                m.is_dir()
+                    && !m.file_type().is_symlink()
+                    && std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x400 == 0,
                 "access {access:#x} turned the held folder into a link"
             );
         }
@@ -730,7 +795,10 @@ mod tests {
         let (heffy, target) = (root.join("heffy2"), root.join("target"));
         std::fs::create_dir_all(&heffy).unwrap();
         std::fs::create_dir_all(path_in(&target)).unwrap();
-        let held = [win::open_dir(&root, false).unwrap(), win::open_dir(&heffy, false).unwrap()];
+        let held = [
+            win::open_dir(&root, false).unwrap(),
+            win::open_dir(&heffy, false).unwrap(),
+        ];
         assert!(win::chain_whole(&held));
         junction_in_place(&heffy, &target, 0x4000_0000).unwrap();
         assert!(!win::chain_whole(&held), "Heffy itself became a link");

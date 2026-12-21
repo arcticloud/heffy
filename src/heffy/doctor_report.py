@@ -16,7 +16,8 @@ stable: fields may be added, none are renamed or removed without a new
         "model":       {...},      # the provider takes the key and offers the selected model
         "speech":      {...},      # speech-to-text can run (optional)
         "permissions": {...},      # microphone and input limits (optional)
-        "safety":      {...}       # confirmations and Drive, as the app set them (information)
+        "safety":      {...},      # confirmations and Drive, as the app set them (information)
+        "compatibility": {...}     # this PC can run Heffy (stable preflight reason codes)
       },
       "fixes": ["..."]             # what to do, in order, each once
     }
@@ -304,7 +305,10 @@ def model_check(health: dict | None, cfg, port: int = 8765, check_now=None, plan
         status, fix = "no_vision", "Open Heffy, go to Settings > Models and pick a model that sees images."
         message = message or f"The provider says {model} takes no images, and Heffy has to see the screen."
     elif problem == "url":
-        status, fix = "check_failed", "Open Heffy, go to Settings > Models and check the server address you gave for this model."
+        status, fix = (
+            "check_failed",
+            "Open Heffy, go to Settings > Models and check the server address you gave for this model.",
+        )
     elif problem in _UNREACHABLE and vendor in LOCAL_SERVERS:
         name, start = LOCAL_SERVERS[vendor]
         status, fix = "server_down", f"Start {name} ({start}) and load {model}."
@@ -354,7 +358,7 @@ def speech_check(health: dict | None) -> dict:
 
 
 def _windows_microphone() -> str:
-    """"allowed", "blocked" or "unknown": the Windows privacy switches for
+    """ "allowed", "blocked" or "unknown": the Windows privacy switches for
     the microphone (the whole device, this user, and desktop apps)."""
     try:
         import winreg
@@ -408,7 +412,10 @@ def permissions_check(microphone=None, elevated=None) -> dict:
                 required=False,
             )
         return check(
-            True, "ok", "Screen capture needs no permission on Windows. The microphone is not blocked." + limit, required=False
+            True,
+            "ok",
+            "Screen capture needs no permission on Windows. The microphone is not blocked." + limit,
+            required=False,
         )
     from .cli import _perm_checks
 
@@ -440,7 +447,38 @@ def safety_check(health: dict | None) -> dict:
     )
 
 
-def report(cfg, port: int = 8765, *, ask=None, port_open=None, check=None, plan=None, microphone=None, elevated=None) -> dict:
+def preflight_check(probes=None) -> dict:
+    """status: ready | blocked | not_applicable. Uses the shared preflight
+    codes; blocked carries the stable code in detail and one action in fix."""
+    from .preflight_codes import blocker, inspect, message
+
+    current = inspect(probes)
+    if current is None:
+        return check(
+            True,
+            "not_applicable",
+            "This Windows compatibility check does not apply on this system.",
+            required=False,
+        )
+    code = blocker(current)
+    if code is None:
+        return check(True, "ready", "This PC meets Heffy's requirements.")
+    sentence, action = message(code)
+    return check(False, "blocked", f"{code}: {sentence}", action)
+
+
+def report(
+    cfg,
+    port: int = 8765,
+    *,
+    ask=None,
+    port_open=None,
+    check=None,
+    plan=None,
+    microphone=None,
+    elevated=None,
+    preflight_probes=None,
+) -> dict:
     answer = (ask or ask_brain)(port)
     is_open = (port_open or _port_open)(port) if answer is None else True
     brain, app, health = brain_and_app(answer, port, is_open)
@@ -452,6 +490,7 @@ def report(cfg, port: int = 8765, *, ask=None, port_open=None, check=None, plan=
         "speech": speech_check(health),
         "permissions": permissions_check(microphone, elevated),
         "safety": safety_check(health),
+        "compatibility": preflight_check(preflight_probes),
     }
     if health and health.get("version") and health["version"] != __version__:
         brain["detail"] += f" It is version {health['version']}."

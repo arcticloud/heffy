@@ -14,12 +14,13 @@ import sys
 from websockets.asyncio.server import serve
 
 from heffy.config import Config
-from heffy.server import Hub
+from heffy.server import Hub, take_owner_token
 
 
 async def main(args) -> None:
     cfg = Config(provider=args.provider, decider="fake", stt="fake:search", data_dir=args.data_dir)
-    hub = Hub(cfg)
+    # HEFFY_OWNER_TOKEN, as `serve` reads it: tests of the owner proof set it.
+    hub = Hub(cfg, owner_token=take_owner_token())
     async with serve(hub.websocket, "127.0.0.1", 0, max_size=8 << 20, origins=[None]) as server:
         port = server.sockets[0].getsockname()[1]
         print(f"PORT {port}", flush=True)

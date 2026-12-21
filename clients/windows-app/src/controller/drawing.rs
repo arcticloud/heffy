@@ -45,7 +45,10 @@ pub fn overlay_cmd(c: &WireCommand, ctx: &LineContext) -> Result<Option<OverlayC
     };
     let line = c.line.trim();
     let command = if let Some(n) = spec.element {
-        let r = c.element.as_ref().ok_or("bad_command: an element line without a table")?;
+        let r = c
+            .element
+            .as_ref()
+            .ok_or("bad_command: an element line without a table")?;
         if r.n != n {
             return Err("bad_command: element id differs from the table reference".into());
         }
@@ -59,7 +62,8 @@ pub fn overlay_cmd(c: &WireCommand, ctx: &LineContext) -> Result<Option<OverlayC
         json!({"line": line})
     } else {
         let m = ctx.mapping.as_ref().ok_or("no_frame_mapping")?;
-        let mapped = draw::map_line(line, |x, y| to_screen(m, x, y), scale(m)).map_err(|e| format!("bad_command: {e}"))?;
+        let mapped =
+            draw::map_line(line, |x, y| to_screen(m, x, y), scale(m)).map_err(|e| format!("bad_command: {e}"))?;
         json!({"line": mapped})
     };
     Ok(Some(OverlayCmd::Draw { command }))
@@ -68,18 +72,20 @@ pub fn overlay_cmd(c: &WireCommand, ctx: &LineContext) -> Result<Option<OverlayC
 /// The session's hook for session `serial`: draw lines go to the UI thread
 /// as `Internal::Overlay`, everything else to the session.
 pub fn hook(out: Sender<Internal>, wake: Wake, serial: u64) -> LineHook {
-    Box::new(move |c: &WireCommand, ctx: &LineContext| -> Option<Result<Value, String>> {
-        match overlay_cmd(c, ctx) {
-            Ok(None) => None,
-            Ok(Some(cmd)) => {
-                if out.send(Internal::Overlay { serial, cmd }).is_ok() {
-                    wake();
+    Box::new(
+        move |c: &WireCommand, ctx: &LineContext| -> Option<Result<Value, String>> {
+            match overlay_cmd(c, ctx) {
+                Ok(None) => None,
+                Ok(Some(cmd)) => {
+                    if out.send(Internal::Overlay { serial, cmd }).is_ok() {
+                        wake();
+                    }
+                    Some(Ok(json!({"via": "overlay"})))
                 }
-                Some(Ok(json!({"via": "overlay"})))
+                Err(e) => Some(Err(e)),
             }
-            Err(e) => Some(Err(e)),
-        }
-    })
+        },
+    )
 }
 
 #[cfg(test)]
@@ -98,6 +104,11 @@ mod tests {
             element: None,
             image: None,
             launch: None,
+            task_id: None,
+            step_id: None,
+            retry: None,
+            attempt: None,
+            recording: None,
         }
     }
 
@@ -125,8 +136,20 @@ mod tests {
         );
         assert_eq!(overlay_cmd(&cmd("clear"), &ctx()).unwrap(), Some(OverlayCmd::Clear));
         assert_eq!(
-            overlay_cmd(&cmd("erase @a"), &LineContext { mapping: None, element: None, session_mode: Mode::DryRun, drive_consent: false, bound: false }).unwrap(),
-            Some(OverlayCmd::Draw { command: json!({"line": "erase @a"}) })
+            overlay_cmd(
+                &cmd("erase @a"),
+                &LineContext {
+                    mapping: None,
+                    element: None,
+                    session_mode: Mode::DryRun,
+                    drive_consent: false,
+                    bound: false
+                }
+            )
+            .unwrap(),
+            Some(OverlayCmd::Draw {
+                command: json!({"line": "erase @a"})
+            })
         );
     }
 
@@ -139,7 +162,10 @@ mod tests {
     #[test]
     fn element_lines_carry_the_element_rectangle() {
         let mut c = cmd("box #3 \"Save\"");
-        c.element = Some(ElementRef { table: "t1".into(), n: 3 });
+        c.element = Some(ElementRef {
+            table: "t1".into(),
+            n: 3,
+        });
         let mut x = ctx();
         x.element = Some([10, 20, 30, 40]);
         assert_eq!(
@@ -156,9 +182,19 @@ mod tests {
 
     #[test]
     fn refusals_are_errors_the_brain_understands() {
-        assert!(overlay_cmd(&cmd("box 1 2"), &ctx()).unwrap_err().starts_with("bad_command"));
+        assert!(
+            overlay_cmd(&cmd("box 1 2"), &ctx())
+                .unwrap_err()
+                .starts_with("bad_command")
+        );
         assert!(overlay_cmd(&cmd("label 1 2 \"enter your password\""), &ctx()).is_err());
-        let none = LineContext { mapping: None, element: None, session_mode: Mode::DryRun, drive_consent: false, bound: false };
+        let none = LineContext {
+            mapping: None,
+            element: None,
+            session_mode: Mode::DryRun,
+            drive_consent: false,
+            bound: false,
+        };
         assert_eq!(overlay_cmd(&cmd("box 1 2 3 4"), &none).unwrap_err(), "no_frame_mapping");
     }
 }

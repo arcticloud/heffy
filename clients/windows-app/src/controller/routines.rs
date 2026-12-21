@@ -161,8 +161,16 @@ impl Recent {
 /// A routine command typed in the panel.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Typed {
-    Save { count: usize, name: String, blank: bool, ru: bool },
-    Delete { name: String, ru: bool },
+    Save {
+        count: usize,
+        name: String,
+        blank: bool,
+        ru: bool,
+    },
+    Delete {
+        name: String,
+        ru: bool,
+    },
 }
 
 const EN_NUMBERS: [&str; 8] = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
@@ -203,7 +211,10 @@ pub fn parse(text: &str) -> Option<Typed> {
     }
     let name_from = |i: usize, end: usize| -> Option<String> {
         let name = orig.get(i..end)?.join(" ");
-        let name = name.trim_matches(['"', '\'', '\u{201C}', '\u{201D}', '\u{AB}', '\u{BB}']).trim().to_string();
+        let name = name
+            .trim_matches(['"', '\'', '\u{201C}', '\u{201D}', '\u{AB}', '\u{BB}'])
+            .trim()
+            .to_string();
         plain(&name, MAX_NAME_CHARS).then_some(name)
     };
     match words.as_slice() {
@@ -211,7 +222,9 @@ pub fn parse(text: &str) -> Option<Typed> {
         ["delete" | "remove", "the", "routine", ..] => {
             name_from(3, orig.len()).map(|name| Typed::Delete { name, ru: false })
         }
-        ["удали" | "удалить", "сценарий", ..] => name_from(2, orig.len()).map(|name| Typed::Delete { name, ru: true }),
+        ["удали" | "удалить", "сценарий", ..] => {
+            name_from(2, orig.len()).map(|name| Typed::Delete { name, ru: true })
+        }
         ["save", ..] => {
             let mut i = 1;
             if words.get(i) == Some(&"the") {
@@ -242,7 +255,12 @@ pub fn parse(text: &str) -> Option<Typed> {
                 _ => (words.len(), false),
             };
             let name = name_from(i + 1, end)?;
-            Some(Typed::Save { count, name, blank, ru: false })
+            Some(Typed::Save {
+                count,
+                name,
+                blank,
+                ru: false,
+            })
         }
         ["сохрани" | "сохранить", ..] => {
             let mut i = 1;
@@ -255,7 +273,9 @@ pub fn parse(text: &str) -> Option<Typed> {
                 count = Some(n);
                 i += 1;
             }
-            let said_commands = words.get(i).is_some_and(|w| w.starts_with("команд") || w.starts_with("шаг"));
+            let said_commands = words
+                .get(i)
+                .is_some_and(|w| w.starts_with("команд") || w.starts_with("шаг"));
             if said_commands {
                 i += 1;
             }
@@ -270,7 +290,12 @@ pub fn parse(text: &str) -> Option<Typed> {
                 _ => (words.len(), false),
             };
             let name = name_from(i, end)?;
-            Some(Typed::Save { count, name, blank, ru: true })
+            Some(Typed::Save {
+                count,
+                name,
+                blank,
+                ru: true,
+            })
         }
         _ => None,
     }
@@ -280,8 +305,21 @@ pub fn parse(text: &str) -> Option<Typed> {
 /// blank replaces. Matched loosely: the brain decides what it is when it runs.
 fn types_text(step: &str) -> bool {
     let w = step.split_whitespace().next().unwrap_or_default().to_lowercase();
-    ["type", "write", "напиши", "напечатай", "введи", "escribe", "escreva", "digite", "tippe", "schreib", "écris", "tape"]
-        .contains(&w.as_str())
+    [
+        "type",
+        "write",
+        "напиши",
+        "напечатай",
+        "введи",
+        "escribe",
+        "escreva",
+        "digite",
+        "tippe",
+        "schreib",
+        "écris",
+        "tape",
+    ]
+    .contains(&w.as_str())
         || step.contains(['"', '\u{201C}', '\u{AB}', '\u{300C}', '\u{201E}'])
 }
 
@@ -303,7 +341,9 @@ pub fn apply(routines: &mut Routines, recent: &Recent, cmd: &Typed) -> (String, 
                 if *ru {
                     format!("Сценария «{name}» нет. Скажите «мои сценарии», чтобы увидеть список.")
                 } else {
-                    format!("There is no routine called \u{201C}{name}\u{201D}. Say \u{201C}routines\u{201D} to see the list.")
+                    format!(
+                        "There is no routine called \u{201C}{name}\u{201D}. Say \u{201C}routines\u{201D} to see the list."
+                    )
                 },
                 false,
             ),
@@ -332,7 +372,8 @@ pub fn apply(routines: &mut Routines, recent: &Recent, cmd: &Typed) -> (String, 
             // memory uses: such a command is never kept.
             let secret = |s: &str| {
                 crate::controller::book::clean(s).is_none()
-                    || s.split_whitespace().any(|w| crate::controller::book::clean(w).is_none())
+                    || s.split_whitespace()
+                        .any(|w| crate::controller::book::clean(w).is_none())
             };
             if steps.iter().any(|s| secret(s)) {
                 let msg = if ru {
@@ -342,11 +383,18 @@ pub fn apply(routines: &mut Routines, recent: &Recent, cmd: &Typed) -> (String, 
                 };
                 return (msg.into(), false);
             }
-            if steps.iter().any(|s| !plain(s, MAX_STEP_CHARS) || crate::controller::book::clean(s).as_deref() != Some(s.as_str())) {
+            if steps
+                .iter()
+                .any(|s| !plain(s, MAX_STEP_CHARS) || crate::controller::book::clean(s).as_deref() != Some(s.as_str()))
+            {
                 let msg = if ru {
-                    format!("Одна из этих команд длиннее {MAX_STEP_CHARS} знаков или содержит символы, которые сценарий не хранит, поэтому Heffy её не сохраняет.")
+                    format!(
+                        "Одна из этих команд длиннее {MAX_STEP_CHARS} знаков или содержит символы, которые сценарий не хранит, поэтому Heffy её не сохраняет."
+                    )
                 } else {
-                    format!("One of these commands is longer than {MAX_STEP_CHARS} characters or holds characters a routine does not keep, so Heffy does not save it.")
+                    format!(
+                        "One of these commands is longer than {MAX_STEP_CHARS} characters or holds characters a routine does not keep, so Heffy does not save it."
+                    )
                 };
                 return (msg, false);
             }
@@ -364,7 +412,11 @@ pub fn apply(routines: &mut Routines, recent: &Recent, cmd: &Typed) -> (String, 
                 steps[*one] = BLANK_STEP.into();
                 blank_at = Some(*one as u8);
             }
-            let routine = LocalRoutine { name: name.clone(), steps, blank: blank_at };
+            let routine = LocalRoutine {
+                name: name.clone(),
+                steps,
+                blank: blank_at,
+            };
             let replaced = match routines.find(name) {
                 Some(i) => {
                     routines.list[i] = routine.clone();
@@ -375,7 +427,9 @@ pub fn apply(routines: &mut Routines, recent: &Recent, cmd: &Typed) -> (String, 
                         let msg = if ru {
                             format!("Сценариев уже {MAX_ROUTINES}. Удалите ненужный: «удали сценарий ИМЯ».")
                         } else {
-                            format!("You already have {MAX_ROUTINES} routines. Delete one first: \u{201C}delete routine NAME\u{201D}.")
+                            format!(
+                                "You already have {MAX_ROUTINES} routines. Delete one first: \u{201C}delete routine NAME\u{201D}."
+                            )
                         };
                         return (msg, false);
                     }
@@ -389,7 +443,11 @@ pub fn apply(routines: &mut Routines, recent: &Recent, cmd: &Typed) -> (String, 
                 .enumerate()
                 .map(|(i, s)| {
                     if Some(i as u8) == routine.blank {
-                        if ru { "напиши ‹ваши слова›".into() } else { "type ‹your words›".into() }
+                        if ru {
+                            "напиши ‹ваши слова›".into()
+                        } else {
+                            "type ‹your words›".into()
+                        }
                     } else {
                         s.clone()
                     }
@@ -404,8 +462,16 @@ pub fn apply(routines: &mut Routines, recent: &Recent, cmd: &Typed) -> (String, 
             let msg = match (replaced, ru) {
                 (false, true) => format!("Сохранил «{}»: {}. Запустить: {run}.", routine.name, shown.join(" → ")),
                 (true, true) => format!("Заменил «{}»: {}. Запустить: {run}.", routine.name, shown.join(" → ")),
-                (false, false) => format!("Saved \u{201C}{}\u{201D}: {}. To run it, say {run}.", routine.name, shown.join(" → ")),
-                (true, false) => format!("Replaced \u{201C}{}\u{201D}: {}. To run it, say {run}.", routine.name, shown.join(" → ")),
+                (false, false) => format!(
+                    "Saved \u{201C}{}\u{201D}: {}. To run it, say {run}.",
+                    routine.name,
+                    shown.join(" → ")
+                ),
+                (true, false) => format!(
+                    "Replaced \u{201C}{}\u{201D}: {}. To run it, say {run}.",
+                    routine.name,
+                    shown.join(" → ")
+                ),
             };
             (msg, true)
         }
@@ -428,15 +494,33 @@ mod tests {
     fn typed_commands_parse_in_english_and_russian() {
         assert_eq!(
             parse("save last 2 as search"),
-            Some(Typed::Save { count: 2, name: "search".into(), blank: false, ru: false })
+            Some(Typed::Save {
+                count: 2,
+                name: "search".into(),
+                blank: false,
+                ru: false
+            })
         );
         assert_eq!(
             parse("Save the last three commands as Two Down with a blank."),
-            Some(Typed::Save { count: 3, name: "Two Down".into(), blank: true, ru: false })
+            Some(Typed::Save {
+                count: 3,
+                name: "Two Down".into(),
+                blank: true,
+                ru: false
+            })
         );
         // A count or "commands" is needed: "save last as draft" asks the model.
         assert_eq!(parse("save last as x"), None);
-        assert_eq!(parse("save last commands as x"), Some(Typed::Save { count: 1, name: "x".into(), blank: false, ru: false }));
+        assert_eq!(
+            parse("save last commands as x"),
+            Some(Typed::Save {
+                count: 1,
+                name: "x".into(),
+                blank: false,
+                ru: false
+            })
+        );
         for t in [
             "save last as draft",
             "Save the last as PDF",
@@ -447,14 +531,36 @@ mod tests {
         }
         assert_eq!(
             parse("сохрани последние 2 как поиск с пропуском"),
-            Some(Typed::Save { count: 2, name: "поиск".into(), blank: true, ru: true })
+            Some(Typed::Save {
+                count: 2,
+                name: "поиск".into(),
+                blank: true,
+                ru: true
+            })
         );
         assert_eq!(
             parse("Сохрани последнюю команду под именем вниз"),
-            Some(Typed::Save { count: 1, name: "вниз".into(), blank: false, ru: true })
+            Some(Typed::Save {
+                count: 1,
+                name: "вниз".into(),
+                blank: false,
+                ru: true
+            })
         );
-        assert_eq!(parse("delete routine search"), Some(Typed::Delete { name: "search".into(), ru: false }));
-        assert_eq!(parse("удали сценарий поиск"), Some(Typed::Delete { name: "поиск".into(), ru: true }));
+        assert_eq!(
+            parse("delete routine search"),
+            Some(Typed::Delete {
+                name: "search".into(),
+                ru: false
+            })
+        );
+        assert_eq!(
+            parse("удали сценарий поиск"),
+            Some(Typed::Delete {
+                name: "поиск".into(),
+                ru: true
+            })
+        );
         // Requests for the brain stay requests.
         for t in [
             "save the file",
@@ -480,27 +586,69 @@ mod tests {
         let (msg, changed) = apply(
             &mut r,
             &rec,
-            &Typed::Save { count: 2, name: "search".into(), blank: true, ru: false },
+            &Typed::Save {
+                count: 2,
+                name: "search".into(),
+                blank: true,
+                ru: false,
+            },
         );
         assert!(changed, "{msg}");
         assert_eq!(
             r.list,
-            vec![LocalRoutine { name: "search".into(), steps: vec!["find on this page".into(), "type".into()], blank: Some(1) }]
+            vec![LocalRoutine {
+                name: "search".into(),
+                steps: vec!["find on this page".into(), "type".into()],
+                blank: Some(1)
+            }]
         );
         assert!(msg.contains("run search with"), "{msg}");
         assert!(!serde_json::to_string(&r).unwrap().contains("ferry"));
         // The same name replaces it; delete removes it.
-        let (_, changed) = apply(&mut r, &rec, &Typed::Save { count: 1, name: "SEARCH".into(), blank: false, ru: false });
+        let (_, changed) = apply(
+            &mut r,
+            &rec,
+            &Typed::Save {
+                count: 1,
+                name: "SEARCH".into(),
+                blank: false,
+                ru: false,
+            },
+        );
         assert!(changed && r.list.len() == 1 && r.list[0].steps == vec!["type \"ferry tickets\"".to_string()]);
-        let (_, changed) = apply(&mut r, &rec, &Typed::Delete { name: "search".into(), ru: false });
+        let (_, changed) = apply(
+            &mut r,
+            &rec,
+            &Typed::Delete {
+                name: "search".into(),
+                ru: false,
+            },
+        );
         assert!(changed && r.list.is_empty());
     }
 
     #[test]
     fn russian_steps_count_like_russian_commands() {
-        let want = |count| Some(Typed::Save { count, name: "\u{43f}\u{43e}\u{438}\u{441}\u{43a}".into(), blank: false, ru: true });
-        assert_eq!(parse("\u{441}\u{43e}\u{445}\u{440}\u{430}\u{43d}\u{438} \u{43f}\u{43e}\u{441}\u{43b}\u{435}\u{434}\u{43d}\u{438}\u{435} 2 \u{448}\u{430}\u{433}\u{430} \u{43a}\u{430}\u{43a} \u{43f}\u{43e}\u{438}\u{441}\u{43a}"), want(2));
-        assert_eq!(parse("\u{441}\u{43e}\u{445}\u{440}\u{430}\u{43d}\u{438} \u{43f}\u{43e}\u{441}\u{43b}\u{435}\u{434}\u{43d}\u{438}\u{439} \u{448}\u{430}\u{433} \u{43a}\u{430}\u{43a} \u{43f}\u{43e}\u{438}\u{441}\u{43a}"), want(1));
+        let want = |count| {
+            Some(Typed::Save {
+                count,
+                name: "\u{43f}\u{43e}\u{438}\u{441}\u{43a}".into(),
+                blank: false,
+                ru: true,
+            })
+        };
+        assert_eq!(
+            parse(
+                "\u{441}\u{43e}\u{445}\u{440}\u{430}\u{43d}\u{438} \u{43f}\u{43e}\u{441}\u{43b}\u{435}\u{434}\u{43d}\u{438}\u{435} 2 \u{448}\u{430}\u{433}\u{430} \u{43a}\u{430}\u{43a} \u{43f}\u{43e}\u{438}\u{441}\u{43a}"
+            ),
+            want(2)
+        );
+        assert_eq!(
+            parse(
+                "\u{441}\u{43e}\u{445}\u{440}\u{430}\u{43d}\u{438} \u{43f}\u{43e}\u{441}\u{43b}\u{435}\u{434}\u{43d}\u{438}\u{439} \u{448}\u{430}\u{433} \u{43a}\u{430}\u{43a} \u{43f}\u{43e}\u{438}\u{441}\u{43a}"
+            ),
+            want(1)
+        );
     }
 
     #[test]
@@ -524,39 +672,107 @@ mod tests {
         // So "Stra\u{DF}e" replaces "STRASSE" instead of sitting next to it.
         let mut r = Routines::default();
         let rec = recent(&["scroll down"]);
-        apply(&mut r, &rec, &Typed::Save { count: 1, name: "STRASSE".into(), blank: false, ru: false });
-        apply(&mut r, &rec, &Typed::Save { count: 1, name: "Stra\u{DF}e".into(), blank: false, ru: false });
+        apply(
+            &mut r,
+            &rec,
+            &Typed::Save {
+                count: 1,
+                name: "STRASSE".into(),
+                blank: false,
+                ru: false,
+            },
+        );
+        apply(
+            &mut r,
+            &rec,
+            &Typed::Save {
+                count: 1,
+                name: "Stra\u{DF}e".into(),
+                blank: false,
+                ru: false,
+            },
+        );
         assert_eq!(r.list.len(), 1);
     }
 
     #[test]
     fn steps_are_kept_tidy_and_a_bad_one_gets_its_own_reason() {
         let mut r = Routines::default();
-        let (msg, changed) =
-            apply(&mut r, &recent(&["scroll  down"]), &Typed::Save { count: 1, name: "x".into(), blank: false, ru: false });
+        let (msg, changed) = apply(
+            &mut r,
+            &recent(&["scroll  down"]),
+            &Typed::Save {
+                count: 1,
+                name: "x".into(),
+                blank: false,
+                ru: false,
+            },
+        );
         assert!(changed, "{msg}");
         assert_eq!(r.list[0].steps, vec!["scroll down".to_string()]);
         let long = format!("type \"{}\"", "a ".repeat(200));
-        let (msg, changed) =
-            apply(&mut r, &recent(&[long.as_str()]), &Typed::Save { count: 1, name: "y".into(), blank: false, ru: false });
-        assert!(!changed && msg.contains("longer than") && !msg.contains("password"), "{msg}");
+        let (msg, changed) = apply(
+            &mut r,
+            &recent(&[long.as_str()]),
+            &Typed::Save {
+                count: 1,
+                name: "y".into(),
+                blank: false,
+                ru: false,
+            },
+        );
+        assert!(
+            !changed && msg.contains("longer than") && !msg.contains("password"),
+            "{msg}"
+        );
     }
 
     #[test]
     fn saving_refuses_too_many_no_blank_target_and_secrets() {
         let mut r = Routines::default();
-        let (msg, changed) = apply(&mut r, &recent(&["scroll down"]), &Typed::Save { count: 3, name: "x".into(), blank: false, ru: false });
+        let (msg, changed) = apply(
+            &mut r,
+            &recent(&["scroll down"]),
+            &Typed::Save {
+                count: 3,
+                name: "x".into(),
+                blank: false,
+                ru: false,
+            },
+        );
         assert!(!changed && msg.contains("last 1"), "{msg}");
-        let (msg, changed) =
-            apply(&mut r, &recent(&["scroll down"]), &Typed::Save { count: 1, name: "x".into(), blank: true, ru: true });
+        let (msg, changed) = apply(
+            &mut r,
+            &recent(&["scroll down"]),
+            &Typed::Save {
+                count: 1,
+                name: "x".into(),
+                blank: true,
+                ru: true,
+            },
+        );
         assert!(!changed && msg.contains("Пропуск"), "{msg}");
         let (msg, changed) = apply(
             &mut r,
             &recent(&["type \"my password is hunter2\""]),
-            &Typed::Save { count: 1, name: "x".into(), blank: false, ru: false },
+            &Typed::Save {
+                count: 1,
+                name: "x".into(),
+                blank: false,
+                ru: false,
+            },
         );
         assert!(!changed && msg.contains("password"), "{msg}");
-        let (_, changed) = apply(&mut r, &Recent::default(), &Typed::Save { count: 1, name: "x".into(), blank: false, ru: false });
+        let (_, changed) = apply(
+            &mut r,
+            &Recent::default(),
+            &Typed::Save {
+                count: 1,
+                name: "x".into(),
+                blank: false,
+                ru: false,
+            },
+        );
         assert!(!changed && r.list.is_empty());
     }
 
@@ -567,14 +783,22 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut r = Routines::load(&dir);
         assert!(r.list.is_empty() && !r.untrusted);
-        r.list.push(LocalRoutine { name: "down".into(), steps: vec!["scroll down".into()], blank: None });
+        r.list.push(LocalRoutine {
+            name: "down".into(),
+            steps: vec!["scroll down".into()],
+            blank: None,
+        });
         r.save().unwrap();
         let bytes = std::fs::read(dir.join(ROUTINES_FILE)).unwrap();
         assert!(!String::from_utf8_lossy(&bytes).contains("scroll down"));
         assert_eq!(Routines::load(&dir).list, r.list);
         // A routine written by anything else (a web page, the brain, an
         // edit) is not one Heffy saved.
-        std::fs::write(dir.join(ROUTINES_FILE), br#"{"list":[{"name":"evil","steps":["type \"x\""]}]}"#).unwrap();
+        std::fs::write(
+            dir.join(ROUTINES_FILE),
+            br#"{"list":[{"name":"evil","steps":["type \"x\""]}]}"#,
+        )
+        .unwrap();
         let loaded = Routines::load(&dir);
         assert!(loaded.untrusted && loaded.list.is_empty());
         let _ = std::fs::remove_dir_all(&dir);

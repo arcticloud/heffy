@@ -7,13 +7,16 @@ import asyncio
 import errno
 import json
 import os
+import shutil
+import socket
 import sys
+import textwrap
 import time
 from contextlib import aclosing
 from pathlib import Path
 from typing import TextIO
 
-from . import __version__
+from . import __version__, app_status
 from .brand import NAME, words
 from .config import Config, ConfigError, load_config, split_spec
 
@@ -27,6 +30,55 @@ DEFAULT_PING_MODELS = {
 
 
 # --------------------------------------------------------------------- helpers
+# The narrowest terminal the report still reads on. Below this the wrap is
+# tighter than a sentence, and a hanging indent costs more than it gives.
+_REPORT_MIN_WIDTH = 24
+
+
+def report_width() -> int:
+    """How wide to print: COLUMNS when the shell sets it, the terminal's own
+    width when it has one, 80 when there is nothing to ask (a pipe, a log)."""
+    try:
+        columns = shutil.get_terminal_size((80, 24)).columns
+    except (OSError, ValueError):
+        columns = 80
+    return max(_REPORT_MIN_WIDTH, columns)
+
+
+def report_lines(text: str, first: str = "", rest: str | None = None) -> list[str]:
+    """`text` broken into lines that fit the terminal, with the continuation
+    indented under `first`. A numbered fix keeps its number on the first line
+    and its words under each other, instead of running back to the margin and
+    losing the list on a narrow window."""
+    width = report_width()
+    if first.strip() and len(first) > width - 8:
+        # The columns in front of the text are already wider than the window:
+        # put the text under them instead of letting it hang off the edge.
+        indent = "    "
+        return [first.rstrip()] + textwrap.wrap(
+            text,
+            width=width,
+            initial_indent=indent,
+            subsequent_indent=indent,
+            break_long_words=False,
+            break_on_hyphens=False,
+        )
+    out = textwrap.wrap(
+        text,
+        width=width,
+        initial_indent=first,
+        subsequent_indent=rest if rest is not None else " " * len(first),
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
+    return out or [first]
+
+
+def print_report(text: str, first: str = "", rest: str | None = None) -> None:
+    for line in report_lines(text, first, rest):
+        print(line)
+
+
 def _apply_key_envs(cfg: Config, pairs: list[str] | None) -> None:
     for pair in pairs or []:
         vendor, sep, env = pair.partition("=")
@@ -35,7 +87,7 @@ def _apply_key_envs(cfg: Config, pairs: list[str] | None) -> None:
         cfg.set_key_env(vendor.strip().lower(), env.strip())
 
 
-def _config_from_args(args, *, app_owned: bool = False) -> Config:
+def _config_from_args(args, *, app_owned: bool = False, bounded: bool = False) -> Config:
     overrides = {
         "provider": getattr(args, "provider", None),
         "decider": getattr(args, "decider", None),
@@ -48,9 +100,17 @@ def _config_from_args(args, *, app_owned: bool = False) -> Config:
         "runs_dir": getattr(args, "runs_dir", None),
         "pointer": getattr(args, "pointer", None),
     }
-    # app_owned only when set, so a load_config stand-in with the old
-    # signature keeps working for every other command.
-    cfg = load_config(getattr(args, "config", None), overrides, **({"app_owned": True} if app_owned else {}))
+    extra = {"app_provider": args.app_provider} if getattr(args, "app_provider", None) else {}
+    if bounded:
+        from .diagnostics_export import load_config_bounded
+
+        cfg = load_config_bounded(getattr(args, "config", None), overrides, app_owned=app_owned, **extra)
+    else:
+        # app_owned only when set, so a load_config stand-in with the old
+        # signature keeps working for every other command.
+        if app_owned:
+            extra["app_owned"] = True
+        cfg = load_config(getattr(args, "config", None), overrides, **extra)
     from .audio.stt import normalize_language
 
     try:
@@ -71,6 +131,7 @@ def _key_vendor(spec: str) -> str | None:
         "heuristic",
         "none",
         "fake",
+        "off",  # push to talk turned off (audio/stt.py OffSTT)
         "nemotron",
         "ollama",
         "lmstudio",
@@ -94,9 +155,11 @@ def _key_vendor(spec: str) -> str | None:
         "openai-decisions": "openai",
         "decisions": "openai",
         "jev": "typesafe",
+        "gemini-decision": "gemini",
         "claude": "anthropic",
         "google": "gemini",
         "gemini-live": "gemini",
+        "gemini-duplex": "gemini",
         "gemini-computer-use": "gemini",
         "openai-responses": "openai",
         "openai-realtime": "openai",
@@ -130,12 +193,62 @@ def _perm_checks_windows() -> list[tuple[str, str, str]]:
         )
     )
     try:
-        import sounddevice  # noqa: F401
-
-        rows.append(("Microphone", "ok", "--voice (optional extra installed)"))
-    except Exception:
+        import sounddevice
+    except ImportError:
         rows.append(("Microphone", "not checked", "--voice needs pip install 'heffy[voice]'"))
+    except Exception:  # PortAudio missing or broken; doctor must still finish.
+        rows.append(("Microphone", "unavailable", "--voice could not load PortAudio"))
+    else:
+        try:
+            # Query the same format as mic_chunks without starting a recording.
+            _call_with_timeout(
+                lambda: sounddevice.check_input_settings(samplerate=16000, channels=1, dtype="int16"),
+                _MIC_QUERY_TIMEOUT_S,
+            )
+        except TimeoutError:
+            rows.append(
+                (
+                    "Microphone",
+                    "unverified",
+                    f"--voice: the default input did not answer the 16 kHz mono PCM16 query"
+                    f" within {_MIC_QUERY_TIMEOUT_S:g} s (audio driver stuck?)",
+                )
+            )
+        except Exception:
+            rows.append(("Microphone", "unavailable", "--voice needs a default input supporting 16 kHz mono PCM16"))
+        else:
+            rows.append(("Microphone", "ok", "--voice (default input supports 16 kHz mono PCM16)"))
     return rows
+
+
+# A stuck audio driver can block PortAudio's format query forever; doctor gives up after this.
+_MIC_QUERY_TIMEOUT_S = 5.0
+
+
+def _call_with_timeout(fn, timeout_s: float) -> None:
+    """Run fn on a daemon thread; raise TimeoutError if it has not returned in time.
+
+    A hung C call cannot be cancelled, so the thread is left behind; being a daemon,
+    it does not keep the process alive. An exception raised by fn is re-raised here.
+    """
+    import threading
+
+    done = threading.Event()
+    failure: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            fn()
+        except BaseException as exc:  # noqa: BLE001 - handed back to the caller
+            failure.append(exc)
+        finally:
+            done.set()
+
+    threading.Thread(target=run, name="doctor-mic-query", daemon=True).start()
+    if not done.wait(timeout_s):
+        raise TimeoutError(f"no answer within {timeout_s:g} s")
+    if failure:
+        raise failure[0]
 
 
 def _perm_checks_macos() -> list[tuple[str, str, str]]:
@@ -255,8 +368,12 @@ async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
                 out.append((vendor, f"misconfigured: {exc}"))
                 continue
             c = local_c if _is_loopback(url) else remote_c
+            # A gateway that asks for a key (public #1283): the vendor's own key,
+            # to that vendor's configured address only.
+            key = cfg.api_key(vendor)
+            headers = {"authorization": f"Bearer {key}"} if key else None
             try:
-                r = await c.get(f"{url}/models")
+                r = await c.get(f"{url}/models", headers=headers)
                 out.append((vendor, _local_server_status(r, url)))
             except Exception:
                 out.append((vendor, f"not running ({url})"))
@@ -413,14 +530,41 @@ def doctor_fixes(
     cfg: Config,
     host_app: str = "your terminal app",
     app: tuple[str | None, bool | None] = (None, None),
+    app_installed: bool = False,
 ) -> list[str]:
     """Plain-word fixes for what `doctor` found. Empty list = nothing to fix.
 
     `app` is app_selection(): the provider picked in the macOS app and whether
     its key is saved. A keyed provider with no key fails every request, so it
-    is always a fix, never "All good"."""
+    is always a fix, never "All good".
+
+    `app_installed`: Heffy.app is on this Mac. The terminal's permissions
+    are then not fixes (they only matter for `heffy run` in this terminal, and
+    turning them on does nothing for the app); see terminal_permission_fixes."""
+    fixes: list[str] = [] if app_installed else terminal_permission_fixes(perms, host_app)
+    _model_fixes(fixes, key_vendors, local_up, cfg, app)
+    return fixes
+
+
+CLI_TRY = f'{words().cli} run --text "open the Downloads folder"'
+
+
+def all_good_line(has_app: bool, terminal_ready: bool) -> str:
+    """What to try when nothing needs fixing. With Heffy.app installed the
+    terminal's grants are notes, not fixes, so `heffy run` is suggested only
+    when this terminal has them: otherwise it fails here and sends people
+    back to granting the terminal."""
+    if not has_app:
+        return f"All good. Try a safe dry run: {CLI_TRY}"
+    line = "All good. Try a request in Heffy.app: hold the talk shortcut, or click its menu bar icon and type."
+    if terminal_ready:
+        line += f" From this terminal: {CLI_TRY}"
+    return line
+
+
+def terminal_permission_fixes(perms: list[tuple[str, str, str]], host_app: str) -> list[str]:
+    """Fixes for the permissions of the app that runs this terminal."""
     fixes: list[str] = []
-    w = words()
     for name, status, _why in perms:
         if name == "Microphone":
             if status == "DENIED":
@@ -437,6 +581,17 @@ def doctor_fixes(
             f"{host_app}, then quit and reopen it. Shortcut: "
             f"open 'x-apple.systempreferences:com.apple.preference.security?{pane}'"
         )
+    return fixes
+
+
+def _model_fixes(
+    fixes: list[str],
+    key_vendors: set[str],
+    local_up: set[str],
+    cfg: Config,
+    app: tuple[str | None, bool | None],
+) -> None:
+    w = words()
     vendor, _ = split_spec(cfg.provider)
     usable = bool(key_vendors) or bool(local_up)
     if not usable and sys.platform == "win32":
@@ -488,16 +643,18 @@ def doctor_fixes(
             f"every request in the app fails. Paste the key in {w.models}, or pick "
             f"Local there to use Ollama on {w.computer} with no key."
         )
-    return fixes
 
 
 def doctor_notes(cfg: Config) -> list[str]:
     """Things that work but could be better. Not problems."""
     notes = []
     if not _vendor_has_key(cfg, cfg.decider):
+        # The variable this checker reads (GEMINI_API_KEY for gemini-decision).
+        vendor = _key_vendor(cfg.decider) or "openai"
+        env = (cfg.key_envs.get(vendor) or [KEY_ENV_FOR.get(vendor, "OPENAI_API_KEY")])[0]
         notes.append(
             f"The safety checker {cfg.decider} has no key, so Heffy uses the offline 'local' checker. "
-            "That works; set OPENAI_API_KEY for a smarter one."
+            f"That works; set {env} for a smarter one."
         )
     return notes
 
@@ -644,6 +801,126 @@ def brain_start_hint() -> str:
     return f"{w.app} starts one by itself; by hand: {w.serve}"
 
 
+_APP_FACTS_MAX_BYTES = 8192
+_APP_UPDATE_KEYS = frozenset({"status", "error", "version", "last_check", "refusal_code"})
+
+
+def _bounded_text(value: object, limit: int) -> bool:
+    return isinstance(value, str) and len(value) <= limit and all(ch.isprintable() for ch in value)
+
+
+def _clean_app_update(value: object) -> dict | None:
+    """The structured update check fact: expected fields only, bounded."""
+    import math
+
+    if not isinstance(value, dict) or set(value) - _APP_UPDATE_KEYS:
+        return None
+    status = value.get("status")
+    version = value.get("version", "")
+    error = value.get("error", False)
+    last_check = value.get("last_check")
+    refusal_code = value.get("refusal_code", "")
+    if not _bounded_text(status, 32) or not _bounded_text(version, 64) or not _bounded_text(refusal_code, 64):
+        return None
+    if not isinstance(error, bool):
+        return None
+    if isinstance(last_check, bool) or not isinstance(last_check, (int, float)):
+        return None
+    if isinstance(last_check, int) and not 0 <= last_check <= 10_000_000_000:
+        return None
+    if isinstance(last_check, float) and (not math.isfinite(last_check) or not 0 <= last_check <= 10_000_000_000):
+        return None
+    return {
+        "status": status,
+        "error": error,
+        "version": version,
+        "last_check": last_check,
+        "refusal_code": refusal_code,
+    }
+
+
+def _app_facts_from_env(raw: str | None) -> dict | None:
+    """The desktop app's facts from `HEFFY_APP_FACTS`: only `{"app": {...}}`
+    with its expected fields, types and lengths; anything else (unknown
+    top-level keys, wrong types, deep nesting, oversize) is dropped so the
+    bundle keeps its built-in facts. The accepted values are redacted like
+    every setting before they reach `facts.json`."""
+    from .diagnostics_export import redact_settings
+
+    if not raw or len(raw) > _APP_FACTS_MAX_BYTES:
+        return None
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(value, dict) or set(value) != {"app"}:
+        return None
+    app = value["app"]
+    if not isinstance(app, dict) or set(app) - {"version", "windows_build", "arch", "install_mode", "update"}:
+        return None
+    if not all(key in app for key in ("version", "windows_build", "arch", "install_mode")):
+        return None
+    if not _bounded_text(app["version"], 64) or not _bounded_text(app["windows_build"], 64):
+        return None
+    if not _bounded_text(app["arch"], 32) or app["install_mode"] not in ("installed", "development"):
+        return None
+    update = app.get("update")
+    if update is not None:
+        update = _clean_app_update(update)
+        if update is None:
+            return None
+    clean = {
+        "app": {
+            "version": app["version"],
+            "windows_build": app["windows_build"],
+            "arch": app["arch"],
+            "install_mode": app["install_mode"],
+            "update": update,
+        }
+    }
+    redacted = redact_settings(clean)
+    return redacted if isinstance(redacted, dict) and isinstance(redacted.get("app"), dict) else None
+
+
+def cmd_diagnostics_export(args) -> int:
+    from .diagnostics_export import export_bundle
+
+    cfg = _config_from_args(args, bounded=True)
+    out = Path(args.out).expanduser() if args.out else None
+    # The desktop app adds its own non-secret facts (its version, the
+    # Windows build, the architecture, the install mode, what the last
+    # update check found) through one environment entry; only those
+    # expected fields are accepted and they are redacted here like every
+    # setting, so nothing sensitive rides in with them.
+    app_facts = _app_facts_from_env(os.environ.get("HEFFY_APP_FACTS"))
+
+    def save_unique(folder: Path) -> Path:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        base = f"{NAME}-diagnostics-{stamp}"
+        for number in range(1, 1000):
+            name = f"{base}.zip" if number == 1 else f"{base}-{number}.zip"
+            try:
+                return export_bundle(folder / name, app_facts, cfg=cfg)
+            except FileExistsError:
+                continue
+        raise FileExistsError(f"no free diagnostics file name for {base} in {folder}")
+
+    if out is None:
+        downloads = Path.home() / "Downloads"
+        folder = downloads if downloads.is_dir() else Path.home()
+        saved = save_unique(folder)
+    elif out.is_dir():
+        saved = save_unique(out)
+    else:
+        try:
+            saved = export_bundle(out, app_facts, cfg=cfg)
+        except FileExistsError:
+            print(f"error: {out} already exists; choose another --out path", file=sys.stderr)
+            return 1
+    print(saved)
+    return 0
+
+
 def cmd_doctor(args) -> int:
     cfg = _config_from_args(args)
     if getattr(args, "json", False):
@@ -656,11 +933,17 @@ def cmd_doctor(args) -> int:
         result = report(cfg, port)
         print(json.dumps(result, indent=2))
         return 0 if result["ok"] else 1
-    print(f"{NAME} {__version__} doctor\n")
-    print("Permissions (granted to the app that runs this terminal):")
+    print(f"{NAME} {__version__} doctor" + chr(10) + chr(10))
+    print_report(f"Permissions of {_host_app()}, the app that runs this terminal (only for heffy run here):")
     perms = _perm_checks()
     for name, status, why in perms:
-        print(f"  {name:<17} {status:<14} {why}")
+        print_report(why, first=f"  {name:<17} {status:<14} ", rest=" " * 32)
+    app_lines, app_fixes, has_app = ([], [], False) if sys.platform != "darwin" else app_status.check()
+    if app_lines:
+        print()
+        for line in app_lines:
+            lead = line[: len(line) - len(line.lstrip())]
+            print_report(line.lstrip(), first=lead, rest=lead + "    ")
     try:
         from .capture.displays import cursor_position, list_displays
 
@@ -675,7 +958,8 @@ def cmd_doctor(args) -> int:
         print(f"  cursor at ({cx:.0f},{cy:.0f})")
     except Exception as exc:
         print(f"\nDisplays: error {exc}")
-    print("\nProvider keys (env var names only, values never printed):")
+    print()
+    print_report("Provider keys (env var names only, values never printed):")
     for vendor in (
         "openai",
         "anthropic",
@@ -689,17 +973,30 @@ def cmd_doctor(args) -> int:
     ):
         src = cfg.api_key_source(vendor)
         status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
-        print(f"  {vendor:<18} {status}")
+        print_report(status, first=f"  {vendor:<18} ", rest=" " * 20)
     print("\nLocal OpenAI-compatible servers:")
     local = asyncio.run(_local_servers(cfg))
     for vendor, status in local:
-        print(f"  {vendor:<18} {status}")
-    print(f"\nConfigured: provider={cfg.provider} decider={cfg.decider} stt={cfg.stt}")
-    selection = app_selection()
+        print_report(status, first=f"  {vendor:<18} ", rest=" " * 20)
+    from .datadir import report as data_folder_report
+
+    for line in data_folder_report(cfg.data_dir):
+        if line.startswith("\n"):
+            print()
+        if line.startswith("  "):
+            # A store row: its columns stay, its last words wrap under them.
+            print_report(line.strip(), first="  ", rest="    ")
+        else:
+            print_report(line.strip(), rest="  ")
+    print()
+    print_report(f"Configured: provider={cfg.provider} decider={cfg.decider} stt={cfg.stt}", rest="  ")
+    selection = (None, None) if sys.platform == "win32" else app_selection()
     for line in selected_key_report(cfg, *selection):
-        print(line)
+        print_report(line, rest="  ")
     brain_up = _port_open("127.0.0.1", 8765)
-    print("Brain on 127.0.0.1:8765: " + ("running" if brain_up else f"not running ({brain_start_hint()})"))
+    print_report(
+        "Brain on 127.0.0.1:8765: " + ("running" if brain_up else f"not running ({brain_start_hint()})"), rest="  "
+    )
     failed_pings = []
     if args.ping:
         print("\nPing (tiny text requests, provider charges may apply):")
@@ -710,19 +1007,23 @@ def cmd_doctor(args) -> int:
             if not ok:
                 failed_pings.append(spec)
     point_line, point_fix = pointer_check(cfg)
-    print(f"Pointer lane: {point_line}")
+    print_report(f"Pointer lane: {point_line}", rest="  ")
     voice_line, voice_fix = voice_check(cfg)
-    print(f"Voice (speech-to-text): {voice_line}")
+    print_report(f"Voice (speech-to-text): {voice_line}", rest="  ")
     plan_line, plan_fix = chatgpt_plan_check(cfg)
-    print(f"ChatGPT plan: {plan_line}")
-    print(f"Agent CLIs signed in on {words().computer} (their own status command only):")
+    print_report(f"ChatGPT plan: {plan_line}", rest="  ")
+    print_report(f"Agent CLIs signed in on {words().computer} (their own status command only):", rest="  ")
     for line in agent_accounts_check():
-        print(f"  {line}")
+        print_report(line, first="  ", rest="    ")
     keys = {v for v in KEY_ENV_FOR if cfg.api_key(v)}
     up = _local_up(local)
     if "signed in with ChatGPT" in plan_line:
         up.add("chatgpt")  # the user's ChatGPT plan is a usable model with no key
-    fixes = doctor_fixes(perms, keys, up, cfg, _host_app(), selection)
+    fixes = app_fixes + doctor_fixes(perms, keys, up, cfg, _host_app(), selection, app_installed=has_app)
+    if has_app:
+        # Not fixes: turning these on helps only `heffy run` in this terminal, never Heffy.app.
+        for fix in terminal_permission_fixes(perms, _host_app()):
+            print(f"\nNote (only for {words().cli} run in this terminal, Heffy.app does not need it): {fix}")
     if failed_pings:
         fixes.append(f"Check the ping results above for {', '.join(failed_pings)}. Verify the model name and access.")
     if point_fix:
@@ -732,13 +1033,14 @@ def cmd_doctor(args) -> int:
     if plan_fix:
         fixes.append(plan_fix)
     for note in doctor_notes(cfg):
-        print(f"\nNote: {note}")
+        print()
+        print_report(f"Note: {note}", rest="  ")
     if not fixes:
-        print(f'\nAll good. Try a safe dry run: {words().cli} run --text "open the Downloads folder"')
+        print("\n" + all_good_line(has_app, terminal_ready=not terminal_permission_fixes(perms, _host_app())))
     else:
         print(f"\nTo fix ({len(fixes)}):")
         for i, fix in enumerate(fixes, 1):
-            print(f"  {i}. {fix}")
+            print_report(fix, first=f"  {i}. ")
     return 0
 
 
@@ -1097,6 +1399,10 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
 
 def cmd_run(args) -> int:
     cfg = _config_from_args(args)
+    # A blank path is falsy below and would quietly fall back to the mic or --text.
+    if args.voice_file is not None and not args.voice_file.strip():
+        print("error: --voice-file requires a nonblank WAV path", file=sys.stderr)
+        return 2
     if args.voice or args.voice_file:
         from .audio import local_speech
 
@@ -1161,6 +1467,9 @@ def cmd_replay(args) -> int:
             print(safe, file=file)
 
     path = Path(args.run)
+    if path.exists() and not path.is_dir() and not path.is_file():
+        emit(f"cannot replay {path}: not a regular file", file=sys.stderr)
+        return 1
     if path.is_dir():
         latest = max(
             (entry for entry in path.glob("*.jsonl") if entry.is_file()),
@@ -1328,8 +1637,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     r = sub.add_parser("run", help="run the agent loop")
     common(r)
-    r.add_argument("--provider", help="vendor:model, e.g. openrouter:google/gemini-3.1-flash-lite")
-    r.add_argument("--decider", help="local | openai:gpt-6-luna | structured:<provider> | jev | nemotron")
+    r.add_argument("--provider", help="vendor:model, e.g. openrouter:anthropic/claude-haiku-5.5")
+    r.add_argument(
+        "--decider",
+        help="local | openai:gpt-6-luna | gemini-decision[:gemini-decision-2] | structured:<provider> | jev | nemotron",
+    )
     r.add_argument("--text", help="task text")
     r.add_argument("--voice", action="store_true", help="listen on the microphone")
     r.add_argument("--voice-file", help="use a 16-bit WAV file as the microphone")
@@ -1367,6 +1679,13 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--port", type=int, default=None, help="the brain's port for --json (default 8765)")
     d.set_defaults(func=cmd_doctor)
 
+    diag = sub.add_parser("diagnostics", help="export a redacted diagnostics bundle")
+    dsub = diag.add_subparsers(dest="diagnostics_cmd", required=True)
+    de = dsub.add_parser("export", help="save a zip with facts, settings, doctor and logs")
+    common(de)
+    de.add_argument("--out", metavar="PATH", help="where to save the zip (default: your Downloads or home folder)")
+    de.set_defaults(func=cmd_diagnostics_export)
+
     m = sub.add_parser("models", help="list a provider's public models (OpenRouter, Vercel AI Gateway); no key is sent")
     m.add_argument("--config", help="TOML config path")
     m.add_argument("--provider", dest="catalog_vendor", required=True, choices=["openrouter", "vercel"])
@@ -1399,7 +1718,7 @@ def build_parser() -> argparse.ArgumentParser:
         if mac
         else argparse.SUPPRESS,
     )
-    lb.add_argument("--live-provider", default="gemini-live:gemini-4-live", help=None if mac else argparse.SUPPRESS)
+    lb.add_argument("--live-provider", default="gemini-live:gemini-live-1", help=None if mac else argparse.SUPPRESS)
     lb.add_argument(
         "--planner",
         default="gemini-computer-use:gemini-3.5-flash-lite",
@@ -1433,10 +1752,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="the address of an openai-compatible --provider (a custom endpoint the app was given): "
         "https, or http on this computer only",
     )
+    serve.add_argument(
+        "--app-provider",
+        metavar="SPEC",
+        help="the app's model choice: used unless the config file or the environment sets provider",
+    )
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     serve.add_argument("--stt-base-url", metavar="URL", help=STT_BASE_URL_HELP)
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
+    serve.add_argument(
+        "--only-named-hosted",
+        action="store_true",
+        help="use a hosted safety checker or speech-to-text only when you named it (config file, "
+        "HEFFY_DECIDER / HEFFY_STT or --decider / --stt), never just because its key is set",
+    )
     serve.set_defaults(func=cmd_serve)
     speech = sub.add_parser("speech-model", help="on-device speech-to-text: download, check or remove the model")
     speech.add_argument("action", choices=["install", "status", "remove"])
@@ -1611,6 +1941,15 @@ def serve_notes(cfg: Config) -> list[str]:
         notes.append(f"speech-to-text {cfg.stt} has no key, using deepseek:asr")
         cfg.stt = "deepseek:asr"
     w = words()
+    if not _vendor_has_key(cfg, cfg.stt):
+        # As the checker above: a speech-to-text without its key is never
+        # reported in session.created as a company the app must name (public
+        # #1250), and push to talk says to pick a speech model instead.
+        notes.append(
+            f"speech-to-text {cfg.stt} has no key, so push to talk is off until you pick a speech model "
+            "on this computer or give it its key"
+        )
+        cfg.stt = "off"
     from_app = os.environ.get(APP_KEYS_ENV)
     key_vendor = _key_vendor(cfg.provider)
     if not _vendor_has_key(cfg, cfg.provider):
@@ -1660,6 +1999,8 @@ def interpreter_line(executable: str | None = None, prefix: str | None = None, b
         origin = f"bundled in {words().app}"
     elif prefix != base_prefix:
         origin = f"venv {prefix}"
+    elif p.name == "python" and (p.parent / "AppRun").is_file() and (p.parent / "usr/bin/heffy-linux").is_file():
+        origin = f"bundled in {words().app} AppImage"
     else:
         origin = "not bundled"
     return f"brain python: {exe} (Python {platform.python_version()}, {origin})"
@@ -1756,10 +2097,14 @@ def cmd_serve(args):
     from . import home
     from .server import OWNER_TOKEN_ENV, OWNER_TOKEN_MIN, serve
 
-    # Started by the app (it put its owner token in our environment, which
-    # serve() takes later): the config files and HEFFY_* variables set only
-    # what config.APP_CONFIG_ALLOWED lists; the app chose the rest already.
+    # The app (and the Mac app) starts the brain with HEFFY_APP_KEYS present
+    # (names only, empty when it saved no key): that is config provenance.
+    # The user's config files and HEFFY_* variables then set only what
+    # config.APP_CONFIG_ALLOWED lists; the app chose the rest already. The
+    # owner token is only authentication (this brain serves the holder), so
+    # the command-line client's own auto-started brain keeps the user's config.
     token = os.environ.get(OWNER_TOKEN_ENV)
+    app_owned = os.environ.get(APP_KEYS_ENV) is not None
     if token and len(token) < OWNER_TOKEN_MIN:
         # The app's token is random and long. A short one is a mistake or a
         # guessable value: say so instead of starting a brain with no owner.
@@ -1772,14 +2117,26 @@ def cmd_serve(args):
         sys.exit(2)
     if sys.platform == "win32":
         home.check_writable()
-    cfg = _config_from_args(args, app_owned=bool(token))
+    cfg = _config_from_args(args, app_owned=app_owned)
     if getattr(args, "base_url", None):
         if (why := _serve_base_url(cfg, args.base_url)) is not None:
             print(f"error: {why}", file=sys.stderr, flush=True)
             return 2
     if getattr(args, "runs_dir", None):
         cfg.log_sessions = True
+    if getattr(args, "only_named_hosted", False):
+        from .safety.egress import keep_unnamed_local
+
+        cfg.kept_local += keep_unnamed_local(cfg, "this brain sends data only to hosted services you named")
     print(interpreter_line(), flush=True)
+    if cfg.provider_note:
+        print(f"note: {cfg.provider_note}", flush=True)
+    if token:
+        # The app's brain, before it opens anything in its folder: what an
+        # older build kept in the folder of the project Heffy started from
+        # moves to ~/.heffy (Windows, home.py).
+        if moved := home.migrate_legacy():
+            print(f"note: {home.moved_note(moved)}", flush=True)
     for note in serve_notes(cfg):
         print(f"note: {note}", flush=True)
     if os.environ.get("HEFFY_EXIT_WITH_APP") == "1":
@@ -1814,6 +2171,12 @@ def cmd_serve(args):
         except PointerError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
+    # A port outside 0-65535 reaches bind() as an OverflowError traceback, and
+    # a host that cannot be resolved reaches it as socket.gaierror: both are
+    # values the user typed, so say which one is wrong instead of crashing.
+    if not 0 <= args.port <= 65535:
+        print(f"error: port must be 0-65535, got {args.port}", file=sys.stderr)
+        return 2
     print(
         f"brain listening on ws://{args.host}:{args.port}/v1/session (provider={cfg.provider} decider={cfg.decider})",
         flush=True,
@@ -1829,6 +2192,9 @@ def cmd_serve(args):
                 f"(check with: {check}), or pass --port.",
                 file=sys.stderr,
             )
+            return 2
+        if isinstance(exc, socket.gaierror):
+            print(f"error: cannot listen on {args.host}:{args.port}: {exc.strerror or exc}", file=sys.stderr)
             return 2
         raise
     except KeyboardInterrupt:
@@ -1873,7 +2239,9 @@ def cmd_wake_model(args):
     return 0
 
 
-STT_BASE_URL_HELP = "your own OpenAI-compatible speech server for --stt custom-stt:<model> (https, or http on this computer)"
+STT_BASE_URL_HELP = (
+    "your own OpenAI-compatible speech server for --stt custom-stt:<model> (https, or http on this computer)"
+)
 
 
 def cmd_stt_check(args):
@@ -1946,7 +2314,7 @@ def cmd_speech_model(args):
 
 
 def cmd_offline(args):
-    """"Keep it on this PC", lines the app reads (like speech-model).
+    """ "Keep it on this PC", lines the app reads (like speech-model).
 
     plan [--language xx]: `speech <spec>` (the speech model for that
     language), `vision <spec>`, `need <bytes to download> <bytes in all>`,
@@ -2043,9 +2411,7 @@ def cmd_offline(args):
 
 
 # Parakeet v3's 25 languages (NVIDIA's model card).
-PARAKEET_LANGUAGES = frozenset(
-    "bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro sk sl es sv ru uk".split()
-)
+PARAKEET_LANGUAGES = frozenset("bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro sk sl es sv ru uk".split())
 
 
 def speech_for(language: str | None) -> str:
@@ -2080,7 +2446,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(args.func(args) or 0)
     except home.ElevatedProcessError as exc:
         print(f"error: {exc}", file=sys.stderr, flush=True)
-        return 2
+        return home.ELEVATED_EXIT
     except home.HomeWriteError as exc:
         print(f"heffy-home-error: {exc}", file=sys.stderr, flush=True)
         return home.HOME_ACCESS_EXIT if exc.repairable else home.HOME_ERROR_EXIT

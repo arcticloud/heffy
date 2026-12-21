@@ -237,7 +237,16 @@ def wire(cfg, body, monkeypatch):
 
 
 def local(lang):
-    return Config(provider="fake:scripted", decider="local", stt="whisper-local", stt_language=lang, max_seconds=20)
+    # These tests count the speech-to-text calls: the request is transcribed once, at the release. Acting while the
+    # keys are held (server/early_act.py) transcribes partials on purpose and is tested in test_early_act_talk.py.
+    return Config(
+        provider="fake:scripted",
+        decider="local",
+        stt="whisper-local",
+        stt_language=lang,
+        stt_early="off",
+        max_seconds=20,
+    )
 
 
 @pytest.mark.parametrize("lang", ["en", "fr", "ar"])
@@ -313,15 +322,16 @@ def test_stop_mid_task_stops_before_the_next_command(how, offline, whisper, monk
 @pytest.mark.parametrize("name", ["silence", "cough"])
 def test_noise_starts_nothing_and_the_session_still_answers(name, offline, whisper, monkeypatch):  # noqa: F811
     """Check 5: silence is not even transcribed; a cough's "[gunshot]" plans
-    nothing. Both say "No speech heard", and the next request still runs."""
+    nothing. Both keep listening with no error banner, and the next request
+    still runs."""
     as_brain_host(monkeypatch, "macos")
     whisper.text = RECORDED[name]
 
     async def body(c, created, planner):
         await c.speak(name)
-        await c.wait(lambda e: e["type"] == "error")
+        await asyncio.sleep(0.3)
         await c.settle()
-        assert c.of("error") == [{"code": "audio", "message": "No speech heard"}]
+        assert c.of("error") == []
         assert planner.calls == [] and c.lines == [] and c.of("task.updated") == []
         mark = len(c.events)
         whisper.text = RECORDED["en_open_type"]
@@ -372,9 +382,9 @@ def test_cloud_speech_names_openai_and_sends_the_audio_once(offline, monkeypatch
 
     async def body(c, created, planner):
         assert created["voice_local"] is False
-        await c.speak("silence")  # never sent
-        await c.wait(lambda e: e["type"] == "error")
-        assert posts == []
+        await c.speak("silence")  # never sent, and no error banner: Heffy keeps listening
+        await c.settle()
+        assert posts == [] and c.of("error") == []
         await c.speak("en_open_type")
         await c.wait(finished, 10)
         assert c.of("task.updated")[0]["title"] == RECORDED["en_open_type"]

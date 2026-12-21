@@ -10,9 +10,22 @@ import httpx
 
 from .. import net
 from ..redact import redact_provider_text
-from .base import ProviderError, StreamTiming
+from .base import ProviderError, StreamTiming, parse_retry_after
 
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
+# A model server on this computer (Ollama, LM Studio, vLLM...) may need well
+# over a minute before its first token on a modest GPU or the CPU, most of it
+# reading a large screenshot (public #1225). Nothing is billed and nothing
+# leaves the machine, so it gets longer; the task's own time limit
+# (max_seconds) still ends a run that takes too long.
+LOCAL_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0)
+
+
+def timeout_for(url: str) -> httpx.Timeout:
+    """LOCAL_TIMEOUT for a loopback server, DEFAULT_TIMEOUT for anything else."""
+    return LOCAL_TIMEOUT if net._loopback(url) else DEFAULT_TIMEOUT
+
+
 USER_AGENT = "heffy/0.2"  # the name model providers see
 
 # base URL -> (event loop, pooled client). An httpx.AsyncClient belongs to
@@ -35,7 +48,7 @@ def client(base_url: str = "") -> httpx.AsyncClient:
     if entry is None or entry[0] is not loop or entry[1].is_closed:
         # net.py: no proxy or roots from the environment, certifi's bundle,
         # Heffy's own proxy for a remote host only.
-        c = net.async_client(base_url, timeout=DEFAULT_TIMEOUT, headers={"user-agent": USER_AGENT})
+        c = net.async_client(base_url, timeout=timeout_for(base_url), headers={"user-agent": USER_AGENT})
         _clients[base_url] = (loop, c)
     else:
         c = entry[1]
@@ -94,6 +107,17 @@ async def _sse_data(resp: httpx.Response) -> AsyncIterator[str | None]:
     yield None
 
 
+def model_not_found_hint(model_spec: str) -> str:
+    """After a 404: which model Heffy asked for, and where that name is
+    set (public #1276: a config model that was not the one used)."""
+    vendor = model_spec.partition(":")[0]
+    return (
+        f' Heffy asked this server for the model "{model_spec}", from the `provider` setting.'
+        " Pick a model the server has: in the app, Settings > Models; in ~/.config/heffy/config.toml,"
+        f' provider = "{vendor}:<model name>".'
+    )
+
+
 async def sse_json(
     url: str,
     *,
@@ -101,15 +125,24 @@ async def sse_json(
     payload: dict[str, Any],
     timing: StreamTiming | None = None,
     base_url: str = "",
+    model_spec: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
-    """POST `payload` and yield each SSE `data:` JSON object as it arrives."""
+    """POST `payload` and yield each SSE `data:` JSON object as it arrives.
+    `model_spec` ("ollama:qwen2.5vl:7b") is named when the server answers 404."""
     c = client(base_url or _origin(url))
     async with c.stream("POST", url, headers=headers, json=payload) as resp:
         if timing:
             timing.mark_headers()
         if resp.status_code >= 400:
             body = await resp.aread()
-            raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}")
+            text = f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}"
+            if resp.status_code == 404 and model_spec:
+                text += model_not_found_hint(model_spec)
+            raise ProviderError(
+                text,
+                status=resp.status_code,
+                retry_after=parse_retry_after(resp.headers.get("retry-after")),
+            )
         pending: list[str] = []
         async for data in _sse_data(resp):
             if data is None:
@@ -138,7 +171,11 @@ async def post_json(
     url: str, *, headers: dict[str, str], payload: dict[str, Any], base_url: str = "", timeout: float | None = None
 ) -> dict[str, Any]:
     c = client(base_url or _origin(url))
-    resp = await c.post(url, headers=headers, json=payload, timeout=timeout or DEFAULT_TIMEOUT)
+    resp = await c.post(url, headers=headers, json=payload, timeout=timeout or timeout_for(url))
     if resp.status_code >= 400:
-        raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(resp.content)}")
+        raise ProviderError(
+            f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(resp.content)}",
+            status=resp.status_code,
+            retry_after=parse_retry_after(resp.headers.get("retry-after")),
+        )
     return resp.json()

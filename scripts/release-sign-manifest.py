@@ -598,6 +598,7 @@ def build(
     team_id: str | None,
     published: str,
     allow_unsigned: bool = False,
+    mirrors: list[str] | None = None,
 ) -> bytes:
     if not update.SEMVER.fullmatch(version):
         raise Refused(f"{version!r} is not a version like 0.3.0.")
@@ -619,6 +620,18 @@ def build(
         "notes_url": f"https://github.com/{update.FEED_REPO}/releases/tag/v{version}",
         "assets": assets,
     }
+    if mirrors:
+        # Optional fallback download URLs for the installer; signed with the
+        # rest of the manifest. Must pass the same host and egress rules.
+        for mirror in mirrors:
+            if (
+                not isinstance(mirror, str)
+                or not mirror
+                or any(c.isspace() for c in mirror)
+                or not mirror.startswith(("https://", "http://"))
+            ):
+                raise Refused(f"Each --mirror must be a full http(s) URL, got {mirror!r}.")
+        manifest["mirrors"] = list(mirrors)
     return (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
@@ -636,11 +649,17 @@ def check_source(version: str) -> None:
 
     want = git("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}")
     if want.returncode != 0:
-        raise Refused(f"This checkout has no tag {tag}. Check out the release tag, build the installer from it, then sign.")
+        raise Refused(
+            f"This checkout has no tag {tag}. Check out the release tag, build the installer from it, then sign."
+        )
     if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
-        raise Refused(f"This checkout is not clean, so the installer is not built from the tag {tag}. Commit or undo the changes.")
+        raise Refused(
+            f"This checkout is not clean, so the installer is not built from the tag {tag}. Commit or undo the changes."
+        )
     if git("rev-parse", "HEAD").stdout.strip() != want.stdout.strip():
-        raise Refused(f"This checkout is not at the tag {tag}. Run: git checkout {tag}, rebuild the installer and sign that one.")
+        raise Refused(
+            f"This checkout is not at the tag {tag}. Run: git checkout {tag}, rebuild the installer and sign that one."
+        )
 
 
 def sign(args) -> list[Path]:
@@ -652,7 +671,7 @@ def sign(args) -> list[Path]:
         if v
     }
     published = args.published or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    raw = build(args.version, files, args.publisher, args.team_id, published, args.allow_unsigned)
+    raw = build(args.version, files, args.publisher, args.team_id, published, args.allow_unsigned, args.mirror)
     if not args.allow_other_checkout:
         check_source(args.version)
     key = load_private(Path(args.key))
@@ -677,7 +696,9 @@ def sign(args) -> list[Path]:
     if m.version != args.version or set(m.assets) != set(files):
         raise Refused("The manifest did not read back as written.")
 
-    return publish(Path(args.out), {update.MANIFEST_NAME: raw, update.SIGNATURE_NAME: signature}, listed, args.version, set(files))
+    return publish(
+        Path(args.out), {update.MANIFEST_NAME: raw, update.SIGNATURE_NAME: signature}, listed, args.version, set(files)
+    )
 
 
 def publish(out: Path, files: dict[str, bytes], listed: list[bytes], version: str, platforms: set[str]) -> list[Path]:
@@ -731,7 +752,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--windows", help="Heffy-windows-x64.msi of this release")
     s.add_argument("--macos", help="Heffy-macOS.dmg of this release")
     s.add_argument("--linux", help="Heffy-linux-x86_64.AppImage of this release")
-    s.add_argument("--publisher", help="the thumbprint of the certificate that signed the MSI (Authenticode), 40 hex characters")
+    s.add_argument(
+        "--publisher", help="the thumbprint of the certificate that signed the MSI (Authenticode), 40 hex characters"
+    )
     s.add_argument(
         "--allow-unsigned", action="store_true", help="the MSI has no Authenticode signature (no certificate yet)"
     )
@@ -745,6 +768,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--keys", help="the key list to check against (default: src/heffy/update_keys.json)")
     s.add_argument("--allow-unlisted-key", action="store_true", help="sign with a key the key list lacks (tests)")
     s.add_argument("--published", help="the release time, UTC, like 2026-12-20T10:00:00Z (default: now)")
+    s.add_argument(
+        "--mirror",
+        action="append",
+        default=[],
+        metavar="URL",
+        help="optional fallback URL of the installer file, signed into the manifest (up to 4)",
+    )
     s.add_argument("--out", required=True, help="the folder for heffy-update.json and its .sig")
     args = p.parse_args(argv)
     try:

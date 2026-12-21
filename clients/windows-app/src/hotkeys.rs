@@ -108,7 +108,13 @@ pub fn format(s: &Shortcut) -> String {
 /// The inverse of [`format`], forgiving about case, spaces and synonyms
 /// (`control`, `ctl`, `windows`, `option`, `return`, `escape`, `del`).
 pub fn parse(text: &str) -> Option<Shortcut> {
-    let mut s = Shortcut { ctrl: false, shift: false, alt: false, win: false, vk: 0 };
+    let mut s = Shortcut {
+        ctrl: false,
+        shift: false,
+        alt: false,
+        win: false,
+        vk: 0,
+    };
     // `Ctrl++` and `Num +` keep their plus: split on '+' that follows a name.
     let t = text.trim();
     if t.is_empty() {
@@ -160,7 +166,17 @@ pub fn parse(text: &str) -> Option<Shortcut> {
 pub fn is_modifier(vk: u32) -> bool {
     matches!(
         vk,
-        VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN | VK_LSHIFT | VK_RSHIFT | VK_LCONTROL | VK_RCONTROL | VK_LMENU | VK_RMENU
+        VK_SHIFT
+            | VK_CONTROL
+            | VK_MENU
+            | VK_LWIN
+            | VK_RWIN
+            | VK_LSHIFT
+            | VK_RSHIFT
+            | VK_LCONTROL
+            | VK_RCONTROL
+            | VK_LMENU
+            | VK_RMENU
     )
 }
 
@@ -220,7 +236,10 @@ pub fn check_pair(talk: &Shortcut, open: &Shortcut) -> Result<(), String> {
         return Err(format!("{} can't open Heffy: {why}.", format(open)));
     }
     if talk == open {
-        return Err(format!("{} is set for both talking and opening Heffy. Each one needs its own keys.", format(talk)));
+        return Err(format!(
+            "{} is set for both talking and opening Heffy. Each one needs its own keys.",
+            format(talk)
+        ));
     }
     Ok(())
 }
@@ -234,10 +253,7 @@ pub fn is_cjk_langid(langid: u16) -> bool {
 /// notice when a Chinese, Japanese or Korean keyboard is installed.
 pub fn default_talk_for(langids: &[u16]) -> (Shortcut, Option<String>) {
     if langids.iter().any(|&l| is_cjk_langid(l)) {
-        (
-            Shortcut::CTRL_SHIFT_SPACE,
-            Some(ime_notice()),
-        )
+        (Shortcut::CTRL_SHIFT_SPACE, Some(ime_notice()))
     } else {
         (Shortcut::CTRL_SPACE, None)
     }
@@ -355,7 +371,11 @@ impl TalkMachine {
         self.key_held = false;
         self.open_held = false;
         self.mask_pending = false;
-        if std::mem::take(&mut self.active) { Some(TalkEdge::Up) } else { None }
+        if std::mem::take(&mut self.active) {
+            Some(TalkEdge::Up)
+        } else {
+            None
+        }
     }
 
     /// One keyboard event. `mods` is the modifier state before this event
@@ -365,7 +385,8 @@ impl TalkMachine {
         if injected || self.paused {
             return v;
         }
-        let exact = |c: &Shortcut| mods.ctrl == c.ctrl && mods.shift == c.shift && mods.alt == c.alt && mods.win == c.win;
+        let exact =
+            |c: &Shortcut| mods.ctrl == c.ctrl && mods.shift == c.shift && mods.alt == c.alt && mods.win == c.win;
         if let Some(o) = self.open
             && vk == o.vk
         {
@@ -439,7 +460,14 @@ impl TalkMachine {
 pub fn pack(s: Option<Shortcut>) -> u32 {
     match s {
         None => 0,
-        Some(s) => (s.vk & 0xFF) | (s.ctrl as u32) << 8 | (s.shift as u32) << 9 | (s.alt as u32) << 10 | (s.win as u32) << 11 | 1 << 12,
+        Some(s) => {
+            (s.vk & 0xFF)
+                | (s.ctrl as u32) << 8
+                | (s.shift as u32) << 9
+                | (s.alt as u32) << 10
+                | (s.win as u32) << 11
+                | 1 << 12
+        }
     }
 }
 
@@ -467,19 +495,21 @@ mod imp {
     use super::*;
     use crate::contracts::UiAction;
     use std::cell::RefCell;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
     use std::sync::mpsc::Sender;
-    use std::sync::Mutex;
     use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, GetKeyboardLayoutList, HKL, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-        MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY,
+        GetAsyncKeyState, GetKeyboardLayoutList, HKL, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, SendInput,
+        UnregisterHotKey, VIRTUAL_KEY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PostMessageW, PostThreadMessageW,
-        SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN,
+        WM_SYSKEYUP,
     };
 
     /// Our own injected mask taps carry this in dwExtraInfo.
@@ -552,21 +582,37 @@ mod imp {
         let h = WAKE_HWND.load(Ordering::Relaxed);
         if h != 0 {
             unsafe {
-                let _ = PostMessageW(Some(HWND(h as *mut _)), WAKE_MSG.load(Ordering::Relaxed), WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(
+                    Some(HWND(h as *mut _)),
+                    WAKE_MSG.load(Ordering::Relaxed),
+                    WPARAM(0),
+                    LPARAM(0),
+                );
             }
         }
     }
 
     fn mods_now() -> Mods {
         let d = |vk: u32| unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 };
-        Mods { ctrl: d(VK_CONTROL), shift: d(VK_SHIFT), alt: d(VK_MENU), win: d(VK_LWIN) || d(VK_RWIN) }
+        Mods {
+            ctrl: d(VK_CONTROL),
+            shift: d(VK_SHIFT),
+            alt: d(VK_MENU),
+            win: d(VK_LWIN) || d(VK_RWIN),
+        }
     }
 
     fn tap_mask() {
         let key = |flags| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
-                ki: KEYBDINPUT { wVk: VIRTUAL_KEY(VK_MASK as u16), wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: MASK_TAG },
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(VK_MASK as u16),
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: MASK_TAG,
+                },
             },
         };
         let inputs = [key(Default::default()), key(KEYEVENTF_KEYUP)];
@@ -605,7 +651,11 @@ mod imp {
                     // Modifiers a person holds now: the hook's own record of
                     // real key events, and still down per the system.
                     let held = HELD.with(|h| h.borrow().mods());
-                    let mods = if injected { Mods::default() } else { mods_now().both(held) };
+                    let mods = if injected {
+                        Mods::default()
+                    } else {
+                        mods_now().both(held)
+                    };
                     let v = m.on_key(k.vkCode, down, injected, mods);
                     HELD.with(|h| h.borrow_mut().on_key(k.vkCode, down, injected));
                     (ended, v)
@@ -624,7 +674,12 @@ mod imp {
                     let h = WAKE_HWND.load(Ordering::Relaxed);
                     if h != 0 {
                         unsafe {
-                            let _ = PostMessageW(Some(HWND(h as *mut _)), OPEN_MSG.load(Ordering::Relaxed), WPARAM(0), LPARAM(0));
+                            let _ = PostMessageW(
+                                Some(HWND(h as *mut _)),
+                                OPEN_MSG.load(Ordering::Relaxed),
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
                         }
                     }
                 }
@@ -665,7 +720,9 @@ mod imp {
                 .name("heffy-talk-hook".into())
                 .spawn(move || unsafe {
                     let tid = GetCurrentThreadId();
-                    let module = GetModuleHandleW(None).ok().map(|m| windows::Win32::Foundation::HINSTANCE(m.0));
+                    let module = GetModuleHandleW(None)
+                        .ok()
+                        .map(|m| windows::Win32::Foundation::HINSTANCE(m.0));
                     let hook: HHOOK = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), module, 0) {
                         Ok(h) => h,
                         Err(e) => {
@@ -688,7 +745,10 @@ mod imp {
                 })
                 .map_err(|e| format!("talk hook thread: {e}"))?;
             match ready_rx.recv() {
-                Ok(Ok(tid)) => Ok(TalkHook { thread_id: tid, join: Some(join) }),
+                Ok(Ok(tid)) => Ok(TalkHook {
+                    thread_id: tid,
+                    join: Some(join),
+                }),
                 Ok(Err(e)) => {
                     let _ = join.join();
                     Err(e)
@@ -753,7 +813,10 @@ mod imp {
             RegisterHotKey(Some(hwnd), id, hotkey_mods(s), s.vk).map_err(|_| {
                 let code = GetLastError().0;
                 if code == 1409 {
-                    format!("{} is already used by another program. Pick another shortcut in Settings > Shortcuts.", format(s))
+                    format!(
+                        "{} is already used by another program. Pick another shortcut in Settings > Shortcuts.",
+                        format(s)
+                    )
                 } else {
                     format!("{} could not be set up (error {code}).", format(s))
                 }
@@ -805,7 +868,10 @@ mod tests {
 
     const CS: Shortcut = Shortcut::CTRL_SPACE;
     fn ctrl() -> Mods {
-        Mods { ctrl: true, ..Default::default() }
+        Mods {
+            ctrl: true,
+            ..Default::default()
+        }
     }
 
     /// S14e: `hold control` from the agent (an injected Ctrl down, which
@@ -818,7 +884,11 @@ mod tests {
         let system = ctrl(); // what GetAsyncKeyState says
         let mods = system.both(held.mods());
         assert_eq!(mods, Mods::default());
-        let mut m = TalkMachine { combo: Some(CS), open: Some(Shortcut { vk: 0x4F, ..CS }), ..Default::default() };
+        let mut m = TalkMachine {
+            combo: Some(CS),
+            open: Some(Shortcut { vk: 0x4F, ..CS }),
+            ..Default::default()
+        };
         let v = m.on_key(VK_SPACE, true, false, mods);
         assert_eq!(v.emit, None);
         assert!(!v.swallow && !m.active());
@@ -842,14 +912,26 @@ mod tests {
         assert_eq!(format(&Shortcut::CTRL_SPACE), "Ctrl+Space");
         assert_eq!(format(&Shortcut::CTRL_SHIFT_SPACE), "Ctrl+Shift+Space");
         assert_eq!(format(&Shortcut::ALT_SHIFT_SPACE), "Alt+Shift+Space");
-        let w = Shortcut { win: true, shift: true, ctrl: false, alt: false, vk: 0x53 };
+        let w = Shortcut {
+            win: true,
+            shift: true,
+            ctrl: false,
+            alt: false,
+            vk: 0x53,
+        };
         assert_eq!(format(&w), "Win+Shift+S");
         for vk in 1..=0xFEu32 {
             if is_modifier(vk) || key_name(vk).is_none() {
                 continue;
             }
             for bits in 0..16u32 {
-                let s = Shortcut { ctrl: bits & 1 != 0, shift: bits & 2 != 0, alt: bits & 4 != 0, win: bits & 8 != 0, vk };
+                let s = Shortcut {
+                    ctrl: bits & 1 != 0,
+                    shift: bits & 2 != 0,
+                    alt: bits & 4 != 0,
+                    win: bits & 8 != 0,
+                    vk,
+                };
                 assert_eq!(parse(&format(&s)), Some(s), "{}", format(&s));
             }
         }
@@ -874,9 +956,21 @@ mod tests {
         assert!(reserved(&CS).is_none());
         assert!(reserved(&Shortcut::CTRL_SHIFT_SPACE).is_none());
         assert!(reserved(&Shortcut::ALT_SHIFT_SPACE).is_none());
-        let s = |ctrl, shift, alt, win, vk| Shortcut { ctrl, shift, alt, win, vk };
-        assert!(reserved(&s(false, false, false, false, 0x41)).is_some(), "a bare letter");
-        assert!(reserved(&s(false, true, false, false, 0x41)).is_some(), "Shift+A types A");
+        let s = |ctrl, shift, alt, win, vk| Shortcut {
+            ctrl,
+            shift,
+            alt,
+            win,
+            vk,
+        };
+        assert!(
+            reserved(&s(false, false, false, false, 0x41)).is_some(),
+            "a bare letter"
+        );
+        assert!(
+            reserved(&s(false, true, false, false, 0x41)).is_some(),
+            "Shift+A types A"
+        );
         assert!(reserved(&s(false, false, true, false, 0x09)).is_some(), "Alt+Tab");
         assert!(reserved(&s(false, false, true, false, 0x73)).is_some(), "Alt+F4");
         assert!(reserved(&s(false, false, true, false, VK_SPACE)).is_some(), "Alt+Space");
@@ -884,10 +978,19 @@ mod tests {
         assert!(reserved(&s(true, false, false, false, 0x43)).is_some(), "Ctrl+C");
         assert!(reserved(&s(false, false, false, true, 0x4C)).is_some(), "Win+L");
         assert!(reserved(&s(false, false, false, true, VK_SPACE)).is_some(), "Win+Space");
-        assert!(reserved(&s(true, false, false, false, VK_ESCAPE)).is_some(), "Esc is the stop key");
+        assert!(
+            reserved(&s(true, false, false, false, VK_ESCAPE)).is_some(),
+            "Esc is the stop key"
+        );
         assert!(reserved(&s(false, false, false, false, 0x7B)).is_some(), "bare F12");
-        assert!(reserved(&s(false, false, false, false, 0x80)).is_none(), "bare F17 is free");
-        assert!(reserved(&s(true, false, true, false, 0x46)).is_none(), "Ctrl+Alt+F is free");
+        assert!(
+            reserved(&s(false, false, false, false, 0x80)).is_none(),
+            "bare F17 is free"
+        );
+        assert!(
+            reserved(&s(true, false, true, false, 0x46)).is_none(),
+            "Ctrl+Alt+F is free"
+        );
     }
 
     #[test]
@@ -895,7 +998,13 @@ mod tests {
         assert!(check_pair(&CS, &Shortcut::ALT_SHIFT_SPACE).is_ok());
         let e = check_pair(&CS, &CS).unwrap_err();
         assert!(e.contains("Ctrl+Space") && e.contains("both"), "{e}");
-        let alt_tab = Shortcut { ctrl: false, shift: false, alt: true, win: false, vk: 0x09 };
+        let alt_tab = Shortcut {
+            ctrl: false,
+            shift: false,
+            alt: true,
+            win: false,
+            vk: 0x09,
+        };
         assert!(check_pair(&alt_tab, &CS).unwrap_err().contains("Alt+Tab"));
     }
 
@@ -913,7 +1022,10 @@ mod tests {
 
     #[test]
     fn press_and_release_are_reported_once_and_only_the_combo_is_swallowed() {
-        let mut m = TalkMachine { combo: Some(CS), ..Default::default() };
+        let mut m = TalkMachine {
+            combo: Some(CS),
+            ..Default::default()
+        };
         // Ctrl down passes.
         assert_eq!(m.on_key(VK_LCONTROL, true, false, Mods::default()), Verdict::default());
         // Space with Ctrl: talk starts, swallowed.
@@ -928,13 +1040,20 @@ mod tests {
         // Plain Space and Ctrl+Shift+Space pass untouched.
         assert_eq!(m.on_key(VK_SPACE, true, false, Mods::default()), Verdict::default());
         assert_eq!(m.on_key(VK_SPACE, false, false, Mods::default()), Verdict::default());
-        let cs = Mods { ctrl: true, shift: true, ..Default::default() };
+        let cs = Mods {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
         assert_eq!(m.on_key(VK_SPACE, true, false, cs), Verdict::default());
     }
 
     #[test]
     fn letting_go_of_the_modifier_first_ends_the_talk() {
-        let mut m = TalkMachine { combo: Some(CS), ..Default::default() };
+        let mut m = TalkMachine {
+            combo: Some(CS),
+            ..Default::default()
+        };
         assert_eq!(m.on_key(VK_SPACE, true, false, ctrl()).emit, Some(TalkEdge::Down));
         // Ctrl up: talk ends, and Ctrl's release passes.
         let v = m.on_key(VK_LCONTROL, false, false, ctrl());
@@ -943,8 +1062,15 @@ mod tests {
         let v = m.on_key(VK_SPACE, true, false, Mods::default());
         assert_eq!((v.swallow, v.emit), (true, None));
         let v = m.on_key(VK_SPACE, true, false, ctrl());
-        assert_eq!((v.swallow, v.emit), (true, None), "a held key restarts only through a new press");
-        let mut m = TalkMachine { combo: Some(CS), ..Default::default() };
+        assert_eq!(
+            (v.swallow, v.emit),
+            (true, None),
+            "a held key restarts only through a new press"
+        );
+        let mut m = TalkMachine {
+            combo: Some(CS),
+            ..Default::default()
+        };
         m.on_key(VK_SPACE, true, false, ctrl());
         m.on_key(VK_LCONTROL, false, false, ctrl());
         // Space release: swallowed, nothing emitted twice.
@@ -955,33 +1081,57 @@ mod tests {
 
     #[test]
     fn injected_input_and_a_paused_hook_pass_through() {
-        let mut m = TalkMachine { combo: Some(CS), ..Default::default() };
-        assert_eq!(m.on_key(VK_SPACE, true, true, ctrl()), Verdict::default(), "SendInput never talks");
+        let mut m = TalkMachine {
+            combo: Some(CS),
+            ..Default::default()
+        };
+        assert_eq!(
+            m.on_key(VK_SPACE, true, true, ctrl()),
+            Verdict::default(),
+            "SendInput never talks"
+        );
         m.paused = true;
         assert_eq!(m.on_key(VK_SPACE, true, false, ctrl()), Verdict::default());
         let mut m = TalkMachine::default();
-        assert_eq!(m.on_key(VK_SPACE, true, false, ctrl()), Verdict::default(), "no combo, no hook work");
+        assert_eq!(
+            m.on_key(VK_SPACE, true, false, ctrl()),
+            Verdict::default(),
+            "no combo, no hook work"
+        );
     }
 
     #[test]
     fn alt_combos_mask_the_menu_bar() {
         let combo = Shortcut::ALT_SHIFT_SPACE;
-        let mut m = TalkMachine { combo: Some(combo), ..Default::default() };
-        let mods = Mods { alt: true, shift: true, ..Default::default() };
+        let mut m = TalkMachine {
+            combo: Some(combo),
+            ..Default::default()
+        };
+        let mods = Mods {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
         assert_eq!(m.on_key(VK_SPACE, true, false, mods).emit, Some(TalkEdge::Down));
         let v = m.on_key(VK_LMENU, false, false, mods);
         assert!(v.mask, "Alt released alone would open the menu bar");
         assert_eq!(v.emit, Some(TalkEdge::Up));
         assert!(!v.swallow);
         // Ctrl combos never inject anything.
-        let mut m = TalkMachine { combo: Some(CS), ..Default::default() };
+        let mut m = TalkMachine {
+            combo: Some(CS),
+            ..Default::default()
+        };
         m.on_key(VK_SPACE, true, false, ctrl());
         assert!(!m.on_key(VK_LCONTROL, false, false, ctrl()).mask);
     }
 
     #[test]
     fn reset_releases_a_talk_in_progress() {
-        let mut m = TalkMachine { combo: Some(CS), ..Default::default() };
+        let mut m = TalkMachine {
+            combo: Some(CS),
+            ..Default::default()
+        };
         m.on_key(VK_SPACE, true, false, ctrl());
         assert_eq!(m.reset(), Some(TalkEdge::Up));
         assert_eq!(m.reset(), None);
@@ -992,9 +1142,21 @@ mod tests {
     #[test]
     fn only_a_person_opens_the_panel() {
         let open = Shortcut::ALT_SHIFT_SPACE;
-        let mut m = TalkMachine { combo: Some(CS), open: Some(open), ..Default::default() };
-        let mods = Mods { alt: true, shift: true, ..Default::default() };
-        assert_eq!(m.on_key(VK_SPACE, true, true, mods), Verdict::default(), "SendInput never opens Heffy");
+        let mut m = TalkMachine {
+            combo: Some(CS),
+            open: Some(open),
+            ..Default::default()
+        };
+        let mods = Mods {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            m.on_key(VK_SPACE, true, true, mods),
+            Verdict::default(),
+            "SendInput never opens Heffy"
+        );
         assert_eq!(m.on_key(VK_SPACE, false, true, mods), Verdict::default());
         // A person: opens once, repeats and the release are swallowed.
         let v = m.on_key(VK_SPACE, true, false, mods);
@@ -1012,7 +1174,10 @@ mod tests {
         assert_eq!((v.open, v.emit), (false, Some(TalkEdge::Down)));
         assert_eq!(m.on_key(VK_SPACE, false, false, ctrl()).emit, Some(TalkEdge::Up));
         // Without a talk key the open key still works; paused, nothing does.
-        let mut m = TalkMachine { open: Some(open), ..Default::default() };
+        let mut m = TalkMachine {
+            open: Some(open),
+            ..Default::default()
+        };
         assert!(m.on_key(VK_SPACE, true, false, mods).open);
         m.on_key(VK_SPACE, false, false, mods);
         m.paused = true;
@@ -1022,7 +1187,18 @@ mod tests {
     #[test]
     fn packing_keeps_every_bit() {
         assert_eq!(unpack(pack(None)), None);
-        for s in [CS, Shortcut::CTRL_SHIFT_SPACE, Shortcut::ALT_SHIFT_SPACE, Shortcut { ctrl: false, shift: false, alt: false, win: true, vk: 0x87 }] {
+        for s in [
+            CS,
+            Shortcut::CTRL_SHIFT_SPACE,
+            Shortcut::ALT_SHIFT_SPACE,
+            Shortcut {
+                ctrl: false,
+                shift: false,
+                alt: false,
+                win: true,
+                vk: 0x87,
+            },
+        ] {
             assert_eq!(unpack(pack(Some(s))), Some(s));
         }
     }
@@ -1038,7 +1214,14 @@ mod confirm_tests {
     #[test]
     fn only_enter_and_q_confirm_a_menu_item() {
         assert!(super::is_confirm_key(0x0D) && super::is_confirm_key(0x51));
-        for vk in [0x45u32 /* E */, 0x41 /* A */, 0x08 /* Backspace */, 0x10 /* Shift */, 0x26 /* Up */, 0x1B /* Esc */] {
+        for vk in [
+            0x45u32, /* E */
+            0x41,    /* A */
+            0x08,    /* Backspace */
+            0x10,    /* Shift */
+            0x26,    /* Up */
+            0x1B,    /* Esc */
+        ] {
             assert!(!super::is_confirm_key(vk), "{vk:#x}");
         }
         // No hook runs in tests: nothing is a person's key.
@@ -1050,7 +1233,9 @@ mod confirm_tests {
 mod live {
     use super::*;
     use windows::Win32::Foundation::{LPARAM, WPARAM};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+    };
     use windows::Win32::UI::WindowsAndMessaging::*;
     use windows::core::w;
 
@@ -1058,9 +1243,28 @@ mod live {
     #[ignore]
     fn injected_keys_never_open_the_panel() {
         const OPEN_MSG: u32 = WM_APP + 77;
-        let open = Shortcut { ctrl: true, shift: true, alt: false, win: false, vk: 0x7C };
+        let open = Shortcut {
+            ctrl: true,
+            shift: true,
+            alt: false,
+            win: false,
+            vk: 0x7C,
+        };
         let hwnd = unsafe {
-            CreateWindowExW(Default::default(), w!("STATIC"), w!("probe"), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None)
+            CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!("probe"),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
         }
         .unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1068,10 +1272,23 @@ mod live {
         let key = |vk: u32, up: bool| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
-                ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk as u16), wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, time: 0, dwExtraInfo: 0 },
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk as u16),
+                    wScan: 0,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
             },
         };
-        let seq = [key(0x11, false), key(0x10, false), key(0x7C, false), key(0x7C, true), key(0x10, true), key(0x11, true)];
+        let seq = [
+            key(0x11, false),
+            key(0x10, false),
+            key(0x7C, false),
+            key(0x7C, true),
+            key(0x10, true),
+            key(0x11, true),
+        ];
         let sent = unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
         let mut opened = false;
         let end = std::time::Instant::now() + std::time::Duration::from_millis(800);
@@ -1087,7 +1304,10 @@ mod live {
             let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
             let _ = DestroyWindow(hwnd);
         }
-        println!("SendInput sent: {sent}; open-panel message from injected keys: {opened}; talk events: {}", rx.try_iter().count());
+        println!(
+            "SendInput sent: {sent}; open-panel message from injected keys: {opened}; talk events: {}",
+            rx.try_iter().count()
+        );
         assert_eq!(sent, 6);
         assert!(!opened);
     }

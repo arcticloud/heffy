@@ -112,7 +112,9 @@ async def one_run(port: int, pcm: bytes, speech_end_s: float, args, rng: random.
     async with connect(f"ws://127.0.0.1:{port}/v1/session", max_size=8 << 20) as ws:
 
         async def event(kind, **data):
-            await ws.send(json.dumps(dict(type=kind, id=uuid.uuid4().hex, session="", ts=time.monotonic() - t0, data=data)))
+            await ws.send(
+                json.dumps(dict(type=kind, id=uuid.uuid4().hex, session="", ts=time.monotonic() - t0, data=data))
+            )
 
         async def speak():
             await asyncio.sleep(0.3)
@@ -152,7 +154,10 @@ async def one_run(port: int, pcm: bytes, speech_end_s: float, args, rng: random.
                         marks.setdefault("action", time.monotonic())
                         for c in data["cmds"]:
                             lines.append(c["line"])
-                            await event("computer.command.results", results=[dict(cmd_id=c["cmd_id"], ok=True, at=time.monotonic() - t0)])
+                            await event(
+                                "computer.command.results",
+                                results=[dict(cmd_id=c["cmd_id"], ok=True, at=time.monotonic() - t0)],
+                            )
                     elif kind == "task.updated" and data.get("state") in ("done", "stopped") and "release" in marks:
                         final.update(data)
                         marks["done"] = time.monotonic()
@@ -170,7 +175,9 @@ async def one_run(port: int, pcm: bytes, speech_end_s: float, args, rng: random.
         return None if key not in marks else round((marks[key] - marks["speech_end"]) * 1000)
 
     return {
-        "ok": final.get("state") == "done" and final.get("local") == "command" and any(ln.startswith("scroll") for ln in lines),
+        "ok": final.get("state") == "done"
+        and final.get("local") == "command"
+        and any(ln.startswith("scroll") for ln in lines),
         "heard": final.get("title"),
         "local": final.get("local"),
         "release_ms": since("release"),
@@ -207,13 +214,19 @@ async def run_all(args) -> dict:
                 for i in range(args.runs):
                     r = await one_run(args.port, pcm, end_s, args, rng)
                     runs.append(r)
-                    print(json.dumps({"wav": Path(wav).name, "early": early, "run": i + 1, **r}, ensure_ascii=False), flush=True)
+                    print(
+                        json.dumps({"wav": Path(wav).name, "early": early, "run": i + 1, **r}, ensure_ascii=False),
+                        flush=True,
+                    )
             out[f"{Path(wav).name} early={early}"] = runs
     return out
 
 
 def summary(out: dict) -> str:
-    rows = ["| recording, early transcription | ok | release | first action: median (min-max) | done: median |", "|---|---|---|---|---|"]
+    rows = [
+        "| recording, early transcription | ok | release | first action: median (min-max) | done: median |",
+        "|---|---|---|---|---|",
+    ]
     for name, runs in out.items():
         act = [r["action_ms"] for r in runs if r["ok"] and r["action_ms"] is not None]
         done = [r["done_ms"] for r in runs if r["ok"] and r["done_ms"] is not None]
@@ -222,7 +235,9 @@ def summary(out: dict) -> str:
         span = f"{statistics.median(act):.0f} ms ({min(act)}-{max(act)})" if act else "-"
         rows.append(
             f"| {name} | {ok}/{len(runs)} | {statistics.median(rel):.0f} ms | {span} | "
-            f"{statistics.median(done):.0f} ms |" if done else f"| {name} | {ok}/{len(runs)} | - | {span} | - |"
+            f"{statistics.median(done):.0f} ms |"
+            if done
+            else f"| {name} | {ok}/{len(runs)} | - | {span} | - |"
         )
     return "\n".join(rows)
 
@@ -241,7 +256,11 @@ def machine() -> str:
                 cpu = winreg.QueryValueEx(k, "ProcessorNameString")[0].strip()
         except OSError:
             pass
-    parts = [cpu, f"{platform.system()} {platform.release()} {platform.version()}", f"Python {platform.python_version()}"]
+    parts = [
+        cpu,
+        f"{platform.system()} {platform.release()} {platform.version()}",
+        f"Python {platform.python_version()}",
+    ]
     for dist in ("onnxruntime", "onnx-asr"):
         try:
             parts.append(f"{dist} {metadata.version(dist)}")

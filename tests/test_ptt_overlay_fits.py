@@ -7,6 +7,7 @@ whole hint in at most 40 characters, and the longer reason goes to brain.log.
 """
 
 import asyncio
+import json
 import socket
 
 import httpx
@@ -80,7 +81,7 @@ def test_no_local_whisper_server_fits_and_logs_the_detail(offline, monkeypatch, 
     port = _closed_port()
     monkeypatch.setenv("HEFFY_WHISPER_LOCAL_BASE_URL", f"http://127.0.0.1:{port}/v1")
     err, last_error = _listen(Config(stt="whisper-local", provider="fake:scripted", decider="local"), monkeypatch)
-    assert err == {"code": "audio", "message": "No local Whisper server. See Settings."}
+    assert err == {"code": "audio", "message": "No local Whisper server. See Settings.", "speech_fallback": True}
     assert len(err["message"]) <= LIMIT
     # The detail is in brain.log (stderr) and last_error, not in the overlay.
     log = capsys.readouterr().err
@@ -183,10 +184,10 @@ def test_no_speech_empty_busy_and_too_long_fit(monkeypatch):
 
     async def run():
         async with client() as (ws, s):
-            # Silence: nothing transcribed.
+            # Silence: nothing transcribed, no error banner: Heffy keeps listening.
             await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x00" * 4000)
             await send(ws, "input.audio.end")
-            messages.append((await until(ws, "error", code="audio"))["message"])
+            await asyncio.sleep(0.2)
             # A tap with no audio.
             await send(ws, "input.audio.end")
             messages.append((await until(ws, "error", code="audio_empty"))["message"])
@@ -201,7 +202,67 @@ def test_no_speech_empty_busy_and_too_long_fit(monkeypatch):
             messages.append((await until(ws, "error", code="audio"))["message"])
 
     asyncio.run(run())
-    assert messages[0] == "No speech heard"
-    assert messages[2] == "Over 120 s. Say it in parts."
+    assert messages[0] == "Hold the talk keys while you speak."
+    assert messages[1] == "Over 120 s. Say it in parts."
     assert all(0 < len(m) <= LIMIT for m in messages), messages
-    assert len("Still transcribing, try again") <= LIMIT  # audio_busy (test_issue264_ptt)
+    assert len("Heffy is still finishing that request.") <= LIMIT  # audio_busy (test_issue264_ptt)
+
+
+def test_silence_during_a_task_keeps_the_task_label(monkeypatch):
+    """Review fix round 2, finding 10: a silent recording during an active
+    task must not send `Listening`. The client takes Listening as task
+    completion and would drop queued commands, let go of held input and
+    deny pending confirmations while the task keeps running. The task's own
+    label goes again instead; no error banner either way."""
+
+    async def run():
+        s = Session(Config(stt="openai:x", provider="fake:scripted", decider="local"))
+        events = []
+
+        async def emit(kind, **data):
+            events.append((kind, data))
+
+        s.emit = emit
+        s.status = "Working"
+        blocker = asyncio.create_task(asyncio.sleep(5))
+        s.job = blocker
+        try:
+            await s.listen(b"\x00\x00" * 4000)
+            # Even if the stored status were Listening, a busy task never
+            # gets the completion label while it runs.
+            s.status = "Listening"
+            await s.listen(b"\x00\x00" * 4000)
+        finally:
+            blocker.cancel()
+            await asyncio.gather(blocker, return_exceptions=True)
+            s.job = None
+            await s.close()
+        return events
+
+    events = asyncio.run(run())
+    labels = [data["label"] for kind, data in events if kind == "computer.label.updated"]
+    assert labels == ["Working", "Working"], events
+    assert not any(kind == "error" for kind, _ in events), events
+
+
+def test_silence_ends_the_push_to_talk_without_a_banner():
+    """0.2.5 review: a push to talk that heard nothing still ends.
+
+    With no task running the brain sends its completion (`label Listening`)
+    so the app leaves "Thinking" for idle, and no error: there is nothing
+    to fix, so no banner, and the next push to talk just works.
+    """
+
+    async def run():
+        async with client() as (ws, s):
+            await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x00" * 4000)
+            await send(ws, "input.audio.end")
+            async with asyncio.timeout(3):
+                while True:
+                    event = json.loads(await ws.recv())
+                    if event["type"] == "error":
+                        raise AssertionError(f"a banner appeared for silence: {event['data']}")
+                    if event["type"] == "computer.label.updated" and event["data"]["label"] == "Listening":
+                        return
+
+    asyncio.run(run())

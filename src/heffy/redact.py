@@ -28,9 +28,23 @@ _AUTH_SCHEMES = (
 )
 # redact() looks at this much of a text and drops the rest: errors are cut to
 # a few hundred characters by every caller, and a provider's whole error body
-# must not cost the brain seconds.
+# must not cost the brain seconds. A small tail is scanned too so a credential
+# that crosses the boundary is scrubbed as a whole before the text is cut.
 MAX_SCAN = 64 * 1024
+_TAIL_OVERLAP = 4096
 _TOKEN = re.compile(r"\S+")
+
+
+def _cut_scrubbed(text: str) -> str:
+    """Keep the first MAX_SCAN characters, but do not cut through the MARK of
+    a secret that crossed the boundary: trim just before it instead."""
+    if len(text) <= MAX_SCAN:
+        return text
+    for start in range(max(0, MAX_SCAN - len(MARK) + 1), MAX_SCAN):
+        if text.startswith(MARK, start):
+            drop = start + len(MARK) - MAX_SCAN
+            return text[: max(0, start - drop)] + MARK
+    return text[:MAX_SCAN]
 
 
 def _scrub_url_credentials(match: re.Match[str]) -> str:
@@ -103,10 +117,36 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bxox[abposr]-[A-Za-z0-9\-]{8,}"), MARK),
     # Vercel AI Gateway keys
     (re.compile(r"\bvck_[A-Za-z0-9_\-]{16,}"), MARK),
+    # Groq API keys
+    (re.compile(r"\bgsk_[A-Za-z0-9_\-]{16,}"), MARK),
     # Google API keys
     (re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"), MARK),
     # JWTs: three base64url segments, the first carrying the {"alg"... header (eyJ...)
     (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}"), MARK),
+    # Quoted and unquoted password values (logs and settings can echo them).
+    # Escaped quotes are consumed whole so no tail after a \" survives.
+    (
+        re.compile(r'(\b(?:password|passwd|pwd|passcode)"?\s*[:=]\s*")((?:[^"\\]|\\.)*)(")', re.I),
+        r"\1" + MARK + r"\3",
+    ),
+    (
+        re.compile(r"(\b(?:password|passwd|pwd|passcode)'?\s*[:=]\s*')((?:[^'\\]|\\.)*)(')", re.I),
+        r"\1" + MARK + r"\3",
+    ),
+    (
+        re.compile(r'(\b(?:password|passwd|pwd|passcode)"?\s*[:=]\s*")((?:[^"\\\r\n]|\\.)*)(?=\r?$)', re.I | re.M),
+        r"\1" + MARK + r'"',
+    ),
+    (
+        re.compile(r"(\b(?:password|passwd|pwd|passcode)'?\s*[:=]\s*')((?:[^'\\\r\n]|\\.)*)(?=\r?$)", re.I | re.M),
+        r"\1" + MARK + r"'",
+    ),
+    (
+        re.compile(r'(\b(?:password|passwd|pwd|passcode)"?\s*[:=]\s*)(?:\\[^\r\n]|[^\s"\',;&}])+\\?', re.I),
+        r"\1" + MARK,
+    ),
+    # Payment card numbers: 16 digits, in groups or as one run.
+    (re.compile(r"(?<!\d)(?:\d{4}[ -]?){3}\d{4}(?!\d)"), MARK),
 ]
 
 
@@ -162,13 +202,14 @@ def redact(text: str, extra: tuple[str, ...] | list[str] = ()) -> str:
     `extra` values, URL credentials and token shapes scrubbed."""
     if not text:
         return text
-    text = text[:MAX_SCAN]
     # Longest first across ALL sources: replacing a short prefix value first
     # would leave the tail of a longer secret it prefixes visible.
     candidates = (*proxy_passwords(), *extra)
     values = sorted(
         {*configured_secrets(), *(v for v in candidates if v and len(v) >= _MIN_SECRET_LEN)}, key=len, reverse=True
     )
+    overlap = max((len(v) for v in values), default=0)
+    text = text[: MAX_SCAN + max(overlap, _TAIL_OVERLAP)]
     for value in values:
         if value in text:
             text = text.replace(value, MARK)
@@ -176,7 +217,7 @@ def redact(text: str, extra: tuple[str, ...] | list[str] = ()) -> str:
         text = _TOKEN.sub(_scrub_url_credentials, text)
     for pattern, repl in _PATTERNS:
         text = pattern.sub(repl, text)
-    return text
+    return _cut_scrubbed(text)
 
 
 # A run of key characters, or one with a "****" mask in it (a server echoing
@@ -254,7 +295,8 @@ def scrub_long_tokens(text: str) -> str:
     words, paths, hosts, model ids and UUIDs are left as they are."""
     if not text:
         return text
-    return _KEYISH_RUN.sub(_scrub_keyish, text[:MAX_SCAN])
+    text = text[: MAX_SCAN + _TAIL_OVERLAP]
+    return _cut_scrubbed(_KEYISH_RUN.sub(_scrub_keyish, text))
 
 
 def redact_provider_text(text: str, extra: tuple[str, ...] | list[str] = ()) -> str:

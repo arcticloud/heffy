@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "heffy"
-version = "0.2.4"
+version = "0.2.6"
 description = "The brain of Heffy, an open-source voice and screen assistant for Windows that works with the model you pick"
 readme = "README.md"
 license = { text = "MIT" }
@@ -106,7 +106,10 @@ local-stt = [
 ]
 # coverage: the CI gate's coverage floor (make ci-python); no dependencies of its own.
 dev = ["pytest==9.2.0", "iniconfig==2.3.1", "packaging==26.4", "pluggy==1.7.0", "pygments==2.21.0",
-       "coverage==7.18.0"]
+       "coverage==7.18.0", "pytest-cov==7.1.0"]
+# Render docs/diagrams/*.html to docs/assets/heffy-*.png (scripts/render_visuals.py).
+# Only docs work needs it, so it is not in the main dependencies.
+visuals = ["playwright==1.66.1"]
 
 [project.scripts]
 heffy = "heffy.cli:main"
@@ -118,8 +121,20 @@ where = ["src"]
 # tested_models.json: the providers catalog. update_keys.json: public keys that
 # sign the update manifest (design: src/heffy/update.py).
 # instant_phrases/*.json: the phrase tables of local commands in each language
-# (src/heffy/instant_lang.py).
-heffy = ["tested_models.json", "update_keys.json", "instant_phrases/*.json"]
+# (src/heffy/instant_lang.py). audio/fillers.txt: words that on their own are
+# not a request after the wake name (src/heffy/server/wake_listen.py, B4).
+# safety/egress_hosts.json: the shared crash-report host allowlist
+# (src/heffy/safety/egress.py, read at import time).
+# brain/progress_phrases.txt: filler lines on the way to an answer (loop.py).
+heffy = [
+    "tested_models.json",
+    "update_keys.json",
+    "model_picks.json",
+    "instant_phrases/*.json",
+    "audio/fillers.txt",
+    "safety/egress_hosts.json",
+    "brain/progress_phrases.txt",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

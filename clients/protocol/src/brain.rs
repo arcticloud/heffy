@@ -92,6 +92,10 @@ pub struct InputTextAppend {
     /// apps send it only with push to talk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer: Option<Point>,
+    /// The app's on-device transcript of a push to talk the brain could
+    /// not transcribe: handled as speech.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken: Option<bool>,
 }
 
 /// Push to talk released, with the pointer at that moment.
@@ -100,6 +104,36 @@ pub struct InputTextAppend {
 pub struct InputAudioEnd {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer: Option<Point>,
+}
+
+/// `input.followup.start`: start the answer recording to one open question.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputFollowUpStart {
+    pub origin: String,
+    pub task_id: i64,
+    pub question_id: String,
+    pub recording_id: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputFollowUpEnd {
+    pub origin: String,
+    pub task_id: i64,
+    pub question_id: String,
+    pub recording_id: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputFollowUpCancel {
+    pub origin: String,
+    pub task_id: i64,
+    pub question_id: String,
+    pub recording_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -215,6 +249,8 @@ pub struct ClientState {
     pub frames_held: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames_held_since: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talk_recording: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -239,6 +275,18 @@ pub struct FrameMeta {
     /// command result's `at` (never later than `ts`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub captured: Option<f64>,
+    /// The task id of the highest ledger step this client had received
+    /// before the capture started (issue #11).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_task: Option<String>,
+    /// The highest ledger step id this client had received (not only
+    /// applied) before the capture started, for `after_task`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_step: Option<String>,
+    /// The delivery attempt of `after_step` this client had received before
+    /// the capture started. Missing in a stamp never unlocks recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_attempt: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -423,6 +471,9 @@ pub enum ClientEvent {
     SessionCreate(SessionCreate),
     InputTextAppend(InputTextAppend),
     InputAudioEnd(InputAudioEnd),
+    InputFollowUpStart(InputFollowUpStart),
+    InputFollowUpEnd(InputFollowUpEnd),
+    InputFollowUpCancel(InputFollowUpCancel),
     CommandResults(CommandResults),
     InputNack(InputNack),
     TaskActivate(TaskAction),
@@ -468,6 +519,9 @@ impl ClientEvent {
             ev::SESSION_CREATE => ClientEvent::SessionCreate(d(kind, data)?),
             ev::INPUT_TEXT_APPEND => ClientEvent::InputTextAppend(d(kind, data)?),
             ev::INPUT_AUDIO_END => ClientEvent::InputAudioEnd(d(kind, data)?),
+            ev::INPUT_FOLLOWUP_START => ClientEvent::InputFollowUpStart(d(kind, data)?),
+            ev::INPUT_FOLLOWUP_END => ClientEvent::InputFollowUpEnd(d(kind, data)?),
+            ev::INPUT_FOLLOWUP_CANCEL => ClientEvent::InputFollowUpCancel(d(kind, data)?),
             ev::COMMAND_RESULTS => ClientEvent::CommandResults(d(kind, data)?),
             ev::INPUT_NACK => ClientEvent::InputNack(d(kind, data)?),
             ev::TASK_ACTIVATE => ClientEvent::TaskActivate(d(kind, data)?),
@@ -502,6 +556,9 @@ impl ClientEvent {
             ClientEvent::SessionCreate(_) => ev::SESSION_CREATE,
             ClientEvent::InputTextAppend(_) => ev::INPUT_TEXT_APPEND,
             ClientEvent::InputAudioEnd(_) => ev::INPUT_AUDIO_END,
+            ClientEvent::InputFollowUpStart(_) => ev::INPUT_FOLLOWUP_START,
+            ClientEvent::InputFollowUpEnd(_) => ev::INPUT_FOLLOWUP_END,
+            ClientEvent::InputFollowUpCancel(_) => ev::INPUT_FOLLOWUP_CANCEL,
             ClientEvent::CommandResults(_) => ev::COMMAND_RESULTS,
             ClientEvent::InputNack(_) => ev::INPUT_NACK,
             ClientEvent::TaskActivate(_) => ev::TASK_ACTIVATE,
@@ -551,9 +608,9 @@ impl Incoming {
 // The brain-to-client payloads live in the crate root, where the clients
 // decode them; they are re-exported here for the brain.
 pub use crate::{
-    ClockReport, ConfirmDone, InkDraw, InkShape, LiveActivity, LiveState, LiveTranscript, SafetyEvent, SafetyOutcome, SafetyTarget,
-    Sound, Speaker, WakeDetected, WakeEnded, WakeSensitivity, WakeSound, WakeStart, WakeState, WakeTestLevel,
-    WakeTestResult, WakeTestStart, WakeTestState,
+    ClockReport, ConfirmDone, InkDraw, InkShape, LiveActivity, LiveState, LiveTranscript, SafetyEvent, SafetyOutcome,
+    SafetyTarget, Sound, Speaker, WakeDetected, WakeEnded, WakeSensitivity, WakeSound, WakeStart, WakeState,
+    WakeTestLevel, WakeTestResult, WakeTestStart, WakeTestState,
 };
 
 /// One brain envelope as JSON text: brain frames always carry id, session and ts.

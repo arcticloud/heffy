@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from test_instant import NoNetwork, ack, client, send, until
+from test_instant import NoNetwork, ack, client, frame, send, until
 
 from heffy import instant, instant_lang
 from heffy.server import local_routines
@@ -62,7 +62,9 @@ def test_the_russian_request_that_starts_with_a_routine_name_is_not_its_blank():
     assert found is not None and found[1] == "\u043e\u0442\u0435\u043b\u0438"
 
 
-@pytest.mark.parametrize("said, value", [("search", None), ("search with ferry tickets", "ferry tickets"), ("search: hotels", "hotels")])
+@pytest.mark.parametrize(
+    "said, value", [("search", None), ("search with ferry tickets", "ferry tickets"), ("search: hotels", "hotels")]
+)
 def test_the_name_alone_with_or_a_colon_still_resolve(said, value):
     found = local_routines.resolve(search_table(), said, "en")
     assert found is not None and found[1] == value
@@ -104,9 +106,54 @@ def test_the_persons_own_request_still_runs_its_routine(monkeypatch):
         async with client("drive") as (ws, s):
             await routines(ws, dict(name="two down", steps=["scroll down", "scroll down"]))
             await send(ws, "input.text.append", text="run two down")
-            c = (await until(ws, "computer.commands"))["cmds"][0]
-            assert c["line"].startswith("scroll ")
-            await ack(ws, c)
+            c1 = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c1["line"].startswith("scroll ") and c1["step_id"]
+            await ack(ws, c1)
+            await asyncio.sleep(0.02)
+            await ws.send(frame(18))
+            c2 = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c2["line"] == c1["line"]
+            assert c2["step_id"] and c2["step_id"] != c1["step_id"], (c1, c2)
+            await ack(ws, c2)
+            t = await until(ws, "task.updated", state="done")
+            assert t["local"] == "routine"
+            assert [a[2] for a in s.acted].count(c1["line"]) == 2
+
+    asyncio.run(run())
+
+
+def test_an_authored_step_never_reuses_an_id_held_by_already_applied(monkeypatch):
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            await routines(ws, dict(name="two down", steps=["scroll down", "scroll down"]))
+            await send(ws, "input.text.append", text="run two down")
+            c1 = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c1["line"].startswith("scroll ") and c1["step_id"]
+            # The client's ledger reports the first scroll as already applied:
+            # its id is held for a planner continuation, never for an authored
+            # step of the routine.
+            await send(
+                ws,
+                "computer.command.results",
+                results=[
+                    dict(
+                        cmd_id=c1["cmd_id"],
+                        at=1,
+                        ok=True,
+                        observed={"via": "ledger", "status": "already_applied", "step_id": c1["step_id"]},
+                    )
+                ],
+            )
+            await asyncio.sleep(0.02)
+            await ws.send(frame(18))
+            c2 = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c2["line"] == c1["line"]
+            assert c2["step_id"] and c2["step_id"] != c1["step_id"], "the authored step reused the held id"
+            await ack(ws, c2)
+            t = await until(ws, "task.updated", state="done")
+            assert t["local"] == "routine"
 
     asyncio.run(run())
 
@@ -128,7 +175,10 @@ def test_label_requests_about_things_go_to_the_model(text):
     assert instant.match(text) is None
 
 
-@pytest.mark.parametrize("text, body", [("label Look here", "Look here"), ('label "this email"', "this email"), ("show a label Step two", "Step two")])
+@pytest.mark.parametrize(
+    "text, body",
+    [("label Look here", "Look here"), ('label "this email"', "this email"), ("show a label Step two", "Step two")],
+)
 def test_a_plain_or_quoted_label_still_draws(text, body):
     i = instant.match(text)
     assert i is not None and i.kind == "label" and i.text == body
@@ -236,6 +286,15 @@ def test_again_after_a_models_scroll_goes_to_the_model(monkeypatch):
 
 def test_again_after_heffys_own_scroll_repeats_it(monkeypatch):
     NoNetwork(monkeypatch)
+    # Upstream 0.3.0: an instant scroll waits for the screen (up to
+    # app_response_timeout_s) before it is done; this test has no frames, so
+    # the screen shows the scroll at once.
+    from heffy.brain.loop import Brain
+
+    async def moved_at_once():
+        return True
+
+    monkeypatch.setattr(Brain, "screen_moved", lambda self: moved_at_once())
 
     async def run():
         async with client("drive") as (ws, s):
@@ -291,7 +350,9 @@ def test_the_blank_is_typed_exactly_as_said(monkeypatch):
 
     async def run():
         async with client("drive") as (ws, s):
-            await send(ws, "client.state", held=[], frontmost_app=None, ax_focus=dict(role="AXTextField", title="Search"))
+            await send(
+                ws, "client.state", held=[], frontmost_app=None, ax_focus=dict(role="AXTextField", title="Search")
+            )
             await routines(ws, dict(name="search", steps=["type"], blank=0))
             await send(ws, "input.text.append", text="run search with " + value)
             c = (await until(ws, "computer.commands"))["cmds"][0]
@@ -316,7 +377,10 @@ def test_german_open_of_an_unknown_noun_goes_to_the_model(text):
     assert instant.match(text) is None
 
 
-@pytest.mark.parametrize("text, name", [("\u00f6ffne Downloads", "Downloads"), ("Chrome \u00f6ffnen", "Chrome"), ("\u00f6ffne den Editor", "Notepad")])
+@pytest.mark.parametrize(
+    "text, name",
+    [("\u00f6ffne Downloads", "Downloads"), ("Chrome \u00f6ffnen", "Chrome"), ("\u00f6ffne den Editor", "Notepad")],
+)
 def test_german_open_of_a_known_app_or_folder_still_opens(text, name):
     i = instant.match(text)
     assert i is not None and i.kind == "open" and i.text == name
@@ -327,7 +391,13 @@ def test_german_open_of_a_known_app_or_folder_still_opens(text, name):
 
 def test_names_that_fold_together_do_not_refuse_the_whole_list():
     table = local_routines.catalog(
-        dict(routines=[dict(name="Stra\u00dfe", steps=["scroll down"]), dict(name="STRASSE", steps=["next tab"]), dict(name="two", steps=["next tab"])])
+        dict(
+            routines=[
+                dict(name="Stra\u00dfe", steps=["scroll down"]),
+                dict(name="STRASSE", steps=["next tab"]),
+                dict(name="two", steps=["next tab"]),
+            ]
+        )
     )
     assert list(table) == [local_routines.key("Stra\u00dfe"), "two"]
     assert table[local_routines.key("strasse")].steps == ("scroll down",)

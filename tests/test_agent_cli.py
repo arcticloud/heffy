@@ -11,16 +11,60 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
+import uuid
+from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 BRAIN = [sys.executable, "-I", "-B", "-m", "heffy.cli"]
 
+# Only harmless OS/system keys survive into subprocesses: no owner provider
+# keys, proxy credentials or HEFFY_* values.
+_SYSTEM_ENV_KEYS = (
+    "PATH",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "OS",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_IDENTIFIER",
+    "PROCESSOR_LEVEL",
+    "PROCESSOR_REVISION",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMDATA",
+    "COMMONPROGRAMFILES",
+    "COMMONPROGRAMFILES(X86)",
+    "LANG",
+    "LC_ALL",
+)
 
-def private_env(home):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("HEFFY_")}
-    env.update(HOME=str(home), USERPROFILE=str(home), PYTHONUTF8="1")
+
+def private_env(tmp_path):
+    home = tmp_path / "home"
+    local = tmp_path / "local"
+    app_data = tmp_path / "appdata"
+    temp = tmp_path / "temp"
+    for folder in (home, local, app_data, temp):
+        folder.mkdir(parents=True, exist_ok=True)
+    env = {key: os.environ[key] for key in _SYSTEM_ENV_KEYS if key in os.environ}
+    env.update(
+        HOME=str(home),
+        USERPROFILE=str(home),
+        APPDATA=str(app_data),
+        LOCALAPPDATA=str(local),
+        XDG_DATA_HOME=str(tmp_path / "xdg-data"),
+        XDG_CONFIG_HOME=str(tmp_path / "xdg-config"),
+        TEMP=str(temp),
+        TMP=str(temp),
+        HEFFY_KEYCHAIN_SERVICE=f"dev.heffy.test-cli-{uuid.uuid4().hex}",
+        PYTHONUTF8="1",
+    )
     return env
 
 
@@ -30,10 +74,10 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def test_heffy_cli_mcp_speaks_mcp_over_stdio(tmp_path):
-    async def run():
+def test_heffy_cli_mcp_speaks_mcp_over_stdio():
+    async def run(home):
         params = StdioServerParameters(
-            command=BRAIN[0], args=[*BRAIN[1:], "mcp", "--require-app"], env=private_env(tmp_path)
+            command=BRAIN[0], args=[*BRAIN[1:], "mcp", "--require-app"], env=private_env(home)
         )
         async with stdio_client(params) as (read, write), ClientSession(read, write) as c:
             init = await asyncio.wait_for(c.initialize(), 60)
@@ -54,19 +98,60 @@ def test_heffy_cli_mcp_speaks_mcp_over_stdio(tmp_path):
             "heffy_set_mode",
         }
 
-    asyncio.run(run())
+    # The Unix control socket path must fit the short AF_UNIX limit on POSIX.
+    with tempfile.TemporaryDirectory(prefix="heffy-mcp-") as short:
+        asyncio.run(run(Path(short)))
 
 
-def test_heffy_cli_doctor_json_without_a_brain(tmp_path):
-    port = free_port()
-    out = subprocess.run(
-        [*BRAIN, "doctor", "--json", "--port", str(port)],
-        env=private_env(tmp_path),
+def run_cli(args, env, tmp_path=None):
+    """Run the real CLI in a plain subprocess (never an elevated launcher)."""
+    return subprocess.run(
+        [*BRAIN, *args],
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
         timeout=120,
     )
+
+
+def test_heffy_cli_diagnostics_export_without_a_brain(tmp_path):
+    out = tmp_path / "bundle.zip"
+    env = private_env(tmp_path)
+    result = run_cli(["diagnostics", "export", "--out", str(out)], env, tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(out)
+    assert out.is_file()
+
+
+def test_private_env_drops_inherited_provider_and_proxy_secrets(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "owner-openai-secret")
+    monkeypatch.setenv("HTTPS_PROXY", "http://owner:owner-proxy-secret@127.0.0.1:3128")
+    monkeypatch.setenv("HEFFY_OWNER_TOKEN", "owner-token")
+    env = private_env(tmp_path)
+    assert "OPENAI_API_KEY" not in env
+    assert "HTTPS_PROXY" not in env
+    assert "HEFFY_OWNER_TOKEN" not in env
+    assert env["HOME"] == str(tmp_path / "home")
+    isolated = {
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_DATA_HOME",
+        "XDG_CONFIG_HOME",
+        "TEMP",
+        "TMP",
+        "HEFFY_KEYCHAIN_SERVICE",
+        "PYTHONUTF8",
+    }
+    assert set(env) <= set(_SYSTEM_ENV_KEYS) | isolated
+    assert isolated <= set(env)
+
+
+def test_heffy_cli_doctor_json_without_a_brain(tmp_path):
+    port = free_port()
+    out = run_cli(["doctor", "--json", "--port", str(port)], private_env(tmp_path), tmp_path)
     assert out.returncode == 1, out.stderr
     report = json.loads(out.stdout)
     assert report["schema"] == 1 and report["ok"] is False

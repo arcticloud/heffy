@@ -1,1 +1,1 @@
-{"current": "0.2.0", "error": "The update is not signed by Heffy's update key, so it was refused.", "releases_url": "https://github.com/arcticloud/heffy/releases", "status": "error"}
+{"current": "0.2.0", "error": "The update is not signed by Heffy's update key, so it was refused.", "error_class": "bad_signature", "releases_url": "https://github.com/arcticloud/heffy/releases", "status": "error"}

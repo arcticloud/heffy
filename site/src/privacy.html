@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy: what Heffy sends in a crash report</title>
+<meta name="description" content="What Heffy sends in an optional crash report, what it never sends, how to turn crash reports off, and how long reports are kept.">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0E0F12">
+<link rel="icon" href="../assets/img/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="../assets/img/favicon-180.png">
+<link rel="preload" href="../assets/fonts/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/funnel-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="canonical" href="https://heffy.dev/src/privacy.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Heffy">
+<meta property="og:title" content="Privacy: what Heffy sends in a crash report">
+<meta property="og:description" content="What Heffy sends in an optional crash report, what it never sends, how to turn crash reports off, and how long reports are kept.">
+<meta property="og:url" content="https://heffy.dev/src/privacy.html">
+<meta property="og:image" content="https://raw.githubusercontent.com/arcticloud/heffy/main/docs/assets/heffy-product.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Privacy: what Heffy sends in a crash report">
+<meta name="twitter:description" content="What Heffy sends in an optional crash report, what it never sends, how to turn crash reports off, and how long reports are kept.">
+<meta name="twitter:image" content="https://raw.githubusercontent.com/arcticloud/heffy/main/docs/assets/heffy-product.png">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav" id="nav">
+  <div class="wrap nav-in">
+    <a class="mark" href="../index.html" aria-label="Heffy home"><img src="../assets/ch/plane/idle.webp" alt="" width="38" height="38" style="width:38px;height:38px;object-fit:contain" aria-hidden="true">Heffy</a>
+    <nav class="nav-links" id="navlinks" aria-label="Sections">
+      <a href="../index.html#companions">Companions</a>
+      <a href="../index.html#work">Watch it work</a>
+      <a href="../index.html#safety">Safety</a>
+      <a href="../index.html#models">Models</a>
+      <a class="nav-pt" href="../index.html#partners">Partners<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></a>
+    </nav>
+    <div class="nav-r">
+      <a class="btn btn-dark btn-sm gh-star" href="https://github.com/arcticloud/heffy" title="Star Heffy on GitHub"><svg class="gh-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span class="gh-l">Star</span></a>
+      <a class="btn btn-light btn-sm" href="https://github.com/arcticloud/heffy/releases"><svg class="ic-win" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg>Download</a>
+      <button class="menu" type="button" id="menu" aria-expanded="false" aria-controls="navlinks" aria-label="Open menu"><i></i><i></i></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+<section class="sec sec-tight" id="privacy">
+  <div class="wrap">
+    <div class="sec-head compact">
+      <div><p class="label">Privacy</p><h2>What Heffy sends in a crash report.</h2></div>
+      <p class="lead"><b>Crash reports are off by default.</b> In the Heffy version that includes crash reports, the setup checkbox starts unchecked, and Heffy sends a report only after you tick it during setup or turn crash reports on in Settings > Privacy. If you leave them off, nothing is sent.</p>
+    </div>
+
+    <div class="card" style="padding:32px;display:grid;gap:30px;max-width:860px">
+      <div>
+        <h3>What is sent</h3>
+        <p class="sub" style="color:var(--grey);margin:10px 0 14px">A crash report has six fields and nothing else.</p>
+        <ul style="margin:0;padding-left:22px;color:var(--grey);display:grid;gap:8px">
+          <li>The Heffy version.</li>
+          <li>The Windows build and the processor architecture.</li>
+          <li>A short error code for the failure.</li>
+          <li>The error stack after Heffy removes keys and other secrets from it.</li>
+          <li>A random report number that your computer makes for this report.</li>
+        </ul>
+      </div>
+
+      <div>
+        <h3>Your IP address</h3>
+        <p class="sub" style="color:var(--grey);margin:10px 0 0">The report itself never contains your IP address. Like any request over the internet, the connection that sends the report carries your IP address as transport metadata. The server does not store it in the crash table.</p>
+      </div>
+
+      <div>
+        <h3>What is never sent</h3>
+        <ul style="margin:10px 0 0;padding-left:22px;color:var(--grey);display:grid;gap:8px">
+          <li>Your API keys, passwords, and other secrets.</li>
+          <li>Your screen, screenshots, or pictures of your windows.</li>
+          <li>Anything the microphone hears.</li>
+          <li>Text that you type or paste.</li>
+          <li>The clipboard and the titles of your windows.</li>
+          <li>The contents of your files.</li>
+        </ul>
+      </div>
+
+      <div>
+        <h3>How to turn it off</h3>
+        <p class="sub" style="color:var(--grey);margin:10px 0 0">In the Heffy version that includes crash reports, open Settings > Privacy and turn off crash reports. Turning them off stops all new reports. A report that was already on its way when you turned them off may still arrive.</p>
+      </div>
+
+      <div>
+        <h3>How long it is kept</h3>
+        <p class="sub" style="color:var(--grey);margin:10px 0 0">We keep each crash report for 90 days. Cleanup runs once a day, so a report older than 90 days is deleted at the next daily run, up to about a day later. Cloudflare D1 point-in-time recovery can keep copies of deleted rows for 7 days on the Free plan or 30 days on the Workers Paid plan. The saved row has the six report fields above plus a row ID and the time the server received it. The server does not store your IP address with the report.</p>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span>MIT license</span>
+    <span class="foot-links"><a href="https://github.com/arcticloud/heffy">GitHub</a><a href="https://github.com/arcticloud/heffy/releases">Releases</a><a href="privacy.html">Privacy</a></span>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const nav = document.getElementById('nav');
+  const menu = document.getElementById('menu');
+  const links = document.getElementById('navlinks');
+  if (!nav || !menu || !links) return;
+  addEventListener('scroll', () => nav.classList.toggle('scrolled', scrollY > 8), { passive: true });
+  menu.addEventListener('click', () => {
+    const open = menu.getAttribute('aria-expanded') !== 'true';
+    menu.setAttribute('aria-expanded', String(open));
+    links.classList.toggle('open', open);
+    menu.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+  });
+  links.addEventListener('click', (event) => {
+    if (event.target.closest('a')) {
+      menu.setAttribute('aria-expanded', 'false');
+      links.classList.remove('open');
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+# Heffy
+
+Heffy is a free and open-source voice and screen assistant for Windows. You hold Ctrl+Space, say what you want done, and Heffy finds the button, clicks it, types the text and scrolls the page. Before it sends, deletes or pays, it stops and asks you first. It is licensed under the MIT licence.
+
+## Platforms
+
+- Windows 10 and Windows 11 (64-bit): supported.
+- macOS: beta.
+- Linux: not supported yet.
+
+## Links
+
+- [README](https://github.com/arcticloud/heffy/blob/main/README.md): what Heffy is, install steps and features.
+- [User guide](https://github.com/arcticloud/heffy/tree/main/docs/guide): getting started, safety, what Heffy can do, troubleshooting and questions.
+- [Security](https://github.com/arcticloud/heffy/blob/main/SECURITY.md): how Heffy handles keys, permissions and updates.
+- [Releases](https://github.com/arcticloud/heffy/releases): Windows installer, macOS beta and checksums.
+- [Website](https://heffy.dev/): product tour and downloads.

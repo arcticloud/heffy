@@ -1,0 +1,25 @@
+# Placeholders only. The deployer fills in database_id after creating the D1 database.
+name = "heffy-crash-reports"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+# Do not opt this Worker into Workers Trace Events Logpush.
+logpush = false
+
+[triggers]
+crons = ["17 3 * * *"]
+
+# Disable Workers Logs and invocation logs so CF-Connecting-IP is not retained
+# by Cloudflare logging outside D1. Also exclude the crash host from any
+# account or zone HTTP request-log export (see README).
+[observability]
+enabled = false
+
+[observability.logs]
+enabled = false
+invocation_logs = false
+persist = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "heffy-crash-reports"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"

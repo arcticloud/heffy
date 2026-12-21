@@ -51,7 +51,9 @@ def test_a_two_letter_name_is_refused(word):
         wake.check_word(word)
 
 
-@pytest.mark.parametrize("word", ["Okay", "hey", "Hello", "STOP", "Hey-you", "привет", "Слушай", "окей", "ещё", "вот это"])
+@pytest.mark.parametrize(
+    "word", ["Okay", "hey", "Hello", "STOP", "Hey-you", "привет", "Слушай", "окей", "ещё", "вот это"]
+)
 def test_an_everyday_word_is_refused_as_the_name(word):
     """S24 (GLM W3): a word said all the time would wake Heffy all the time."""
     with pytest.raises(ValueError, match="everyday"):
@@ -175,6 +177,7 @@ def chunk(level, ms=20):
 
 SPEECH = chunk(8000)
 QUIET = b"\x00\x00" * (RATE // 50)
+END = wake_listen.REQUEST_HANGOVER_MS // 20 + 15  # chunks of silence that surely end a request
 
 
 class Recorder:
@@ -336,7 +339,7 @@ def run_request(monkeypatch, said, after):
 
 
 def test_the_request_after_the_name_becomes_a_task(monkeypatch):
-    events, heard, started, stops = run_request(monkeypatch, "Heffy, open the browser.", [SPEECH] * 50 + [QUIET] * 40)
+    events, heard, started, stops = run_request(monkeypatch, "Heffy, open the browser.", [SPEECH] * 50 + [QUIET] * END)
     kinds = [k for k, _ in events]
     assert kinds == ["wake.state", "wake.detected", "wake.ended"]
     assert events[1][1]["word"] == "Heffy" and events[2][1] == {"heard": True}
@@ -346,13 +349,13 @@ def test_the_request_after_the_name_becomes_a_task(monkeypatch):
 
 
 def test_heffy_stop_stops_the_task(monkeypatch):
-    _, _, started, stops = run_request(monkeypatch, "Heffy, stop.", [SPEECH] * 20 + [QUIET] * 40)
+    _, _, started, stops = run_request(monkeypatch, "Heffy, stop.", [SPEECH] * 20 + [QUIET] * END)
     assert stops == [True] and not started
 
 
 def test_the_name_alone_then_a_pause_then_the_request(monkeypatch):
     events, heard, started, _ = run_request(
-        monkeypatch, "Open the calculator", [QUIET] * 100 + [SPEECH] * 40 + [QUIET] * 40
+        monkeypatch, "Open the calculator", [QUIET] * 100 + [SPEECH] * 40 + [QUIET] * END
     )
     assert started == ["Open the calculator"]
     # Speech that did not run on from the name: the prefix is not kept.
@@ -407,10 +410,42 @@ def test_a_trigger_with_nothing_after_it_cools_down(monkeypatch):
     asyncio.run(run())
 
 
-def test_a_long_request_is_cut_at_15_seconds(monkeypatch):
-    events, heard, started, _ = run_request(monkeypatch, "scroll down", [SPEECH] * (16 * 50))
+def test_a_long_request_is_cut_at_its_cap(monkeypatch):
+    """B4: the cap is 30 s (the person may pause mid-request, and a filler
+    opens the recording again)."""
+    events, heard, started, _ = run_request(monkeypatch, "scroll down", [SPEECH] * (31 * 50))
     assert events[-1] == ("wake.ended", {"heard": True})
     assert len(heard[0]) <= (wake_listen.MAX_REQUEST_S + 0.6) * RATE * 2
+
+
+def _db_tone(db, seconds):
+    amp = 32768 * 10 ** (db / 20) * math.sqrt(2)
+    n = int(seconds * RATE)
+    return b"".join(struct.pack("<h", int(amp * math.sin(i * 0.3))) for i in range(n))
+
+
+def _feed_vad(vad, pcm, ms=20):
+    step = RATE * ms // 1000 * 2
+    return [e for i in range(0, len(pcm), step) for e in vad.feed(pcm[i : i + step])]
+
+
+def test_the_request_waits_through_a_natural_pause():
+    """Quiet speech, a 2.5 s pause, more quiet speech: one request, not two."""
+    assert wake_listen.REQUEST_HANGOVER_MS == 3500
+    vad = wake_listen.WakeRequest("heffy", b"").vad
+    part = _db_tone(-35, 0.6)
+    events = _feed_vad(vad, part + _db_tone(-60, 2.5) + part + _db_tone(-60, 4.0))
+    ends = [e for e in events if e.kind == "end"]
+    assert len(ends) == 1
+    assert len(ends[0].pcm) >= 2 * len(part) + int(2.5 * RATE) * 2
+
+
+def test_the_request_vad_hears_quiet_syllables_over_the_noise_floor():
+    vad = wake_listen.WakeRequest("heffy", b"").vad
+    assert vad.margin_db == wake_listen.REQUEST_MARGIN_DB == 8.0
+    vad.noise_db = -50.0
+    events = _feed_vad(vad, _db_tone(-41, 0.4))
+    assert [e.kind for e in events if e.kind == "start"] == ["start"]
 
 
 def test_wake_stop_drops_an_unfinished_request(monkeypatch):
@@ -527,7 +562,9 @@ def fake_models(monkeypatch, tmp_path, files):
     monkeypatch.setenv("HEFFY_MODELS_DIR", str(tmp_path / "models"))
     pins = {k: (k, len(v), hashlib.sha256(v).hexdigest()) for k, v in files.items()}
     models = {
-        key: wake.WakeModel(f"fake-{key}", dict(pins), "encoder.onnx", "decoder.onnx", "joiner.onnx", repo="r/x", revision="a")
+        key: wake.WakeModel(
+            f"fake-{key}", dict(pins), "encoder.onnx", "decoder.onnx", "joiner.onnx", repo="r/x", revision="a"
+        )
         for key in ("en", "ru")
     }
     monkeypatch.setattr(wake, "MODELS", models)
@@ -720,7 +757,10 @@ def test_a_new_start_while_a_request_is_said_ends_it(monkeypatch):
         await s.receive(json.dumps({"type": "wake.start", "data": {"words": ["Heffy"], "sensitivity": "high"}}))
         await settle()
         kinds = ws.kinds()
-        assert kinds[-2:] == [("wake.ended", {"heard": False}), ("wake.state", {"on": True, "word": "Heffy", "heard_as": ["HEH-fee", "хеффи"]})]
+        assert kinds[-2:] == [
+            ("wake.ended", {"heard": False}),
+            ("wake.state", {"on": True, "word": "Heffy", "heard_as": ["HEH-fee", "хеффи"]}),
+        ]
         assert s.wake_request is None and not s.audio and s.transcription is None
 
     asyncio.run(run())

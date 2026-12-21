@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heffy questions and answers</title>
+<meta name="description" content="Short answers to common questions about Heffy: price, keys, models, privacy, stopping it, languages and uninstalling.">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0E0F12">
+<link rel="icon" href="../assets/img/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="../assets/img/favicon-180.png">
+<link rel="preload" href="../assets/fonts/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/funnel-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="canonical" href="https://heffy.dev/src/faq.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Heffy">
+<meta property="og:title" content="Heffy questions and answers">
+<meta property="og:description" content="Short answers to common questions about Heffy: price, keys, models, privacy, stopping it, languages and uninstalling.">
+<meta property="og:url" content="https://heffy.dev/src/faq.html">
+<meta property="og:image" content="https://raw.githubusercontent.com/arcticloud/heffy/main/docs/assets/heffy-product.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Heffy questions and answers">
+<meta name="twitter:description" content="Short answers to common questions about Heffy: price, keys, models, privacy, stopping it, languages and uninstalling.">
+<meta name="twitter:image" content="https://raw.githubusercontent.com/arcticloud/heffy/main/docs/assets/heffy-product.png">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav" id="nav">
+  <div class="wrap nav-in">
+    <a class="mark" href="../index.html" aria-label="Heffy home"><img class="mark-ic" src="../assets/img/favicon-180.png" alt="" width="34" height="34">Heffy</a>
+    <nav class="nav-links" id="navlinks" aria-label="Sections">
+      <a href="../index.html">Home</a>
+      <a href="download.html">Download</a>
+      <a href="faq.html">FAQ</a>
+      <a href="changelog.html">Changelog</a>
+      <a class="nav-pt" href="../index.html#partners">Partners<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></a>
+    </nav>
+    <div class="nav-r">
+      <a class="btn btn-dark btn-sm gh-star" href="https://github.com/arcticloud/heffy" title="Star Heffy on GitHub"><svg class="gh-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span class="gh-l">Star</span></a>
+      <a class="btn btn-light btn-sm" href="download.html"><svg class="ic-win" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg>Download</a>
+      <button class="menu" type="button" id="menu" aria-expanded="false" aria-controls="navlinks" aria-label="Open menu"><i></i><i></i></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+<section class="sec sec-tight doc">
+  <div class="wrap">
+    <div class="sec-head compact">
+      <div><p class="label">Questions and answers</p><h2>Common questions about Heffy.</h2></div>
+      <p class="lead"><b>Short answers to the questions people ask most.</b> The full guide is in the repository if you want more detail.</p>
+    </div>
+
+    <div class="faq-list">
+      <details class="faq-item card" open>
+        <summary>Is Heffy free?</summary>
+        <p>Yes. Heffy is free and open source under the MIT licence. You pay only for the model or speech provider you pick, and a model that runs on your PC costs nothing to use.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>Do I need an API key?</summary>
+        <p>Not always. You can use your ChatGPT plan through the Codex app, a model that runs on your PC, or a model through Ollama or LM Studio without a key. Other cloud models and cloud speech services need a key. Heffy keeps keys in Windows Credential Manager under <code>dev.heffy.app</code>.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>What do &quot;Do it for me&quot; and &quot;Only show me&quot; mean?</summary>
+        <p>&quot;Do it for me&quot; puts Heffy in Background mode, where it works inside the one app you pick while you keep using the rest of the PC. &quot;Only show me&quot; puts Heffy in Dry-run mode, where it shows where it would click without touching anything. The panel also has Drive, which uses your real mouse and keyboard after you turn it on, and Guide, which points and explains without clicking.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>How do I stop Heffy?</summary>
+        <p>Press <kbd>Esc</kbd> twice quickly to stop everything. You can also press Stop in the panel, choose Stop in the tray menu, or say &quot;Heffy, stop&quot; when the wake word is on. Touching the mouse or keyboard also stops Heffy in Drive and Dry-run.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>Does Heffy work without the internet?</summary>
+        <p>Yes, if you choose &quot;Keep it on this PC&quot; in Settings under Models and keys. Heffy downloads the models once, about 2.2 GB together, and then works with the internet off. Cloud models and cloud speech need the internet while they work.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>Does Heffy send anything to its makers?</summary>
+        <p>No, not by default. Heffy sends no telemetry, and crash reports are off by default and sent only if you turn them on. This build has no crash report sender yet. Your screen, voice and text go only to the model and speech providers you pick, plus GitHub for update checks and model downloads.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>Can Heffy see my passwords?</summary>
+        <p>No. Heffy never reads or sends the value inside a password field. Before a screenshot goes to the model, it paints password fields black with Windows UI Automation. If it cannot tell whether the focused field is a password field, it sends no screenshot. Fields an app does not report to UI Automation are not covered.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>Can I type instead of talk?</summary>
+        <p>Yes. Press <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> to open the panel and type your request. You can also type <code>what can I say</code> to list the short commands that run on your PC without a model.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>Can I change the wake word or turn it off?</summary>
+        <p>Yes. Open Settings, choose Voice, and change Name or turn off &quot;Listen for the name&quot;. The name must be 3 to 20 Latin or Cyrillic letters and not an everyday word. Press Test the name to check how it sounds.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>Can I use a different model or provider?</summary>
+        <p>Yes. Open Settings, choose Models and keys, and press Change or Switch to pick another model or provider. You can also open Connect a model from the panel. Setup checks the new model or key before it switches to it.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>What is Live mode?</summary>
+        <p>Live is an optional switch in the panel that keeps the microphone open so you can talk while Heffy watches and acts. It needs a Gemini Live or OpenAI Realtime key. It is off when you use &quot;Keep it on this PC&quot; or a speech model on your PC.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>Does Heffy start when I sign in?</summary>
+        <p>When you install from a release MSI, the installer offers to start Heffy with Windows, and a new install turns on &quot;Open Heffy when I sign in&quot; in Settings under General. You can turn it off or on there.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>How do I uninstall Heffy, and what stays behind?</summary>
+        <p>Open Windows Settings, choose Apps, find Heffy and uninstall it. Your settings, history and keys stay in case you install Heffy again. To remove those too, delete <code>%APPDATA%\Heffy</code>, <code>%LOCALAPPDATA%\Heffy</code> and <code>%USERPROFILE%\.heffy</code>, then remove the Windows Credential Manager entries that start with <code>dev.heffy.app/</code>.</p>
+      </details>
+
+      <details class="faq-item card">
+        <summary>Which languages does Heffy support?</summary>
+        <p>The interface is in English. Short commands run without a model in English, Russian, Spanish, Portuguese, German, French, Chinese, Japanese, Korean, Arabic and Hindi. You can speak other languages with a cloud model and speech service, or with a speech model on your PC. Set the language you speak under Language in Settings under Voice.</p>
+      </details>
+    </div>
+
+    <p class="doc-small doc-after">This page matches the questions in the <a class="u" href="https://github.com/arcticloud/heffy/blob/main/docs/guide/faq.md">guide FAQ</a>. The same folder has the full <a class="u" href="https://github.com/arcticloud/heffy/tree/main/docs/guide">user guide</a>.</p>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span>MIT license</span>
+    <span class="foot-links"><a href="https://github.com/arcticloud/heffy">GitHub</a><a href="https://github.com/arcticloud/heffy/releases">Releases</a><a href="download.html">Download</a><a href="faq.html">FAQ</a><a href="changelog.html">Changelog</a><a href="privacy.html">Privacy</a></span>
+  </div>
+</footer>
+
+<script src="../assets/ch/manifest.js" defer></script>
+<script src="../assets/app.js" defer></script>
+</body>
+</html>

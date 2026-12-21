@@ -1,0 +1,106 @@
+{
+  "name": "Bug report",
+  "description": "Tell us something in Heffy is not working.",
+  "title": "[Bug]: ",
+  "labels": [
+    "bug"
+  ],
+  "body": [
+    {
+      "type": "markdown",
+      "attributes": {
+        "value": "Thanks for taking a moment to report this. Please do not paste API keys, passwords or private screen contents."
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "what-happened",
+      "attributes": {
+        "label": "What happened",
+        "description": "What did you ask Heffy to do, and what went wrong?",
+        "placeholder": "I said open Notepad and ..."
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "expected",
+      "attributes": {
+        "label": "What you expected",
+        "description": "What should have happened instead?"
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "steps",
+      "attributes": {
+        "label": "Steps to reproduce",
+        "description": "List the steps in order so someone else can try the same thing.",
+        "placeholder": "1. Open Heffy. 2. ..."
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "dropdown",
+      "id": "mode",
+      "attributes": {
+        "label": "Heffy mode",
+        "options": [
+          "Background (Do it for me)",
+          "Drive",
+          "Dry-run (Only show me)",
+          "Guide",
+          "Not sure"
+        ]
+      },
+      "validations": {
+        "required": false
+      }
+    },
+    {
+      "type": "input",
+      "id": "version",
+      "attributes": {
+        "label": "Heffy version",
+        "description": "You can find it in Settings, About.",
+        "placeholder": "For example 0.2.5"
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "dropdown",
+      "id": "windows",
+      "attributes": {
+        "label": "Windows version",
+        "options": [
+          "Windows 11",
+          "Windows 10",
+          "Other or not sure"
+        ]
+      },
+      "validations": {
+        "required": true
+      }
+    },
+    {
+      "type": "textarea",
+      "id": "logs",
+      "attributes": {
+        "label": "Logs or screenshots",
+        "description": "Optional. Remove anything private first."
+      },
+      "validations": {
+        "required": false
+      }
+    }
+  ]
+}

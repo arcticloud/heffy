@@ -25,7 +25,7 @@ use crate::backend::Backends;
 use crate::media::CapturedAudio;
 use crate::privacy::TargetBinding;
 use crate::protocol::{Point, Sound, WakeSensitivity, WakeStart, WakeTestStart};
-use crate::session::{Client, ClientConfig, LineHook, OwnerAuth, SessionEvent, TaskOp, UserMonitor};
+use crate::session::{Client, ClientConfig, LedgerHook, LineHook, OwnerAuth, SessionEvent, TaskOp, UserMonitor};
 use crate::transport::{Transport, WsTransport, loopback_addr};
 
 /// What the UI asks of the session.
@@ -42,11 +42,42 @@ pub enum Inbound {
     AskHeardAgain {
         text: String,
     },
+    /// The talk keys went down (the app's push-to-talk handler, nothing
+    /// else): a new recording starts. Only this press may grant the launch
+    /// authority before the release; Live and wake audio never send it.
+    TalkStart,
     /// One microphone chunk, PCM16 24 kHz mono, with its captured sample bounds.
     Audio(CapturedAudio),
     /// Push to talk released; `pointer` in global points.
     AudioEnd {
         pointer: Option<Point>,
+    },
+    /// Follow-up answer recording for one open question (origin follow_up,
+    /// bound to task, question and recording). Its audio is media kind 4,
+    /// never push to talk.
+    FollowUpStart {
+        task_id: i64,
+        question_id: String,
+        recording_id: String,
+    },
+    FollowUpAudio {
+        task_id: i64,
+        question_id: String,
+        recording_id: String,
+        audio: CapturedAudio,
+    },
+    FollowUpEnd {
+        task_id: i64,
+        question_id: String,
+        recording_id: String,
+    },
+    /// Discard the follow-up recording and close the question (Stop,
+    /// timeout, lock, no answer): never an empty push-to-talk end.
+    FollowUpCancel {
+        task_id: i64,
+        question_id: String,
+        recording_id: String,
+        reason: Option<String>,
     },
     LiveStart {
         provider: Option<String>,
@@ -138,6 +169,8 @@ pub struct DriverOptions {
     pub retry_max: Duration,
     /// Lines the client handles itself (drawing); runs on the session thread.
     pub line_hook: Option<LineHook>,
+    /// The app's exactly-once ledger (issue #11); runs on the session thread.
+    pub ledger_hook: Option<LedgerHook>,
 }
 
 impl Default for DriverOptions {
@@ -146,6 +179,7 @@ impl Default for DriverOptions {
             owner: None,
             voice: None,
             line_hook: None,
+            ledger_hook: None,
             waker: None,
             create_timeout: Duration::from_secs(10),
             retry_first: Duration::from_millis(500),
@@ -343,7 +377,9 @@ impl FrameGate {
     /// changed into what was held).
     pub fn check(&self, line: &str, seq: Option<u32>) -> Result<(), String> {
         use crate::lines::Line;
-        let Ok(parsed) = crate::lines::parse(line) else { return Ok(()) };
+        let Ok(parsed) = crate::lines::parse(line) else {
+            return Ok(());
+        };
         if !parsed.posts_input() || matches!(parsed, Line::Release { .. } | Line::Open { .. }) {
             return Ok(());
         }
@@ -412,7 +448,11 @@ impl HoldWatch {
             self.why = hold_reason(&why);
         }
         self.grabs.push_back((now, ok));
-        while self.grabs.front().is_some_and(|(at, _)| now.saturating_duration_since(*at) >= HOLD_WINDOW) {
+        while self
+            .grabs
+            .front()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= HOLD_WINDOW)
+        {
             self.grabs.pop_front();
         }
         let fails = self.grabs.iter().filter(|(_, ok)| !ok).count();
@@ -423,7 +463,11 @@ impl HoldWatch {
             self.since = Some((now, t));
             self.starts.push_back(now);
         }
-        while self.starts.front().is_some_and(|at| now.saturating_duration_since(*at) >= FLAP_WINDOW) {
+        while self
+            .starts
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= FLAP_WINDOW)
+        {
             self.starts.pop_front();
         }
         // Remember repeated holds for a minute, but a clean window ends
@@ -437,7 +481,10 @@ impl HoldWatch {
             let why = if held_for.is_some_and(|d| d >= HOLD_AFTER) {
                 self.why.clone()
             } else {
-                format!("on and off: {}", self.why).chars().take(MAX_HOLD_REASON).collect()
+                format!("on and off: {}", self.why)
+                    .chars()
+                    .take(MAX_HOLD_REASON)
+                    .collect()
             };
             return HoldStep::Held(why, self.since.map_or(t, |(_, at)| at));
         }
@@ -476,7 +523,11 @@ fn hold_reason(why: &str) -> String {
     let spaced: String = why
         .chars()
         .map(|c| {
-            if c.is_control() || c.is_whitespace() || crate::session::is_format_char(c) || crate::safety::is_blank_char(c) {
+            if c.is_control()
+                || c.is_whitespace()
+                || crate::session::is_format_char(c)
+                || crate::safety::is_blank_char(c)
+            {
                 ' '
             } else {
                 c
@@ -487,7 +538,11 @@ fn hold_reason(why: &str) -> String {
     if line.is_empty() {
         return "no frame could be taken safely".into();
     }
-    line.chars().take(MAX_HOLD_REASON).collect::<String>().trim_end().to_string()
+    line.chars()
+        .take(MAX_HOLD_REASON)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
 }
 
 /// Act on a hold step: tell the brain (client.state), the app, and stop
@@ -561,10 +616,15 @@ struct Kept {
 enum Talk {
     #[default]
     Idle,
+    /// The keys are down (`Inbound::TalkStart`), no sound yet.
+    Pressed,
     Streaming,
     Buffered(Vec<CapturedAudio>),
     /// Part of the sentence was lost offline. Ignore the tail until release.
     Interrupted,
+    /// Stop came while the keys were held: what was kept is gone, the tail
+    /// is ignored, and the release ends the recording empty.
+    Discarded,
 }
 
 fn run<T, C, B, M>(
@@ -619,7 +679,7 @@ fn run<T, C, B, M>(
             }
             Err(why) => why,
         };
-        if !matches!(kept.talk, Talk::Idle) {
+        if !matches!(kept.talk, Talk::Idle | Talk::Discarded) {
             // Neither a previous session's frame nor its buffered sound
             // can be used to start a request in a new session.
             kept.talk = Talk::Interrupted;
@@ -692,6 +752,11 @@ where
                 }
                 inner.as_mut().and_then(|h| h(cmd, ctx))
             }));
+            // The app's exactly-once ledger (issue #11) answers a repeated
+            // step before the session runs it.
+            if let Some(ledger) = opts.ledger_hook.take() {
+                c.set_ledger(ledger);
+            }
             client.insert(c)
         }
     };
@@ -741,7 +806,8 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
         // brain's "Heard: ..." question is a no (`request`).
         if c.wake_requests() != wake_seen {
             wake_seen = c.wake_requests();
-            kept.wake_unframed.get_or_insert_with(|| "no frame since the request after the name".into());
+            kept.wake_unframed
+                .get_or_insert_with(|| "no frame since the request after the name".into());
         }
         if let Err(e) = check(c, pumped.map(drop), "brain", out) {
             return e;
@@ -774,8 +840,7 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
                 return e;
             }
         }
-        if last_state.elapsed() >= STATE_EVERY
-            && reports_state(c.task_running(), c.live_on(), last_cmd, Instant::now())
+        if last_state.elapsed() >= STATE_EVERY && reports_state(c.task_running(), c.live_on(), last_cmd, Instant::now())
         {
             last_state = Instant::now();
             // Only on change, and the pointer only coarsely, to keep traffic
@@ -871,9 +936,20 @@ fn request<T: Transport>(
                 c.send_heard_replay(&text)
             }
         }
+        Inbound::TalkStart => {
+            // A new press: a recording Stop discarded is over even if its
+            // release never came.
+            if matches!(kept.talk, Talk::Idle | Talk::Discarded) {
+                kept.talk = Talk::Pressed;
+            }
+            c.begin_talk();
+            // The brain learns this recording's number (`talk_recording`)
+            // before it may start anything from it early.
+            c.report_state(ui).map(drop)
+        }
         Inbound::Audio(audio) if c.live_on() => c.send_audio_at(&audio),
         Inbound::Audio(audio) => {
-            if matches!(kept.talk, Talk::Idle) {
+            if matches!(kept.talk, Talk::Idle | Talk::Pressed) {
                 kept.talk = Talk::Buffered(Vec::new());
                 if try_fresh(c, kept, out, last_frame, Duration::ZERO)?.is_none() {
                     kept.talk = Talk::Streaming;
@@ -885,11 +961,14 @@ fn request<T: Transport>(
                     chunks.push(audio);
                     Ok(())
                 }
-                Talk::Idle | Talk::Interrupted => Ok(()),
+                Talk::Idle | Talk::Pressed | Talk::Interrupted | Talk::Discarded => Ok(()),
             }
         }
         Inbound::AudioEnd { pointer } => {
             let talk = std::mem::take(&mut kept.talk);
+            if matches!(talk, Talk::Discarded) {
+                return c.end_discarded_audio();
+            }
             if matches!(talk, Talk::Interrupted) {
                 out.send(SessionEvent::Error {
                     code: "offline".into(),
@@ -918,6 +997,23 @@ fn request<T: Transport>(
             }
             c.end_audio(pointer)
         }
+        Inbound::FollowUpStart {
+            task_id,
+            question_id,
+            recording_id,
+        } => c.start_followup(task_id, &question_id, &recording_id),
+        Inbound::FollowUpAudio { audio, .. } => c.send_followup_audio_at(&audio),
+        Inbound::FollowUpEnd {
+            task_id,
+            question_id,
+            recording_id,
+        } => c.end_followup(task_id, &question_id, &recording_id),
+        Inbound::FollowUpCancel {
+            task_id,
+            question_id,
+            recording_id,
+            reason,
+        } => c.cancel_followup(task_id, &question_id, &recording_id, reason.as_deref()),
         Inbound::LiveStart { provider, speak } => {
             c.resume();
             kept.talk = Talk::default(); // the brain drops a recording when Live starts
@@ -974,7 +1070,13 @@ fn request<T: Transport>(
             c.answer_confirm(&id, true).map(drop)
         }
         Inbound::Confirm { id, ok } => c.answer_confirm(&id, ok).map(drop),
-        Inbound::ConfirmVoice { id, ready, mut sound, sound_from, sound_to } => {
+        Inbound::ConfirmVoice {
+            id,
+            ready,
+            mut sound,
+            sound_from,
+            sound_to,
+        } => {
             // S17: a spoken yes to a wake question needs a frame from after
             // the request, just like a click. Without one, report the output
             // level as unknown so the brain does not take the answer.
@@ -992,7 +1094,14 @@ fn request<T: Transport>(
             let to = sound_to.map(|t| c.timestamp_at(t));
             c.send_confirm_voice(&id, ready, sound, from, to)
         }
-        Inbound::Stop => c.user_stop(),
+        Inbound::Stop => {
+            // Stop while the keys are held: none of this recording's sound
+            // may start anything at the release, buffered or still to come.
+            if matches!(kept.talk, Talk::Pressed | Talk::Buffered(_) | Talk::Streaming) {
+                kept.talk = Talk::Discarded;
+            }
+            c.user_stop()
+        }
         Inbound::Resume => {
             c.resume();
             // The app resumes for a request after the name that passed S17's
@@ -1076,6 +1185,8 @@ fn offline<T: Transport>(
             // The brain missed part of this utterance. Even if it connects
             // before release, the remaining audio alone is not a request.
             Inbound::Audio(_) => kept.talk = Talk::Interrupted,
+            // A press while offline grants nothing; its audio is interrupted.
+            Inbound::TalkStart => {}
             // A sound report for a request the lost brain will not start.
             // Listening for the name is asked again by the app once a new
             // brain says it can (S20): nothing of it is kept here.
@@ -1089,6 +1200,12 @@ fn offline<T: Transport>(
             | Inbound::LocalRoutines(_)
             | Inbound::WakeTestStart { .. }
             | Inbound::WakeTestStop => {}
+            // A follow-up answer belongs to the connection that asked the
+            // question: after a reconnect none of it goes to the new connection.
+            Inbound::FollowUpStart { .. }
+            | Inbound::FollowUpAudio { .. }
+            | Inbound::FollowUpEnd { .. }
+            | Inbound::FollowUpCancel { .. } => {}
             Inbound::ClientState { pointer, frontmost } => {
                 kept.pointer = Some(pointer);
                 kept.frontmost = frontmost;
@@ -1115,11 +1232,10 @@ fn offline<T: Transport>(
             | Inbound::AskHeardAgain { .. }
             | Inbound::LiveStart { .. }
             | Inbound::InsertAnswer(_)
-            | Inbound::Task { .. } => out
-                .send(SessionEvent::Error {
-                    code: "offline".into(),
-                    message: "Not connected to the brain yet. Try again in a moment.".into(),
-                }),
+            | Inbound::Task { .. } => out.send(SessionEvent::Error {
+                code: "offline".into(),
+                message: "Not connected to the brain yet. Try again in a moment.".into(),
+            }),
         }
     }
 }
@@ -1132,16 +1248,31 @@ mod tests {
     fn talk_started_offline_is_interrupted_until_release() {
         let (tx, inbound) = std::sync::mpsc::channel();
         let (events, rx) = std::sync::mpsc::channel();
-        let out = Out { tx: events, waker: None };
+        let out = Out {
+            tx: events,
+            waker: None,
+        };
         let mut kept = Kept::default();
         tx.send(Inbound::Audio(vec![1; 960].into())).unwrap();
         tx.send(Inbound::Shutdown).unwrap();
-        assert!(offline::<crate::transport::MemTransport>(Duration::from_secs(1), &inbound, None, &mut kept, &out));
+        assert!(offline::<crate::transport::MemTransport>(
+            Duration::from_secs(1),
+            &inbound,
+            None,
+            &mut kept,
+            &out
+        ));
         assert!(matches!(kept.talk, Talk::Interrupted));
 
         tx.send(Inbound::AudioEnd { pointer: None }).unwrap();
         tx.send(Inbound::Shutdown).unwrap();
-        assert!(offline::<crate::transport::MemTransport>(Duration::from_secs(1), &inbound, None, &mut kept, &out));
+        assert!(offline::<crate::transport::MemTransport>(
+            Duration::from_secs(1),
+            &inbound,
+            None,
+            &mut kept,
+            &out
+        ));
         assert!(matches!(kept.talk, Talk::Idle));
         assert!(matches!(rx.try_recv().unwrap(), SessionEvent::Error { code, .. } if code == "offline"));
     }
@@ -1154,7 +1285,10 @@ mod tests {
         assert!(!reports_state(false, false, None, now));
         assert!(reports_state(true, false, None, now));
         assert!(reports_state(false, true, None, now));
-        assert!(reports_state(false, false, Some(now), now + ACT_STATE / 2), "the focus after an MCP act");
+        assert!(
+            reports_state(false, false, Some(now), now + ACT_STATE / 2),
+            "the focus after an MCP act"
+        );
         assert!(!reports_state(false, false, Some(now), now + ACT_STATE * 2));
     }
 
@@ -1199,7 +1333,11 @@ mod tests {
             HoldStep::Stop(why) => assert_eq!(why, "still"),
             other => panic!("{other:?}"),
         }
-        assert_eq!(w.grab(Err("still".into()), at(start + s + 1.0), 0.0), HoldStep::Nothing, "stopped once");
+        assert_eq!(
+            w.grab(Err("still".into()), at(start + s + 1.0), 0.0),
+            HoldStep::Nothing,
+            "stopped once"
+        );
         assert_eq!(w.reset(), HoldStep::Cleared);
         assert_eq!(w.reset(), HoldStep::Nothing);
         assert!(HOLD_AFTER <= Duration::from_secs(2) && HOLD_STOP_AFTER >= Duration::from_secs(120));
@@ -1217,14 +1355,22 @@ mod tests {
             ("The device is not ready.\r\n", "The device is not ready."),
             ("", "no frame could be taken safely"),
             (" \u{a0}\t\u{202E}\u{200B} ", "no frame could be taken safely"),
-            ("Zugriff\u{a0}verweigert\u{2028}(0x80070005)\u{1b}[0m", "Zugriff verweigert (0x80070005) [0m"),
+            (
+                "Zugriff\u{a0}verweigert\u{2028}(0x80070005)\u{1b}[0m",
+                "Zugriff verweigert (0x80070005) [0m",
+            ),
         ] {
             let mut w = HoldWatch::default();
             w.grab(Err(raw.into()), at(0.0), 1.0);
             w.grab(Err(raw.into()), at(1.0), 2.0);
-            let HoldStep::Held(why, _) = w.grab(Err(raw.into()), at(2.0), 3.0) else { panic!("{raw:?}") };
+            let HoldStep::Held(why, _) = w.grab(Err(raw.into()), at(2.0), 3.0) else {
+                panic!("{raw:?}")
+            };
             assert_eq!(why, want, "{raw:?}");
-            assert!(why.chars().all(|c| c == ' ' || !(c.is_control() || c.is_whitespace() || crate::session::is_format_char(c))));
+            assert!(
+                why.chars()
+                    .all(|c| c == ' ' || !(c.is_control() || c.is_whitespace() || crate::session::is_format_char(c)))
+            );
         }
     }
 
@@ -1244,7 +1390,11 @@ mod tests {
                 steps.push((i, step));
             }
         }
-        assert_eq!(steps, vec![(2, HoldStep::Held("held".into(), 0.0))], "reported once, never cleared");
+        assert_eq!(
+            steps,
+            vec![(2, HoldStep::Held("held".into(), 0.0))],
+            "reported once, never cleared"
+        );
     }
 
     /// Short recurring holds block input while reported. A full window of
@@ -1256,7 +1406,11 @@ mod tests {
         let mut w = HoldWatch::default();
         let mut steps = vec![];
         for i in 0..70 {
-            let o = if i < 10 && i % 4 == 0 { Err("held".to_string()) } else { Ok(()) };
+            let o = if i < 10 && i % 4 == 0 {
+                Err("held".to_string())
+            } else {
+                Ok(())
+            };
             let step = w.grab(o, at(i as f64), i as f64);
             if i >= 8 {
                 assert_eq!(locked(&w.gate).held.is_some(), w.reported, "grab {i}");
@@ -1267,7 +1421,10 @@ mod tests {
         }
         assert_eq!(
             steps,
-            vec![(8, HoldStep::Held("on and off: held".into(), 8.0)), (14, HoldStep::Cleared)]
+            vec![
+                (8, HoldStep::Held("on and off: held".into(), 8.0)),
+                (14, HoldStep::Cleared)
+            ]
         );
     }
 
@@ -1284,12 +1441,30 @@ mod tests {
         w.frame_sent(1, at(0.0));
         assert_eq!(w.grab(Ok(()), at(0.0), 0.0), HoldStep::Nothing);
         assert!(check("click 10 20", Some(1)).is_ok());
-        assert_eq!(w.grab(Err("held".into()), at(1.0), 1.0), HoldStep::Nothing, "not told yet");
-        for line in ["click 10 20", "move 1 2", "type hello", "press Enter", "scroll 1 2 0 3", "drag 1 2 3 4", "press #3"] {
+        assert_eq!(
+            w.grab(Err("held".into()), at(1.0), 1.0),
+            HoldStep::Nothing,
+            "not told yet"
+        );
+        for line in [
+            "click 10 20",
+            "move 1 2",
+            "type hello",
+            "press Enter",
+            "scroll 1 2 0 3",
+            "drag 1 2 3 4",
+            "press #3",
+        ] {
             let e = check(line, Some(1)).unwrap_err();
             assert!(e.starts_with(FRAMES_HELD), "{line}: {e}");
         }
-        for line in ["wait 100", "release all", "release mouse", "open notepad", "x-draw something"] {
+        for line in [
+            "wait 100",
+            "release all",
+            "release mouse",
+            "open notepad",
+            "x-draw something",
+        ] {
             assert!(check(line, Some(1)).is_ok(), "{line}");
         }
         // Frames flow again: a new frame's lines run, the old frame's do not.

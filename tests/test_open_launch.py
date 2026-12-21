@@ -49,14 +49,47 @@ def run_typed(monkeypatch, text, *, mode="dry-run", capabilities=LAUNCH, replay=
     monkeypatch.setattr(session_mod.Session, "brain", record)
 
     async def run():
-        async with client(mode, platform="windows", capabilities=capabilities,
-                          modes=["dry-run", "background", "drive", "guide"], drive_consent=True, **create) as (ws, s):
+        async with client(
+            mode,
+            platform="windows",
+            capabilities=capabilities,
+            modes=["dry-run", "background", "drive", "guide"],
+            drive_consent=True,
+            **create,
+        ) as (ws, s):
             extra = {"replay": True} if replay else {}
             await send(ws, "input.text.append", text=text, **extra)
             return await commands_until_done(ws, text)
 
     sent, done = asyncio.run(run())
     return sent, done, brains
+
+
+def test_an_open_started_from_a_held_recording_carries_it_on_its_task_and_launch(monkeypatch):
+    """early_act._early_start names the held recording; the task row and the launch open carry it, and nothing
+    else does."""
+    as_brain_host(monkeypatch, "windows")
+
+    async def run():
+        async with client(
+            "dry-run",
+            platform="windows",
+            capabilities=[*DIRECT, "open.launch.early"],
+            modes=["dry-run", "background", "drive", "guide"],
+        ) as (ws, s):
+            s.talk_launch_recording = (4, "open Microsoft Edge")
+            await s.start("open Microsoft Edge", user=True, voice=True)
+            s.talk_launch_recording = None
+            sent, done = await commands_until_done(ws, "open Microsoft Edge")
+            await send(ws, "input.text.append", text="open Notepad")
+            later, _ = await commands_until_done(ws, "open Notepad")
+            return sent, done, later
+
+    sent, done, later = asyncio.run(run())
+    assert [c["line"] for c in sent] == ['open "Microsoft Edge"']
+    assert sent[0]["launch"] is True and sent[0]["recording"] == 4
+    assert done["recording"] == 4
+    assert later[0]["launch"] is True and "recording" not in later[0]
 
 
 @pytest.mark.parametrize("mode", ["dry-run", "guide", "background", "drive"])
@@ -128,8 +161,9 @@ def test_an_older_client_still_confirms_a_talk_key_launch_and_uses_the_spoken_ti
         (question,) = [e["data"] for e in ws.events if e["type"] == "confirm.request"]
         assert question["summary"] == "Heard: open Notepad" and question["wake"] is True
         assert not started
-        await s.receive(json.dumps({"type": "confirm.reply", "data": {
-            "confirm_id": question["confirm_id"], "approved": True}}))
+        await s.receive(
+            json.dumps({"type": "confirm.reply", "data": {"confirm_id": question["confirm_id"], "approved": True}})
+        )
         if s.wake_question is not None:
             await asyncio.wait_for(s.wake_question, 2)
         await settle()

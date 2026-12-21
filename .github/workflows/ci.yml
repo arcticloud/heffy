@@ -1,7 +1,9 @@
-# The merge gate. Every pull request and every push to main runs the same
-# checks as `make ci` (CONTRIBUTING.md), one job per part, so each job name is
-# a short, stable required check: lint, schema, python-*, rust-*, linux-e2e,
-# swift, install, gitleaks, audit, workflows, leak-scan, dependency-review.
+# The merge gate. Every push to main, every ready pull request and manual runs
+# run the same checks as `make ci` (CONTRIBUTING.md), one job per part, so each
+# job name is a short, stable required check: lint, schema, python-*, rust-*,
+# linux-e2e, swift, install, gitleaks, audit, workflows, leak-scan,
+# dependency-review. Draft pull requests skip every job. Pull requests whose
+# base is not main run the python and rust matrices on ubuntu only.
 # Read-only token, no secrets, no pull_request_target, actions pinned by commit.
 name: CI
 
@@ -9,6 +11,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +29,7 @@ env:
 jobs:
   lint:
     name: lint
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -42,6 +46,7 @@ jobs:
 
   schema:
     name: schema
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -56,15 +61,14 @@ jobs:
 
   python:
     name: python-${{ matrix.name }}
+    if: github.event.pull_request.draft != true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: macos, os: macos-latest }
-          - { name: ubuntu, os: ubuntu-latest }
-          - { name: windows, os: windows-latest }
+        # Pull requests into a branch other than main run ubuntu only.
+        include: ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref != 'main') && fromJSON('[{"name":"ubuntu","os":"ubuntu-latest"}]') || fromJSON('[{"name":"macos","os":"macos-latest"},{"name":"ubuntu","os":"ubuntu-latest"},{"name":"windows","os":"windows-latest"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -80,20 +84,19 @@ jobs:
       - name: Tests (Windows)
         if: runner.os == 'Windows'
         run: |
-          python -m pip install --disable-pip-version-check -e ".[dev]"
+          python -m pip install --disable-pip-version-check -e ".[dev,local-stt]"
           python -m pytest -p no:cacheprovider
 
   rust:
     name: rust-${{ matrix.name }}
+    if: github.event.pull_request.draft != true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: macos, os: macos-latest }
-          - { name: ubuntu, os: ubuntu-latest }
-          - { name: windows, os: windows-latest }
+        # Pull requests into a branch other than main run ubuntu only.
+        include: ${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref != 'main') && fromJSON('[{"name":"ubuntu","os":"ubuntu-latest"}]') || fromJSON('[{"name":"macos","os":"macos-latest"},{"name":"ubuntu","os":"ubuntu-latest"},{"name":"windows","os":"windows-latest"}]') }}
     defaults:
       run:
         shell: bash
@@ -114,7 +117,7 @@ jobs:
       - name: Clippy and client tests (Windows)
         if: runner.os == 'Windows'
         run: |
-          python -m pip install --disable-pip-version-check -e ".[dev]"
+          python -m pip install --disable-pip-version-check -e ".[dev,local-stt]"
           HEFFY_PYTHON="$(python -c 'import sys; print(sys.executable)')"
           export HEFFY_PYTHON
           # The end to end step below needs it too.
@@ -141,6 +144,7 @@ jobs:
   # AppImage build (never uploaded). Linux only, so no make target.
   linux-e2e:
     name: linux-e2e
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -175,6 +179,7 @@ jobs:
 
   swift:
     name: swift
+    if: github.event.pull_request.draft != true
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -192,6 +197,7 @@ jobs:
   # it writes the app's settings, so `make ci` never runs it on a dev machine.
   install:
     name: install
+    if: github.event.pull_request.draft != true
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -208,6 +214,7 @@ jobs:
 
   gitleaks:
     name: gitleaks
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -223,6 +230,7 @@ jobs:
 
   audit:
     name: audit
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -237,6 +245,7 @@ jobs:
 
   workflows:
     name: workflows
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -251,6 +260,7 @@ jobs:
 
   leak-scan:
     name: leak-scan
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -265,7 +275,7 @@ jobs:
 
   dependency-review:
     name: dependency-review
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -288,6 +298,7 @@ jobs:
   # Two release builds with LTO (the app and the client): 45 minutes.
   msi:
     name: msi
+    if: github.event.pull_request.draft != true
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -310,4 +321,26 @@ jobs:
         run: |
           $msi = @(Get-ChildItem clients/windows/packaging/out -Filter "Heffy-*-x64.msi")
           if ($msi.Count -ne 1) { throw "expected one built MSI, found $($msi.Count)" }
+          # What the package ships: launchers, Start menu entry, PATH, setup pages.
+          python -I scripts/ci/check_msi.py tables $msi[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw "the MSI is incomplete (see above)" }
           clients/windows/packaging/check-msi.ps1 -Msi $msi[0].FullName
+
+  # Docs: the static site has no template placeholders, every referenced
+  # visual exists, and the public surface keeps the Heffy name.
+  docs:
+    name: docs
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Site builds and public branding holds
+        run: |
+          python site/build.py
+          python scripts/check_public_brand.py

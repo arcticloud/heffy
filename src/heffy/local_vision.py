@@ -175,7 +175,12 @@ VENDOR = "local"  # provider spec "local:qwen3-vl-2b"
 
 # Where a download may go, redirects included: the publishers' hosts and
 # their CDNs (GitHub release assets, Hugging Face's xet/LFS storage).
-DOWNLOAD_HOSTS = ("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "huggingface.co")
+DOWNLOAD_HOSTS = (
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "huggingface.co",
+)
 DOWNLOAD_DOMAINS = (".hf.co", ".huggingface.co")
 
 
@@ -221,7 +226,7 @@ def model_dir(spec: str) -> Path:
 
 
 def spec_model(spec: str) -> str:
-    """"local:qwen3-vl-2b" or "qwen3-vl-2b" -> "qwen3-vl-2b", else ValueError."""
+    """ "local:qwen3-vl-2b" or "qwen3-vl-2b" -> "qwen3-vl-2b", else ValueError."""
     name = spec.split(":", 1)[1] if spec.startswith(VENDOR + ":") else spec
     if name not in MODELS:
         raise ValueError(f"unknown local model {name!r}; known: {', '.join(MODELS)}")
@@ -385,7 +390,9 @@ def _drop_link(path: Path) -> None:
         try:
             path.rmdir()  # a folder junction
         except OSError as exc:
-            raise LocalVisionError(f"Cannot save the local model: {path} is a link and cannot be removed ({exc.strerror or exc}).") from exc
+            raise LocalVisionError(
+                f"Cannot save the local model: {path} is a link and cannot be removed ({exc.strerror or exc})."
+            ) from exc
 
 
 def _open_plain(path: Path, mode: str):
@@ -410,14 +417,22 @@ def _open_plain(path: Path, mode: str):
     k.CloseHandle.argtypes = [wintypes.HANDLE]
     generic_read, generic_write, share_read, open_always = 0x80000000, 0x40000000, 0x1, 4
     normal, open_reparse = 0x80, 0x00200000
-    h = k.CreateFileW(str(path), generic_read | generic_write, share_read, None, open_always, normal | open_reparse, None)
+    h = k.CreateFileW(
+        str(path), generic_read | generic_write, share_read, None, open_always, normal | open_reparse, None
+    )
     if not h or h == ctypes.c_void_p(-1).value:
         err = ctypes.get_last_error()
         raise OSError(err, ctypes.FormatError(err).strip(), str(path))
     info = Info()
-    if not k.GetFileInformationByHandle(h, ctypes.byref(info)) or info.attrs & _FILE_ATTRIBUTE_REPARSE_POINT or info.links > 1:
+    if (
+        not k.GetFileInformationByHandle(h, ctypes.byref(info))
+        or info.attrs & _FILE_ATTRIBUTE_REPARSE_POINT
+        or info.links > 1
+    ):
         k.CloseHandle(h)
-        raise LocalVisionError(f"Heffy does not write to {path}: it is a link to another file. Delete it and try again.")
+        raise LocalVisionError(
+            f"Heffy does not write to {path}: it is a link to another file. Delete it and try again."
+        )
     fd = msvcrt.open_osfhandle(h, os.O_BINARY | (os.O_APPEND if "a" in mode else 0))
     f = os.fdopen(fd, mode)
     if "w" in mode:
@@ -436,11 +451,15 @@ def _no_links_above(d: Path) -> None:
         except FileNotFoundError:
             continue
         except OSError as exc:
-            raise LocalVisionError(f"Heffy cannot check {p} ({exc.strerror or exc}), so it does not save the model there.") from exc
+            raise LocalVisionError(
+                f"Heffy cannot check {p} ({exc.strerror or exc}), so it does not save the model there."
+            ) from exc
         if attrs & _FILE_ATTRIBUTE_REPARSE_POINT:
             raise LocalVisionError(f"{p} is a link to another place, so Heffy does not touch the model there.")
     if sys.platform == "win32" and _kernel32().GetDriveTypeW(Path(os.path.abspath(d)).anchor) == 4:  # DRIVE_REMOTE
-        raise LocalVisionError(f"{Path(os.path.abspath(d)).anchor} is a network drive, so Heffy does not save the model there.")
+        raise LocalVisionError(
+            f"{Path(os.path.abspath(d)).anchor} is a network drive, so Heffy does not save the model there."
+        )
 
 
 def _guard_dir(d: Path) -> None:
@@ -449,7 +468,9 @@ def _guard_dir(d: Path) -> None:
     makes at every start)."""
     _no_links_above(d)
     if not _trusted(d):
-        raise LocalVisionError(f"The folder {d} lets other programs or users change it, so Heffy does not save the model there.")
+        raise LocalVisionError(
+            f"The folder {d} lets other programs or users change it, so Heffy does not save the model there."
+        )
 
 
 # --- downloads ---------------------------------------------------------------
@@ -571,7 +592,7 @@ def _extract(zip_path: Path, folder: Path) -> None:
                     continue
                 name = info.filename
                 # The release zip is flat: a folder, drive or ".." in a name is not it.
-                if not name or name in (".", "..") or any(c in name for c in '/\\:') or name != Path(name).name:
+                if not name or name in (".", "..") or any(c in name for c in "/\\:") or name != Path(name).name:
                     raise LocalVisionError("The runner archive has an unexpected file name.")
                 if name not in RUNNER.files:
                     continue
@@ -764,7 +785,6 @@ def owned_transport(pid: Callable[[], int | None], *, check: Callable[[int, int]
     return transport
 
 
-
 # --- the files, checked and held at every start ------------------------------
 
 _BROKEN = "The model on this PC was changed after it was downloaded ({}). Remove it in Settings > Models and download it again."
@@ -897,7 +917,9 @@ def hold(spec: str = DEFAULT, *, trusted: Callable[[Path], bool] | None = None) 
             fd = msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY)
             held.fds.append(fd)
             if k.GetFileAttributesW(str(path)) & _FILE_ATTRIBUTE_REPARSE_POINT:
-                raise LocalVisionError(f"{path} is a link to another place, so Heffy does not run the model from there.")
+                raise LocalVisionError(
+                    f"{path} is a link to another place, so Heffy does not run the model from there."
+                )
             if not check(path):
                 raise LocalVisionError(
                     f"The file {path} lets other programs or users change it, so Heffy does not run the model from there."
@@ -1008,7 +1030,9 @@ class Server:
     """One llama-server the brain started. `command` replaces the real
     program in tests (a fake server that is still our own child)."""
 
-    def __init__(self, spec: str = DEFAULT, *, gpu: bool = True, command: list[str] | None = None, cwd: Path | None = None):
+    def __init__(
+        self, spec: str = DEFAULT, *, gpu: bool = True, command: list[str] | None = None, cwd: Path | None = None
+    ):
         self.spec = spec_model(spec)
         self.gpu = gpu
         self._command = command
@@ -1153,7 +1177,7 @@ class Server:
                 self.output.append(line[:300])
 
     def _wait(self, timeout: float) -> str:
-        """"up" (our child answers), "foreign" (another program has the
+        """ "up" (our child answers), "foreign" (another program has the
         port), "gone" (it ended or was stopped) or "timeout"."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -1278,15 +1302,27 @@ def _vulkan_devices() -> list[GpuDevice]:
         return []
 
     class AppInfo(ctypes.Structure):
-        _fields_ = [("sType", c_int), ("pNext", c_void_p), ("pApplicationName", c_char_p),
-                    ("applicationVersion", c_uint32), ("pEngineName", c_char_p),
-                    ("engineVersion", c_uint32), ("apiVersion", c_uint32)]
+        _fields_ = [
+            ("sType", c_int),
+            ("pNext", c_void_p),
+            ("pApplicationName", c_char_p),
+            ("applicationVersion", c_uint32),
+            ("pEngineName", c_char_p),
+            ("engineVersion", c_uint32),
+            ("apiVersion", c_uint32),
+        ]
 
     class CreateInfo(ctypes.Structure):
-        _fields_ = [("sType", c_int), ("pNext", c_void_p), ("flags", c_uint32),
-                    ("pApplicationInfo", POINTER(AppInfo)), ("enabledLayerCount", c_uint32),
-                    ("ppEnabledLayerNames", c_void_p), ("enabledExtensionCount", c_uint32),
-                    ("ppEnabledExtensionNames", c_void_p)]
+        _fields_ = [
+            ("sType", c_int),
+            ("pNext", c_void_p),
+            ("flags", c_uint32),
+            ("pApplicationInfo", POINTER(AppInfo)),
+            ("enabledLayerCount", c_uint32),
+            ("ppEnabledLayerNames", c_void_p),
+            ("enabledExtensionCount", c_uint32),
+            ("ppEnabledExtensionNames", c_void_p),
+        ]
 
     vk.vkCreateInstance.argtypes = [POINTER(CreateInfo), c_void_p, POINTER(c_void_p)]
     vk.vkCreateInstance.restype = c_int

@@ -65,7 +65,7 @@ This file is the handoff for the remaining **internal** rename. The public surfa
 
 ### Issue 8 — Public docs polish
 - Translations still carry a "translation of commit 4f0ff43" note and lack 0.2.4 sections (install script, CLI doctor/mcp, local-model option, simple commands); do a proper translation sync after 0.2.5 text freeze.
-- Decide what to do with `HANDOFF-0.2.4-*.md` (internal Russian notes) in the public repo: move to `docs/internal/`, archive, or delete before public launch.
+- The 0.2.4 handoff notes moved to `docs/history/0.2.4/HANDOFF-0.2.4-*.md` (internal Russian notes) in the public repo.
 - `docs/install.sh` is legacy; either update artifact naming when macOS/Linux builds return or drop it from docs.
 
 ## Open questions for the owner (senior-model decisions)
@@ -75,4 +75,4 @@ This file is the handoff for the remaining **internal** rename. The public surfa
 3. Keep wire filename `protocol/heffy-protocol.v1.json` for v1 compatibility, or rename with a compatibility window?
 4. macOS/Linux: ship Heffy builds (and rename bundle id/data paths) or keep legacy `docs/install.sh` archived until later?
 5. Keep or remove the README fork attribution link to upstream (`walidboulanouar/heffy`) vs the current subtle word-only line?
-6. Move/delete `HANDOFF-0.2.4-*.md` before the repo goes public wider?
+6. Keep the moved 0.2.4 handoff notes in `docs/history/0.2.4/` before the repo goes public wider?

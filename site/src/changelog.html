@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changelog: what changed in Heffy</title>
+<meta name="description" content="Every release of Heffy and what changed in it.">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0E0F12">
+<link rel="icon" href="../assets/img/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="../assets/img/favicon-180.png">
+<link rel="preload" href="../assets/fonts/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../assets/fonts/funnel-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/style.css">
+<link rel="canonical" href="https://heffy.dev/src/changelog.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Heffy">
+<meta property="og:title" content="Changelog: what changed in Heffy">
+<meta property="og:description" content="Every release of Heffy and what changed in it.">
+<meta property="og:url" content="https://heffy.dev/src/changelog.html">
+<meta property="og:image" content="https://raw.githubusercontent.com/arcticloud/heffy/main/docs/assets/heffy-product.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Changelog: what changed in Heffy">
+<meta name="twitter:description" content="Every release of Heffy and what changed in it.">
+<meta name="twitter:image" content="https://raw.githubusercontent.com/arcticloud/heffy/main/docs/assets/heffy-product.png">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav" id="nav">
+  <div class="wrap nav-in">
+    <a class="mark" href="../index.html" aria-label="Heffy home"><img class="mark-ic" src="../assets/img/favicon-180.png" alt="" width="34" height="34">Heffy</a>
+    <nav class="nav-links" id="navlinks" aria-label="Sections">
+      <a href="../index.html">Home</a>
+      <a href="download.html">Download</a>
+      <a href="faq.html">FAQ</a>
+      <a href="changelog.html">Changelog</a>
+      <a class="nav-pt" href="../index.html#partners">Partners<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></a>
+    </nav>
+    <div class="nav-r">
+      <a class="btn btn-dark btn-sm gh-star" href="https://github.com/arcticloud/heffy" title="Star Heffy on GitHub"><svg class="gh-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span class="gh-l">Star</span></a>
+      <a class="btn btn-light btn-sm" href="download.html"><svg class="ic-win" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg>Download</a>
+      <button class="menu" type="button" id="menu" aria-expanded="false" aria-controls="navlinks" aria-label="Open menu"><i></i><i></i></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+<section class="sec sec-tight doc">
+  <div class="wrap">
+    <div class="sec-head compact">
+      <div><p class="label">Changelog</p><h2>What changed in Heffy.</h2></div>
+      <p class="lead"><b>Every release is listed here with the changes in it.</b> The newest release is at the top.</p>
+    </div>
+    <article class="card doc-card md">
+<h2>Changelog</h2>
+<p>All notable changes to Heffy are listed here. The format follows <a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a>, and this project uses semantic versioning.</p>
+<h3>[Unreleased]</h3>
+<h4>Added</h4>
+<h4>Changed</h4>
+<h4>Fixed</h4>
+<h3>[0.2.6] - 2026-12-21</h3>
+<h4>Added</h4>
+<ul><li>When a new version is out, the panel shows a lit Update pill, Settings &gt; System shows a dot, and the tray tooltip says so.</li><li>Settings now shows the result of the last update, with a Repair installation button, and after a declined update it offers one button to recover.</li><li>Settings &gt; About can export a redacted diagnostics zip to a place you choose, and nothing is sent anywhere.</li><li>You can turn on anonymous crash reports, which are off by default and have secrets removed before anything leaves your computer.</li></ul>
+<h4>Changed</h4>
+<ul><li>Picking Drive mode is now your OK, so Heffy always acts and never falls back to a silent dry run.</li><li>Push to talk and the wake word now start the task while you are still speaking, and a changed request takes over a task that is already running.</li><li>The wake word now waits through a 3.5 second pause, hears quieter speech, and keeps listening after the name until you say the request.</li><li>When Heffy cannot start, it now says in one plain sentence what is missing and what single step fixes it, for example a missing WebView2 runtime.</li><li>Updates now retry short failures by themselves and can fall back to a mirror listed in the signed manifest.</li><li>Live voice answers faster, there is an option to talk and listen at the same time, and push to talk now always hears you.</li></ul>
+<h4>Fixed</h4>
+<ul><li>Every message in the panel now says what happened and shows the button that fixes it, and Live stays hidden until its key exists.</li><li>A repeated step in a task now runs only once instead of acting twice.</li><li>Turning Let the model see Heffy on or off no longer leaves the panel blank.</li><li>Heffy's helper programs no longer pop up error dialogs, and an administrator copy of Heffy now restarts itself without administrator rights.</li></ul>
+<h3>[0.2.5] - 2026-12-19</h3>
+<h4>Changed</h4>
+<ul><li>Heffy now does the task at once and asks first only before dangerous steps: deleting, sending or posting, paying, entering a password or card number, changing system settings, installing something or running a terminal command.</li><li>A new install starts acting on the whole screen in Drive mode after one OK in setup, and an existing profile that finished setup does the same.</li><li>A request heard after the wake word starts at once like a typed request, and only a request that names something dangerous asks first.</li><li>A spoken yes answers every question except typing into a password field or a payment, and it still does not count while this computer is playing sound.</li></ul>
+<h4>Fixed</h4>
+<ul><li>Heffy's own wake chime no longer counts as this computer playing sound, so the request after the name starts without a question in a quiet room.</li><li>One request now opens an app only once even when two steps ask for the same launch.</li><li>A task started by the wake word now opens web addresses like a typed request, while text typed into an address bar still asks first.</li></ul>
+<h3>[0.2.4] - 2026-12-18</h3>
+<h4>Added</h4>
+<ul><li>Heffy now asks in plain words when a step needs your OK, and it can take a spoken yes for ordinary questions while payment, sending, deleting and passwords still need a real click.</li><li>The panel opens by itself for a question or an error, shows the reason and the next step in an error card, and keeps your request safe while you fix it.</li><li>Setup now has four visible steps with a voice test, and Settings has five clear tabs with the keys inside the Models tab.</li><li>Model lists now offer the ready models for each provider with a recommended choice and an Other field.</li><li>The Windows installer now has an options page for starting Heffy with Windows, a desktop shortcut and opening Heffy after install, and it opens Heffy without administrator rights.</li><li>A Repair access button now fixes the Windows folder Heffy uses when another program left it with the wrong owner.</li></ul>
+<h4>Changed</h4>
+<ul><li>A new install now asks once whether to Do it for me in Background mode or Only show me in Dry run, and safe opens from your own words now happen at once in any mode.</li><li>Dry run now says Would open instead of Opened so the preview matches what really happened.</li><li>The top of the screen now has a small status pill with Stop, and the tray menu shows status, the first thing to fix, Answer, Stop and History when each one applies.</li><li>Heffy's own windows now stay visible in normal screenshots and only hide during the frames Heffy takes for the model.</li><li>The confirmation card now offers Don't send and Allow with a short countdown, and a long question shows the whole text in the panel.</li><li>The sound detector for wake requests now checks the real audio level, so a quiet browser stream or Heffy's own voice no longer counts as this computer playing sound.</li></ul>
+<h4>Fixed</h4>
+<ul><li>Saying Open Edge, Microsoft in Russian now opens only Edge without also opening microsoft.com, and a name used as a wake word now stays in the task title.</li><li>The closing confirmation window no longer holds the next frames, so the first step after a yes has a fresh screenshot.</li><li>A Yes on the confirmation pill now needs a fresh mouse press and release after the pill is drawn, and the agent cannot press its own question.</li></ul>
+<h3>[0.2.3] - 2026-12-18</h3>
+<h4>Added</h4>
+<ul><li>Keep it on this PC now downloads a pinned vision model and a speech model, runs them on your own computer, and lets you work with no key and no internet.</li><li>Simple commands now run without a model in eleven languages, including open, scroll, click, type, press keys, take a screenshot to the clipboard and place a label, and you can save a few of them as a routine.</li><li>You can say or type what can I say to see the commands Heffy knows without a model.</li><li>Heffy now checks for updates from GitHub, downloads only a version signed with the update key, and installs it when you quit or press Restart.</li><li>The one-line Windows installer now checks the download against the release's SHA256SUMS before it starts the installer, and one pasted line sets Heffy up for a coding agent through MCP.</li><li>The wake word now has a Test the name button in Settings &gt; Voice and a red dot in the tray while the microphone listens.</li><li>You can choose a companion (a paper plane, a paper arrow or none) and the app now uses Heffy's cobalt blue instead of orange.</li><li>A new setup now connects a brain first, saves a key only after the provider accepts it, and checks every speech service.</li></ul>
+<h4>Changed</h4>
+<ul><li>The Windows app now shows Heffy's name everywhere a person looks, including its windows, About page and licences.</li><li>History now keeps how many characters were typed instead of the text, and History and memory stay in %LOCALAPPDATA% for 30 days.</li><li>Heffy now keeps its safety settings in a protected copy in Windows Credential Manager, and a change made outside the app is reset at the next start with a note.</li><li>The Windows installer now installs only under Program Files, uses pinned build tools, and builds both programs with Control Flow Guard and CET.</li></ul>
+<h4>Fixed</h4>
+<ul><li>Heffy now stops only the exact installed copy on upgrade or uninstall instead of every process with the same name.</li><li>Heffy now says plainly when it is connected to a brain it did not start, and the About page no longer promises an update check that is missing.</li><li>When Windows refuses to hide one of Heffy's windows from capture, Heffy now takes no frame while that window shows and says why in the panel.</li><li>A wake request now plans on a screen captured after the request, and a request heard after the name no longer runs as an instant command.</li><li>Speech recognition, speech models and memory changes now wait until the current task stops.</li></ul>
+<h3>[0.2.0] - 2026-12-15</h3>
+<h4>Added</h4>
+<ul><li>Heffy can now draw boxes, circles, arrows, numbered steps, labels and ink on your screen, and answers can appear as a written card while Guide mode shows where to click without acting.</li><li>Push to talk can run on your Mac with a local speech model, and Heffy now supports Windows and Linux as previews with an MSI installer and an AppImage.</li><li>Short notes for one app are now followed in that app only and can be managed in Settings.</li><li>Heffy now supports OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, the Vercel AI Gateway and local models through Ollama or an OpenAI-compatible server, and it can use a ChatGPT plan through the Codex CLI.</li><li>The Live mode preview now works through a SOCKS proxy, and doctor now checks permissions, keys and models and explains each fix.</li><li>A new setup now asks for the microphone first, offers a Demo model with no key or network and runs a dry run before anything is clicked.</li><li>The Mac app now has a built-in update check that accepts only builds signed by the release key.</li></ul>
+<h4>Fixed</h4>
+<ul><li>The safety gate now asks before running a downloaded script through more shell forms, and a refused action goes back to the planner before a task can end.</li><li>An incomplete final audio frame is now rejected before transcription, a language setting now applies to the on-device Canary model, and a speech model removal now reports storage failures.</li><li>The Mac app now says why screen capture could not start and why removing a speech model failed, and Live now reconnects after the audio mode changes.</li><li>The Mac app now removes the microphone tap when audio fails to start, and a modifier key that changes nothing no longer stops a task.</li><li>Per-app notes now retry a file rename or delete while another program holds the file.</li><li>Live and voice now handle a lost connection and an empty reply without leaving the session stuck.</li></ul>
+<h3>[0.1.0] - 2026-12-15</h3>
+<h4>Added</h4>
+<ul><li>The first public release is an open-source voice and screen agent for macOS that works with any model and runs commands as they stream from the planner.</li><li>Heffy can watch a changing screen, take voice from the microphone or a WAV file, ask a fast decision model about risky or finished steps, and support OpenAI Realtime, Gemini Live and Gemini Computer Use.</li><li>It now includes an MCP server for other agents, a local WebSocket brain server for native clients, timing logs and replay, and a dry run that injects nothing until you pass --live.</li><li>Heffy now asks before sending, deleting or paying, stops when you press Esc twice, pauses when you touch the keyboard or mouse and hides any app you name from capture.</li></ul>
+<p>[Unreleased]: https://github.com/arcticloud/heffy/compare/v0.2.6...HEAD [0.2.6]: https://github.com/arcticloud/heffy/releases/tag/v0.2.6 [0.2.5]: https://github.com/arcticloud/heffy/releases/tag/v0.2.5 [0.2.4]: https://github.com/arcticloud/heffy/releases/tag/v0.2.4 [0.2.3]: https://github.com/arcticloud/heffy/releases/tag/v0.2.3 [0.2.0]: https://github.com/arcticloud/heffy/releases/tag/v0.2.0 [0.1.0]: https://github.com/arcticloud/heffy/releases/tag/v0.1.0</p>
+    </article>
+    <div class="doc-actions"><a class="btn btn-dark" href="https://github.com/arcticloud/heffy/releases">See all releases on GitHub</a></div>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <span>MIT license</span>
+    <span class="foot-links"><a href="https://github.com/arcticloud/heffy">GitHub</a><a href="https://github.com/arcticloud/heffy/releases">Releases</a><a href="download.html">Download</a><a href="faq.html">FAQ</a><a href="changelog.html">Changelog</a><a href="privacy.html">Privacy</a></span>
+  </div>
+</footer>
+
+<script src="../assets/ch/manifest.js" defer></script>
+<script src="../assets/app.js" defer></script>
+</body>
+</html>

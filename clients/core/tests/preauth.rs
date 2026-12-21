@@ -165,11 +165,8 @@ fn without_an_owner_nothing_changes() {
     let (client_end, mut peer) = mem_pair();
     let (backends, _h) = fakes::backends(None);
     peer.send_text(env("say", json!({"text": "hello"}))).unwrap();
-    peer.send_text(env(
-        "session.created",
-        json!({"session": "s_1", "brain": "heffy/0.2"}),
-    ))
-    .unwrap();
+    peer.send_text(env("session.created", json!({"session": "s_1", "brain": "heffy/0.2"})))
+        .unwrap();
     let mut cfg = owner_config();
     cfg.owner = None;
     let mut c = Client::new(cfg, client_end, backends);
@@ -181,6 +178,6 @@ fn without_an_owner_nothing_changes() {
         events
             .borrow()
             .iter()
-            .any(|e| matches!(e, SessionEvent::Say(t) if t == "hello"))
+            .any(|e| matches!(e, SessionEvent::Say(t) if t.text == "hello"))
     );
 }

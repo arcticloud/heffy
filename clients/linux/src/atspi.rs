@@ -86,6 +86,7 @@ pub fn to_ax(a: &Accessible, app: TargetBinding) -> AxNode {
         value: if secure { None } else { a.text.clone() },
         enabled: a.enabled,
         secure,
+        dialog: false,
         owner: Some(app),
         rect: a.rect,
         children: if secure {

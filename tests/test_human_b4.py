@@ -12,13 +12,11 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-import pytest
-
 from brain_host import as_brain_host
 from heffy.providers.fake import FakeProvider
 from heffy.server import session as session_mod
 from test_server import ack, client, frame, send
-from test_wake import QUIET, SPEECH, ScriptedDetector, mic
+from test_wake import END, QUIET, SPEECH, ScriptedDetector, mic
 
 
 LAUNCH = ["wake", "open", "open.launch", "open.launch.direct", "voice.mode"]
@@ -74,7 +72,8 @@ async def say_name_and_request(ws, wire):
         "wake.state on",
     )
     await ws.send(mic(ScriptedDetector.NAME))
-    for chunk in [SPEECH] * 20 + [QUIET] * 40:
+    # B4: a request ends on 1.2 s of silence, so the quiet tail is long enough.
+    for chunk in [SPEECH] * 20 + [QUIET] * END:
         await ws.send(mic(chunk))
     await wire.until(
         lambda e: e["type"] == "wake.ended" and e["data"] == {"heard": True},
@@ -104,9 +103,9 @@ async def finish_launch(ws, wire, *, ok=True, title=PHRASE):
     if not ok:
         await wire.until(lambda e: e["type"] == "error" and e["data"].get("code") == "instant", "instant error")
     final = await wire.until(
-        lambda e: e["type"] == "task.updated"
-        and e["data"]["title"] == title
-        and e["data"]["state"] in ("done", "stopped"),
+        lambda e: (
+            e["type"] == "task.updated" and e["data"]["title"] == title and e["data"]["state"] in ("done", "stopped")
+        ),
         "task finished",
     )
     return cmd, final["data"]
@@ -150,9 +149,10 @@ def test_wake_name_open_edge_without_sound_launches_at_once_and_reports_it(monke
     assert not any(e["type"] == "error" for e in wire.events)
 
 
-def test_wake_name_open_edge_with_sound_asks_then_a_spoken_yes_launches_it_for_real(monkeypatch):
+def test_wake_name_open_edge_with_sound_playing_still_launches_at_once_and_reports_it(monkeypatch):
     as_brain_host(monkeypatch, "windows")
-    left = scripted_stt(monkeypatch, [PHRASE, "да"])
+    left = scripted_stt(monkeypatch, [PHRASE])
+    # If anything accidentally needed a model, this fake planner answers.
     model = FakeProvider(script=['done "should not be used"'])
     monkeypatch.setattr(session_mod, "get_provider", lambda *_: model)
 
@@ -168,36 +168,20 @@ def test_wake_name_open_edge_with_sound_asks_then_a_spoken_yes_launches_it_for_r
             wire = Wire(ws)
             await say_name_and_request(ws, wire)
             await send(ws, "wake.sound", sound="playing")
-            question = await wire.until(lambda e: e["type"] == "confirm.request", "confirm.request")
-            q = question["data"]
-            assert q["summary"] == f"Heard: {HEARD}"
-            assert q["wake"] is True and q["voice"] is True and "cmd_id" not in q
-            # Nothing opened before the person answered.
-            assert not wire.of("computer.commands")
-            # The app has finished speaking the question, is listening for a
-            # spoken answer, and the real output level is silent.
-            await send(
-                ws,
-                "confirm.voice",
-                confirm_id=q["confirm_id"],
-                ready=True,
-                sound="silent",
-                sound_from=0.0,
-                sound_to=1.0,
-            )
-            for chunk in [SPEECH] * 10 + [QUIET] * 45:
-                await ws.send(mic(chunk))
-            done = await wire.until(lambda e: e["type"] == "confirm.done", "confirm.done")
-            assert done["data"] == {"confirm_id": q["confirm_id"], "approved": True}
-            assert not any(e["type"] == "confirm.reply" for e in wire.events)
             cmd, task = await finish_launch(ws, wire)
             return cmd, task, wire
 
     cmd, task, wire = asyncio.run(run())
     assert left == []
+    # No question and no model: the simple safe open ran immediately.
+    assert not wire.of("confirm.request")
+    assert not wire.of("confirm.voice")
+    assert not wire.of("say")
     assert cmd["line"] == 'open "Edge"' and cmd["launch"] is True
     assert task["state"] == "done" and task["origin"] == "wake"
     assert task["planned_by"] == "builtin" and task["local"] == "command"
+    # Honest result: it really ran (the fake launch acknowledged it), so it
+    # must not claim it only showed a plan.
     assert any('open "Edge" (ok)' in note for note in task["notes"]), task["notes"]
     assert not any(PREVIEW_RU in note for note in task["notes"]), task["notes"]
     assert not any(e["type"] == "error" for e in wire.events)
@@ -248,7 +232,8 @@ def test_russian_edge_with_microsoft_comma_is_one_edge_launch(monkeypatch):
             await send(ws, "wake.start", words=[NAME])
             await wire.until(lambda e: e["type"] == "wake.state" and e["data"].get("on") is True, "wake.state on")
             await ws.send(mic(ScriptedDetector.NAME))
-            for chunk in [SPEECH] * 20 + [QUIET] * 40:
+            # B4: a request ends on 1.2 s of silence, so the quiet tail is long enough.
+            for chunk in [SPEECH] * 20 + [QUIET] * END:
                 await ws.send(mic(chunk))
             await wire.until(
                 lambda e: e["type"] == "wake.ended" and e["data"] == {"heard": True},

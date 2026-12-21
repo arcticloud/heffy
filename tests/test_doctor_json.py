@@ -4,14 +4,26 @@ the running brain's read-only health answer. No network, no real brain."""
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from heffy import __version__, cli, doctor_report
 from heffy.config import Config
 
-CHECKS = ["brain", "app", "screen", "model", "speech", "permissions", "safety"]
+CHECKS = ["brain", "app", "screen", "model", "speech", "permissions", "safety", "compatibility"]
 FIELDS = {"ok", "required", "status", "detail", "fix"}
+READY_PREFLIGHT = SimpleNamespace(
+    platform="win32",
+    windows_version=lambda: (10, 22_631),
+    machine=lambda: "AMD64",
+    s_mode=lambda: False,
+    disk=lambda: (8 * 1024 * 1024 * 1024, True),
+    webview2=lambda: True,
+    writable=lambda: True,
+    writable_local=lambda: True,
+    first_run=lambda: True,
+)
 
 
 def health(**over):
@@ -43,6 +55,7 @@ def build(answer, **kw):
     kw.setdefault("elevated", lambda: False)
     kw.setdefault("plan", lambda _cfg: False)
     kw.setdefault("check", lambda _port: {"value": checked()})
+    kw.setdefault("preflight_probes", READY_PREFLIGHT)
     return doctor_report.report(Config(), 8765, ask=lambda _port: answer, **kw)
 
 
@@ -55,11 +68,12 @@ def test_the_schema_is_stable():
         assert set(c) == FIELDS, name
         assert isinstance(c["ok"], bool) and isinstance(c["required"], bool)
         assert c["status"].replace("_", "").isalpha() and c["detail"].endswith(".")
-    assert [n for n, c in r["checks"].items() if c["required"]] == ["brain", "app", "screen", "model"]
+    assert [n for n, c in r["checks"].items() if c["required"]] == ["brain", "app", "screen", "model", "compatibility"]
     json.dumps(r)  # plain JSON
 
 
-def test_a_ready_app_is_ok_with_nothing_to_fix():
+def test_a_ready_app_is_ok_with_nothing_to_fix(monkeypatch):
+    monkeypatch.setattr(doctor_report.sys, "platform", "win32")
     r = build(health())
     assert r["ok"] is True and r["fixes"] == []
     assert {n: c["status"] for n, c in r["checks"].items()} == {
@@ -70,11 +84,13 @@ def test_a_ready_app_is_ok_with_nothing_to_fix():
         "speech": "ready",
         "permissions": "ok",
         "safety": "confirmations_on",
+        "compatibility": "ready",
     }
     assert "never leaves" in r["checks"]["speech"]["detail"]
 
 
-def test_no_brain_says_start_the_app_once():
+def test_no_brain_says_start_the_app_once(monkeypatch):
+    monkeypatch.setattr(doctor_report.sys, "platform", "win32")
     r = build(None)
     assert r["ok"] is False
     assert r["checks"]["brain"]["status"] == "not_running"
@@ -150,6 +166,14 @@ def test_a_blocked_microphone_and_confirmations_off(monkeypatch):
 
 
 def test_cli_prints_json_and_exits_1_when_not_ready(monkeypatch, capsys):
+    # The compatibility check is injected through the same entry point the
+    # CLI reaches it by (preflight_codes.live_probes), so this test never
+    # reads this PC's live Windows state (Sol review round 2).
+    import heffy.preflight_codes as pc
+    from heffy import home
+
+    monkeypatch.setattr(pc, "live_probes", lambda: READY_PREFLIGHT)
+    monkeypatch.setattr(home, "require_normal_user", lambda: None)
     monkeypatch.setattr(doctor_report, "ask_brain", lambda _port: None)
     monkeypatch.setattr(doctor_report, "_port_open", lambda _port: False)
     monkeypatch.setattr(doctor_report, "_windows_microphone", lambda: "allowed")
@@ -158,6 +182,7 @@ def test_cli_prints_json_and_exits_1_when_not_ready(monkeypatch, capsys):
     assert cli.main(["doctor", "--json", "--port", "8799"]) == 1
     out = json.loads(capsys.readouterr().out)
     assert out["checks"]["brain"]["detail"] == "No brain is running on 127.0.0.1:8799."
+    assert out["checks"]["compatibility"]["status"] == "ready"
     monkeypatch.setattr(doctor_report, "ask_brain", lambda _port: health())
     monkeypatch.setattr(doctor_report, "ask_model_check", lambda _port: {"value": checked()})
     assert cli.main(["doctor", "--json"]) == 0
@@ -393,7 +418,6 @@ def test_vllm_model_names_with_image_or_audio_in_them_are_listed(monkeypatch):
 def test_a_model_that_cannot_see_images_is_not_ready():
     """The list says the selected model takes no images: Heffy sends the screen (G6)."""
     import asyncio
-    import functools
 
     import httpx
 
@@ -415,6 +439,6 @@ def test_a_model_that_cannot_see_images_is_not_ready():
         result = asyncio.run(brain.check_model(session, run=lambda _c, _s: dict(answer, models=list(answer["models"]))))
         report = build(
             health(provider=spec, provider_key="present", model_check=result),
-            check=lambda _p: {"value": result},
+            check=lambda _p, _result=result: {"value": _result},
         )
         assert report["checks"]["model"]["status"] == want, (model, report["checks"]["model"])

@@ -3,13 +3,13 @@
 import base64
 import json
 import os
-from dataclasses import asdict
 
 import httpx
 
 from .. import net
 from ._http import _safe_error_text
-from .base import Frame, Message, ProviderError, StreamTiming
+from ._tools import openai_responses_tool_defs, tool_call_line
+from .base import Frame, Message, ProviderError, StreamTiming, parse_retry_after
 
 
 def image_part(frame: Frame):
@@ -31,6 +31,7 @@ def inputs(messages, images):
 class OpenAIResponses:
     supports_images = True
     supports_audio_in = False
+    supports_tools = True
 
     def __init__(self, model="gpt-6-luna", *, api_key=None, base_url="https://api.openai.com/v1"):
         self.model = model
@@ -48,10 +49,30 @@ class OpenAIResponses:
             "max_output_tokens": max_tokens,
         }
         if tools:
-            body["tools"] = [{"type": "function", **asdict(t)} for t in tools]
+            body["tools"] = openai_responses_tool_defs(tools)
         key = self.api_key or os.environ.get("OPENAI_API_KEY")
         if not key:
             raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
+        calls: dict[str, dict[str, str]] = {}
+
+        def call_slot(key_id: str, name: str = "") -> dict[str, str]:
+            slot = calls.get(key_id)
+            if slot is None:
+                slot = calls[key_id] = {"name": "", "arguments": ""}
+            if name:
+                slot["name"] = name
+            return slot
+
+        def tool_lines() -> list[str]:
+            out: list[str] = []
+            for slot in calls.values():
+                if slot["name"]:
+                    line = tool_call_line(slot["name"], slot["arguments"] or "{}", tools)
+                    if line.strip():
+                        out.append(line)
+            calls.clear()
+            return out
+
         async with net.async_client(self.base_url, timeout=60) as client:
             async with client.stream(
                 "POST",
@@ -65,13 +86,20 @@ class OpenAIResponses:
                     # The body says why (invalid_api_key, model_not_found,
                     # rate_limit_exceeded); keys are scrubbed from it.
                     reason = _safe_error_text(await response.aread(), limit=200)
-                    raise ProviderError(f"HTTP {response.status_code} from {host}" + (f": {reason}" if reason else ""))
+                    raise ProviderError(
+                        f"HTTP {response.status_code} from {host}" + (f": {reason}" if reason else ""),
+                        status=response.status_code,
+                        retry_after=parse_retry_after(response.headers.get("retry-after")),
+                    )
                 saw_event = False
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue
                     data = line[5:].strip()
                     if data == "[DONE]":
+                        for text in tool_lines():
+                            self.timing.mark_token()
+                            yield f"\n{text}\n"
                         self.timing.mark_done()
                         return
                     try:
@@ -83,7 +111,34 @@ class OpenAIResponses:
                     if kind == "response.output_text.delta":
                         self.timing.mark_token()
                         yield event["delta"]
+                    elif kind == "response.output_item.added":
+                        item = event.get("item") or {}
+                        if isinstance(item, dict) and item.get("type") == "function_call":
+                            key_id = str(item.get("id") or event.get("output_index") or len(calls))
+                            slot = call_slot(key_id, str(item.get("name") or ""))
+                            if isinstance(item.get("arguments"), str):
+                                slot["arguments"] = item["arguments"]
+                    elif kind == "response.function_call_arguments.delta":
+                        key_id = str(event.get("item_id") or event.get("output_index") or len(calls))
+                        slot = call_slot(key_id)
+                        if isinstance(event.get("delta"), str):
+                            slot["arguments"] += event["delta"]
+                    elif kind == "response.function_call_arguments.done":
+                        key_id = str(event.get("item_id") or event.get("output_index") or len(calls))
+                        slot = call_slot(key_id)
+                        if isinstance(event.get("arguments"), str) and event["arguments"]:
+                            slot["arguments"] = event["arguments"]
+                    elif kind == "response.output_item.done":
+                        item = event.get("item") or {}
+                        if isinstance(item, dict) and item.get("type") == "function_call":
+                            key_id = str(item.get("id") or event.get("output_index") or len(calls))
+                            slot = call_slot(key_id, str(item.get("name") or ""))
+                            if isinstance(item.get("arguments"), str):
+                                slot["arguments"] = item["arguments"]
                     elif kind == "response.completed":
+                        for text in tool_lines():
+                            self.timing.mark_token()
+                            yield f"\n{text}\n"
                         self.timing.mark_done()
                         usage = event["response"].get("usage") or {}
                         self.timing.input_tokens = usage.get("input_tokens")

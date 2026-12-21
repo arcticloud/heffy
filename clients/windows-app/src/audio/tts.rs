@@ -97,9 +97,16 @@ impl Speaker {
     }
 
     /// A short soft two-note sound (wake word heard), about 0.2 s, quiet.
-    pub fn chime(&self) {
-        if let Ok(mut p) = self.player.lock() {
-            p.play_samples(&chime_samples());
+    /// Returns how long it plays, from its own samples and the playback rate
+    /// (zero when the player is unavailable).
+    pub fn chime(&self) -> std::time::Duration {
+        let samples = chime_samples();
+        match self.player.lock() {
+            Ok(mut p) => {
+                p.play_samples(&samples);
+                chime_length(&samples)
+            }
+            Err(_) => std::time::Duration::ZERO,
         }
     }
 
@@ -165,6 +172,11 @@ pub fn chime_samples() -> Vec<i16> {
         }
     }
     out
+}
+
+/// How long `samples` play at the playback rate.
+fn chime_length(samples: &[i16]) -> std::time::Duration {
+    std::time::Duration::from_secs_f64(samples.len() as f64 / f64::from(AUDIO_RATE))
 }
 
 impl Drop for Speaker {
@@ -312,7 +324,14 @@ fn worker(rx: mpsc::Receiver<Cmd>, player: Arc<Mutex<VoicePlayer>>, generation: 
 
 /// One line: rendered piece by piece and played; returns once it played
 /// out or a stop dropped it.
-fn say(synth: &SpeechSynthesizer, cfg: &mut Config, player: &Mutex<VoicePlayer>, generation: &AtomicU64, g: u64, text: &str) {
+fn say(
+    synth: &SpeechSynthesizer,
+    cfg: &mut Config,
+    player: &Mutex<VoicePlayer>,
+    generation: &AtomicU64,
+    g: u64,
+    text: &str,
+) {
     if g != generation.load(Ordering::SeqCst) {
         return;
     }

@@ -95,11 +95,7 @@ fn parse_choice(text: &str) -> Option<bool> {
 }
 
 #[cfg(windows)]
-fn read_install_string(
-    root: windows::Win32::System::Registry::HKEY,
-    key_path: &str,
-    name: &str,
-) -> Option<String> {
+fn read_install_string(root: windows::Win32::System::Registry::HKEY, key_path: &str, name: &str) -> Option<String> {
     use windows::Win32::System::Registry::{RRF_RT_REG_SZ, RegGetValueW};
     use windows::core::HSTRING;
 
@@ -130,8 +126,15 @@ fn read_install_string(
 #[cfg(windows)]
 pub fn installed_transfer() -> Option<(bool, Option<String>)> {
     use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-    let choice = parse_choice(&read_install_string(HKEY_CURRENT_USER, INSTALL_KEY, INSTALL_CHOICE_VALUE)?)?;
-    Some((choice, read_install_string(HKEY_CURRENT_USER, INSTALL_KEY, INSTALL_STAMP_VALUE)))
+    let choice = parse_choice(&read_install_string(
+        HKEY_CURRENT_USER,
+        INSTALL_KEY,
+        INSTALL_CHOICE_VALUE,
+    )?)?;
+    Some((
+        choice,
+        read_install_string(HKEY_CURRENT_USER, INSTALL_KEY, INSTALL_STAMP_VALUE),
+    ))
 }
 
 /// This process's user SID, cached: it chooses the per-user HKLM subkey.
@@ -326,18 +329,12 @@ pub fn apply(on: bool) -> Result<(), String> {
             )
         };
         if r != ERROR_SUCCESS {
-            return Err(format!(
-                "Could not turn on Open Heffy when I sign in (error {})",
-                r.0
-            ));
+            return Err(format!("Could not turn on Open Heffy when I sign in (error {})", r.0));
         }
     } else {
         let r = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, &name) };
         if r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND {
-            return Err(format!(
-                "Could not turn off Open Heffy when I sign in (error {})",
-                r.0
-            ));
+            return Err(format!("Could not turn off Open Heffy when I sign in (error {})", r.0));
         }
     }
     remember_choice(on);

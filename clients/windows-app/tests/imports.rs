@@ -16,5 +16,9 @@ fn heffy_needs_only_system32_dlls() {
     let dlls = pe::imports(exe);
     eprintln!("heffy.exe imports {dlls:?}");
     assert!(dlls.len() > 3);
-    assert_eq!(pe::runtime_imports(&dlls), Vec::<String>::new(), "the CRT is linked in (N6)");
+    assert_eq!(
+        pe::runtime_imports(&dlls),
+        Vec::<String>::new(),
+        "the CRT is linked in (N6)"
+    );
 }

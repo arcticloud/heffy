@@ -36,6 +36,9 @@
 
 pub mod folder;
 pub mod msi;
+pub mod retry;
+
+use retry::{ErrorClass, Stage};
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
@@ -74,6 +77,10 @@ pub const MANIFEST: &str = "heffy-update.json";
 pub const SIGNATURE: &str = "heffy-update.json.sig";
 /// The person declined Windows' prompt for this version.
 pub const DECLINED_FILE: &str = "declined.json";
+/// The waiter's refusal reason for the app UI (`{"code": "..."}`): written
+/// beside the updater and read once at the next start, so the person sees
+/// the shared sentence and action instead of only a log line.
+pub const REFUSAL_FILE: &str = "update-refusal.json";
 /// When the last check finished.
 pub const LAST_CHECK_FILE: &str = "last-check.json";
 /// The waiter's command-line flag (handled in `main` before anything else).
@@ -110,11 +117,6 @@ pub fn version(text: &str) -> Option<(u32, u32, u32)> {
     Some((n[0], n[1], n[2]))
 }
 
-/// Strictly newer and both well formed: never a downgrade or the same version again.
-pub fn is_newer(candidate: &str, current: &str) -> bool {
-    matches!((version(candidate), version(current)), (Some(c), Some(v)) if c > v)
-}
-
 /// A file name the brain may write: the manifest's ASSET_NAME, and an `.msi`.
 pub fn safe_name(name: &str) -> bool {
     let b = name.as_bytes();
@@ -125,10 +127,6 @@ pub fn safe_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
         && !name.contains("..")
         && name.to_ascii_lowercase().ends_with(".msi")
-}
-
-fn sha_hex(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 // ------------------------------------------------------------- the answer
@@ -174,6 +172,8 @@ struct Raw {
     path: Option<String>,
     message: Option<String>,
     error: Option<String>,
+    #[serde(default)]
+    verified: Option<RawVerified>,
 }
 
 #[derive(Deserialize)]
@@ -388,6 +388,27 @@ pub fn write_last_check(f: &Folder, at: f64) {
     let _ = f.write(LAST_CHECK_FILE, serde_json::json!({ "at": at }).to_string().as_bytes());
 }
 
+/// Records the fixed refusal code for the app UI: the next start reads it
+/// and shows the shared sentence and one action. Only fixed words, never a
+/// path or file contents.
+pub fn write_refusal(f: &Folder, code: crate::preflight::Code) {
+    let body = serde_json::json!({ "code": code.name() }).to_string();
+    let _ = f.write(REFUSAL_FILE, body.as_bytes());
+}
+
+/// The refusal recorded by the waiter, if it is one of the two upgrade
+/// refusals the shared table names.
+pub fn read_refusal(f: &Folder) -> Option<crate::preflight::Code> {
+    let raw = f.read(REFUSAL_FILE, 4096)?;
+    let value: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    let code = crate::preflight::Code::from_name(value.get("code")?.as_str()?)?;
+    matches!(
+        code,
+        crate::preflight::Code::OldVersionBlocksUpgrade | crate::preflight::Code::UacDeclined
+    )
+    .then_some(code)
+}
+
 /// The person declined Windows' prompt for `version`.
 pub fn declined(f: &Folder, version: &str) -> bool {
     f.read(DECLINED_FILE, 4096)
@@ -420,6 +441,9 @@ pub enum UpdateMsg {
     Progress(f64),
     Downloaded(Outcome),
     Verified(Outcome),
+    /// One attempt of one stage ended; the controller writes it to the
+    /// result file (the number, the class, the versions, the times).
+    Attempted(retry::Stage, retry::AttemptRecord),
 }
 
 pub trait UpdatePort {
@@ -460,29 +484,43 @@ impl UpdateWorker {
                 while let Ok(req) = rx.recv() {
                     match req {
                         UpdateReq::Check { current } => {
-                            let o = match run_for(installed, &me, &check_args(&current), CHECK_TIMEOUT, &mut |_| {}) {
-                                Ok(out) => parse(&out, &current),
-                                Err(e) => Outcome::Failed(e),
-                            };
+                            let o = run_update(
+                                &current,
+                                || run_for(installed, &me, &check_args(&current), CHECK_TIMEOUT, &mut |_| {}),
+                                &mut retry::jittered_sleep,
+                                &mut |rec| send(UpdateMsg::Attempted(Stage::Check, rec)),
+                            );
                             send(UpdateMsg::Checked(o));
                         }
                         UpdateReq::Download { current, local } => {
-                            let mut last = -1.0;
                             // Held for the whole download: no folder on the way can change.
                             let o = match Folder::open(&local, true) {
-                                Ok(Some(f)) => {
-                                    match run_for(installed, &me, &download_args(&current, f.path()), DOWNLOAD_TIMEOUT, &mut |l| {
-                                        if let Some(p) = progress(l)
-                                            && p - last >= 0.01
-                                        {
-                                            last = p;
-                                            send(UpdateMsg::Progress(p));
-                                        }
-                                    }) {
-                                        Ok(out) => parse(&out, &current),
-                                        Err(e) => Outcome::Failed(e),
-                                    }
-                                }
+                                Ok(Some(f)) => run_update(
+                                    &current,
+                                    || {
+                                        // Every attempt starts from zero: the bar
+                                        // never keeps a previous attempt's lead, and
+                                        // the panel is told so a retry resets at once.
+                                        send(UpdateMsg::Progress(0.0));
+                                        let mut last = -1.0;
+                                        run_for(
+                                            installed,
+                                            &me,
+                                            &download_args(&current, f.path()),
+                                            DOWNLOAD_TIMEOUT,
+                                            &mut |l| {
+                                                if let Some(p) = progress(l)
+                                                    && p - last >= 0.01
+                                                {
+                                                    last = p;
+                                                    send(UpdateMsg::Progress(p));
+                                                }
+                                            },
+                                        )
+                                    },
+                                    &mut retry::jittered_sleep,
+                                    &mut |rec| send(UpdateMsg::Attempted(Stage::Download, rec)),
+                                ),
                                 Ok(None) => Outcome::Failed(folder::REFUSED.into()),
                                 Err(e) => Outcome::Failed(e),
                             };
@@ -493,12 +531,20 @@ impl UpdateWorker {
                             let o = match Folder::open(&local, false) {
                                 Ok(Some(f)) => match hold_kept(&f) {
                                     // Held while the brain checks them: nobody swaps a file or points it at a link.
-                                    Ok(_held) => {
-                                        match run_for(installed, &me, &verify_args(&current, f.path()), CHECK_TIMEOUT, &mut |_| {}) {
-                                            Ok(out) => parse(&out, &current),
-                                            Err(e) => Outcome::Failed(e),
-                                        }
-                                    }
+                                    Ok(_held) => run_update(
+                                        &current,
+                                        || {
+                                            run_for(
+                                                installed,
+                                                &me,
+                                                &verify_args(&current, f.path()),
+                                                CHECK_TIMEOUT,
+                                                &mut |_| {},
+                                            )
+                                        },
+                                        &mut retry::jittered_sleep,
+                                        &mut |rec| send(UpdateMsg::Attempted(Stage::Verify, rec)),
+                                    ),
                                     Err(e) => Outcome::Failed(e),
                                 },
                                 Ok(None) => Outcome::Failed(GONE.into()),
@@ -515,6 +561,115 @@ impl UpdateWorker {
             can_install: installed_here(),
             elevated: folder::elevated(),
         })
+    }
+}
+
+/// One brain `update` command, retried while its failure is transient (the
+/// retry classes, backoff and injectable clock live in [`retry`]). `run` runs
+/// the brain and returns its stdout or an error; a success is turned into an
+/// [`Outcome`] here, so a brain answer of `status: error` is classified and
+/// retried the same as a command that would not run. The class comes from the
+/// brain's own `error_class` when it says one ([`retry::error_class_of`]),
+/// and only a worker-side error or an older brain is judged by its words
+/// ([`retry::classify`]). Every attempt — the last one included — is reported
+/// through `report` with its number, class, message and time, so the
+/// controller can write the real attempt to the result file; the worker only
+/// retries, the controller records.
+fn run_update(
+    current: &str,
+    mut run: impl FnMut() -> Result<String, String>,
+    sleep: &mut dyn FnMut(Duration),
+    report: &mut dyn FnMut(retry::AttemptRecord),
+) -> Outcome {
+    let result: Result<Outcome, retry::Failure> = retry::retry(
+        |attempt| {
+            let mut error_flags = (false, false, false);
+            let r = match run() {
+                Ok(out) => match parse(&out, current) {
+                    Outcome::Failed(m) => {
+                        error_flags = error_checks(&out);
+                        Err(retry::Failure {
+                            class: retry::error_class_of(&out).unwrap_or_else(|| retry::classify(&m)),
+                            retry_after: retry::retry_after_of(&out),
+                            message: m,
+                        })
+                    }
+                    o => Ok(o),
+                },
+                Err(e) => Err(retry::Failure {
+                    class: retry::classify(&e),
+                    retry_after: None,
+                    message: e,
+                }),
+            };
+            // The record's time is when the attempt ended, not when it began.
+            let at = retry::now_unix();
+            let (ok, class, message, version, vsig, vsha, vsize) = match &r {
+                Ok(o) => {
+                    let (sig, sha, size) = outcome_checks(o);
+                    (
+                        true,
+                        ErrorClass::Other,
+                        outcome_text(o),
+                        outcome_version(o),
+                        sig,
+                        sha,
+                        size,
+                    )
+                }
+                Err(f) => {
+                    let (sig, sha, size) = error_flags;
+                    (false, f.class, f.message.clone(), String::new(), sig, sha, size)
+                }
+            };
+            report(retry::AttemptRecord {
+                attempt: attempt + 1,
+                ok,
+                class,
+                message,
+                version,
+                at,
+                verified_signature: vsig,
+                verified_sha256: vsha,
+                verified_size: vsize,
+            });
+            r
+        },
+        sleep,
+    );
+    match result {
+        Ok(o) => o,
+        Err(f) => Outcome::Failed(f.message),
+    }
+}
+
+/// Which checks actually completed for a successful outcome: a check that
+/// names a release verified the manifest's signature only; a download or a
+/// verification checked signature, SHA-256 and size; an "up to date" or
+/// "no key" answer checked nothing before returning.
+fn outcome_checks(o: &Outcome) -> (bool, bool, bool) {
+    match o {
+        Outcome::Available(_) | Outcome::NoBuild(_) => (true, false, false),
+        Outcome::Downloaded(_) | Outcome::Verified(_) => (true, true, true),
+        Outcome::UpToDate(_) | Outcome::NoKey(_) | Outcome::Failed(_) => (false, false, false),
+    }
+}
+
+/// The one sentence an [`Outcome`] says to the person, as the result record
+/// keeps it, and the version it is about.
+fn outcome_text(o: &Outcome) -> String {
+    match o {
+        Outcome::Available(f) => format!("Heffy {} is available.", f.version),
+        Outcome::Downloaded(f) => format!("Heffy {} is downloaded and verified.", f.version),
+        Outcome::Verified(f) => format!("Heffy {} is verified again.", f.version),
+        Outcome::UpToDate(m) | Outcome::NoKey(m) | Outcome::NoBuild(m) | Outcome::Failed(m) => m.clone(),
+    }
+}
+
+fn outcome_version(o: &Outcome) -> String {
+    match o {
+        Outcome::Available(f) | Outcome::Downloaded(f) | Outcome::Verified(f) => f.version.clone(),
+        _ => String::new(),
     }
 }
 
@@ -562,7 +717,6 @@ pub fn read_capped(r: &mut dyn Read, cap: u64) -> Result<String, String> {
     }
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
-
 
 /// The brain's `update ...` runs with no console window, in a kill-on-close
 /// job, the helper environment (no key, no owner token, no proxy, no
@@ -676,6 +830,39 @@ pub fn installed_exe() -> Option<PathBuf> {
     {
         None
     }
+}
+
+/// Where the waiter opens Heffy again after the restart. A test of the
+/// real waiter must never be able to start the owner's installed Heffy,
+/// so it gives its own target in its own environment; the production
+/// handoff cannot carry the variable (the app starts the waiter with
+/// `minimal_env`'s pinned names only), and [`reopen`] still opens the
+/// target only when only trusted accounts can change it.
+pub fn reopen_target() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(raw) = std::env::var_os("HEFFY_TEST_REOPEN_EXE") {
+            // The test override is the only target once it is set. A
+            // missing, non-file or UNC path is invalid: refuse and start
+            // nothing — the real installed Heffy is never a fallback for
+            // it, so a test of the waiter can never start it either.
+            return test_reopen_target(&raw);
+        }
+        installed_exe()
+    }
+    #[cfg(not(windows))]
+    {
+        installed_exe()
+    }
+}
+
+/// A test's own reopen target: a local drive path that is a real file.
+/// Anything else — missing, a directory, a UNC path — is invalid and
+/// refuses, so the waiter starts nothing.
+#[cfg(windows)]
+fn test_reopen_target(raw: &std::ffi::OsStr) -> Option<PathBuf> {
+    let path = Path::new(raw);
+    (heffy_windows::trust::local_path(path) && path.is_file()).then(|| path.to_path_buf())
 }
 
 /// This process is the installed heffy.exe (not a developer build, not the waiter).
@@ -840,7 +1027,10 @@ pub fn hold_update(f: &Folder, s: &Staged) -> Result<Vec<std::fs::File>, String>
 pub fn hold_kept(f: &Folder) -> Result<Vec<std::fs::File>, String> {
     let mut held = Vec::new();
     for name in f.names() {
-        if name.eq_ignore_ascii_case(MANIFEST) || name.eq_ignore_ascii_case(SIGNATURE) || name.to_lowercase().ends_with(".msi") {
+        if name.eq_ignore_ascii_case(MANIFEST)
+            || name.eq_ignore_ascii_case(SIGNATURE)
+            || name.to_lowercase().ends_with(".msi")
+        {
             held.push(f.hold(&name)?);
         }
     }
@@ -928,10 +1118,23 @@ pub struct Finish<'a> {
     pub reopen_env: Vec<(OsString, OsString)>,
     /// `update verify` on the folder against a version (the brain, with this build's key).
     pub verify: &'a dyn Fn(&Path, &str) -> Outcome,
+    /// Starts the installer elevated under Windows' permission prompt and
+    /// waits for it: `Ok(exit)` is `msiexec`'s own exit code, `Err(error)`
+    /// is the Win32 error of the elevated launch itself (`ERROR_CANCELLED`
+    /// 1223 when the person declined the prompt). Production uses
+    /// [`launch_elevated_real`]; tests give a fake launcher so no UAC prompt
+    /// ever shows.
+    #[allow(clippy::type_complexity)]
+    pub launch_elevated: &'a dyn Fn(&Path, &[OsString], &[(OsString, OsString)]) -> Result<i32, u32>,
 }
 
 /// The waiter (`heffy-handoff.exe --finish-update ...`), see [`finish_in`].
-pub fn finish(args: &[String]) -> Result<(), String> {
+/// Its exit code is the truth about the handoff: msiexec's own 0 (done) or
+/// 3010 (done, a restart of Windows is due), or a quiet 0 when the person
+/// said no to the prompt. Everything else failed — staging gone, the last
+/// check refused, msiexec failed — and says so instead of leaving the
+/// handoff silently half-done.
+pub fn finish(args: &[String]) -> Result<i32, String> {
     let (s, relaunch, app) = parse_waiter_args(args)?;
     // The app quits right after starting this; the installer would end it
     // anyway, but it gets to save its history first.
@@ -939,7 +1142,7 @@ pub fn finish(args: &[String]) -> Result<(), String> {
         wait_for_exit(pid, Duration::from_secs(30));
     }
     let sys = heffy_windows::win::system_dirs();
-    let installed = installed_exe();
+    let installed = reopen_target();
     let brain = installed.clone();
     let verify = move |dir: &Path, current: &str| -> Outcome {
         let Some(exe) = brain.as_deref() else {
@@ -958,20 +1161,149 @@ pub fn finish(args: &[String]) -> Result<(), String> {
         installed_version: msi::installed_version(),
         elevated: folder::elevated(),
         // Only a restart opens Heffy again; nothing reads the user's block otherwise.
-        reopen_env: if relaunch { win_env::user_env().unwrap_or_else(|| env.clone()) } else { env.clone() },
+        reopen_env: if relaunch {
+            win_env::user_env().unwrap_or_else(|| env.clone())
+        } else {
+            env.clone()
+        },
         env,
         verify: &verify,
+        launch_elevated: &launch_elevated_real,
     };
-    finish_in(&s, relaunch, &f).map(|_| ())
+    match finish_in(&s, relaunch, &f) {
+        Ok(Some(0)) => Ok(0),
+        Ok(Some(MSI_RESTART_DUE)) => Ok(MSI_RESTART_DUE),
+        Ok(Some(MSI_DECLINED)) => Ok(0),
+        Ok(_) => Err("The update was not installed.".into()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Records the waiter's refusal for the app UI: the shared diagnostic line
+/// in `update.log` and the same fixed code in [`REFUSAL_FILE`], so the next
+/// start shows the sentence and its action instead of only a log line.
+fn refuse(folder: &Folder, code: crate::preflight::Code) {
+    folder.log(&crate::preflight::diagnostic(code));
+    write_refusal(folder, code);
+}
+
+/// One command-line argument quoted by the rules `ShellExecuteExW`'s
+/// `lpParameters` string is parsed with (`CommandLineToArgvW`).
+pub fn quote_arg(arg: &str) -> String {
+    if !arg.is_empty()
+        && !arg
+            .chars()
+            .any(|c| matches!(c, ' ' | '\t' | '"' | '\n' | '\r' | '\x0b'))
+    {
+        return arg.to_string();
+    }
+    let mut out = String::from('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                backslashes = 0;
+                out.push(ch);
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+    out
+}
+
+/// The `lpParameters` string for `ShellExecuteExW`: every argument quoted.
+pub fn shell_parameters(args: &[OsString]) -> String {
+    args.iter()
+        .map(|a| quote_arg(&a.to_string_lossy()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// ShellExecuteExW reports a refused UAC prompt as `HRESULT_FROM_WIN32(1223)`
+/// (`0x800704C7`); the raw Win32 error may come through `GetLastError` too.
+/// Returns the Win32 error code, keeping `ERROR_CANCELLED` (1223) exact.
+pub fn win32_error(hr: i32, last_error: u32) -> u32 {
+    let hr = hr as u32;
+    if (hr & 0xFFFF_0000) == 0x8007_0000 {
+        hr & 0xFFFF
+    } else if last_error != 0 {
+        last_error
+    } else {
+        1
+    }
+}
+
+/// Starts the installer elevated through Windows' own permission prompt
+/// (`ShellExecuteExW` with `runas`) and waits for it to end. `Ok(code)` is
+/// `msiexec`'s exit code; `Err(error)` is the Win32 error of the elevated
+/// launch itself, `ERROR_CANCELLED` (1223) when the person declined the
+/// prompt. The elevated copy inherits this waiter's environment, which
+/// `launch_in` already trimmed to the minimal set; `_env` is the same list
+/// the tests hand their fake launcher.
+#[cfg(windows)]
+pub fn launch_elevated_real(program: &Path, args: &[OsString], _env: &[(OsString, OsString)]) -> Result<i32, u32> {
+    use windows::Win32::Foundation::{CloseHandle, GetLastError};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
+    use windows::Win32::UI::Shell::{
+        SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, PCWSTR, w};
+
+    let file = HSTRING::from(program.as_os_str());
+    let params = HSTRING::from(shell_parameters(args));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: both strings stay live for the call and hProcess is an owned
+    // process handle on success, closed below.
+    if let Err(e) = unsafe { ShellExecuteExW(&mut info) } {
+        // SAFETY: GetLastError is only read here after the failed call.
+        let last = unsafe { GetLastError() }.0;
+        return Err(win32_error(e.code().0, last));
+    }
+    if info.hProcess.is_invalid() {
+        // The shell reported success without a process to wait for.
+        return Err(0);
+    }
+    let mut exit: u32 = 0;
+    // SAFETY: the live process handle waits for the installer to end, then
+    // its exit code is read and the handle closed once.
+    let read = unsafe {
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let got = GetExitCodeProcess(info.hProcess, &mut exit).is_ok();
+        let _ = CloseHandle(info.hProcess);
+        got
+    };
+    if read { Ok(exit as i32) } else { Err(1) }
+}
+
+#[cfg(not(windows))]
+pub fn launch_elevated_real(_program: &Path, _args: &[OsString], _env: &[(OsString, OsString)]) -> Result<i32, u32> {
+    Err(1)
 }
 
 /// Holds the folder, the installer, the manifest and the signature; the
 /// brain verifies them with this build's key against the newer of this
 /// app's and the installed version, and they must be the update the app
 /// handed over; the package's own ProductVersion must be that version. Only
-/// then `msiexec`, with everything still held. After Restart the installed
-/// Heffy opens again. Returns `msiexec`'s exit code, or None when nothing
-/// was installed.
+/// then `msiexec` is started elevated, with everything still held. After
+/// Restart the installed Heffy opens again. Returns `msiexec`'s exit code,
+/// or None when nothing was installed.
 pub fn finish_in(s: &Staged, relaunch: bool, f: &Finish) -> Result<Option<i32>, String> {
     if f.elevated {
         // Nothing is touched, not even the log.
@@ -988,26 +1320,128 @@ pub fn finish_in(s: &Staged, relaunch: bool, f: &Finish) -> Result<Option<i32>, 
     let held = match check_before_install(&folder, s, f) {
         Ok(h) => h,
         Err(e) => {
-            log(&format!("not installed: {e}"));
+            let class = retry::classify(&e).as_str();
+            let attempt = retry::Attempt {
+                stage: retry::Stage::Install.as_str(),
+                attempt: 1,
+                error_class: class,
+                ok: false,
+                message: e.clone(),
+                current: CURRENT.to_string(),
+                version: s.version.clone(),
+                started: retry::now_unix(),
+                at: retry::now_unix(),
+            };
+            // The check before install failed: none of its three checks is
+            // claimed as passed on this attempt.
+            let meta = retry::RecordMeta {
+                reason: class.to_string(),
+                verified_signature: false,
+                verified_sha256: false,
+                verified_size: false,
+                reboot: false,
+                declined: false,
+            };
+            let _ = retry::record_update_result_with(&f.local, &attempt, &meta);
+            // The signed verifier refuses a staged update that is not newer
+            // than what is installed (or runs); that rejection is classified
+            // as the shared reason, with its sentence and action in the log
+            // and for the app UI. The verification itself is never weakened.
+            let current = msi::newest(CURRENT, f.installed_version.clone());
+            if downgrade_rejected(&s.version, &current) {
+                refuse(&folder, crate::preflight::Code::OldVersionBlocksUpgrade);
+            } else {
+                log(&format!("not installed: {e}"));
+            }
             reopen(relaunch, f, &log);
             return Ok(None);
         }
     };
     let (program, margs) = msiexec_command(&f.system32, &folder.path().join(&s.name));
     log(&format!("installing Heffy {}", s.version));
-    let code = Command::new(program)
-        .args(margs)
-        .env_clear()
-        .envs(f.env.iter().cloned())
-        .current_dir(&f.system32)
-        .status()
-        .map(|st| st.code().unwrap_or(-1))
-        .unwrap_or(-1);
+    let install_started = retry::now_unix();
+    let launched = (f.launch_elevated)(&program, &margs, &f.env);
     drop(held);
-    // 0 done, 3010 done (a restart of Windows is due), 1602 the person said no;
-    // anything else (policy, a failed package, no msiexec) did not install it,
-    // and quitting must not start it again every time (G7).
-    log(&format!("msiexec ended with {code}"));
+    // The elevated launch itself tells a declined UAC prompt: ShellExecuteExW
+    // fails with ERROR_CANCELLED (1223). msiexec's own exit codes are never
+    // read as UAC: 1602 stays the person's cancellation (declined.json), and
+    // 1925 is an installer error that only marks the update as not installed.
+    let mut blocked = None;
+    let code = match launched {
+        Ok(code) => {
+            log(&format!("msiexec ended with {code}"));
+            code
+        }
+        Err(error) => match crate::preflight::upgrade_outcome(Err(error)) {
+            Some(code) => {
+                refuse(&folder, code);
+                blocked = Some(code);
+                error as i32
+            }
+            None => {
+                log(&format!("the installer did not start (Windows error {error})"));
+                -1
+            }
+        },
+    };
+    // 0 done, 3010 done (a restart of Windows is due), 1602 the person said no
+    // in the installer; anything else (policy, a failed package, no msiexec,
+    // a declined permission prompt) did not install it, and quitting must not
+    // start it again every time (G7).
+    let uac_declined = blocked == Some(crate::preflight::Code::UacDeclined);
+    let msi_cancelled = code == MSI_DECLINED && !uac_declined;
+    let declined = uac_declined || msi_cancelled;
+    let (ok, class, message) = if code == 0 || code == MSI_RESTART_DUE {
+        (true, "", format!("msiexec finished with {code}."))
+    } else if uac_declined {
+        (
+            false,
+            ErrorClass::UacDeclined.as_str(),
+            "The person declined Windows' permission prompt.".to_string(),
+        )
+    } else if msi_cancelled {
+        (
+            false,
+            ErrorClass::MsiCancelled.as_str(),
+            "The person cancelled the installer.".to_string(),
+        )
+    } else {
+        (
+            false,
+            ErrorClass::MsiFailed.as_str(),
+            format!("msiexec failed with exit code {code}."),
+        )
+    };
+    let attempt = retry::Attempt {
+        stage: retry::Stage::Install.as_str(),
+        attempt: 1,
+        error_class: class,
+        ok,
+        message,
+        current: CURRENT.to_string(),
+        version: s.version.clone(),
+        started: install_started,
+        at: retry::now_unix(),
+    };
+    // The installer ran only after check_before_install passed the signature,
+    // SHA-256 and size checks; the record says so.
+    let meta = retry::RecordMeta {
+        reason: if ok {
+            "updated".into()
+        } else if msi_cancelled {
+            "msi_cancelled".into()
+        } else if uac_declined {
+            "declined".into()
+        } else {
+            ErrorClass::MsiFailed.as_str().into()
+        },
+        verified_signature: true,
+        verified_sha256: true,
+        verified_size: true,
+        reboot: code == MSI_RESTART_DUE,
+        declined,
+    };
+    let _ = retry::record_update_result_with(&f.local, &attempt, &meta);
     if code != 0 && code != MSI_RESTART_DUE {
         let _ = folder.write(
             DECLINED_FILE,
@@ -1016,6 +1450,13 @@ pub fn finish_in(s: &Staged, relaunch: bool, f: &Finish) -> Result<Option<i32>, 
     }
     reopen(relaunch, f, &log);
     Ok(Some(code))
+}
+
+/// A staged update that is not strictly newer than what is installed (or
+/// runs) is refused by the signed verifier (`parse`); the rejection is
+/// classified here so the shared reason table can name it.
+pub fn downgrade_rejected(staged: &str, current: &str) -> bool {
+    !is_newer(staged, current)
 }
 
 fn check_before_install(folder: &Folder, s: &Staged, f: &Finish) -> Result<Vec<std::fs::File>, String> {
@@ -1033,10 +1474,26 @@ fn check_before_install(folder: &Folder, s: &Staged, f: &Finish) -> Result<Vec<s
         Outcome::Failed(m) => return Err(m),
         _ => return Err("The update failed its last check, so it was not installed.".into()),
     }
+    version_preflight(folder, s)?;
+    Ok(held)
+}
+
+/// The package's own `ProductVersion` must be the staged version. Shared by
+/// the waiter's final check before running `msiexec` and by Repair's check
+/// before it hands the kept installer to the waiter.
+pub fn version_preflight(folder: &Folder, s: &Staged) -> Result<(), String> {
+    let want = folder.path().join(&s.name);
     match msi::package_version(&want) {
-        Some(v) if v == s.version => Ok(held),
+        Some(v) if v == s.version => Ok(()),
         _ => Err("The installer's own version is not the signed one, so it was not installed.".into()),
     }
+}
+
+/// The same version preflight for the retained package in `local_dir`'s
+/// updates folder (Repair runs it before starting the waiter).
+pub fn retained_version_preflight(local_dir: &Path, s: &Staged) -> Result<(), String> {
+    let folder = Folder::open(local_dir, false)?.ok_or(GONE)?;
+    version_preflight(&folder, s)
 }
 
 /// Waits up to `max` for process `pid` to end (no wait if it is gone).
@@ -1186,7 +1643,7 @@ mod win_env {
     #[cfg(windows)]
     pub fn user_env() -> Option<Vec<(OsString, OsString)>> {
         use std::ffi::c_void;
-        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use std::os::windows::ffi::OsStrExt;
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
@@ -1213,12 +1670,15 @@ mod win_env {
             if m.is_null() {
                 return None;
             }
-            let c = GetProcAddress(m, b"CreateEnvironmentBlock\0".as_ptr());
-            let d = GetProcAddress(m, b"DestroyEnvironmentBlock\0".as_ptr());
+            let c = GetProcAddress(m, c"CreateEnvironmentBlock".as_ptr().cast::<u8>());
+            let d = GetProcAddress(m, c"DestroyEnvironmentBlock".as_ptr().cast::<u8>());
             if c.is_null() || d.is_null() {
                 return None;
             }
-            let (create, destroy): (Create, Destroy) = (std::mem::transmute(c), std::mem::transmute(d));
+            let (create, destroy): (Create, Destroy) = (
+                std::mem::transmute::<*mut c_void, Create>(c),
+                std::mem::transmute::<*mut c_void, Destroy>(d),
+            );
             let mut token: *mut c_void = std::ptr::null_mut();
             if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut token) == 0 {
                 return None;
@@ -1254,7 +1714,11 @@ mod win_env {
     /// with `=`: the name is what lies before the next `=`.
     pub fn split_entry(entry: &[u16]) -> Option<(OsString, OsString)> {
         use std::os::windows::ffi::OsStringExt;
-        let i = entry.iter().skip(1).position(|&c| c == u16::from(b'=')).map(|i| i + 1)?;
+        let i = entry
+            .iter()
+            .skip(1)
+            .position(|&c| c == u16::from(b'='))
+            .map(|i| i + 1)?;
         Some((OsString::from_wide(&entry[..i]), OsString::from_wide(&entry[i + 1..])))
     }
 
@@ -1268,6 +1732,57 @@ mod win_env {
 #[path = "tests.rs"]
 mod tests;
 
+#[cfg(test)]
+mod rejection_tests {
+    use super::*;
+
+    /// A staged update that is not newer than what is installed is refused
+    /// by the signed verifier, and only that rejection carries the shared
+    /// downgrade reason. UAC decline comes from the elevated launch result
+    /// itself (ShellExecuteExW's ERROR_CANCELLED), never from an MSI exit
+    /// code: 1602 stays the person's cancellation and 1925 is an installer
+    /// error.
+    #[test]
+    fn a_downgrade_is_classified_on_the_rejection_path_and_verification_is_untouched() {
+        assert!(downgrade_rejected("0.2.5", "0.2.6"));
+        assert!(downgrade_rejected("0.2.6", "0.2.6"));
+        assert!(!downgrade_rejected("0.2.7", "0.2.6"));
+        assert_eq!(
+            crate::preflight::upgrade_outcome(Err(crate::preflight::ERROR_CANCELLED)),
+            Some(crate::preflight::Code::UacDeclined)
+        );
+        assert_eq!(crate::preflight::upgrade_outcome(Ok(1602)), None);
+        assert_eq!(crate::preflight::upgrade_outcome(Ok(1925)), None);
+        assert_eq!(crate::preflight::upgrade_outcome(Ok(0)), None);
+    }
+
+    /// ShellExecuteExW's parameter string and error mapping: the MSI path
+    /// with spaces stays one quoted argument, and HRESULT_FROM_WIN32(1223)
+    /// is recognised as ERROR_CANCELLED exactly.
+    #[test]
+    fn the_elevated_launch_quotes_arguments_and_keeps_the_cancel_error() {
+        let args: Vec<OsString> = [
+            "/i",
+            r"C:\Users\a b\AppData\Local\Heffy\updates\Heffy-windows-x64.msi",
+            "/passive",
+            "/norestart",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect();
+        assert_eq!(
+            shell_parameters(&args),
+            r#"/i "C:\Users\a b\AppData\Local\Heffy\updates\Heffy-windows-x64.msi" /passive /norestart"#
+        );
+        assert_eq!(quote_arg("plain"), "plain");
+        assert_eq!(quote_arg(r#"a "quoted" path\"#), r#""a \"quoted\" path\\""#);
+        assert_eq!(win32_error(0x8007_04C7u32 as i32, 0), 1223);
+        assert_eq!(win32_error(0x8007_0005u32 as i32, 0), 5);
+        assert_eq!(win32_error(0, 1223), 1223);
+        assert_eq!(win32_error(0, 0), 1);
+    }
+}
+
 #[cfg(all(test, windows))]
 #[path = "install_tests.rs"]
 mod install_tests;
@@ -1280,13 +1795,99 @@ mod page_tests {
     #[test]
     fn the_pages_update_messages_parse() {
         let p = |s: &str| serde_json::from_str::<UiAction>(s).unwrap();
-        assert_eq!(p(r#"{"type":"check_updates"}"#), UiAction::CheckUpdates { injected: true });
-        assert_eq!(p(r#"{"type":"restart_to_update"}"#), UiAction::RestartToUpdate { injected: true });
+        assert_eq!(
+            p(r#"{"type":"check_updates"}"#),
+            UiAction::CheckUpdates { injected: true }
+        );
+        assert_eq!(
+            p(r#"{"type":"restart_to_update"}"#),
+            UiAction::RestartToUpdate { injected: true }
+        );
         assert_eq!(p(r#"{"type":"quit"}"#), UiAction::Quit { injected: true });
         assert_eq!(
             p(r#"{"type":"update_notice","keep":false}"#),
-            UiAction::UpdateNotice { keep: false, injected: true }
+            UiAction::UpdateNotice {
+                keep: false,
+                injected: true
+            }
         );
         assert_eq!(p(r#"{"type":"update_notice_shown"}"#), UiAction::UpdateNoticeShown);
+    }
+}
+
+/// Strictly newer and both well formed: never a downgrade or the same version again.
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    matches!((version(candidate), version(current)), (Some(c), Some(v)) if c > v)
+}
+
+fn sha_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+#[derive(Deserialize)]
+struct RawVerified {
+    #[serde(default)]
+    signature: bool,
+    #[serde(default)]
+    sha256: bool,
+    #[serde(default)]
+    size: bool,
+}
+
+/// Which checks the brain's error answer says completed. Only an explicit
+/// `verified` object counts; a missing or unreadable answer claims nothing.
+fn error_checks(stdout: &str) -> (bool, bool, bool) {
+    let Some(line) = stdout.lines().rev().map(str::trim).find(|l| l.starts_with('{')) else {
+        return (false, false, false);
+    };
+    let Ok(raw) = serde_json::from_str::<Raw>(line) else {
+        return (false, false, false);
+    };
+    match raw.verified {
+        Some(v) => (v.signature, v.sha256, v.size),
+        None => (false, false, false),
+    }
+}
+
+#[cfg(test)]
+mod partial_check_tests {
+    use super::*;
+
+    fn record_for(stdout: &str) -> retry::AttemptRecord {
+        let mut reports = Vec::new();
+        run_update("0.2.5", || Ok(stdout.to_string()), &mut |_| {}, &mut |r| {
+            reports.push(r)
+        });
+        assert_eq!(reports.len(), 1);
+        reports.remove(0)
+    }
+
+    #[test]
+    fn a_failed_update_reports_only_the_checks_that_completed() {
+        let size = record_for(
+            r#"{"status":"error","error":"The download was larger than the signed manifest says, so it was refused and deleted.","error_class":"size_mismatch","verified":{"signature":true,"sha256":false,"size":false}}"#,
+        );
+        assert!(!size.ok && size.class == retry::ErrorClass::SizeMismatch);
+        assert!(size.verified_signature && !size.verified_sha256 && !size.verified_size);
+
+        let hash = record_for(
+            r#"{"status":"error","error":"The download does not match the signed manifest (SHA-256), so it was refused and deleted.","error_class":"hash_mismatch","verified":{"signature":true,"sha256":false,"size":true}}"#,
+        );
+        assert!(!hash.ok && hash.class == retry::ErrorClass::HashMismatch);
+        assert!(hash.verified_signature && !hash.verified_sha256 && hash.verified_size);
+
+        let verify = record_for(
+            r#"{"status":"error","error":"The installer does not match the signed manifest, so it was not installed.","error_class":"hash_mismatch","verified":{"signature":true,"sha256":false,"size":true}}"#,
+        );
+        assert!(verify.verified_signature && !verify.verified_sha256 && verify.verified_size);
+    }
+
+    #[test]
+    fn a_legacy_error_without_verified_fields_claims_no_checks() {
+        let legacy = record_for(
+            r#"{"status":"error","error":"The download was larger than the signed manifest says, so it was refused and deleted.","error_class":"size_mismatch"}"#,
+        );
+        assert!(!legacy.ok && legacy.class == retry::ErrorClass::SizeMismatch);
+        assert!(!legacy.verified_signature && !legacy.verified_sha256 && !legacy.verified_size);
     }
 }

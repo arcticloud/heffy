@@ -90,7 +90,7 @@ LINUX_TARGET := x86_64-unknown-linux-gnu
 
 venv:
 	@if [ ! -x $(PY) ]; then if command -v uv >/dev/null 2>&1; then uv venv --quiet --python ">=3.11" .venv; else python3 -m venv .venv; fi; fi
-	@if command -v uv >/dev/null 2>&1; then uv pip install --quiet --python $(PY) -e '.[dev]'; else $(PY) -m pip install --quiet --disable-pip-version-check -e '.[dev]'; fi
+	@if command -v uv >/dev/null 2>&1; then uv pip install --quiet --python $(PY) -e '.[dev,local-stt]'; else $(PY) -m pip install --quiet --disable-pip-version-check -e '.[dev,local-stt]'; fi
 
 test-all: test-brain test-macos test-clients
 
@@ -177,9 +177,10 @@ COV_FAIL_UNDER := $(COV_FLOOR)
 else
 COV_FAIL_UNDER := 0
 endif
-# Own temp folder: the shared system one is cleaned up by other pytest runs on
-# the same machine, which fails tests at setup.
-PYTEST_ARGS := -p no:cacheprovider --basetemp .scratch/pytest-tmp
+# Each pytest recipe makes its own temp folder under the system temp dir and
+# removes it on exit: the shared system one is cleaned up by other pytest runs
+# on the same machine, which fails tests at setup, and a private key test must
+# live outside the repository.
 # These scans only use the standard library. Prefer an existing project
 # interpreter, or the Python 3.11+ selected by the standalone CI job.
 GATE_PY = $(firstword $(wildcard $(PY)) $(wildcard $(TPY)/python) python3)
@@ -217,12 +218,11 @@ ci-types: tools-python venv
 # The protocol schema is valid JSON Schema and every example in it validates,
 # and the brain's frames match it (tests/test_protocol_spec.py).
 ci-schema: venv
-	@mkdir -p .scratch  # --basetemp's parent: a fresh checkout has no .scratch yet
-	$(PY) -m pytest $(PYTEST_ARGS) tests/test_protocol_spec.py
+	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && $(PY) -m pytest -p no:cacheprovider --basetemp "$$tmp" tests/test_protocol_spec.py
 
 ci-python: venv
-	@mkdir -p .scratch/coverage  # also --basetemp's parent (.scratch)
-	$(PY) -m coverage run -m pytest $(PYTEST_ARGS)
+	@mkdir -p .scratch/coverage  # coverage writes its data file here
+	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && $(PY) -m coverage run -m pytest -p no:cacheprovider --basetemp "$$tmp"
 	@echo "line coverage (%), floor $(COV_FAIL_UNDER):"
 	$(PY) -m coverage report --format=total --fail-under=$(COV_FAIL_UNDER)
 
@@ -295,3 +295,8 @@ bench-speed: venv
 bench-report: venv
 	$(PY) scripts/bench_report.py
 
+
+# Render docs/diagrams/*.html to docs/assets/heffy-*.png (needs the visuals extra).
+.PHONY: visuals
+visuals:
+	$(PY) scripts/render_visuals.py

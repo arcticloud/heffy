@@ -12,7 +12,8 @@ from PIL import Image
 from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
-from ..brain.loop import STOPPED_BEFORE_SEND, Brain
+from ..brain.loop import STOPPED_BEFORE_SEND, Brain, action_key
+from ..capture.ring import frame_after_step
 from ..clock import ActionTiming
 from ..decide.local import _INVISIBLE, LocalDecider
 from ..commands import (
@@ -318,6 +319,11 @@ def focus_report(state) -> tuple | None:
     return key if key[0] else None
 
 
+def key_is_secret(key: tuple | None) -> bool:
+    """A focus report that is a password field."""
+    return bool(key) and ("secure" in key[0].lower() or "password" in key[0].lower())
+
+
 def describe_focus(key: tuple, other: tuple | None = None) -> str:
     """A focus report key for the person; next to `other`, what differs:
     the dialog or the program when role and name are the same."""
@@ -487,15 +493,15 @@ class WireGate(SafetyGate):
             full = str(cmd.args.get("text") or "") if cmd.verb in TEXT_VERBS else None
         detail = confirm_detail(full)
         summary = confirm_summary(cmd, target, self.held, lead=lead)
-        # B2: never re-derive safety from the summary text (it loses the
-        # risk score, target purpose, focus context and structural rules).
-        # Voice only for an explicit safe category, with a known low score and
-        # no detail to read to the end on the panel.
+        # A spoken yes may answer any question but one about typing into a
+        # password field and one with a long text to read to the end on the
+        # panel. The silence rules of the voice answer are the protection.
+        pointed = getattr(s, "pointer_seen", None)
+        seen_now = [before, pointed[1] if pointed and pointed[0] == s.cmd_id else None]
         voice = (
             detail is None
-            and verdict.voice_ok
-            and verdict.risk is not None
-            and verdict.risk < self.threshold
+            and not verdict.secret
+            and not (cmd.verb in ("type", "el_type") and any(key_is_secret(k) for k in seen_now))
         )
         # Every focus report that arrives while the question is open (B2
         # review, N7), not only the last one.
@@ -534,8 +540,15 @@ class WireGate(SafetyGate):
             if before is None and seen and not again:
                 # Asked because the focus was unknown; now a report names it:
                 # ask again with the control named.
+                now = seen[-1]
                 return await self.ask(
-                    cmd, replace(verdict, reason=f"the focused element is now {describe_focus(seen[-1])}"), again=True
+                    cmd,
+                    replace(
+                        verdict,
+                        reason=f"the focused element is now {describe_focus(now)}",
+                        secret=verdict.secret or key_is_secret(now),
+                    ),
+                    again=True,
                 )
         return await self.same_under_pointer(cmd)
 
@@ -595,7 +608,14 @@ class WireGate(SafetyGate):
             if runs is not None:
                 # It runs a program or pastes into a terminal (S1 review): asks
                 # whatever the switch, like the same press on a table entry.
-                return replace(v, action="confirm", reason=runs[1], terminal=runs[0], runs=runs[1])
+                return replace(
+                    v,
+                    action="confirm",
+                    reason=runs[1],
+                    terminal=runs[0],
+                    runs=runs[1],
+                    secret=v.secret or self.touches_secret(cmd, "", [el], runs[1]),
+                )
             if v.seen is None:
                 # Where the click lands, for the gate's place (gate.Lines): a
                 # right click on a terminal pastes into it.
@@ -604,16 +624,27 @@ class WireGate(SafetyGate):
                     return v
             floor = self.floor(cmd, "", [el])
             if floor:
-                return replace(v, action="confirm", reason=floor)
+                return replace(
+                    v, action="confirm", reason=floor, secret=v.secret or self.touches_secret(cmd, "", [el], floor)
+                )
             if names_control(report):
                 return v
         if seen == "pointed" or self.sees_screen(v):
             return v
-        return replace(v, action="confirm", reason=UNKNOWN_UNDER_POINTER + (CUT_TABLE if seen == "cut" else ""))
+        return replace(
+            v,
+            action="confirm",
+            reason=UNKNOWN_UNDER_POINTER + (CUT_TABLE if seen == "cut" else ""),
+            secret=v.secret or (el is not None and self.touches_secret(cmd, "", [el], "")),
+        )
 
     async def finalize(self, cmd, v):
         v = await self.check_pointer(cmd, self.ordered_verdict(cmd, v))
         s = self.s
+        if v.action == "allow" and cmd.verb == "type" and key_is_secret(focus_report(s.state)):
+            # Scored before the focus moved into a password field (a streamed
+            # line): the field known now decides.
+            v = replace(v, action="confirm", reason="types into a password field", secret=True)
         # S14a: computer.safety.started goes out once the gate decided, and
         # names where the line will act only when the gate lets it through
         # unasked. A line that asks shows no point before the person answered
@@ -646,10 +677,7 @@ class WireGate(SafetyGate):
 class DryRunOnly(ValueError):
     """A scripted (fake:) planner asked to act outside dry-run."""
 
-    MESSAGE = (
-        "The Demo model is scripted and runs in dry-run only. "
-        "Switch to Dry-run, or pick a real model for Background or Drive."
-    )
+    MESSAGE = "The Demo model only shows what it would do. Switch to Show me, or pick a real model to run tasks."
 
     def __init__(self, message: str = MESSAGE):
         super().__init__(message)
@@ -676,7 +704,7 @@ class MissingKey(ValueError):
     def __init__(self, vendor: str, env: str):
         self.vendor, self.env = vendor, env
         name = VENDOR_NAMES.get(vendor, vendor)
-        super().__init__(f"No key for {name}. Add it in Settings > Models, or set {env}.")
+        super().__init__(f"Heffy has no {name} key yet. Add it in Settings > Models.")
 
 
 SCRIPTED_VENDORS = {"fake"}
@@ -694,6 +722,10 @@ class WireSink(Executor):
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
         self.clipboard_said = False
+        # The current task's words and whether its question back opened a
+        # follow-up window that ends the turn (026-B5 review round 2).
+        self.request_text = ""
+        self.awaiting_answer = False
         # The brain's stop check (SessionBrain sets it): asked again after the
         # last await before a line is posted.
         self.stopping = lambda: False
@@ -701,6 +733,161 @@ class WireSink(Executor):
         # The launch step (Session.start_instant): the person's own `open`
         # goes out with `launch` and the client opens it for real.
         self.launch = False
+        # A launch started early from a held push-to-talk recording: its number goes on the open (`recording`).
+        self.recording = None
+        # The exactly-once ledger of task actions (issue #11). Each action
+        # command sent through the wire carries the task's durable, globally
+        # unique id and a step id bound to that one Command object (never to
+        # moves, releases or safety cleanup). The same action re-emitted while
+        # the planner is on it is the same step and is answered, not run
+        # twice; an explicit retry of a failed step keeps its ids and sets
+        # `retry: true`; an uncertain step keeps its id until a fresh capture.
+        self.step_task = None
+        self.step_key = None
+        self.step_id = None
+        # step id -> "planned" (not sent yet), "sent" (on its way),
+        # "applied", "failed" or "uncertain".
+        self.steps: dict[str, str] = {}
+        self.step_turns: dict[str, int] = {}
+        self.held_step_id = None  # answered already_applied: keep its id for a continuation
+        self.uncertain_after_seq = None  # the frame an uncertain step was sent on
+        self.uncertain_task = None  # task id of the uncertain step
+        self.uncertain_step = None  # step id whose outcome is uncertain
+        self.uncertain_attempt = None  # latest dispatched attempt of that step
+        self.step_attempts: dict[str, int] = {}  # step id -> deliveries sent so far
+        self.lost_ack_steps = set()  # uncertain steps whose acknowledgement was lost
+        self.current_turn = 0
+        self.in_turn = False  # False: authored steps (routines, instant raw batches)
+        # Timestamps are kept for logs only, never to decide recovery: a
+        # frame unlocks recovery by the client's causal stamp (`after_step`
+        # and `after_attempt` of the same task), not by clocks.
+        self.dispatch_t = None
+        self.dispatch_client_t = None
+
+    def _mark_uncertain(self, frame, step_id=None):
+        self.uncertain_after_seq = frame.seq
+        self.uncertain_task = self.ledger_task_id()
+        self.uncertain_step = step_id or self.step_id
+        self.uncertain_attempt = self.step_attempts.get(self.uncertain_step)
+
+    def ledger_task_id(self):
+        """The durable, globally unique id of the task this step belongs to:
+        its session id (a fresh UUID per connection, never reused across brain
+        restarts) and the task number. None for direct Live/MCP/Insert calls
+        outside any task, which the ledger never receives."""
+        s = self.s
+        current = getattr(s, "current", None)
+        sid = getattr(s, "id", None)
+        if current is None or not isinstance(sid, str) or not sid:
+            return None
+        return f"{sid}:{current}"
+
+    def begin_turn(self, frame_seq=None):
+        """A new planner turn: keep the current step identity across turns so
+        a continuation after already_applied or an explicit retry of a failed
+        step keeps its id; a distinct planned occurrence is allocated a fresh
+        id in begin_step. A repeat after an uncertain step needs a frame the
+        client stamped as captured after it had received the LATEST delivery
+        attempt of that step (causal ordering, no clocks compared)."""
+        self.current_turn += 1
+        self.in_turn = True
+        self.turn_frame_seq = frame_seq
+
+    def begin_step(self, cmd: Command, frame_seq=None, frame=None):
+        """The step id this emission of an action gets (issue #11), stored on
+        this one Command (`cmd.step_id`). None when there is no task (a direct
+        call: no ids are sent). A repeat after an uncertain step is unresolved
+        until `frame` carries the client's causal stamp: captured after the
+        client had RECEIVED the latest dispatched attempt of the uncertain
+        step of the same task (`(after_step, after_attempt)` >= that step's
+        latest attempt). A frame without the stamp or without its attempt,
+        from another task, or captured before that attempt was received never
+        unlocks a repeat (fail closed), whatever its timestamps say. After a
+        lost acknowledgement
+        the repeat keeps the SAME step id, so the client ledger answers
+        already_applied rather than running it again; after a client-reported
+        uncertain step a stamped capture makes it a new deliberate occurrence.
+        `frame_seq` is kept for callers but never unlocks anything: arrival
+        order is not capture order."""
+        task_id = self.ledger_task_id()
+        if task_id is None:
+            cmd.step_id = None
+            return None
+        if task_id != self.step_task:
+            self.step_task = task_id
+            self.step_key = None
+            self.step_id = None
+            self.steps = {}
+            self.step_turns = {}
+            self.step_attempts = {}
+            self.held_step_id = None
+            self.uncertain_after_seq = None
+            self.uncertain_task = None
+            self.uncertain_step = None
+            self.uncertain_attempt = None
+            self.lost_ack_steps = set()
+        key = action_key(cmd)
+        # A repeat after an uncertain step is unresolved on the old screen;
+        # only the client's causal stamp (a frame captured after it had
+        # received the latest delivery attempt of this step of this task)
+        # unlocks it. A frame without the stamp or without its attempt, from
+        # another task, or captured before that attempt was received never
+        # does (fail closed); timestamps are not compared.
+        if self.step_id is not None and self.step_key == key and self.steps.get(self.step_id) == "uncertain":
+            fresh = (
+                frame is not None
+                and self.uncertain_task == task_id
+                and self.uncertain_step == self.step_id
+                and self.uncertain_attempt is not None
+                and frame_after_step(frame, self.uncertain_task, self.uncertain_step, self.uncertain_attempt)
+            )
+            if fresh and self.step_id in self.lost_ack_steps:
+                # The acknowledgement was lost: the client had received this
+                # step and captured the screen after it, so it may already
+                # have run it under this id. Recovery proceeds with the SAME
+                # step id; the client ledger answers already_applied if it
+                # ran, or runs it once if it was interrupted before acting.
+                self.steps[self.step_id] = "planned"
+                self.lost_ack_steps.discard(self.step_id)
+                self.uncertain_after_seq = None
+                self.uncertain_task = None
+                self.uncertain_step = None
+                self.uncertain_attempt = None
+                cmd.step_id = self.step_id
+                return self.step_id
+            if fresh:
+                self.step_key = None
+                self.step_id = None
+                self.uncertain_after_seq = None
+                self.uncertain_task = None
+                self.uncertain_step = None
+                self.uncertain_attempt = None
+        if self.step_id is not None and self.step_key == key:
+            state = self.steps.get(self.step_id)
+            if state in ("planned", "sent", "failed", "uncertain"):
+                cmd.step_id = self.step_id
+                return self.step_id
+            if state in ("applied", "done"):
+                # A held already_applied id is only for a planner continuation;
+                # an authored step (routine, instant batch) always gets its own.
+                if self.in_turn and self.held_step_id == self.step_id:
+                    cmd.step_id = self.step_id
+                    return self.step_id
+                if self.in_turn and self.step_turns.get(self.step_id) == self.current_turn:
+                    cmd.step_id = self.step_id
+                    return self.step_id
+                # A new turn (distinct planned occurrence) or an authored
+                # step (a saved routine repeating a scroll): a fresh id.
+        serial = int(getattr(self.s, "_ledger_step_serial", 0)) + 1
+        self.s._ledger_step_serial = serial
+        step_id = f"s{serial}"
+        self.step_key = key
+        self.step_id = step_id
+        self.steps[step_id] = "planned"
+        self.step_turns[step_id] = self.current_turn
+        self.held_step_id = None
+        cmd.step_id = step_id
+        return step_id
 
     async def _fresh_screen(self) -> bool:
         """True when the newest frame is at most FRAME_MAX_AGE_S old, waiting
@@ -720,11 +907,29 @@ class WireSink(Executor):
         s = self.s
         if self.scripted and not s.scripted_ok(s.mode):
             return ExecResult(cmd, error="dry_run_only")
-        if s.mode == "guide" and cmd.verb not in GUIDE_VERBS and not (getattr(self, "launch", False) and cmd.verb == "open"):
+        if (
+            s.mode == "guide"
+            and cmd.verb not in GUIDE_VERBS
+            and not (getattr(self, "launch", False) and cmd.verb == "open")
+        ):
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
         if cmd.verb == "say":
-            await s.emit("say", text=cmd.args["text"])
+            # 026-B5 review round 2, finding 9: the brain names what its
+            # words are (progress, question or answer) in the protocol; the
+            # client never infers it from punctuation. A question back in an
+            # acting mode opens the one answer window, named by task_id and
+            # question_id, that its follow-up recording continues.
+            kind = cmd.args.get("say_kind") or "progress"
+            extra = {"kind": kind}
+            if isinstance(s.current, int):
+                extra["task_id"] = s.current
+            if kind == "question" and s.mode in ("drive", "background"):
+                question_id = s.followup_begin(s.current, cmd.args["text"], getattr(self, "request_text", ""))
+                if question_id is not None:
+                    extra["question_id"] = question_id
+                    self.awaiting_answer = True
+            await s.emit("say", text=cmd.args["text"], **extra)
         if cmd.verb == "task":
             await s.publish_tasks()
         if s.local:
@@ -756,10 +961,25 @@ class WireSink(Executor):
             frame_seq=frame.seq,
             mode=s.mode,
         )
+        # The ids belong to this Command object only: moves, releases and
+        # safety cleanup carry none and are never deduplicated.
+        task_id = self.ledger_task_id()
+        step_id = getattr(cmd, "step_id", None)
+        if task_id is None or step_id is None or cmd.verb not in MUTATING:
+            task_id = step_id = None
+        retry = False
+        if step_id is not None:
+            retry = self.steps.get(step_id) == "failed"
+            item["task_id"] = task_id
+            item["step_id"] = step_id
+            if retry:
+                item["retry"] = True
         if point := target(cmd, frame):
             item["target"] = point
         if self.launch and cmd.verb == "open":
             item["launch"] = True
+            if self.recording is not None:
+                item["recording"] = self.recording
         if cmd.verb == "copy":
             # The picture is cut from the frame the model looked at, so it is
             # exactly what it asked for and nothing the client did not send.
@@ -786,9 +1006,69 @@ class WireSink(Executor):
             # after recovery this line still belongs to its pre-hold frame.
             return ExecResult(cmd, error=s.held_message())
         s.sent_cmd_id = s.cmd_id
+        if step_id is not None:
+            # Every delivery of a ledgered step is numbered: the first
+            # delivery of a step is 1, each later delivery of the same step
+            # (explicit retry, same-id recovery) goes up by one. A new step
+            # starts again at 1.
+            attempt = self.step_attempts.get(step_id, 0) + 1
+            self.step_attempts[step_id] = attempt
+            item["attempt"] = attempt
+            self.steps[step_id] = "sent"  # on its way; only the client's answer moves it on
+            self.lost_ack_steps.discard(step_id)
+        # Timestamps for logs and the settle clocks only; recovery after an
+        # uncertain step never compares clocks across machines.
+        self.dispatch_t = s.clock.now()
+        self.dispatch_client_t = None
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+        at = reply.get("at") if isinstance(reply, dict) else None
+        if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at):
+            self.dispatch_client_t = float(at)
         if not reply or reply.get("ok") is not True:
-            return ExecResult(cmd, error=(reply or {}).get("error") or "no acknowledgement")
+            error = (reply or {}).get("error") or "no acknowledgement"
+            if step_id is not None:
+                if not reply:
+                    # The acknowledgement was lost: the client may have run
+                    # it. Unknown, never retried without a fresh capture.
+                    self.steps[step_id] = "uncertain"
+                    self.lost_ack_steps.add(step_id)
+                    self._mark_uncertain(frame, step_id)
+                    return ExecResult(
+                        cmd, error="ledger_uncertain: no acknowledgement for this step; its outcome is unknown"
+                    )
+                if confirmed_no_effect(error):
+                    # Confirmed no-effect refusal: an explicit retry may run.
+                    self.steps[step_id] = "failed"
+                else:
+                    # A partial or ambiguous client error may have acted.
+                    self.steps[step_id] = "uncertain"
+                    self._mark_uncertain(frame, step_id)
+                    return ExecResult(cmd, error=f"ledger_uncertain: {error}")
+            return ExecResult(cmd, error=error)
+        observed = reply.get("observed")
+        status = observed.get("status") if isinstance(observed, dict) else None
+        if step_id is not None:
+            if status == "already_applied":
+                # The client's ledger ran this step before (issue #11): the
+                # step is on the screen, it is never sent again. Keep its id
+                # for an explicit continuation across turns.
+                self.steps[step_id] = "applied"
+                self.held_step_id = step_id
+            elif status == "uncertain":
+                self.steps[step_id] = "uncertain"
+                self._mark_uncertain(frame, step_id)
+                return ExecResult(
+                    cmd,
+                    error="ledger_uncertain: the client was interrupted with this step and cannot say whether it ran",
+                )
+            elif status == "not_retried":
+                self.steps[step_id] = "failed"
+                return ExecResult(
+                    cmd,
+                    error="ledger_not_retried: the step failed earlier and the client reruns it only with the retry flag",
+                )
+            else:
+                self.steps[step_id] = "applied"
         if cmd.verb in MUTATING:
             acked = s.clock.now()
             s.acted.append((acked, cmd.verb, cmd.raw))
@@ -807,18 +1087,22 @@ class WireSink(Executor):
             await s.emit("say", text=CLIPBOARD_NOTICE, local=True)
         if cmd.verb == "scroll":  # "again" / "a little more" repeat it (instant.py)
             s.last_scroll = (s.clock.now(), cmd.args["dx"], cmd.args["dy"])
-        at = reply.get("at")
-        client_t = (
-            float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) else None
-        )
+        client_t = self.dispatch_client_t
         result = ExecResult(cmd, posted_t=s.clock.now(), posted_client_t=client_t)
         observed = reply.get("observed")
+        # What the client saw the `open` open (upstream 0.3.0): the brain tells
+        # the model when a Background open stays behind the window in front.
+        if cmd.verb == "open" and isinstance(observed, dict) and observed.get("open") in OPEN_KINDS:
+            result.opened_kind = observed["open"]
         if cmd.verb == "open" and s.mode == "drive" and isinstance(observed, dict):
             display = observed.get("opened_app")
             if isinstance(display, str) and display.isprintable() and len(display) <= 256:
                 result.opened_app = display
         return result
 
+
+# What a client's `observed.open` may say an `open` opened (docs/PROTOCOL.md).
+OPEN_KINDS = frozenset({"app", "folder", "url", "draft"})
 
 # Client refusals the planner can work around. Nothing was posted for any of
 # them, so another turn is safe. A safety denial, a failed post or anything
@@ -836,7 +1120,48 @@ RECOVERY_HINTS = {
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
+    "ledger_uncertain": "the client cannot say whether that step ran (it was interrupted or the outcome was partial or "
+    "its acknowledgement was lost). Read the newest screenshot: the step's effect visible means it ran, go on; "
+    "otherwise it is safe to repeat it once (a lost acknowledgement keeps its step id, so the client runs it only "
+    "if it never did; a client-reported uncertain step is a new step after a fresh capture).",
+    "ledger_not_retried": "this step failed earlier without taking effect and the client reruns it only as an "
+    "explicit retry. Read the screen and do the step another way, or repeat it once with retry so it may run.",
 }
+# Client errors that are confirmed to have posted nothing: only these make a
+# failed step retryable. Anything else (a partial input, an ambiguous failure)
+# leaves the outcome Uncertain and is never retried without a fresh capture.
+NO_EFFECT_ERRORS = frozenset(
+    {
+        "bad_command",
+        "no_target_app",
+        "stale_target",
+        "no_frame_mapping",
+        "off_target_app",
+        "element_disabled",
+        "off_target_element",
+        "background_focus",
+        "ax_focus_failed",
+        "open_not_found",
+        "open_scheme_refused",
+        "open_invalid_url",
+        "open_launch_refused",
+        "clipboard_busy",
+        "ledger_storage_failed",
+        "ledger_bad_ids",
+        "ledger_conflict",
+    }
+)
+NO_EFFECT_PREFIXES = ("scroll distance exceeds", "drive mode was not set up", "the X server lacks XInput")
+
+
+def confirmed_no_effect(error):
+    """True only for a client error that is a confirmed no-effect refusal."""
+    if not isinstance(error, str):
+        return False
+    code = error.split(":")[0].strip()
+    return code in NO_EFFECT_ERRORS or error.startswith(NO_EFFECT_PREFIXES)
+
+
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
@@ -849,10 +1174,17 @@ def _cmd_serial(cmd_id) -> int:
 
 
 def recoverable(error, mode):
-    """The planner hint for a client refusal it may recover from, else None."""
-    if not isinstance(error, str) or mode not in ("background", "dry-run"):
+    """The planner hint for a client refusal it may recover from, else None.
+    The ledger's uncertain/not-retried answers recover in every acting mode:
+    an unknown outcome is never a reason to stop the task outright."""
+    if not isinstance(error, str):
         return None
-    return RECOVERY_HINTS.get(error.split(":")[0].strip())
+    code = error.split(":")[0].strip()
+    if code in ("ledger_uncertain", "ledger_not_retried"):
+        return RECOVERY_HINTS[code]
+    if mode not in ("background", "dry-run"):
+        return None
+    return RECOVERY_HINTS.get(code)
 
 
 def client_to_session(at, frame):
@@ -863,6 +1195,11 @@ def client_to_session(at, frame):
     if not isinstance(at, (int, float)) or not isinstance(client_ts, (int, float)):
         return None
     return at + (frame.t - client_ts)
+
+
+# 026-B5: how soon after a question back to the person the next request
+# counts as the answer that continues the same task.
+FOLLOWUP_TTL_S = 60.0
 
 
 class SessionBrain(Brain):
@@ -880,6 +1217,26 @@ class SessionBrain(Brain):
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
+
+    # The sentence early_act.py puts in the private hint of a continuation run: that run's request is the person's
+    # whole spoken request.
+    SPOKEN_HINT = "The person's whole spoken request was"
+
+    def is_spoken(self) -> bool:
+        """Was this request started from speech (a push to talk run that began on a partial transcript, or its
+        continuation)? Once true it stays true: the act that says so is cleared when the final transcript comes."""
+        if not self._spoken:
+            act = getattr(self.executor.s, "early_act", None) if isinstance(self.executor, WireSink) else None
+            if (act is not None and getattr(act, "brain", None) is self) or any(
+                self.SPOKEN_HINT in h for h in self.private_hints
+            ):
+                self._spoken = True
+        return self._spoken
+
+    def amend_request(self, request: str, note: str) -> None:
+        super().amend_request(request, note)
+        if isinstance(self.executor, WireSink):
+            self.executor.request_text = request
 
     def frontmost_app(self):
         """The client's last report (client.state); None in Private mode when
@@ -967,12 +1324,12 @@ class SessionBrain(Brain):
             el["program"] = program[:64]
         return el
 
-    async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
+    async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None, rev=None):
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
             # one comes back through this method (cmd id, gate, client ack).
             # Guide mode refuses acting lines before they get a command id.
-            return await Brain._dispatch(self, cmd, timing, frame, assessment, plan)
+            return await Brain._dispatch(self, cmd, timing, frame, assessment, plan, rev)
         s = self.executor.s
         if (self.interrupted.is_set() or self.killswitch.stopped) and not self._releasing:
             self._not_run(cmd)
@@ -1002,7 +1359,7 @@ class SessionBrain(Brain):
         # (WireGate.check_pointer).
         s.pointing = (cmd_id, *self._pointing(cmd, frame))
         try:
-            await super()._dispatch(cmd, timing, frame, assessment, plan)
+            await super()._dispatch(cmd, timing, frame, assessment, plan, rev)
         finally:
             if s.preview_shown == cmd_id and s.sent_cmd_id != cmd_id:
                 # It showed where it would act but never went out (blocked,
@@ -1012,7 +1369,7 @@ class SessionBrain(Brain):
                     await s.emit("computer.safety.finished", cmd_id=cmd_id, withdrawn=True)
         timing.extra["cmd_id"] = s.cmd_id
         await self.report(timing)
-        if timing.extra.get("repeat_skipped") or timing.extra.get("skipped"):
+        if timing.extra.get("repeat_skipped") or timing.extra.get("skipped") or timing.extra.get("ledger_skipped"):
             # The repeat guard skipped it, or a stop landed while it was gated
             # and it was never sent: the stop or interrupt already in force
             # decides what happens next.
@@ -1036,11 +1393,44 @@ class SessionBrain(Brain):
                 # Waited FRAME_WAIT_S already: the run stops and says why.
                 self.print(f"  NOT SENT {cmd.raw}: the newest screenshot is too old")
                 self.killswitch.trigger(error.split(": ", 1)[1])
+            elif error and error.startswith("ledger_uncertain"):
+                # The step may have run. A fresh capture is required before
+                # the planner may repeat it, in every mode (Drive included).
+                # It is causal ordering, never a clock comparison across
+                # machines: the client stamps every frame with the highest
+                # (step, attempt) it had RECEIVED before the capture started
+                # (`after_step`, `after_attempt`, same task id). Only a frame
+                # whose stamp is at least this uncertain step and its latest
+                # dispatched attempt unlocks recovery; a frame without the
+                # stamp or without its attempt, from another task, or
+                # captured before that attempt was received never does (fail
+                # closed), whatever its timestamps say. The wait runs to its
+                # deadline and the step stays uncertain.
+                wait = min(5.0, max(1.0, self.cfg.app_response_timeout_s))
+                ex = self.executor
+                task_id = getattr(ex, "uncertain_task", None)
+                step_id = getattr(ex, "uncertain_step", None)
+                attempt = getattr(ex, "uncertain_attempt", None)
+                fresh = (
+                    await s.ring.wait_after_step(task_id, step_id, attempt, wait)
+                    if task_id and step_id and attempt is not None
+                    else None
+                )
+                if fresh is None:
+                    self.killswitch.trigger("no fresh frame after an uncertain step")
+                elif self._recoveries < MAX_RECOVERIES:
+                    self._recoveries += 1
+                    self.feedback.append(
+                        f"{cmd.raw} has an unknown outcome ({error.split(':')[0]}): {RECOVERY_HINTS['ledger_uncertain']}"
+                    )
+                else:
+                    self.killswitch.trigger("command outcome unknown")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
                 # The client refused the line and posted nothing: tell the
                 # planner why and let it try another way on the next turn.
                 self._recoveries += 1
-                self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
+                what = "was not retried" if error and error.startswith("ledger_not_retried") else "did not run"
+                self.feedback.append(f"{cmd.raw} {what} ({error.split(':')[0]}): {hint}")
             else:
                 self.killswitch.trigger("command failed or denied")
         elif cmd.verb == "note":
@@ -1109,10 +1499,18 @@ class SessionBrain(Brain):
         return True
 
     async def report(self, timing):
+        cmd_id = timing.extra.get("cmd_id")
+        if cmd_id is None:
+            # Refused in the brain before it got a command id (a system
+            # shortcut in Background mode, guide mode, a drawing past its
+            # limit): the client never ran it, so there is nothing to time.
+            # Outside dry-run such a line still gets an app-response watcher,
+            # and report_updates used to crash the task here (public #1226).
+            return
         c = timing.clocks()
         await self.executor.s.emit(
             "clock.report",
-            cmd_id=timing.extra["cmd_id"],
+            cmd_id=cmd_id,
             obs=c["observation"],
             net=c["transport"],
             inf=c["inference"],
@@ -1132,13 +1530,26 @@ class SessionBrain(Brain):
                 await self.report(t)
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
-    async def _turn(self, turn):
-        result = await super()._turn(turn)
+    async def run(self, task):
+        """026-B5 review round 2: a question back keeps the conversation
+        going. WireSink emitted the question with its question_id and opened
+        the one binding window; the task stays active (not done) until the
+        person answers through that exact follow-up recording, which starts
+        the same task again with origin follow_up."""
+        sink = self.executor
+        sink.request_text = task
+        sink.awaiting_answer = False
+        result = await super().run(task)
+        self.awaiting_answer = result.status == "asked" and bool(sink.awaiting_answer)
+        if sink.awaiting_answer and not self.awaiting_answer:
+            # A question line went out but the turn did not end as asked:
+            # nothing may claim that window.
+            sink.s.followup_cancel_all("the question did not end the turn")
         await self.report_updates()
         return result
 
-    async def run(self, task):
-        result = await super().run(task)
+    async def _turn(self, turn):
+        result = await super()._turn(turn)
         await self.report_updates()
         return result
 
@@ -1146,16 +1557,41 @@ class SessionBrain(Brain):
         frame = self.ring.newest()
         if not frame or not lines:
             raise ValueError("need a frame and at least one command")
-        table = self.elements.for_frame(frame.width, frame.height) if self.elements else None
+        if any("\n" in line or "\r" in line for line in lines):
+            raise ValueError("invalid command batch")
+        # The table read for this frame, as a planner turn waits for it
+        # (BrainLoop._turn): the client sends it just after the frame.
+        table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
         commands = [parse_line(line, width=frame.width, height=frame.height, elements=table) for line in lines]
-        if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
+        if any(not isinstance(c, Command) for c in commands):
             raise ValueError("invalid command batch")
         self.task = task
+        # Keys an earlier act holds down turn these lines into chords, as in a turn.
+        self._planned_held = set(self.gate.held)
         async with self.acting():
             try:
-                for i, cmd in enumerate(commands, 1):
+                for i, line in enumerate(lines, 1):
+                    # One frame and one table for this line's parsing, safety
+                    # check and dispatch: an earlier line of the batch may have
+                    # opened a dialog or resized the screen, and the newest
+                    # frame and its matching table must describe the same
+                    # controls the line is assessed and sent against.
+                    current = self.ring.newest() or frame
+                    self.table = (
+                        await self.elements.wait_for(current.seq, current.width, current.height)
+                        if self.elements
+                        else None
+                    )
+                    # The gate names what a pixel click lands on from this
+                    # table (`_plan`, then the name and dialog floors). A
+                    # direct command has no task words for the offline
+                    # decider to score, so without it a click on Send ran as
+                    # an ordinary click (public #1573).
+                    cmd = parse_line(line, width=current.width, height=current.height, elements=self.table)
+                    if not isinstance(cmd, Command):
+                        raise ValueError("invalid command batch")
                     t = self.clock.now()
-                    await self._dispatch(cmd, ActionTiming(1, i, cmd.raw, frame.t, t, t, t, t), frame)
+                    await self._dispatch(cmd, ActionTiming(1, i, cmd.raw, current.t, t, t, t, t), current)
                     last = self.timings[-1].extra
                     if self.interrupted.is_set() or last["verdict"] == "deny" and not last.get("soft"):
                         break

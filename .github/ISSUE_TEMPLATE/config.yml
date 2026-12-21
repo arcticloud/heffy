@@ -1,0 +1,15 @@
+{
+  "blank_issues_enabled": false,
+  "contact_links": [
+    {
+      "name": "Report a security problem privately",
+      "url": "https://github.com/arcticloud/heffy/security/advisories/new",
+      "about": "Please do not open a public issue for security problems. See SECURITY.md."
+    },
+    {
+      "name": "Read the contributor guide",
+      "url": "https://github.com/arcticloud/heffy/blob/main/CONTRIBUTING.md",
+      "about": "Setup, tests, labels and the safety rules every change must keep."
+    }
+  ]
+}

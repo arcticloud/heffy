@@ -46,7 +46,14 @@ pub enum ConnectReq {
 impl std::fmt::Debug for ConnectReq {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ConnectReq::Check { target, vendor, model, base_url, key, ping } => f
+            ConnectReq::Check {
+                target,
+                vendor,
+                model,
+                base_url,
+                key,
+                ping,
+            } => f
                 .debug_struct("Check")
                 .field("target", target)
                 .field("vendor", vendor)
@@ -75,7 +82,10 @@ pub struct Checked {
 #[derive(Debug, PartialEq)]
 pub enum ConnectMsg {
     /// The request this answers (the key left out) and what was found.
-    Checked { req: ConnectReq, result: Checked },
+    Checked {
+        req: ConnectReq,
+        result: Checked,
+    },
     Accounts(Result<std::collections::BTreeMap<String, String>, String>),
     Models(Result<std::collections::BTreeMap<String, Vec<ModelEntry>>, String>),
     Local(Result<std::collections::BTreeMap<String, LocalServer>, String>),
@@ -90,11 +100,26 @@ pub trait ConnectPort {
 pub fn args(req: &ConnectReq) -> Result<Vec<String>, String> {
     let mut a = vec!["connect".to_string()];
     match req {
-        ConnectReq::Check { vendor, model, base_url, ping, .. } => {
-            const VENDORS: &[&str] =
-                &["openrouter", "openai", "anthropic", "gemini", "deepseek", "groq", "openai-compatible", "ollama", "lmstudio"];
+        ConnectReq::Check {
+            vendor,
+            model,
+            base_url,
+            ping,
+            ..
+        } => {
+            const VENDORS: &[&str] = &[
+                "openrouter",
+                "openai",
+                "anthropic",
+                "gemini",
+                "deepseek",
+                "groq",
+                "openai-compatible",
+                "ollama",
+                "lmstudio",
+            ];
             if !VENDORS.contains(&vendor.as_str()) {
-                return Err(format!("Heffy cannot check {vendor}."));
+                return Err("Heffy cannot check this provider.".into());
             }
             a.extend(["check".into(), "--vendor".into(), vendor.clone()]);
             let m = model.trim();
@@ -122,7 +147,9 @@ pub fn args(req: &ConnectReq) -> Result<Vec<String>, String> {
 
 fn capital(s: &str) -> String {
     let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
 }
 
 /// One check's JSON (`connect.check`).
@@ -171,7 +198,7 @@ impl ConnectWorker {
                     }
                 }
             })
-            .map_err(|e| format!("cannot start the model check thread: {e}"))?;
+            .map_err(|e| format!("Heffy could not start its model check: {e}."))?;
         Ok(ConnectWorker { tx })
     }
 }
@@ -189,18 +216,45 @@ fn handle(req: ConnectReq) -> ConnectMsg {
     };
     let out = args(&req).and_then(|a| run(&a, key.as_ref()));
     match req {
-        ConnectReq::Check { target, vendor, model, base_url, ping, .. } => {
+        ConnectReq::Check {
+            target,
+            vendor,
+            model,
+            base_url,
+            ping,
+            ..
+        } => {
             let result = match out.and_then(|o| parse_check(&o)) {
                 Ok(r) => r,
-                Err(why) => Checked { ok: false, problem: Some("other".into()), message: why, models: Vec::new() },
+                Err(why) => Checked {
+                    ok: false,
+                    problem: Some("other".into()),
+                    message: why,
+                    models: Vec::new(),
+                },
             };
             log(&format!(
                 "connect: {vendor}{} {}",
-                if model.is_empty() { String::new() } else { format!(":{model}") },
-                if result.ok { "ok".into() } else { result.problem.clone().unwrap_or_default() }
+                if model.is_empty() {
+                    String::new()
+                } else {
+                    format!(":{model}")
+                },
+                if result.ok {
+                    "ok".into()
+                } else {
+                    result.problem.clone().unwrap_or_default()
+                }
             ));
             ConnectMsg::Checked {
-                req: ConnectReq::Check { target, vendor, model, base_url, key: None, ping },
+                req: ConnectReq::Check {
+                    target,
+                    vendor,
+                    model,
+                    base_url,
+                    key: None,
+                    ping,
+                },
                 result,
             }
         }
@@ -208,7 +262,8 @@ fn handle(req: ConnectReq) -> ConnectMsg {
         ConnectReq::Models => ConnectMsg::Models(out.and_then(|o| parse_models(&o))),
         ConnectReq::Login => ConnectMsg::LoggedIn(out.and_then(|o| map_of(&o))),
         ConnectReq::Local => ConnectMsg::Local(out.and_then(|o| {
-            serde_json::from_str::<std::collections::BTreeMap<String, LocalServer>>(o.trim()).map_err(|_| BROKEN.to_string())
+            serde_json::from_str::<std::collections::BTreeMap<String, LocalServer>>(o.trim())
+                .map_err(|_| BROKEN.to_string())
         })),
     }
 }
@@ -221,7 +276,8 @@ fn map_of(out: &str) -> Result<std::collections::BTreeMap<String, String>, Strin
 /// job, its environment the brain's allow list plus the one key.
 fn run(args: &[String], key: Option<&(String, Secret)>) -> Result<String, String> {
     let exe = std::env::current_exe().unwrap_or_default();
-    let launcher = Launcher::find(&exe).ok_or("The brain is missing, so Heffy cannot check the model. Reinstall Heffy.")?;
+    let launcher =
+        Launcher::find(&exe).ok_or("The brain is missing, so Heffy cannot check the model. Reinstall Heffy.")?;
     let mut cmd = Command::new(&launcher.program);
     cmd.args(&launcher.prefix)
         .args(args)
@@ -235,7 +291,7 @@ fn run(args: &[String], key: Option<&(String, Secret)>) -> Result<String, String
     }
     let _held = launcher.pin()?;
     let (mut child, _job) = heffy_windows::brain::spawn_contained(&mut cmd, CREATE_NO_WINDOW)
-        .map_err(|e| format!("Could not run the brain ({}): {e}", launcher.program.display()))?;
+        .map_err(|e| format!("Heffy could not run its brain: {e}."))?;
     let mut out = String::new();
     if let Some(stdout) = child.stdout.take() {
         let _ = stdout.take(MAX_OUTPUT).read_to_string(&mut out);
@@ -252,7 +308,10 @@ pub fn env(
 ) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     let mut e = crate::brainhost::helper_env(base, &heffy_windows::win::system_dirs());
     if let Some((name, value)) = key {
-        let ok = name.ends_with("_API_KEY") && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+        let ok = name.ends_with("_API_KEY")
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
         if ok && !value.trim().is_empty() {
             e.push((name.into(), value.trim().into()));
         }
@@ -290,10 +349,22 @@ mod tests {
         assert!(args(&check("evil", "", "", true)).is_err());
         assert!(args(&check("openai", "--config=x", "", true)).is_err());
         assert!(args(&check("openai", "a b", "", true)).is_err());
-        assert_eq!(args(&check("ollama", "", "", false)).unwrap(), ["connect", "check", "--vendor", "ollama", "--no-ping"]);
+        assert_eq!(
+            args(&check("ollama", "", "", false)).unwrap(),
+            ["connect", "check", "--vendor", "ollama", "--no-ping"]
+        );
         let c = args(&check("openai-compatible", "m", "https://api.example.com/v1/", true)).unwrap();
-        assert_eq!(c[c.len() - 2..], ["--base-url".to_string(), "https://api.example.com/v1".to_string()]);
-        for bad in ["http://api.example.com/v1", "https://u:p@x.example/v1", "https://x.example/v1?key=1", "", "-x"] {
+        assert_eq!(
+            c[c.len() - 2..],
+            ["--base-url".to_string(), "https://api.example.com/v1".to_string()]
+        );
+        for bad in [
+            "http://api.example.com/v1",
+            "https://u:p@x.example/v1",
+            "https://x.example/v1?key=1",
+            "",
+            "-x",
+        ] {
             assert!(args(&check("openai-compatible", "m", bad, true)).is_err(), "{bad}");
         }
         assert!(args(&check("openai-compatible", "m", "http://127.0.0.1:8000/v1", true)).is_ok());
@@ -328,12 +399,21 @@ mod tests {
         let key = ("GROQ_API_KEY".to_string(), Secret::from(" gsk-1 \n"));
         let e = env(base.clone(), Some(&key));
         let names: Vec<String> = e.iter().map(|(k, _)| k.to_string_lossy().to_uppercase()).collect();
-        for gone in ["HTTPS_PROXY", "ANTHROPIC_API_KEY", "HEFFY_OPENAI_BASE_URL", "HEFFY_OWNER_TOKEN"] {
+        for gone in [
+            "HTTPS_PROXY",
+            "ANTHROPIC_API_KEY",
+            "HEFFY_OPENAI_BASE_URL",
+            "HEFFY_OWNER_TOKEN",
+        ] {
             assert!(!names.contains(&gone.to_string()), "{gone}");
         }
         assert!(e.iter().any(|(k, v)| k == "GROQ_API_KEY" && v == "gsk-1"));
         let bad = ("PATH".to_string(), Secret::from("x"));
-        assert_eq!(env(base, Some(&bad)).iter().filter(|(k, _)| k == "PATH").count(), 1, "only a key name is added");
+        assert_eq!(
+            env(base, Some(&bad)).iter().filter(|(k, _)| k == "PATH").count(),
+            1,
+            "only a key name is added"
+        );
     }
 
     #[test]

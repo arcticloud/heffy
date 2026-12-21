@@ -18,6 +18,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use heffy_client_core::owner::{self, Place};
+
 /// How long a brain may take to listen. Its first start can be slow while
 /// Windows scans the files; the Start menu entry waits as long.
 pub const START_WAIT: Duration = Duration::from_secs(60);
@@ -131,7 +133,8 @@ pub(crate) fn python_code(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// The brain command `heffy-brain.cmd` runs, on `addr`.
-pub fn command(python: &Path, addr: SocketAddr) -> Command {
+/// `token`: the owner token the brain proves to this client.
+pub fn command(python: &Path, addr: SocketAddr, token: &str) -> Command {
     let mut cmd = Command::new(python);
     // -I: isolated, so user site-packages, PYTHONPATH and PYTHONUSERBASE
     // cannot load code into the brain (as heffy-brain.cmd).
@@ -139,11 +142,22 @@ pub fn command(python: &Path, addr: SocketAddr) -> Command {
         .arg(addr.ip().to_string())
         .arg("--port")
         .arg(addr.port().to_string())
+        // The brain keeps the shell's keys (the planner's key lives there),
+        // but uses a hosted safety checker or speech-to-text only when the
+        // user named one (config file, HEFFY_DECIDER / _STT): a key
+        // in the environment alone never sends anything to its company.
+        .arg("--only-named-hosted")
         // The brain exits when its stdin closes: when this client exits,
         // even if it crashes, so no brain outlives the run.
         .env("HEFFY_EXIT_WITH_APP", "1")
         // A brain given an owner token serves only the app holding it.
-        .env_remove("HEFFY_OWNER_TOKEN");
+        // The brain reads it once and removes it from its environment.
+        .env(owner::TOKEN_ENV, token)
+        // The token is authentication only, not the desktop app's config
+        // trust mode: the user's configured planner, decider and speech
+        // service from their config file stay in force (HEFFY_APP_KEYS is
+        // set by the desktop app alone).
+        .env_remove("HEFFY_APP_KEYS");
     cmd
 }
 
@@ -332,6 +346,18 @@ pub struct Job {
     handle: usize,
 }
 
+#[cfg(not(windows))]
+impl Job {
+    pub fn contains(&self, _pid: u32) -> bool {
+        false
+    }
+}
+
+#[cfg(not(windows))]
+impl Drop for Job {
+    fn drop(&mut self) {}
+}
+
 /// Spawn `cmd` inside a new kill-on-close [`Job`]. `creation_flags` are the
 /// Windows process creation flags (`CREATE_NO_WINDOW`, ...); ignored
 /// elsewhere. The process starts suspended and runs only once it is in the
@@ -461,7 +487,14 @@ mod job_win {
     }
     #[link(name = "iphlpapi")]
     unsafe extern "system" {
-        fn GetExtendedTcpTable(table: *mut c_void, size: *mut u32, order: i32, af: u32, class: i32, reserved: u32) -> u32;
+        fn GetExtendedTcpTable(
+            table: *mut c_void,
+            size: *mut u32,
+            order: i32,
+            af: u32,
+            class: i32,
+            reserved: u32,
+        ) -> u32;
     }
 
     fn complete_table(words: &[u32], af: u32) -> std::io::Result<()> {
@@ -471,7 +504,10 @@ mod job_win {
         {
             return Ok(());
         }
-        Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "incomplete TCP table"))
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "incomplete TCP table",
+        ))
     }
 
     // ERROR_NOT_SUPPORTED is the only case in which we can omit IPv6.
@@ -509,29 +545,39 @@ mod job_win {
 
     /// Only a unique established row with the server as the local endpoint
     /// and our client as the remote endpoint can authenticate this socket.
-    pub(super) fn verified(client: std::net::SocketAddr, server: std::net::SocketAddr, ours: &dyn Fn(u32) -> bool) -> bool {
+    pub(super) fn verified(
+        client: std::net::SocketAddr,
+        server: std::net::SocketAddr,
+        ours: &dyn Fn(u32) -> bool,
+    ) -> bool {
         use std::net::SocketAddr;
         let (af, width) = if server.is_ipv4() { (AF_INET, 6) } else { (AF_INET6, 14) };
         let Ok(t) = tcp_table(af, TCP_TABLE_OWNER_PID_CONNECTIONS) else {
             return false;
         };
         let port = |word: u32| u16::from_be(word as u16);
-        let mut matches = t[1..].chunks_exact(width).take(t[0] as usize).filter(|r| {
-            match (server, client) {
+        let mut matches = t[1..]
+            .chunks_exact(width)
+            .take(t[0] as usize)
+            .filter(|r| match (server, client) {
                 (SocketAddr::V4(s), SocketAddr::V4(c)) => {
                     r[0] == MIB_TCP_STATE_ESTAB
-                        && port(r[2]) == s.port() && port(r[4]) == c.port()
-                        && r[1].to_ne_bytes() == s.ip().octets() && r[3].to_ne_bytes() == c.ip().octets()
+                        && port(r[2]) == s.port()
+                        && port(r[4]) == c.port()
+                        && r[1].to_ne_bytes() == s.ip().octets()
+                        && r[3].to_ne_bytes() == c.ip().octets()
                 }
                 (SocketAddr::V6(s), SocketAddr::V6(c)) => {
                     r[12] == MIB_TCP_STATE_ESTAB
-                        && port(r[5]) == s.port() && port(r[11]) == c.port()
-                        && r[4] == s.scope_id() && r[10] == c.scope_id()
-                        && ipv6(&r[..4]) == *s.ip() && ipv6(&r[6..10]) == *c.ip()
+                        && port(r[5]) == s.port()
+                        && port(r[11]) == c.port()
+                        && r[4] == s.scope_id()
+                        && r[10] == c.scope_id()
+                        && ipv6(&r[..4]) == *s.ip()
+                        && ipv6(&r[6..10]) == *c.ip()
                 }
                 _ => false,
-            }
-        });
+            });
         matches.next().is_some_and(|r| ours(r[width - 1])) && matches.next().is_none()
     }
 
@@ -547,9 +593,11 @@ mod job_win {
     /// port, remote address (16), scope, port, state, pid.
     fn v6_rows(t: &[u32]) -> impl Iterator<Item = (std::net::Ipv6Addr, u16, u32)> + '_ {
         let n = t.first().copied().unwrap_or(0) as usize;
-        t.get(1..).unwrap_or(&[]).chunks_exact(14).take(n).map(|row| {
-            (ipv6(&row[..4]), u16::from_be(row[5] as u16), row[13])
-        })
+        t.get(1..)
+            .unwrap_or(&[])
+            .chunks_exact(14)
+            .take(n)
+            .map(|row| (ipv6(&row[..4]), u16::from_be(row[5] as u16), row[13]))
     }
 
     pub(super) fn listeners(addr: std::net::SocketAddr) -> std::io::Result<Vec<super::Listener>> {
@@ -619,7 +667,11 @@ mod job_win {
         assert!(complete_table(&[1, 0, 0, 0, 0, 0, 0], AF_INET6).is_err());
         assert!(complete_table(&[0], AF_INET6).is_ok());
         assert!(dual_stack(Err(std::io::Error::from_raw_os_error(5))).is_err());
-        assert!(dual_stack(Err(std::io::Error::from_raw_os_error(50))).unwrap().is_empty());
+        assert!(
+            dual_stack(Err(std::io::Error::from_raw_os_error(50)))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     /// S7e: a listener on the any-address is told apart from one on the
@@ -687,7 +739,10 @@ mod job_win {
         // A job holds its process and nothing else.
         let job = super::Job::new().unwrap();
         assert!(!job.contains(std::process::id()));
-        let mut child = std::process::Command::new("cmd.exe").args(["/c", "ping -n 3 127.0.0.1 >NUL"]).spawn().unwrap();
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/c", "ping -n 3 127.0.0.1 >NUL"])
+            .spawn()
+            .unwrap();
         assert!(job.assign(&child));
         assert!(job.contains(child.id()));
         let _ = child.kill();
@@ -765,22 +820,73 @@ fn describe(status: ExitStatus) -> String {
     }
 }
 
-/// Before a run: if nothing listens at `url` and this client is the one in
-/// an install, start the bundled brain. `Ok(None)` when a brain (or anything
-/// else) already listens, or there is no bundled brain: the run then
-/// connects, or says it cannot reach the brain, as before.
-pub fn ensure(url: &str, exe: &Path, wait: Duration) -> Result<Option<StartedBrain>, String> {
+/// The brain a real run talks to.
+pub struct Ensured {
+    /// The brain this run started; dropping it stops the brain.
+    pub started: Option<StartedBrain>,
+    /// Where to connect: the asked URL, or the next free port when another
+    /// program holds the asked one.
+    pub url: String,
+    /// The token the brain must prove (None: a brain this run did not start).
+    pub owner_token: Option<String>,
+}
+
+/// How long one probe of the brain port may take.
+const PROBE_WAIT: Duration = Duration::from_secs(1);
+
+/// Before a run. A launcher (the Start menu entry) that started a brain for
+/// `url` gave its token in the environment: while something listens there,
+/// that brain must prove it. Otherwise,
+/// in an install, start the bundled brain with a fresh owner token when
+/// nothing listens at `url`, or on the next free port when another program
+/// (not a heffy brain) holds it. A heffy brain someone else runs is
+/// used as it is, unverified. Outside an install nothing is started.
+pub fn ensure(url: &str, exe: &Path, wait: Duration) -> Result<Ensured, String> {
+    ensure_with(url, exe, wait, owner::from_env(url))
+}
+
+/// [`ensure`] with the launcher's token for `url` (None: no launcher).
+pub fn ensure_with(url: &str, exe: &Path, wait: Duration, launcher: Option<String>) -> Result<Ensured, String> {
+    let unverified = || Ensured {
+        started: None,
+        url: url.to_string(),
+        owner_token: None,
+    };
     let addr = heffy_client_core::transport::loopback_addr(url)?;
-    if listening(addr) {
-        return Ok(None);
+    // The launcher's brain, while it still listens. If it has gone (its
+    // window was closed), start our own below with a fresh token, as when no
+    // launcher was involved.
+    if let Some(token) = launcher
+        && listening(addr)
+    {
+        return Ok(Ensured {
+            owner_token: Some(token),
+            ..unverified()
+        });
     }
     let Some(python) = trusted_bundled_python(exe, dev_run(), &crate::trust::only_trusted_can_write)? else {
-        return Ok(None);
+        return Ok(unverified());
     };
-    eprintln!("No brain is running at {addr}: starting the bundled brain. It stops when this run ends.");
     #[cfg(windows)]
-    let _held = (!dev_run()).then(|| crate::trust::pin_program(&python, true)).transpose()?;
-    StartedBrain::start(command(&python, addr), addr, wait).map(Some)
+    let _held = (!dev_run())
+        .then(|| crate::trust::pin_program(&python, true))
+        .transpose()?;
+    match owner::place(addr, &|a| owner::listener(a, PROBE_WAIT))? {
+        Place::Use(_) => Ok(unverified()),
+        Place::Start { addr, moved } => {
+            if let Some(note) = moved {
+                eprintln!("{note}");
+            }
+            eprintln!("Starting the bundled brain on {addr}. It stops when this run ends.");
+            let token = owner::random_hex()?;
+            let started = StartedBrain::start(command(&python, addr, &token), addr, wait)?;
+            Ok(Ensured {
+                started: Some(started),
+                url: owner::url(addr),
+                owner_token: Some(token),
+            })
+        }
+    }
 }
 
 /// The hint added to "cannot reach the brain" when this client did not
@@ -815,6 +921,7 @@ mod tests {
     /// S11f: the paths the checks use are the ones the Heffy installer lays
     /// out: `<install>\bin\heffy.exe` and `<install>\brain\python\python.exe`,
     /// and that brain is one of the app's own images.
+    #[cfg(windows)]
     #[test]
     fn the_checks_use_the_layout_the_installer_makes() {
         let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging");
@@ -927,7 +1034,7 @@ mod tests {
     #[test]
     fn the_command_is_heffy_brain_cmd_on_the_clients_port() {
         let addr: SocketAddr = "127.0.0.1:8799".parse().unwrap();
-        let cmd = command(Path::new("python.exe"), addr);
+        let cmd = command(Path::new("python.exe"), addr, &"a".repeat(64));
         let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(
             args,
@@ -940,12 +1047,16 @@ mod tests {
                 "--host",
                 "127.0.0.1",
                 "--port",
-                "8799"
+                "8799",
+                "--only-named-hosted"
             ]
         );
         let envs: Vec<_> = cmd.get_envs().collect();
         assert!(envs.contains(&("HEFFY_EXIT_WITH_APP".as_ref(), Some("1".as_ref()))));
-        assert!(envs.contains(&("HEFFY_OWNER_TOKEN".as_ref(), None)));
+        let token = "a".repeat(64);
+        assert!(envs.contains(&("HEFFY_OWNER_TOKEN".as_ref(), Some(token.as_ref()))));
+        // Owner authentication only: never the desktop app's config trust mode.
+        assert!(envs.contains(&("HEFFY_APP_KEYS".as_ref(), None)));
     }
 
     #[test]
@@ -955,12 +1066,32 @@ mod tests {
         assert!(
             ensure(&format!("ws://{addr}/v1/session"), exe, START_WAIT)
                 .unwrap()
+                .started
                 .is_none()
         );
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("ws://{}/v1/session", listener.local_addr().unwrap());
-        assert!(ensure(&url, exe, START_WAIT).unwrap().is_none());
+        let ensured = ensure(&url, exe, START_WAIT).unwrap();
+        assert!(ensured.started.is_none() && ensured.owner_token.is_none());
+        assert_eq!(ensured.url, url);
         assert!(ensure("ws://example.com:8765/v1/session", exe, START_WAIT).is_err());
+    }
+
+    #[test]
+    fn a_launcher_token_is_used_only_while_its_brain_listens() {
+        let exe = Path::new("heffy-windows.exe");
+        let token = Some("a".repeat(64));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/v1/session", listener.local_addr().unwrap());
+        let ensured = ensure_with(&url, exe, START_WAIT, token.clone()).unwrap();
+        assert_eq!(ensured.owner_token, token, "the launcher's brain proves its token");
+        // The launcher's brain has gone: the token is not offered to whatever
+        // comes next; the run goes on as if no launcher were involved (here
+        // outside an install, so nothing starts and nothing is verified).
+        // (Port 1: nothing listens there, and no other test can take it.)
+        let gone = "ws://127.0.0.1:1/v1/session";
+        let ensured = ensure_with(gone, exe, START_WAIT, token).unwrap();
+        assert!(ensured.started.is_none() && ensured.owner_token.is_none());
     }
 
     #[test]

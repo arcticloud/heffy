@@ -1635,10 +1635,25 @@ mod tests {
 
     #[test]
     fn draw_lines_are_told_apart_from_input_lines() {
-        for l in ["box 1 2 3 4", "rect 1 2 3 4", "clear", "answer \"x\"", "Answer hi", "pen 1 1 2 2", "text 1 2 \"a\""] {
+        for l in [
+            "box 1 2 3 4",
+            "rect 1 2 3 4",
+            "clear",
+            "answer \"x\"",
+            "Answer hi",
+            "pen 1 1 2 2",
+            "text 1 2 \"a\"",
+        ] {
             assert!(is_draw_line(l), "{l}");
         }
-        for l in ["click 10 20", "type \"box\"", "point 3 4", "press enter", "", "boxes 1 2"] {
+        for l in [
+            "click 10 20",
+            "type \"box\"",
+            "point 3 4",
+            "press enter",
+            "",
+            "boxes 1 2",
+        ] {
             assert!(!is_draw_line(l), "{l}");
         }
     }
@@ -1648,9 +1663,15 @@ mod tests {
         // Frame 1000 px wide showing a 2000 px region that starts at x = -1920.
         let point = |x: f64, y: f64| (-1920.0 + x * 2.0, 100.0 + y * 2.0);
         let m = |l: &str| map_line(l, point, (2.0, 2.0)).unwrap();
-        assert_eq!(m("box 10 20 30 40 \"Save, now\" color=red keep @a"), "box -1900 140 60 80 \"Save, now\" color=red keep @a");
+        assert_eq!(
+            m("box 10 20 30 40 \"Save, now\" color=red keep @a"),
+            "box -1900 140 60 80 \"Save, now\" color=red keep @a"
+        );
         assert_eq!(m("circle 5 5 10"), "circle -1910 110 20");
-        assert_eq!(m("arrow 0 0 10, 10 \"here\" straight"), "arrow -1920 100 -1900 120 \"here\" straight");
+        assert_eq!(
+            m("arrow 0 0 10, 10 \"here\" straight"),
+            "arrow -1920 100 -1900 120 \"here\" straight"
+        );
         assert_eq!(m("step 3 10 10 \"Open\""), "step 3 -1900 120 \"Open\"");
         assert_eq!(m("pen 10 10 5 -5 0 3"), "pen -1900 120 10 -10 0 6");
         assert_eq!(m("stroke 0 0 1 1 2 0"), "stroke -1920 100 -1918 102 -1916 100");
@@ -1661,7 +1682,10 @@ mod tests {
         assert_eq!(m("erase @a"), "erase @a");
         assert_eq!(m("clear"), "clear");
         // A size never maps to nothing.
-        assert_eq!(map_line("box 1 1 1 1", |x, y| (x, y), (0.4, 0.4)).unwrap(), "box 1 1 1 1");
+        assert_eq!(
+            map_line("box 1 1 1 1", |x, y| (x, y), (0.4, 0.4)).unwrap(),
+            "box 1 1 1 1"
+        );
         assert!(map_line("box 1 2", point, (2.0, 2.0)).is_err());
     }
 }
