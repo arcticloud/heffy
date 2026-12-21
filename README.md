@@ -33,6 +33,8 @@
 
 **English** · [Русский](docs/i18n/README.ru.md) · [Español](docs/i18n/README.es.md) · [Português (Brasil)](docs/i18n/README.pt-BR.md) · [Deutsch](docs/i18n/README.de.md) · [Français](docs/i18n/README.fr.md) · [简体中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [हिन्दी](docs/i18n/README.hi.md) · [العربية](docs/i18n/README.ar.md)
 
+> **Heffy is early, and we are building it in the open.** Simple requests like opening an app work today, but longer tasks still trip it up, and it is not always fast. Try it, tell us in [Issues](https://github.com/arcticloud/heffy/issues) where it got stuck, and let’s make it better together.
+
 <a href="https://go.cloudroom.dev/ua5012bd06"><img src="docs/assets/cloudroom.png" width="40" height="40" align="left" alt="Cloudroom logo"></a> **Built with [Cloudroom](https://go.cloudroom.dev/ua5012bd06).** The agents that write Heffy’s code run in Cloudroom: open-source cloud agents with any model, any harness and any subscription.
 <br clear="left">
 
