@@ -278,6 +278,21 @@ def match(
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
+    found = _match_once(text, last_scroll=last_scroll, now=now, platform=platform, app=app)
+    if found is not None:
+        return found
+    return _match_repeated_open(text, platform=platform, app=app)
+
+
+def _match_once(
+    text: str,
+    *,
+    last_scroll: tuple[float, int, int] | None = None,
+    now: float | None = None,
+    platform: str | None = None,
+    app: str | None = None,
+) -> Intent | None:
+    """One request in the English grammar or the phrase tables (no repeat split)."""
     found = _match_en(text, last_scroll=last_scroll, now=now, platform=platform, app=app)
     if found is not None and found.kind != "open":
         return found
@@ -303,6 +318,66 @@ def match(
             return data
         first = first or data
     return found or first
+
+
+_QUOTE_MARKS = frozenset("\"'\u201c\u201d\u2018\u2019\u00ab\u00bb\u201e\u300c\u300d\u300e\u300f")
+_TERMINAL_MARKS = " .!?\u2026\u3002\uff01\uff1f"
+_REPEATED_OPEN_APPS = frozenset(
+    {"edge", "microsoft edge", "chrome", "google chrome", "firefox", "notepad", "calculator", "paint"}
+)
+_REPEATED_OPEN_VERBS = (
+    "open",
+    "\u043e\u0442\u043a\u0440\u043e\u0439",
+    "\u043e\u0442\u043a\u0440\u044b\u0442\u044c",
+    "\u0437\u0430\u043f\u0443\u0441\u0442\u0438",
+    "\u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u044c",
+)
+
+
+def _known_repeated_app(name: str) -> bool:
+    return name.casefold() in _REPEATED_OPEN_APPS
+
+
+def _repeated_open_intent(clause: str, *, platform: str | None, app: str | None) -> Intent | None:
+    if any(q in clause for q in _QUOTE_MARKS):
+        return None
+    head = clause.lstrip().casefold()
+    verb = next((v for v in _REPEATED_OPEN_VERBS if head.startswith(v)), None)
+    if verb is None or (len(head) > len(verb) and not head[len(verb)].isspace()):
+        return None
+    found = _match_once(clause, platform=platform, app=app)
+    if found is None or found.kind != "open" or found.lang not in ("en", "ru"):
+        return None
+    text = found.text.strip()
+    if not text or SCHEME.match(text) or not launchable(text) or not _known_repeated_app(text):
+        return None
+    if _TASKY.search(text) or _ARTICLE.match(text):
+        return None
+    return found
+
+
+def _match_repeated_open(text: str, *, platform: str | None, app: str | None) -> Intent | None:
+    """Exactly two identical simple known-app opens joined by one comma:
+    "Открой Эдж, открой Эдж." or "Open Edge, open Edge." Case and terminal
+    punctuation may differ. Both clauses are parsed on their own; anything
+    else (links, quotes, unknown names, tasks, extra words) returns None."""
+    s = text.strip()
+    if s.count(",") != 1 or any(q in s for q in _QUOTE_MARKS):
+        return None
+    left, right = (part.strip() for part in s.split(",", 1))
+    left = left.rstrip(_TERMINAL_MARKS).strip()
+    right = right.rstrip(_TERMINAL_MARKS).strip()
+    if not left or not right:
+        return None
+    if " ".join(left.split()).casefold() != " ".join(right.split()).casefold():
+        return None
+    first = _repeated_open_intent(left, platform=platform, app=app)
+    second = _repeated_open_intent(right, platform=platform, app=app)
+    if first is None or second is None:
+        return None
+    if first.text.strip().casefold() != second.text.strip().casefold():
+        return None
+    return first
 
 
 def _scheme_residue(text: str) -> bool:

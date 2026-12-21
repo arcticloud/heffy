@@ -210,6 +210,30 @@ pub fn launch_matches(request: &str, target: &str) -> bool {
             None => break,
         }
     }
+    if let Some((first, second)) = request.split_once(',') {
+        if matches!(
+            target.to_ascii_lowercase().as_str(),
+            "edge" | "microsoft edge" | "chrome" | "google chrome" | "firefox" | "notepad" | "calculator" | "paint"
+        ) && !second.contains(',')
+        {
+            let normalized = |s: &str| {
+                let s = s.trim();
+                if s.contains(['"', '\'', '“', '”', '‘', '’', '„']) {
+                    return None;
+                }
+                Some(s.trim_end_matches(['.', '!', '?']).trim_end().to_lowercase())
+            };
+            if let (Some(a), Some(b)) = (normalized(first), normalized(second)) {
+                if a == b && !a.is_empty() && launch_matches_single(&a, target) && launch_matches_single(&b, target) {
+                    return true;
+                }
+            }
+        }
+    }
+    launch_matches_single(request, target)
+}
+
+fn launch_matches_single(request: &str, target: &str) -> bool {
     let Some((verb, words)) = request.split_once(char::is_whitespace) else {
         return false;
     };
@@ -581,6 +605,11 @@ mod tests {
             ("Please open the Downloads folder!", "Downloads"),
             ("open example.com.", "https://example.com"),
             ("open \"https://example.com/A?a=B\"", "https://example.com/A?a=B"),
+            ("Открой Эдж, открой Эдж.", "Microsoft Edge"),
+            ("open Edge, open Edge.", "Edge"),
+            ("open edge", "edge"),
+            ("open Edge, please", "Edge"),
+            ("open Chrome, open Chrome?", "Chrome"),
         ] {
             assert!(launch_matches(request, target), "{request} {target}");
         }
@@ -592,6 +621,16 @@ mod tests {
             ("open https://example.com/A", "https://example.com/a"),
             ("open Edge", "Notepad"),
             ("search for example.com", "https://example.com"),
+            ("open Terminal, open Terminal.", "Terminal"),
+            ("open Terminal, open Terminal?", "Terminal"),
+            ("open Edge, open Notepad.", "Edge"),
+            ("open Edge, open Edge.", "Notepad"),
+            (
+                "open https://example.com, open https://example.com.",
+                "https://example.com",
+            ),
+            ("open Edge, open Edge, open Edge.", "Edge"),
+            ("open \"Edge\", open \"Edge\".", "Edge"),
         ] {
             assert!(!launch_matches(request, target), "{request} {target}");
         }

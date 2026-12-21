@@ -1,7 +1,10 @@
-"""Wake-driven speed navigation: an exact scroll or browser next/previous
-tab heard after the wake word runs without the planner, a risk call or a
-confirmation on a modern Windows direct client in Background or Drive; old
-clients, other platforms, other modes and every other shortcut stay guarded."""
+"""Wake-driven speed navigation: an exact scroll or an exact browser
+navigation phrase (next/previous/new tab, back, forward, find on page) heard
+after the wake word runs on the instant path without the planner on a modern
+Windows direct client in Background or Drive. The safety gate still decides
+every line as before (back and forward keep their usual question); old
+clients, other platforms, other modes, other shortcuts and non-browser apps
+stay guarded."""
 
 import asyncio
 import json
@@ -191,12 +194,22 @@ def test_with_no_app_reported_a_tab_request_plans(monkeypatch):
     "text",
     [
         "reload",
-        "new tab",
-        "go back",
         "find",
+        "open the find bar",
+        "forward",
         "zoom in",
         "undo",
+        "press ctrl+t",
+        "press ctrl+f",
+        "press alt+left",
+        "press alt+right",
+        "press ctrl+shift+tab",
         "press ctrl+w",
+        "new tab with gmail",
+        "go back to the inbox",
+        "atr\u00e1s",
+        "nueva pesta\u00f1a",
+        "ir adelante",
         "click",
         "screenshot",
         'type "hello"',
@@ -204,6 +217,61 @@ def test_with_no_app_reported_a_tab_request_plans(monkeypatch):
 )
 def test_every_other_shortcut_and_action_still_plans(monkeypatch, text):
     seen = routed(monkeypatch, text, front="chrome.exe")
+    assert seen["via"] == "planner" and seen["origin"] == "wake"
+
+
+@pytest.mark.parametrize(
+    "text, line",
+    [
+        ("new tab", "press control+t"),
+        ("open a new tab", "press control+t"),
+        ("go back", "press option+left"),
+        ("go forward", "press option+right"),
+        ("find on page", "press control+f"),
+        ("find on this page", "press control+f"),
+        ("\u043d\u043e\u0432\u0430\u044f \u0432\u043a\u043b\u0430\u0434\u043a\u0430", "press control+t"),
+        ("\u043d\u0430\u0437\u0430\u0434", "press option+left"),
+        ("\u0432\u043f\u0435\u0440\u0451\u0434", "press option+right"),
+        (
+            "\u043d\u0430\u0439\u0434\u0438 \u043d\u0430 \u0441\u0442\u0440\u0430\u043d\u0438\u0446\u0435",
+            "press control+f",
+        ),
+    ],
+)
+def test_a_wake_browser_navigation_runs_locally_without_the_planner(monkeypatch, text, line):
+    as_brain_host(monkeypatch, "windows")
+    decider = FakeDecider({"risk": 4})
+    monkeypatch.setattr(session_mod, "get_decider", lambda *_: decider)
+
+    async def run():
+        async with client("background", **WINDOWS) as (ws, s):
+            return await heard(ws, s, text, front="chrome.exe")
+
+    sent, confirmations, done = asyncio.run(run())
+    assert [c["line"] for c in sent] == [line]
+    asked = 1 if line in ("press option+left", "press option+right") else 0
+    assert len(confirmations) == asked and len(decider.calls) == asked
+    assert done["state"] == "done" and done["origin"] == "wake"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "new tab",
+        "open a new tab",
+        "go back",
+        "go forward",
+        "find on page",
+        "find on this page",
+        "\u043d\u043e\u0432\u0430\u044f \u0432\u043a\u043b\u0430\u0434\u043a\u0430",
+        "\u043d\u0430\u0437\u0430\u0434",
+        "\u0432\u043f\u0435\u0440\u0451\u0434",
+        "\u043d\u0430\u0439\u0434\u0438 \u043d\u0430 \u0441\u0442\u0440\u0430\u043d\u0438\u0446\u0435",
+    ],
+)
+@pytest.mark.parametrize("front", ["Notes", None])
+def test_browser_navigation_outside_a_browser_or_unknown_app_plans(monkeypatch, text, front):
+    seen = routed(monkeypatch, text, front=front)
     assert seen["via"] == "planner" and seen["origin"] == "wake"
 
 

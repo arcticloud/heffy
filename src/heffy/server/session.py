@@ -955,6 +955,11 @@ class Session(EarlyActing, WakeListening):
             # as a typed request, so the app can send the user to Settings.
             self.last_error = str(exc)
             await self.emit("error", code="missing_key", message=str(exc))
+        except DryRunOnly as exc:
+            # The Demo model refuses to act outside Dry-run: same code and words
+            # as a typed request, not the generic audio error.
+            self.last_error = str(exc)
+            await self.emit("error", code="dry_run_only", message=str(exc))
         except Exception as exc:
             await self.audio_error(
                 failure or _transcription_error(self.cfg.stt, exc),
@@ -1947,8 +1952,11 @@ class Session(EarlyActing, WakeListening):
     def wake_nav_intent(self, intent, text, app, mode):
         """May a request heard after the wake word run this instant command
         without the planner? Only a modern Windows direct client in Background
-        or Drive, and only an exact safe scroll or a browser next/previous tab:
-        no pointer, click, typing, other shortcut, repeat or generic key chord."""
+        or Drive, and only an exact safe scroll or an exact browser navigation
+        phrase in a recognized browser: next/previous/new tab, go back, go
+        forward or find on the page (Russian phrase table or English grammar,
+        matching the intent's keys). No pointer, click, typing, reload, undo,
+        other shortcut, repeat or generic key chord."""
         if intent is None or intent.kind not in ("scroll", "press"):
             return False
         if not (
@@ -1957,17 +1965,35 @@ class Session(EarlyActing, WakeListening):
             return False
         if intent.kind == "scroll":
             return intent.dx == 0 and (intent.dy != 0 or intent.pages != 0)
-        if intent.keys not in (("control", "tab"), ("control", "shift", "tab")):
+        action = {
+            ("control", "tab"): "next_tab",
+            ("control", "shift", "tab"): "prev_tab",
+            ("control", "t"): "new_tab",
+            ("alt", "left"): "back",
+            ("alt", "right"): "forward",
+            ("control", "f"): "find",
+        }.get(intent.keys)
+        if action is None or not instant.is_browser(app):
             return False
-        if not instant.is_browser(app):
-            return False
-        if any(hit.command in ("next_tab", "prev_tab") for hit in instant_lang.matches(text)):
+        if any(hit.lang == "ru" and hit.command == action for hit in instant_lang.matches(text)):
             return True
         request = instant._POLITE.sub("", text.strip())
         if please := instant._PLEASE_SUFFIX.search(request):
             request = request[: please.start()].rstrip().removesuffix(",")
         low = request.rstrip(" .!").strip().lower()
-        return instant._TAB.match(low) is not None
+        if action in ("next_tab", "prev_tab"):
+            m = instant._TAB.match(low)
+            return m is not None and (m.group(1) == "next") == (action == "next_tab")
+        import re
+
+        folded = unicodedata.normalize("NFC", low).lstrip("¡¿").strip()
+        phrases = {
+            "new_tab": r"(?:open\s+)?(?:a\s+)?new\s+tab",
+            "back": r"(?:go\s+)?back|go\s+back\s+a\s+page",
+            "forward": r"go\s+forward",
+            "find": r"find\s+(?:on|in)\s+(?:this\s+|the\s+)?page|search\s+(?:on\s+)?(?:this|the)\s+page",
+        }
+        return re.fullmatch(phrases[action], folded) is not None
 
     def start_instant(self, text, intent, mode=None, decider=None, user=False, pointer=None, saved=None, origin=None):
         """Run an instant command as a task of its own (src/heffy/instant.py).

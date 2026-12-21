@@ -1540,6 +1540,26 @@ class WakeListening:
                 return "unknown"
         return self.wake_sound or "unknown"
 
+    async def _windows_open_sound(self, text: str) -> str | None:
+        """The client's wake.sound for a current Windows direct-launch open:
+        wait briefly for a fresh report, "unknown" on timeout, None outside
+        that context."""
+        if not (
+            getattr(self, "_wake_terminal", False)
+            and getattr(self, "_wake_sound_open", False)
+            and getattr(self, "platform", None) == "windows"
+            and self.launch_direct()
+            and self.launch_request(text)
+        ):
+            return None
+        if self.wake_sound is None:
+            try:
+                async with asyncio.timeout(0.35):
+                    await self._wake_sound_seen.wait()
+            except TimeoutError:
+                return "unknown"
+        return self.wake_sound or "unknown"
+
     async def _start_with_title(self, text: str, title: str | None, **kw):
         """Start a wake task with its full heard wording as the task title."""
         self._task_title = title or text
@@ -1556,8 +1576,9 @@ class WakeListening:
         the request itself names something dangerous (the gate's own word
         list: sending, deleting, paying, passwords, ...) and then runs with
         that origin, so the gate keeps confirmations on like wake audio.
-        When a question is needed it is shown at once; the sound report is
-        only a log label and is never awaited for it."""
+        When a question is needed it is shown at once; for a Windows
+        direct-launch open a fresh sound report is awaited briefly first, and
+        unknown or playing asks with it. The report never grants a start."""
         from ..decide.local import harmless_lead, risky
 
         # B4: the request is real: nothing of a filler round is kept, and no
@@ -1572,11 +1593,25 @@ class WakeListening:
         # Older `open.launch` clients get a question before every spoken
         # direct open; clients with `open.launch.direct` start it in silence.
         # `ask`: early_act.py found a dangerous clause the whole-text check may not see.
-        if (
-            not ask
-            and (not risky(text) or harmless_lead(text))
-            and (self.launch_direct() or not self.launch_request(text))
-        ):
+        safe = not ask and (not risky(text) or harmless_lead(text))
+        direct = self.launch_direct()
+        if safe and (direct or not self.launch_request(text)):
+            sound = None
+            if direct and origin == "wake" and start_kw.get("provider") is None and self.launch_request(text):
+                sound = await self._windows_open_sound(text)
+                if self.guard_tripped():
+                    return
+            if sound in ("unknown", "playing"):
+                self._wake_sound_open = False
+                self.wake_sound = None
+                seen = getattr(self, "_wake_sound_seen", None)
+                if seen is not None:
+                    seen.clear()
+                log_wake(f"request heard; sound {sound}: asked first (origin {origin}, {len(text)} characters)")
+                self.wake_question = asyncio.create_task(
+                    self.wake_ask(text, sound, title=title, origin=origin, physical_only=(sound == "playing"))
+                )
+                return
             self._wake_sound_open = False
             log_wake(f"request heard: started (origin {origin}, {len(text)} characters)")
             await self._start_with_title(text, title, origin=origin, **start_kw)
@@ -1597,12 +1632,18 @@ class WakeListening:
         self.wake_question = asyncio.create_task(self.wake_ask(text, "unknown", title=title, origin=origin))
 
     async def wake_ask(
-        self, text: str, sound: str, *, user: bool = False, title: str | None = None, origin: str = "wake"
+        self,
+        text: str,
+        sound: str,
+        *,
+        user: bool = False,
+        title: str | None = None,
+        origin: str = "wake",
+        physical_only: bool = False,
     ) -> None:
         """Show "Heard: <request>" with Yes / No; only a yes starts it.
-        `sound` is kept for the log line only: it never decides whether the
-        question is asked, whether a spoken yes is allowed, or whether a task
-        starts, and the words of the request are never logged."""
+        `sound` decides whether a spoken yes is allowed (not while playing) and
+        is kept for the log line; the words of the request are never logged."""
         key = uuid.uuid4().hex
         self._wake_question_key = key
         started = cancelled = False
@@ -1619,11 +1660,11 @@ class WakeListening:
                 if detail:
                     extra["detail"] = detail
             # A spoken yes works, except for a question the person must click
-            # through: the whole text for reading (detail) or a payment or
-            # credentials request (click_only).
+            # through: the whole text for reading (detail), a payment or
+            # credentials request (click_only), or sound playing on this computer.
             from heffy.decide.local import click_only
 
-            voice = detail is None and not click_only(text)
+            voice = detail is None and not click_only(text) and not physical_only
             approved = await self.request(
                 key,
                 "confirm.request",
@@ -1662,11 +1703,15 @@ class WakeListening:
                 await self.label("Listening")
 
     async def wake_failed(self, exc: Exception) -> None:
-        from .dispatch import MissingKey
+        from .dispatch import DryRunOnly, MissingKey
 
         if isinstance(exc, MissingKey):
             self.last_error = str(exc)
             await self.emit("error", code="missing_key", message=str(exc))
+            return
+        if isinstance(exc, DryRunOnly):
+            self.last_error = str(exc)
+            await self.emit("error", code="dry_run_only", message=str(exc))
             return
         await self.audio_error("Speech recognized. Task did not start.", f"{type(exc).__name__}: {exc}"[:300])
 

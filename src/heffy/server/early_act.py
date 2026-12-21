@@ -461,6 +461,15 @@ class EarlyActing:
             await self.wake_request_heard()
             if act is not self.early_act or act.state != "starting":
                 return
+            sound = getattr(self, "_windows_open_sound", None)
+            if sound is not None:
+                open_sound = await sound(candidate)
+                if act is not self.early_act or act.state != "starting":
+                    return
+                if open_sound in ("unknown", "playing"):
+                    act.state = "failed"
+                    log_early("early act: not started (windows open sound)")
+                    return  # left for the final wake request, which asks with the client's authorisation
             if self.guard_tripped():
                 raise ValueError("capture stopped")
             self.idle()
@@ -566,8 +575,14 @@ class EarlyActing:
             self._early_act_settle(act)
 
     async def _early_late_final(self, text: str, kind: str = "talk") -> None:
+        from .dispatch import DryRunOnly
+
         try:
             await self._early_rest_task(text, kind=kind)
+        except DryRunOnly as exc:
+            log_early(f"early act: the final did not start ({type(exc).__name__})")
+            self.last_error = str(exc)
+            await self.emit("error", code="dry_run_only", message=str(exc))
         except Exception as exc:
             log_early(f"early act: the final did not start ({type(exc).__name__})")
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]
