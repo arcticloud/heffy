@@ -781,7 +781,8 @@ def _spotter(key: str):
                     joiner=str(folder / m.joiner),
                     keywords_file=str(keywords),
                     num_threads=1,
-                    max_active_paths=4,
+                    # Russian connected speech can drop the second syllable; 4 paths missed those hits.
+                    max_active_paths=8 if key == "ru" else 4,
                     num_trailing_blanks=1,
                     provider="cpu",
                 )
