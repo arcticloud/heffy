@@ -104,7 +104,7 @@ LEAK_ALLOW: dict[str, str] = {
     "clients/windows-app/src/diag_export/tests.rs:123": "cd4ea19244e5f2b4",
     "clients/windows-app/src/diag_export/tests.rs:147": "8190e7ef30d0645a",
     "clients/windows-app/src/diag_export/tests.rs:94": "766c1cacc3f6f2d2",
-    "clients/windows-app/src/ui/page.rs:1707": "94631966e60d465a",
+    "clients/windows-app/src/ui/page.rs:1710": "94631966e60d465a",
     "clients/windows-app/src/update/mod.rs:1766": "8b47bcff87b7adfa",
     "clients/windows-app/src/update/mod.rs:1775": "8ebc1d166eda6f8b",
     "clients/windows-app/src/update/tests.rs:228": "466e476108cb9468",

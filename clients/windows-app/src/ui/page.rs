@@ -732,7 +732,10 @@ mod tests {
             1,
             "one Finish button for the ready step"
         );
-        assert!(ob.contains("' of ' + TABS.length"), "the step line counts the pills");
+        assert!(
+            ob.contains("' of ' + TABS.length") || ob.contains("LX.f('Step {0} of {1}: {2}'"),
+            "the step line counts the pills"
+        );
         assert!(!ob.contains("of 3"), "no fixed count of three");
         // The wake word is on for a new install, so the permission line says
         // it also listens for the name.
@@ -1836,9 +1839,9 @@ mod tests {
         );
         // "All set" per mode.
         let ready = js_part("  function readyLine(s, talk) {", "\n  }\n");
-        assert!(ready.contains("if (r.mode === 'launch') return ask + 'I open it, and Work in Notepad in the panel lets me act inside it.';"));
-        assert!(ready.contains("if (r.mode === 'dry-run') return ask + 'I can open it for you. For other tasks, I’ll show what I would do.';"));
-        assert!(ready.contains("if (r.mode === 'background') return 'In ' + app"));
+        assert!(ready.contains("if (r.mode === 'launch') return ask + LX.tr('I open it, and Work in Notepad in the panel lets me act inside it.');"));
+        assert!(ready.contains("if (r.mode === 'dry-run') return ask + LX.tr('I can open it for you. For other tasks, I’ll show what I would do.');"));
+        assert!(ready.contains("if (r.mode === 'background') return s.wake_on ? LX.f('In {0}, say"));
         assert!(JS.contains("lede: () => readyLine(S().mode === 'drive' ? { ...S(), drive_consent: true } : S(), (V.ui && V.ui.talk) || fmtShortcut(S().talk_shortcut)),"));
         // The panel's last outcome: the controller's line, and its one button
         // only from a real click once the line has been seen, with the names
