@@ -50,6 +50,7 @@ TAIL_S = 6.0  # audio kept while a possible filler's transcript is made
 # rest of the sentence and soft last words are not cut off.
 REQUEST_HANGOVER_MS = 3500
 REQUEST_SHORT_HANGOVER_MS = 750
+REQUEST_PARTIAL_HANGOVER_MS = 1600  # pause grace while a partial command may still be unfinished
 REQUEST_SHORT_MIN_SPEECH_MS = 250
 REQUEST_SHORT_SPEECH_MS = 650
 REQUEST_MAX_SPEECH_MS = 2500
@@ -1246,11 +1247,76 @@ class WakeListening:
         self.voice_latency = trace
         return trace
 
+    def _wake_partial_needs_grace(self, req: WakeRequest, act, state: str) -> bool:
+        """Whether the short pause may cut a request that is still being said:
+        its early action already started, or the partial so far is not yet a
+        clear complete instant command (no words, a dangling connective, or
+        anything the instant parser does not take whole)."""
+        if state in ("starting", "started", "instant"):
+            return True
+        if state == "closed":
+            return False
+        raw = getattr(act, "raw", "") or ""
+        stripped = wake.strip_name(raw, req.word) if raw else ""
+        if not stripped.strip():
+            return True
+        from ..audio.early_words import trim_connective, words
+
+        spoken = words(stripped)
+        if not spoken:
+            return True
+        trimmed = trim_connective(stripped)
+        left = words(trimmed)
+        if not left or left[-1] != spoken[-1]:
+            return True  # ends with a dangling conjunction
+        try:
+            from .. import instant
+
+            front = self.state.get("frontmost_app")
+            app = self.target_app or (front if isinstance(front, str) else None)
+            intent = instant.match(
+                stripped,
+                last_scroll=self.instant_scroll(),
+                now=self.clock.now(),
+                platform=self.platform,
+                app=app,
+            )
+        except Exception:
+            intent = None
+        return intent is None
+
+    def _wake_short_hangover_ms(self, req: WakeRequest) -> int:
+        """The short endpoint for this chunk: 1600 ms while an active partial
+        of this exact wake request may still be unfinished, else the normal
+        750 ms. The classification is cached per raw partial and act state."""
+        default = REQUEST_SHORT_HANGOVER_MS
+        act = getattr(self, "early_act", None)
+        if act is None or getattr(act, "kind", None) != "wake" or getattr(act, "request", None) is not req:
+            return default
+        if getattr(self, "stopping", False):
+            return default
+        try:
+            if self.guard_tripped():
+                return default
+        except Exception:
+            pass
+        state = getattr(act, "state", "")
+        if state == "closed":
+            return default
+        key = (getattr(act, "raw", "") or "", state)
+        if getattr(req, "_wake_grace_key", None) != key:
+            req._wake_grace_key = key
+            req._wake_grace_ms = (
+                REQUEST_PARTIAL_HANGOVER_MS if self._wake_partial_needs_grace(req, act, state) else default
+            )
+        return req._wake_grace_ms
+
     def _wake_feed_vad(self, req: WakeRequest, chunk: bytes) -> bytes | None:
         """Feed one PCM chunk to the request VAD; the finished utterance when
         it ended."""
         if not chunk:
             return None
+        req.vad.short_hangover_ms = self._wake_short_hangover_ms(req)
         req.fed += len(chunk)
         for ev in req.vad.feed(chunk, emit_speech=False):
             if ev.kind == "start" and req.started_at is None:
