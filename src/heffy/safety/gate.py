@@ -1827,6 +1827,12 @@ _SENDS_OR_CHANGES = re.compile(
 _COMPOSER = re.compile(r"\b(?:message|reply|chat|composer|compose|comment)\b|сообщ|ответ|коммент", re.I)
 _SEARCH_NAME = re.compile(r"(?:search|find|поиск|найти|искать)\b")
 _CLOSE_INTENT = re.compile(r"\b(?:close|quit|exit|закр\w*|выйди|заверши\w*)\b", re.I)
+# A question about closing is not an instruction to close.
+_CLOSE_QUESTION = re.compile(
+    r"\b(?:how\s+to|how\s+do\s+i|how\s+can\s+i|ways\s+to|why|как(?!\s+только)|почему|способ\w*)\b"
+    r"[^.!?;]*?\b(?:close|quit|exit|закр\w*|выйти|заверши\w*)\b",
+    re.I,
+)
 _CLOSE_LOSES = re.compile(
     r"without\s+saving|don['’]?t\s+save|do\s+not\s+save|discard|не\s+сохран|без\s+сохран|"
     r"shut\s*down|computer|компьютер",
@@ -2970,6 +2976,9 @@ class Lines:
         # not end the terminal's line, and text typed elsewhere does not join it.
         self.records: dict[str, TypedLine] = {}
         self.key = ""
+        # A click or element press ran and no typed text after it: where a
+        # Return would now land is not known.
+        self.clicked = False
 
     @property
     def line(self) -> TypedLine:
@@ -3233,6 +3242,9 @@ class Verdict:
     # The line types into a known password field: the question stays a
     # physical click, never a spoken yes.
     secret: bool = False
+    # A plain Return on no known focused element: it asks when a click was
+    # the last thing to move the focus (Lines.clicked), in command order.
+    blind_return: bool = False
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -3406,6 +3418,8 @@ class SafetyGate:
         self.live = live
         self.confirmations = confirmations
         self.held: set[str] = set()
+        # Lines whose Control+J opens a browser's Downloads (_shows_downloads).
+        self._downloads: dict[int, Command] = {}
         # Where keys go and what was typed there since the last Return
         # (TYPED_LINE_CAP); updated in finalize. The server gives every gate
         # of a session the session's record.
@@ -3515,12 +3529,31 @@ class SafetyGate:
         """The person's own request asks to close, and this is exactly one of
         the Windows close shortcuts."""
         request = normalize(self.request or "")
+        if keys not in WINDOWS_CLOSE_COMBOS or _CLOSE_QUESTION.search(request):
+            return False
         return (
-            keys in WINDOWS_CLOSE_COMBOS
-            and bool(_CLOSE_INTENT.search(request))
+            (bool(_CLOSE_INTENT.search(request)) or self._grammar_closes(keys))
             and not _CLOSE_LOSES.search(request)
             and self.plain_request()
         )
+
+    def _grammar_closes(self, keys: set[str]) -> bool:
+        """The request is a close phrase of the instant grammar, for these keys."""
+        from .. import instant_grammar  # imports modules that import the gate
+
+        intent = instant_grammar.match(self.request, "windows", "chrome.exe")
+        return intent is not None and intent.rule in ("close_window", "close_tab") and set(intent.keys) == keys
+
+    def front_name(self, app: str | None, targets: Sequence[dict], spot: Spot | None) -> str:
+        """The app in front as far as the gate knows: the one the brain or
+        the client names, else the program of the focus or of the last place
+        keys went to; "" when unknown."""
+        state = getattr(getattr(self, "s", None), "state", None)
+        state = state if isinstance(state, dict) else {}
+        names = [app, state.get("frontmost_app"), program_name(state.get("ax_focus"))]
+        names += [program_name(t) for t in targets]
+        names.append(spot.key.lstrip("?") if spot is not None else "")
+        return next((n.strip() for n in names if isinstance(n, str) and n.strip()), "")
 
     def chords(self) -> bool:
         """Typed characters go down as chords (a held Cmd, Control or Option), not text."""
@@ -3592,7 +3625,25 @@ class SafetyGate:
         if "return" in keys:
             return True
         keys |= self.held_keys(held) & {"control"}
+        if keys == {"control", "j"} and self._downloads.get(id(cmd)) is cmd:
+            return False
         return any(c <= keys for c in RETURN_CHORDS)
+
+    def _shows_downloads(
+        self, cmd: Command, held: Iterable[str], app: str | None, targets: Sequence[dict], spot: Spot | None
+    ) -> bool:
+        """`press control+j` that opens Downloads: the person's request is
+        the instant "downloads" command, a known browser is in front and
+        keys do not go to a terminal or command box."""
+        if cmd.verb != "press" or self.keys_down(cmd, held) != {"control", "j"} or (spot is not None and spot.runs):
+            return False
+        from .. import instant, instant_grammar  # import modules that import the gate
+
+        front = self.front_name(app, targets, spot)
+        if not instant.is_browser(front):
+            return False
+        intent = instant_grammar.match(self.request, "windows", front)
+        return intent is not None and intent.rule == "downloads"
 
     def pastes(self, cmd: Command, held: Iterable[str] = ()) -> bool:
         """The line may paste: Control+V (also with Shift, as terminals
@@ -3981,8 +4032,17 @@ class SafetyGate:
             return False
         if cmd.verb == "press":
             keys = set(cmd.args["keys"])
+            private = {"cmd" if self.platform == "macos" else "control", "shift", "p"}
+            if keys == private and self._private_window_asked():
+                return False  # Firefox's private window, which the person asked for
             return not (keys <= SAFE_KEYS or keys in self.safe_combos)
         return True
+
+    def _private_window_asked(self) -> bool:
+        from .. import instant_grammar  # imports modules that import the gate
+
+        intent = instant_grammar.match(self.request, self.platform, "firefox")
+        return intent is not None and intent.rule == "private_window"
 
     @staticmethod
     def _elements(cmd: Command, targets: Sequence[dict]) -> list[dict]:
@@ -4163,8 +4223,13 @@ class SafetyGate:
         elif context.startswith("Task: "):
             self.request = context.removeprefix("Task: ").split("\nRecent: ")[0]
         seen, sure = self.evidence(cmd, targets, recent, app)
+        if self._shows_downloads(cmd, held, app, targets, self.spot_at(Verdict("allow", seen=seen, sure=sure))):
+            self._downloads[id(cmd)] = cmd
         v = await self._assess(cmd, frame, context, under, targets, held, allow_fast, app, seen)
         v.seen, v.sure = seen, sure
+        v.blind_return = (
+            not command_element(cmd) and not targets and not under and self.keys_down(cmd, held) == {"return"}
+        )
         if v.action == "confirm" and not v.secret:
             # Whatever path asked (score, floor, rule, a broken score), a line
             # about money or a secret stays a click.
@@ -4225,6 +4290,10 @@ class SafetyGate:
                     _RETURN_ACTION_NAME.match(normalize(name).strip()) for name in element_names(el)
                 ):
                     return Verdict("confirm", f"the focused element is {element_describe(el)}, where Return may act")
+        if v is None and self.platform != "macos" and self.keys_down(cmd, held) == {"control", "y"}:
+            front = self.front_name(app, self._elements(cmd, targets), seen or self.lines.spot)
+            if program_stem(front) == "explorer" or normalize(front) in ("file explorer", "проводник"):
+                v = Verdict("confirm", "Control+Y in File Explorer redoes a file action: it may repeat a deletion")
         if v is None and self.mode == "off" and self.needs_risk_check(cmd, held, mode="mutating"):
             # The risk check is off (S1 review, F12): no score, but the floors
             # are rules, like the deny list, and still ask.
@@ -4458,6 +4527,9 @@ class SafetyGate:
         if line is not None and v.action != "deny" and (line.action == "deny" or v.action == "allow"):
             # Escalate only: a Return runs the whole line typed before it.
             v = replace(v, action=line.action, reason=line.reason, terminal="")
+        if v.action == "allow" and v.blind_return and self.lines.clicked:
+            # The click may have put the focus on a Send button.
+            v = replace(v, action="confirm", reason="the focused element is unknown", terminal="")
         if v.action == "allow" and v.fast and (self.held_keys() or self.mouse_held()):
             # The fast path was granted with nothing held. A key or button
             # the line into a chord the decider never saw: fail closed.
@@ -4645,6 +4717,12 @@ class SafetyGate:
             chord = self.chord_spot(cmd)
             if self.presses_go(cmd, v):
                 self.lines.records[self.lines.key] = TypedLine()  # Go loaded it
+            if cmd.verb in TEXT_VERBS:
+                self.lines.clicked = False
+            elif cmd.verb in ("click", "double", "drag", "el_press") or (
+                cmd.verb == "release" and cmd.args.get("key") == "mouse"
+            ):
+                self.lines.clicked = True
             self.track_line(cmd, terminal=spot is not None and spot.kind == "terminal")
             if sub is not None:
                 self.lines.records[sub.key] = TypedLine()  # OK ran it
