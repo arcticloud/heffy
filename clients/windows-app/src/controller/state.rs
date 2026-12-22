@@ -3862,15 +3862,9 @@ impl Controller {
             self.wake_off(true);
             return;
         }
+        // Only the brain's talk.state closes a conversation: it keeps one open
+        // while a request runs. A brain that is gone closes it in wake_off.
         let now = Instant::now();
-        if self
-            .wake_word
-            .talk
-            .as_ref()
-            .is_some_and(|talk| now >= talk.until + Duration::from_secs(5))
-        {
-            self.close_talk(false);
-        }
         if self.wake_word.talk_closed_until.is_some_and(|until| now >= until) {
             self.wake_word.talk_closed_until = None;
             self.buddy(self.view.buddy, None);
@@ -4196,17 +4190,21 @@ impl Controller {
         let Some(talk) = self.wake_word.talk.take() else { return };
         self.overlay(OverlayCmd::Talk { open: false });
         if silence {
+            let name = self.settings.wake_word.trim();
+            let default = name.is_empty() || name.eq_ignore_ascii_case("heffy");
             let text = if talk.russian {
-                "Больше не слушаю. Скажите «Хеффи»."
+                let name = if default { "Хеффи" } else { name };
+                format!("Больше не слушаю. Скажите «{name}».")
             } else {
-                "Stopped listening. Say Heffy."
+                let name = if default { "Heffy" } else { name };
+                format!("Stopped listening. Say {name}.")
             };
             let state = if self.active_task.is_some() {
                 self.view.buddy
             } else {
                 BuddyState::Idle
             };
-            self.buddy(state, Some(text.into()));
+            self.buddy(state, Some(text));
             self.wake_word.talk_closed_until = Some(Instant::now() + Duration::from_secs(3));
         } else if self.view.buddy == BuddyState::Listening && !self.wake_word.heard {
             self.buddy(BuddyState::Idle, None);
@@ -4548,9 +4546,11 @@ impl Controller {
             SessionEvent::Command { cmd, at, .. } => {
                 self.trace(format!("command:{}", cmd.cmd_id));
                 let verb = cmd.line.split_whitespace().next().unwrap_or_default();
+                // A previewed command posts nothing: the mascot stays home.
+                let acts = cmd.launch == Some(true) || !matches!(self.session_mode.as_str(), "dry-run" | "guide");
                 if let Some([x, y]) = at {
                     self.overlay(OverlayCmd::Point { x, y });
-                } else if matches!(verb, "open" | "press" | "hold" | "type" | "insert" | "scroll") {
+                } else if acts && matches!(verb, "open" | "press" | "hold" | "type" | "insert" | "scroll") {
                     self.overlay(OverlayCmd::Act { ripple: verb == "open" });
                 }
                 if verb == "clear" || cmd.line.trim() == "ink clear" {

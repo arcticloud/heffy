@@ -1073,6 +1073,9 @@ fn request<T: Transport>(
             }
             c.resume();
             c.send_wake_sound(sound)?;
+            // Idle, nothing read the focus since the last act: the brain
+            // judges typing by the field that has it now.
+            c.report_state(ui)?;
             // The brain waits for a current frame before planning on screen.
             // A held frame does not prevent a request to open an app.
             if let Some(why) = try_fresh(c, kept, out, last_frame, FRESH_WAIT)? {

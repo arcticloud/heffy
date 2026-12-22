@@ -212,6 +212,47 @@ fn cache_is_keyed_by_start_menu_dirs() {
     INDEX_BUILDS.with(|n| assert_eq!(n.get(), 2));
 }
 
+#[test]
+fn a_cached_app_that_moved_is_found_again() {
+    let dir = std::env::temp_dir().join(format!("heffy-open-moved-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let exe = dir.join("editor.exe");
+    std::fs::write(&exe, []).unwrap();
+    // SAFETY: COM on this test thread; the shell link is released before the
+    // thread ends.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+        link.SetPath(PCWSTR(wide(exe.to_str().unwrap()).as_ptr())).unwrap();
+        let file = wide(dir.join("Test editor.lnk").to_str().unwrap());
+        link.cast::<IPersistFile>()
+            .unwrap()
+            .Save(PCWSTR(file.as_ptr()), true)
+            .unwrap();
+    }
+    let cfg = OpenConfig::only(vec![dir.clone()]);
+    let index = Mutex::new(None);
+    cached_entries(&mut index.lock().unwrap(), &cfg, Duration::from_secs(600));
+    // What the index held before the program moved.
+    let old = dir.join("old.exe").to_str().unwrap().to_string();
+    Arc::make_mut(&mut index.lock().unwrap().as_mut().unwrap().entries)[0] = AppEntry {
+        name: "Test editor".into(),
+        launch: Launch::Shell(old.clone()),
+        exe: Some(old),
+        package: None,
+        fresh: false,
+    };
+    INDEX_BUILDS.with(|n| n.set(0));
+    let found = resolve_launch_in(&index, &cfg, "Test editor");
+    // Gone for good: one more build, then the refusal (no loop).
+    std::fs::remove_file(&exe).unwrap();
+    let gone = resolve_launch_in(&index, &cfg, "Test editor");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(found.unwrap().exe.unwrap().ends_with("editor.exe"));
+    assert_eq!(gone, Err(NOT_FOUND.to_string()));
+    INDEX_BUILDS.with(|n| assert_eq!(n.get(), 2));
+}
+
 /// Warm the Start menu index without blocking backend creation.
 pub fn warm(cfg: OpenConfig) {
     let _ = std::thread::Builder::new()
@@ -502,7 +543,44 @@ fn launch_only(cfg: &OpenConfig, job: &Job) -> Result<OpenOutcome, String> {
 /// from the enumerated AppsFolder; a matching shortcut's known target is
 /// checked even when its arguments require launching the shell item.
 fn resolve_launch_app(cfg: &OpenConfig, text: &str) -> Result<AppEntry, String> {
-    let mut entry = resolve_app(cfg, text).ok_or(NOT_FOUND)?;
+    resolve_launch_in(&INDEX, cfg, text)
+}
+
+/// A cached entry whose program has moved since the index was built is not
+/// the answer: the index is built again, once.
+fn resolve_launch_in(index: &Mutex<Option<Index>>, cfg: &OpenConfig, text: &str) -> Result<AppEntry, String> {
+    let entry = resolve_app(index, cfg, text).ok_or(NOT_FOUND)?;
+    match check_launch_entry(index, cfg, text, entry.clone()) {
+        Err(_) if program_gone(&entry) => {
+            *index.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            check_launch_entry(index, cfg, text, resolve_app(index, cfg, text).ok_or(NOT_FOUND)?)
+        }
+        checked => checked,
+    }
+}
+
+/// Is the shortcut of `entry`, or the program it names, no longer there?
+/// Only drive paths are looked at, never a network one.
+fn program_gone(entry: &AppEntry) -> bool {
+    let program = match &entry.launch {
+        Launch::Shell(file) if file.to_ascii_lowercase().ends_with(".lnk") => {
+            if !Path::new(file).is_file() {
+                return true;
+            }
+            shortcut_target(file)
+        }
+        Launch::Shell(file) => Some(file.clone()),
+        Launch::AppsFolder(_) => entry.exe.clone(),
+    };
+    program.is_some_and(|p| rules::app_path_value(&p) && !Path::new(&p).is_file())
+}
+
+fn check_launch_entry(
+    index: &Mutex<Option<Index>>,
+    cfg: &OpenConfig,
+    text: &str,
+    mut entry: AppEntry,
+) -> Result<AppEntry, String> {
     let builtin = rules::well_known(text, &super::system_dirs()).as_ref() == Some(&entry);
     if rules::is_heffy(&entry, &is_own_file) {
         return Err(rules::OWN_APP.into());
@@ -534,7 +612,7 @@ fn resolve_launch_app(cfg: &OpenConfig, text: &str) -> Result<AppEntry, String> 
         return Ok(entry);
     }
     if cfg.apps_folder && !builtin && matches!(&entry.launch, Launch::AppsFolder(_)) {
-        let mut index = INDEX.lock().unwrap_or_else(|e| e.into_inner());
+        let mut index = index.lock().unwrap_or_else(|e| e.into_inner());
         let list = cached_entries(&mut index, cfg, Duration::from_secs(600));
         let excluded = &index.as_ref().expect("index built").excluded_links;
         return resolve_desktop_id(entry, &list, excluded, &shortcut_details);
@@ -650,17 +728,17 @@ fn resolve(cfg: &OpenConfig, text: &str) -> Option<Resolved> {
     {
         return Some(Resolved::Folder(path));
     }
-    resolve_app(cfg, text).map(Resolved::App)
+    resolve_app(&INDEX, cfg, text).map(Resolved::App)
 }
 
 /// An installed app by name: Windows' own apps, the Start menu's apps and
 /// shortcuts, App Paths. Never a path.
-fn resolve_app(cfg: &OpenConfig, text: &str) -> Option<AppEntry> {
+fn resolve_app(index: &Mutex<Option<Index>>, cfg: &OpenConfig, text: &str) -> Option<AppEntry> {
     if let Some(e) = rules::well_known(text, &super::system_dirs()) {
         return Some(e);
     }
     let matched = {
-        let mut index = INDEX.lock().unwrap_or_else(|e| e.into_inner());
+        let mut index = index.lock().unwrap_or_else(|e| e.into_inner());
         cached_match(&mut index, cfg, text)
     };
     if let Some(mut e) = matched {

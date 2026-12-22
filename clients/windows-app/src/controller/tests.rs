@@ -3102,7 +3102,7 @@ fn an_older_sealed_record_defaults_to_thirty_seconds() {
 }
 
 #[test]
-fn open_conversations_clear_on_lock_disconnect_and_timeout() {
+fn open_conversations_clear_on_lock_disconnect_and_the_brains_timeout() {
     let mut h = Harness::listening_for_name(wake_on());
     h.event(talk_state(true, 30.0, "opened"));
     h.rec.borrow_mut().away = true;
@@ -3113,9 +3113,8 @@ fn open_conversations_clear_on_lock_disconnect_and_timeout() {
     h.rec.borrow_mut().away = false;
     h.ctl.tick();
     h.brain_listens("Heffy");
-    h.event(talk_state(true, 0.0, "opened"));
-    std::thread::sleep(std::time::Duration::from_millis(5050));
-    h.ctl.tick();
+    h.event(talk_state(true, 30.0, "opened"));
+    h.event(talk_state(false, 0.0, "silence"));
     assert!(!h.ctl.view().wake.talk_open);
     assert_eq!(h.ctl.view().buddy, BuddyState::Idle);
 
@@ -3125,6 +3124,47 @@ fn open_conversations_clear_on_lock_disconnect_and_timeout() {
         retry_in: None,
     });
     assert!(!h.ctl.view().wake.talk_open);
+}
+
+#[test]
+fn the_conversation_closing_message_says_the_configured_name() {
+    for (request, want) in [
+        ("open Notepad", "Stopped listening. Say Jarvis."),
+        ("открой блокнот", "Больше не слушаю. Скажите «Jarvis»."),
+    ] {
+        let mut h = Harness::listening_for_name(wake_on());
+        let mut settings = h.ctl.settings().clone();
+        settings.wake_word = "Jarvis".into();
+        h.act(UiAction::SaveSettings { settings });
+        h.sent();
+        h.brain_listens("Jarvis");
+        h.event(talk_state(true, 30.0, "opened"));
+        h.event(task(1, "active", request));
+        h.event(task(1, "done", request));
+        h.event(talk_state(true, 30.0, "heard"));
+        h.overlay();
+        h.event(talk_state(false, 0.0, "silence"));
+        assert!(h.overlay().contains(&OverlayCmd::State {
+            state: BuddyState::Idle,
+            text: Some(want.into()),
+        }));
+    }
+}
+
+#[test]
+fn a_long_task_does_not_close_the_conversation_by_the_clock() {
+    let mut h = Harness::listening_for_name(wake_on());
+    h.event(talk_state(true, 0.0, "opened"));
+    h.event(task(1, "active", "open Notepad"));
+    std::thread::sleep(std::time::Duration::from_millis(5050));
+    h.ctl.tick();
+    assert!(h.ctl.view().wake.talk_open);
+    h.event(SessionEvent::WakeDetected(WakeDetected {
+        word: "Heffy".into(),
+        at: 40.0,
+        follow: true,
+    }));
+    assert!(h.ctl.view().wake.heard, "the follow-up is ours");
 }
 
 #[test]
@@ -7076,7 +7116,11 @@ fn a_normal_spoken_open_cues_the_companion_without_a_question() {
 
 #[test]
 fn the_companion_acts_without_a_point_and_returns_on_stop_or_error() {
-    let mut h = Harness::connected(accepted());
+    let mut h = Harness::connected(Settings {
+        mode: "drive".into(),
+        drive_consent: true,
+        ..accepted()
+    });
     h.event(task(1, "active", "Edit a note"));
     for line in ["press tab", "hold shift", "type \"text\"", "insert", "scroll down"] {
         h.event(command(line, line));
@@ -7101,6 +7145,32 @@ fn the_companion_acts_without_a_point_and_returns_on_stop_or_error() {
     });
     h.event(task(2, "done", "Open Mail"));
     assert!(h.overlay().contains(&OverlayCmd::Rest { follow: false }));
+}
+
+#[test]
+fn a_previewed_command_does_not_fly_the_companion_out() {
+    for mode in ["dry-run", "guide"] {
+        let mut h = Harness::connected(Settings {
+            mode: mode.into(),
+            ..accepted()
+        });
+        h.event(task(1, "active", "Edit a note"));
+        h.overlay();
+        for line in ["press tab", "type \"text\"", "scroll down", "open Mail"] {
+            h.event(command(line, line));
+            let shown = h.overlay();
+            assert!(
+                !shown.iter().any(|c| matches!(c, OverlayCmd::Act { .. })),
+                "{mode} {line}: {shown:?}"
+            );
+        }
+        let mut launch = command("launch", "open Mail");
+        if let SessionEvent::Command { cmd, .. } = &mut launch {
+            cmd.launch = Some(true);
+        }
+        h.event(launch);
+        assert_eq!(h.overlay(), [OverlayCmd::Act { ripple: true }], "{mode}");
+    }
 }
 
 /// The owner's first run: "open Microsoft Edge" in "Do it for me" opens it,

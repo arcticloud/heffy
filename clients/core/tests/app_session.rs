@@ -1429,6 +1429,102 @@ fn reconnect_discards_partially_streamed_talk() {
     interrupted_talk(0);
 }
 
+/// The accessibility of a person who can move to another field at any time.
+struct MovingFocus(std::sync::Arc<std::sync::Mutex<&'static str>>);
+
+impl heffy_client_core::backend::Accessibility for MovingFocus {
+    fn tree(
+        &mut self,
+        _target: heffy_client_core::privacy::TargetBinding,
+        _region: [f64; 4],
+        _frame: [u32; 2],
+    ) -> Result<Vec<heffy_client_core::privacy::AxNode>, String> {
+        Ok(Vec::new())
+    }
+    fn act(
+        &mut self,
+        _target: heffy_client_core::privacy::TargetBinding,
+        _element: &heffy_client_core::protocol::AxElement,
+        _action: &heffy_client_core::backend::AxAction,
+    ) -> Result<&'static str, String> {
+        Err("not used".into())
+    }
+    fn focused(
+        &mut self,
+        _target: Option<heffy_client_core::privacy::TargetBinding>,
+    ) -> Option<heffy_client_core::backend::Focused> {
+        Some(heffy_client_core::backend::Focused {
+            role: "field".into(),
+            title: (*self.0.lock().unwrap()).into(),
+            context: None,
+            program: None,
+            named_by: None,
+        })
+    }
+}
+
+/// A request after the name tells the brain which field has the focus now,
+/// before the frame it is judged on.
+#[test]
+fn a_request_after_the_name_reports_the_focus_before_its_frame() {
+    let (connect, brains) = connector();
+    let focus = std::sync::Arc::new(std::sync::Mutex::new("Search"));
+    let ax = focus.clone();
+    let h = spawn_session_with(
+        app_config(),
+        connect,
+        move || {
+            let mut b = fakes::backends(None).0;
+            b.ax = Box::new(MovingFocus(ax));
+            Ok(b)
+        },
+        || Ok(Box::new(Vec::new)),
+        DriverOptions::default(),
+    )
+    .unwrap();
+    let mut brain = Brain(brains.recv_timeout(T).unwrap());
+    brain.expect("session.create");
+    brain.say(
+        "session.created",
+        json!({"session": "s_1", "brain": "heffy/0.2", "wake": true}),
+    );
+    wait_for(&h.rx, |e| matches!(e, SessionEvent::Connected(_)));
+    h.send(Inbound::WakeStart {
+        words: vec!["Heffy".into()],
+        sensitivity: WakeSensitivity::Normal,
+        talk_idle_s: None,
+    });
+    brain.until("wake.start");
+    brain.say("wake.state", json!({"on": true, "word": "Heffy"}));
+    brain.say("wake.detected", json!({"word": "Heffy", "at": 1.0}));
+    brain.say("wake.ended", json!({"heard": true}));
+    wait_for(&h.rx, |e| {
+        matches!(e, SessionEvent::WakeEnded(WakeEnded { heard: true }))
+    });
+    // As the app does: where the pointer is, which the fake cannot tell.
+    h.send(Inbound::ClientState {
+        pointer: Point { x: 10.0, y: 10.0 },
+        frontmost: None,
+    });
+    *focus.lock().unwrap() = "Password";
+    h.send(Inbound::WakeSound(Sound::Silent));
+    let mut seen = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !seen.iter().any(|(k, _): &(String, Value)| k == "media.frame.meta") {
+        if let Some(m) = brain.0.recv(Duration::from_millis(50)).unwrap() {
+            seen.push(Brain::decode(m));
+        }
+    }
+    let frame = seen.iter().position(|(k, _)| k == "media").expect("a frame");
+    assert!(
+        seen[..frame]
+            .iter()
+            .any(|(k, d)| k == "client.state" && d["ax_focus"]["title"] == json!("Password")),
+        "{seen:?}"
+    );
+    h.shutdown();
+}
+
 /// N1: push to talk without a frame. The utterance is not sent, and none
 /// of its sound reaches the brain either (the brain keeps sound until
 /// input.audio.end, so it would be glued in front of the next utterance).
