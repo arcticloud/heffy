@@ -222,6 +222,8 @@ class AxClient(Client):
         self.frame_size = frame_size
         self.answer = answer
         self.queried = asyncio.Event()
+        self.under = None  # what stands at the point right before the click
+        self.points = []
         self.move_on_query = None  # pixels the control moves with each reading of a changing screen
 
     async def reply(self, kind, **data):
@@ -240,6 +242,9 @@ class AxClient(Client):
         kind, data = event["type"], event["data"]
         if kind == "wake.ended" and data["heard"]:
             self.screen()
+        elif kind == "ax.query" and "at" in data:
+            self.points.append((data["at"]["x"], data["at"]["y"]))
+            await self.reply("ax.result", query_id=data["query_id"], elements=[], at=self.under)
         elif kind == "ax.query":
             self.queried.set()
             if self.move_on_query is not None:
@@ -264,10 +269,11 @@ class AxClient(Client):
 
 
 @asynccontextmanager
-async def client(monkeypatch, elements, *, mode="drive", supports_ax=True, **kw):
+async def client(monkeypatch, elements, *, mode="drive", supports_ax=True, names_points=False, **kw):
     # Reuse the scripted audio rig but run the real brain, gate and session job.
     as_brain_host(monkeypatch, "windows")
     caps = (*CAPS, "ax.query") if supports_ax else CAPS
+    caps = (*caps, "ax.at") if names_points else caps
     rig = await make_rig(monkeypatch, caps=caps, mode=mode, front="editor.exe", early="off")
     s = rig.s
     monkeypatch.setattr(s, "brain", Session.brain.__get__(s))
@@ -288,7 +294,9 @@ async def client(monkeypatch, elements, *, mode="drive", supports_ax=True, **kw)
         ("click Next", "Next", "drive", 0),
         ("click Save", "Save changes", "background", 0),
         ("нажми ёлка", "Елка…", "drive", 0),
-        ("нажми войти", "Войти", "drive", 1),
+        ("нажми войти", "Войти", "drive", 0),
+        ("click log in", "Log in", "drive", 0),
+        ("нажми подписаться", "Подписаться", "background", 0),
         ("click Delete", "Delete", "drive", 1),
         ("click Pay", "Pay", "drive", 1),
         ("click the Send button", "Send", "drive", 1),
@@ -313,7 +321,7 @@ def test_named_clicks_from_wake_run_the_real_gate_without_a_model(monkeypatch, s
             questions = ws.of("confirm.request")
             assert len(questions) == asks
             assert all("Heard:" not in q["summary"] for q in questions)
-            if element in {"Pay", "Войти", "Оплатить"}:
+            if element in {"Pay", "Оплатить"}:
                 assert questions[0]["voice"] is False
             assert len(ws.of("ax.query")) == 1
             assert offline.calls == []
@@ -380,6 +388,45 @@ def test_a_changing_screen_does_not_stop_a_click_on_a_control_that_stays(monkeyp
             assert ws.clicks == ["click 32 29"], ws.of("error")
             assert len(ws.of("ax.query")) == 2
             assert ws.of("confirm.request") == []
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "under, clicks",
+    [
+        (dict(role="button", title="Next"), 1),
+        (dict(role="text", title="Next page", named_by="ancestor"), 1),
+        (dict(role="button", title="Delete everything"), 0),
+        (dict(role="securefield", title="Next"), 0),
+        (None, 0),
+    ],
+)
+def test_the_control_is_looked_at_again_right_before_the_click(monkeypatch, under, clicks):
+    async def run():
+        async with client(monkeypatch, [control("Next")], names_points=True) as (rig, ws):
+            ws.under = under
+            # The Demo provider cannot plan: the person hears that the button is not there.
+            monkeypatch.setattr("heffy.server.session.scripted", lambda spec: True)
+            monkeypatch.setattr(rig.s, "scripted_ok", lambda mode: False)
+            await rig.s.wake_heard_request("click Next", title="Heffy, click Next")
+            await asyncio.wait_for(rig.s.job, 7)
+            assert len(ws.clicks) == clicks
+            assert ws.points[0] == (32, 29)
+            told = [e for e in ws.of("error") if "button named" in e["message"]]
+            assert len(told) == 1 - clicks, (ws.of("error"), rig.s.cfg.provider)
+
+    asyncio.run(run())
+
+
+def test_a_full_list_of_controls_is_not_trusted(monkeypatch):
+    many = [control("Next"), *(control(f"b{i}") for i in range(named_control.CUT_AT))]
+
+    async def run():
+        async with client(monkeypatch, many) as (rig, ws):
+            await rig.s.wake_heard_request("click Next", title="Heffy, click Next")
+            await asyncio.wait_for(rig.s.job, 7)
+            assert ws.clicks == []
 
     asyncio.run(run())
 

@@ -511,7 +511,7 @@ def _site_intent(text: str) -> Intent | None:
         request = _site_request(text, lang)
         if found := opening.fullmatch(request):
             name = found[1]
-            if url := sites.site_url(_sentence_name(name)):
+            if url := sites.open_url(_sentence_name(name)):
                 return Intent("open", text=url, lang=lang)
         if found := _CREATE[lang].fullmatch(request):
             if url := sites.new_page_url(_sentence_name(found[1])):

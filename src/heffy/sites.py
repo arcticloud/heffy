@@ -25,6 +25,23 @@ def site_url(name: str) -> str | None:
     return site["url"] if site else None
 
 
+_NEW = re.compile(r"(?:an?\s+)?new\b|нов", re.I)
+_HOME_OF = {
+    "https://docs.new": "https://docs.google.com",
+    "https://sheets.new": "https://sheets.google.com",
+    "https://slides.new": "https://slides.google.com",
+    "https://forms.new": "https://forms.google.com",
+    "https://meet.new": "https://meet.google.com",
+    "https://keep.new": "https://keep.google.com",
+}
+
+
+def open_url(name: str) -> str | None:
+    """`site_url` for "open X": only "a new google doc" starts one, "a google doc" is the list of them."""
+    url = site_url(name)
+    return url if _NEW.match(name.strip()) else _HOME_OF.get(url, url)
+
+
 def new_page_url(name: str) -> str | None:
     """An address that starts something new ("a new google doc"), else None."""
     url = site_url(name)

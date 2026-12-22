@@ -52,7 +52,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, GA_ROOTOWNER, GetAncestor, GetForegroundWindow,
-    GetWindowThreadProcessId, IsIconic, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow,
+    ShowWindow, ShowWindowAsync,
 };
 use windows::core::{GUID, Interface, PCWSTR, PWSTR};
 
@@ -1233,10 +1234,11 @@ enum FocusDecision {
     GiveUp,
 }
 
-/// A foreground window owned by the requested window or app counts too
-/// (for example, a dialog that the app opened).
+/// A window owned by the requested one counts too (its dialog). Another window
+/// of the same app counts only after a second try: it may be an older one.
 fn focus_decision(front: (isize, u32), target: (isize, u32), attempt: usize) -> FocusDecision {
-    if front.0 != 0 && (front.0 == target.0 || (front.1 != 0 && front.1 == target.1)) {
+    let same_app = front.1 != 0 && front.1 == target.1;
+    if front.0 != 0 && (front.0 == target.0 || (attempt > 0 && same_app)) {
         return FocusDecision::Done;
     }
     match attempt {
@@ -1304,6 +1306,11 @@ pub fn bring_forward(h: HWND) -> bool {
     let limit = Instant::now() + Duration::from_millis(550);
     // SAFETY: restore only the requested window if it is minimized.
     unsafe {
+        if IsHungAppWindow(h).as_bool() {
+            // It answers no window call: ask without waiting for it.
+            let _ = ShowWindowAsync(h, SW_RESTORE);
+            return false;
+        }
         if IsIconic(h).as_bool() {
             let _ = ShowWindow(h, SW_RESTORE);
         }
@@ -1335,7 +1342,12 @@ fn open_focus_decides_when_to_retry_or_give_up() {
     let target = (10, 100);
     for attempt in 0..=2 {
         assert_eq!(focus_decision(target, target, attempt), FocusDecision::Done);
-        assert_eq!(focus_decision((11, 100), target, attempt), FocusDecision::Done);
+        let other = if attempt == 0 {
+            FocusDecision::RetryAttach
+        } else {
+            FocusDecision::Done
+        };
+        assert_eq!(focus_decision((11, 100), target, attempt), other);
     }
     for front in [(20, 200), (0, 0), (0, 100)] {
         assert_eq!(focus_decision(front, target, 0), FocusDecision::RetryAttach);

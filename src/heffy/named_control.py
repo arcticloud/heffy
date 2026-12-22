@@ -21,6 +21,8 @@ _ROLES = {
     "listitem",
     "row",
 }
+# The client names at most this many controls (privacy::MAX_NAMED): a full list may miss a second one of the name.
+CUT_AT = 600
 _SUFFIX = re.compile(r"(?:\s*\(&[^\W_]\)|\s*(?:…|\.\.\.|:))\s*$")
 
 
@@ -29,6 +31,21 @@ def _name(text: str) -> str:
     while suffix := _SUFFIX.search(text):
         text = text[: suffix.start()]
     return unicodedata.normalize("NFC", text).casefold().replace("ё", "е")
+
+
+def _label(element: dict) -> str:
+    return next(
+        (name for k in ("title", "label") if isinstance(v := element.get(k), str) and (name := _name(v))),
+        "",
+    )
+
+
+def same(element: dict, at: dict | None) -> bool:
+    """Whether what the client names under the point is `element`, or a part of it (the text inside a button)."""
+    if not isinstance(at, dict) or not isinstance(at.get("title"), str) or secure_element(at):
+        return False
+    here, label = f" {_name(at['title'])} ", f" {_label(element)} "
+    return bool(here.strip()) and (here in label or label in here)
 
 
 def center(element: dict) -> tuple[int, int]:
@@ -71,7 +88,7 @@ def pick(name: str, elements: list[dict], *, frame: tuple[int, int] | None = Non
         x, y = center(el)
         if min(x, y) < 0 or (frame is not None and (x >= frame[0] or y >= frame[1])):
             continue
-        label = next((label for k in ("title", "label") if isinstance(v := el.get(k), str) and (label := _name(v))), "")
+        label = _label(el)
         if label == name:
             exact.append((label, el))
         elif label.startswith(name) and not _word_character(label[len(name)]):

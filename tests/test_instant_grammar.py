@@ -17,11 +17,12 @@ def test_every_template_expands_to_one_shortcut():
     seen = {}
     for row in rows:
         total = 0
-        app = {"any": None, "browser": "chrome.exe", "editor": "winword.exe", "explorer": "explorer.exe"}[row["target"]]
+        app = {"any": None, "browser": "chrome.exe", "editor": "winword.exe", "office": "winword.exe", "explorer": "explorer.exe"}[row["target"]]
         wrong = {
             "any": (),
             "browser": (None, "notepad.exe"),
             "editor": (None, "explorer.exe"),
+            "office": (None, "explorer.exe", "chrome.exe"),
             "explorer": (None, "winword.exe"),
         }[row["target"]]
         for lang in ("ru", "en"):
@@ -195,7 +196,7 @@ def test_typing_keeps_the_persons_text_and_volume_repeats():
         ),
         (
             "underline",
-            "chrome.exe",
+            "winword.exe",
             "control+u",
             ("подчеркни текст", "включи подчёркивание"),
             ("underline it", "toggle underline"),

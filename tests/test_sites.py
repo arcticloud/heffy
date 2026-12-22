@@ -23,7 +23,7 @@ def test_all_site_names(site):
     for name in site["names"]:
         assert sites.site_url(name.upper()) == url
         for verb, lang in (("open", "en"), ("открой", "ru")):
-            assert instant.match(f"{verb} {name}.") == instant.Intent("open", text=url, lang=lang)
+            assert instant.match(f"{verb} {name}.") == instant.Intent("open", text=sites.open_url(name), lang=lang)
         if template := site.get("search"):
             for spoken in site["names"] + site.get("in", []):
                 assert sites.search_url(spoken, "cats & dogs") == template + "cats%20%26%20dogs"

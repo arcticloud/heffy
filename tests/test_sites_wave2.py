@@ -305,3 +305,17 @@ def test_common_words_and_installed_apps_are_not_sites(name):
 def test_create_opens_only_a_new_google_page(text):
     found = instant.match(text)
     assert found is None or not found.text.endswith(".new")
+
+
+@pytest.mark.parametrize(
+    "text, url",
+    [
+        ("open google doc", "https://docs.google.com"),
+        ("open a google sheet", "https://sheets.google.com"),
+        ("открой гугл документ", "https://docs.google.com"),
+        ("открой гугл таблицу", "https://sheets.google.com"),
+        ("open a new google doc", "https://docs.new"),
+    ],
+)
+def test_opening_a_google_page_creates_one_only_when_asked_for_a_new_one(text, url):
+    assert instant.match(text).text == url

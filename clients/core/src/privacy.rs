@@ -277,14 +277,20 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
 
 /// The controls of the window in front, for a session that shows the whole
 /// screen: roles, names and places only, never a value or a text. None when
-/// there are more than [`MAX_NAMED`]: a name could then stand for two.
+/// there are [`MAX_NAMED`] or more: a name could then stand for two.
 pub fn front_controls(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> Option<Vec<AxElement>> {
     let (mut found, _) = table_up_to(usize::MAX, roots, binding, frame);
     found.retain(|e| CONTROLS.contains(&e.role.as_str()) && !["document", "terminal"].contains(&e.role.as_str()));
     for e in &mut found {
         e.value = None;
     }
-    (found.len() <= MAX_NAMED).then_some(found)
+    (found.len() < MAX_NAMED).then_some(found)
+}
+
+/// The bound target's elements for `ax.query`, where the brain looks one up
+/// by its name: a longer list than the numbered table a model sees.
+pub fn query_elements(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> Vec<AxElement> {
+    table_up_to(MAX_NAMED, roots, binding, frame).0
 }
 
 fn table_up_to(max: usize, roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> (Vec<AxElement>, bool) {

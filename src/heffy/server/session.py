@@ -2201,6 +2201,7 @@ class Session(Talking, EarlyActing, WakeListening):
                     elements = await self.ax_query()
                     if (
                         not elements
+                        or len(elements) >= named_control.CUT_AT
                         or self.ax_frame != list(size)
                         or self._frame_generation != generation
                         or self.input_app() != app
@@ -2231,6 +2232,11 @@ class Session(Talking, EarlyActing, WakeListening):
             return None
         if not table.elements:
             return None
+        if "ax.at" in self.capabilities:
+            # The window may have changed since it was read: the click needs the same control there right now.
+            at = await self.ax_at(*place, newest.seq)
+            if self.input_app() != app or not named_control.same(element, at):
+                return None
         return f"click {place[0]} {place[1]}", table
 
     def instant_answer(self, intent):
@@ -2369,7 +2375,11 @@ class Session(Talking, EarlyActing, WakeListening):
                                 self.require_key(self.cfg.provider)
                                 planner = self.brain(decider=decider, planning=True, origin=origin, request=request)
                             except (ConfigError, MissingKey, DryRunOnly):
-                                raise _Answered from None
+                                raise instant.InstantError(
+                                    f"Не вижу на экране кнопку «{step.text}»."
+                                    if step.lang == "ru"
+                                    else f"I can't see a button named “{step.text}” on the screen."
+                                ) from None
                             self.planned_by[t.id] = self.cfg.provider
                             self.local_tasks.pop(t.id, None)
                             await self.plan(planner, t, request=request)

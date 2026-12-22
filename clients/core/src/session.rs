@@ -2059,7 +2059,7 @@ impl<T: Transport> Client<T> {
                 let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
                     (Some(target), Some(m)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
-                        (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
+                        (privacy::query_elements(&tree, target, m.frame), Some(m.frame))
                     }
                     (None, Some(m)) if self.cfg.mode != Mode::DryRun => self
                         .b

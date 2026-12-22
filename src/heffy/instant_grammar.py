@@ -75,8 +75,8 @@ def _in_target(row: dict, app: str | None) -> bool:
     name = app.strip().casefold().removesuffix(".exe").strip()
     if target == "explorer":
         return name in {"explorer", "file explorer", "проводник", "finder"}
-    if target == "editor":
-        return instant.is_browser(app) or name.removeprefix("microsoft ") in _EDITORS
+    if target in ("editor", "office"):  # office: the keys do something else in a browser
+        return name.removeprefix("microsoft ") in _EDITORS or (target == "editor" and instant.is_browser(app))
     return False
 
 
