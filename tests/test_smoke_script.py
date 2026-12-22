@@ -52,7 +52,7 @@ def test_the_doc_covers_the_stand_steps_and_the_smoke_path():
         "-MsiPath",
         "-ExpectedSha256",
         "-Uninstall",
-        "release not found",
+        "requires an explicit tag for `-Download`",
         "build-msi.ps1",
         "release-msi",
         "offline",
@@ -63,8 +63,7 @@ def test_the_doc_covers_the_stand_steps_and_the_smoke_path():
         "Typed launch",
         "Talk key",
         "Wake word",
-        "Heard: open Notepad",
-        "Asking",
+        'icacls "$env:ProgramFiles\\Heffy"',
         "Done",
         "tested run boundary",
         "needs real hardware",
@@ -74,6 +73,9 @@ def test_the_doc_covers_the_stand_steps_and_the_smoke_path():
         "do not derive `-ExpectedSha256` from the MSI copy on the VM",
     ):
         assert want in text, want
+    wake_check = next(line for line in text.splitlines() if "**Wake word check" in line)
+    assert "without repeating the name" in wake_check
+    assert "zero confirmation cards and zero clicks" in wake_check
     assert "-AllowNetwork" not in text
     # Text for people stays plain: no em dash or marketing filler.
     assert "\u2014" not in text

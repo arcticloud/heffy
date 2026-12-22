@@ -4,7 +4,7 @@ import json
 import pytest
 
 from brain_host import as_brain_host
-from heffy import instant
+from heffy import instant, instant_grammar, instant_lang
 from heffy.commands import parse_line
 from heffy.decide.fake import FakeDecider
 from heffy.safety.gate import SafetyGate
@@ -126,6 +126,28 @@ def test_search_or_unknown_focus_has_no_player_letters(role):
     assert session.input_page() is None
     assert match("full screen", page=session.input_page()).keys == ("f11",)
     assert match("subtitles", page=session.input_page()) is None
+
+
+@pytest.mark.parametrize(
+    ("title", "page"),
+    [("", "youtube"), ("YouTube Video Player", "youtube"), ("Add a comment...", None), ("Введите комментарий", None)],
+)
+def test_the_comment_box_is_a_group_that_takes_text(title, page):
+    session = object.__new__(session_mod.Session)
+    session.platform, session.target_app = "windows", None
+    session.state = {"ax_focus": {**YOUTUBE, "role": "group", "title": title}}
+    assert session.input_page() == page
+
+
+@pytest.mark.parametrize("code", instant_lang.LANGS)
+def test_every_language_controls_the_player(code):
+    rows = [row for row in instant_grammar._load()[0].values() if row.get("page") == "youtube"]
+    assert rows
+    for row in rows:
+        templates = row.get(code) or instant_lang.load(code).everyday[row["id"]]
+        for phrase in [phrase for template in templates for phrase in instant_lang.expand(template)]:
+            found = match(phrase)
+            assert found is not None and found.rule == row["id"], (code, phrase)
 
 
 def test_input_page_uses_the_app_and_the_latest_focus():

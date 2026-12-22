@@ -1,6 +1,16 @@
 {
   "lang": "es",
   "everyday": {
+    "youtube_play_pause": ["pausa", "(pausa|para|reanuda|reproduce) el vídeo", "(reanudar|reproducir|continuar)", "sigue reproduciendo"],
+    "youtube_fullscreen": ["pantalla completa", "(pon|quita) la pantalla completa", "vídeo a pantalla completa", "sal de la pantalla completa"],
+    "youtube_captions": ["subtítulos", "(pon|quita|activa|desactiva|muestra) los subtítulos"],
+    "youtube_theater": ["modo (cine|teatro)", "(activa|desactiva) el modo (cine|teatro)"],
+    "youtube_miniplayer": ["minirreproductor", "(abre|cierra|activa) el minirreproductor"],
+    "youtube_next": ["siguiente vídeo", "vídeo siguiente", "(pon|pasa) al siguiente vídeo", "pon el siguiente vídeo"],
+    "youtube_previous": ["vídeo anterior", "(vuelve|pasa) al vídeo anterior", "pon el vídeo anterior"],
+    "youtube_restart": ["desde el principio", "pon el vídeo desde el principio", "reinicia el vídeo"],
+    "youtube_faster": ["más rápido", "(acelera|pon más rápido) el vídeo"],
+    "youtube_slower": ["más (lento|despacio)", "(ralentiza|pon más lento) el vídeo"],
     "new_tab": ["[(abre|abrir|crea)] [una] (nueva pestaña|pestaña nueva)"],
     "close_tab": ["(cierra|cerrar|cierre) [esta |la ]pestaña"],
     "reopen_tab": ["(reabre|reabrir) [la ]pestaña cerrada", "(recupera|recuperar) la última pestaña cerrada"],

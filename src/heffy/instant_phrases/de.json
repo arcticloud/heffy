@@ -1,6 +1,16 @@
 {
   "lang": "de",
   "everyday": {
+    "youtube_play_pause": ["pause", "(pausier|pausiere|stopp|stoppe|starte) das video", "video (anhalten|fortsetzen|abspielen)", "(weiterspielen|fortsetzen|abspielen)"],
+    "youtube_fullscreen": ["vollbild", "vollbildmodus [(ein|aus)]", "video im vollbild", "vollbild (ein|aus|beenden)"],
+    "youtube_captions": ["untertitel", "untertitel (ein|aus|einschalten|ausschalten|anzeigen|ausblenden)", "(schalt|schalte) die untertitel (ein|aus)"],
+    "youtube_theater": ["kinomodus", "kinomodus (ein|aus|einschalten|ausschalten)"],
+    "youtube_miniplayer": ["(miniplayer|mini-player|mini player)", "(miniplayer|mini-player) (öffnen|schließen|ein|aus)"],
+    "youtube_next": ["nächstes video", "(spiel|spiele) das nächste video [ab]", "zum nächsten video"],
+    "youtube_previous": ["(vorheriges|letztes) video", "(spiel|spiele) das vorherige video [ab]", "zum vorherigen video"],
+    "youtube_restart": ["von vorne", "video (von vorne|neu starten)", "(starte|start) das video (neu|von vorne)"],
+    "youtube_faster": ["schneller", "video schneller [abspielen]", "(spiel|spiele) [das video ]schneller [ab]"],
+    "youtube_slower": ["langsamer", "video langsamer [abspielen]", "(spiel|spiele) [das video ]langsamer [ab]"],
     "new_tab": ["neuer tab", "[(öffne|mach)] [einen] neuen tab [auf]", "neuen tab öffnen"],
     "close_tab": ["[den |diesen ]tab schließen", "(schließ|schließe) [den |diesen ]tab", "mach den tab zu"],
     "reopen_tab": ["geschlossenen tab wieder öffnen", "letzten geschlossenen tab wiederherstellen"],

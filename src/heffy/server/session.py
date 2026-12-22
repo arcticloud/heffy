@@ -2035,7 +2035,7 @@ class Session(Talking, EarlyActing, WakeListening):
                 and mode in ("background", "drive")
                 and instant_grammar.wake_allowed(intent.rule, app, page)
             )
-        if intent.kind not in ("scroll", "press", "type", "press_named", "volume"):
+        if intent.kind not in ("scroll", "press", "type", "volume") and intent.kind not in instant.CONTROL_CLICKS:
             return False
         if not (
             self.launch_direct() and resolve_platform(self.platform) == "windows" and mode in ("background", "drive")
@@ -2045,7 +2045,7 @@ class Session(Talking, EarlyActing, WakeListening):
             return True
         if intent.kind == "scroll":
             return intent.dx == 0 and (intent.dy != 0 or intent.pages != 0)
-        if intent.kind == "press_named":
+        if intent.kind in instant.CONTROL_CLICKS:
             return not self.typing_secret(brain if brain is not None else self.brain(decider="local", model=NoModel()))
         rule = intent.rule
         if not rule and (grammar := instant_grammar.match(text, self.platform, app, page=page)) is not None:
@@ -2091,19 +2091,23 @@ class Session(Talking, EarlyActing, WakeListening):
 
     def _talk_split(self, text):
         split = super()._talk_split(text)
-        if any(c.intent.kind == "press_named" for c in split.commands) and (
+        if any(c.intent.kind in instant.CONTROL_CLICKS for c in split.commands) and (
             len(split.commands) != 1 or split.commands[0].text != text
         ):
             return Split([], text)
         return split
 
     async def wake_heard_request(self, text, *, title=None, origin="wake", ask=False, **start_kw):
-        if origin == "wake" and start_kw.get("provider") is None and instant._press_named(text) is not None:
+        if (
+            origin == "wake"
+            and start_kw.get("provider") is None
+            and (instant._video_request(text) is not None or instant._press_named(text) is not None)
+        ):
             app = self.input_app()
             intent = instant.match(text, platform=self.platform, app=app, page=self.input_page())
             if (
                 intent is not None
-                and intent.kind == "press_named"
+                and intent.kind in instant.CONTROL_CLICKS
                 and self.wake_nav_intent(intent, text, app, start_kw.get("mode") or self.mode)
             ):
                 # The gate asks about the actual control, once its name and context are known.
@@ -2173,7 +2177,7 @@ class Session(Talking, EarlyActing, WakeListening):
         # or after the name) opens for real; a model, an MCP client, Live or a
         # model-added task never gets it (TASK-OPEN-APP).
         launch = (user or wake) and intent.kind == "open" and self.launch_stage() and instant.launchable(intent.text)
-        user_shortcut = user and (launch or bool(intent.rule) or intent.kind == "press_named")
+        user_shortcut = user and (launch or bool(intent.rule) or intent.kind in instant.CONTROL_CLICKS)
         # Started early from a held recording: the number the act took when it started (only for its own words, once).
         early, self.talk_launch_recording = self.talk_launch_recording, None
         if launch and user and early is not None and early[0] is not None and early[1] == text:
@@ -2199,7 +2203,7 @@ class Session(Talking, EarlyActing, WakeListening):
                     pointer if user else None,
                     saved,
                     origin="wake" if wake else ("user" if user_shortcut else "model"),
-                    request=text if wake or user_shortcut or intent.kind == "press_named" else "",
+                    request=text if wake or user_shortcut or intent.kind in instant.CONTROL_CLICKS else "",
                     launch=launch,
                     **({} if granted else {"granted": False}),
                 )
@@ -2226,7 +2230,12 @@ class Session(Talking, EarlyActing, WakeListening):
             page=self.input_page(),
         )
         # Clicks and named searches are resolved for a single request.
-        if step is None or step.kind in instant.SPOKEN or step.kind in ("run", "click", "press_named"):
+        if (
+            step is None
+            or step.kind in instant.SPOKEN
+            or step.kind in instant.CONTROL_CLICKS
+            or step.kind in ("run", "click")
+        ):
             return None
         return step
 
@@ -2249,7 +2258,7 @@ class Session(Talking, EarlyActing, WakeListening):
             return True
         return any(SENSITIVE_FIELD.search(n.casefold()) for n in element_names(focus))
 
-    async def named_click(self, name, frame):
+    async def named_click(self, intent, frame):
         """Resolve a control against the current frame and scope. On a screen that keeps changing (a video plays)
         the control must stand at the same place in two readings."""
         if self.local or "ax.query" not in self.capabilities:
@@ -2267,8 +2276,15 @@ class Session(Talking, EarlyActing, WakeListening):
                         or self.ax_frame != list(size)
                         or self._frame_generation != generation
                         or self.input_app() != app
-                        or (element := named_control.pick(name, elements, frame=size)) is None
                     ):
+                        return None
+                    if intent.kind == "nth_video":
+                        element = named_control.nth_video(intent.count, elements, frame=size)
+                    elif intent.kind == "skip_ad":
+                        element = named_control.skip_ad(elements, frame=size)
+                    else:
+                        element = named_control.pick(intent.text, elements, frame=size)
+                    if element is None:
                         return None
                     place = named_control.center(element)
                     if self.ring.changes == changes or place == before:
@@ -2364,7 +2380,7 @@ class Session(Talking, EarlyActing, WakeListening):
                     )
                 if not (launch and self.talk_client()):
                     await self.fresh(allow_held=True)  # opening an app or a site needs nothing from the screen
-                named = intent.kind == "press_named"
+                named = intent.kind in instant.CONTROL_CLICKS
                 b = self.brain(decider="local" if named else decider, model=NoModel(), origin=origin, request=request)
                 if (
                     origin == "wake"
@@ -2427,9 +2443,17 @@ class Session(Talking, EarlyActing, WakeListening):
                     before_scroll = self.last_scroll
                     await self.publish_tasks()
                     if named:
-                        hit = await self.named_click(step.text, self.ring.newest() or frame)
+                        hit = await self.named_click(step, self.ring.newest() or frame)
                         if hit is None or self.stopping or (origin == "wake" and self.typing_secret(b)):
                             if self.stopping:
+                                raise _Answered
+                            if step.kind == "skip_ad":
+                                message = (
+                                    "Кнопки пропуска пока нет." if step.lang == "ru" else "There's no skip button yet."
+                                )
+                                await self.emit("say", text=message, local=True)
+                                self.tasks.note(message, t.id)
+                                status = "done"
                                 raise _Answered
                             try:
                                 if scripted(self.cfg.provider) and not self.scripted_ok(self.mode):
@@ -2437,6 +2461,12 @@ class Session(Talking, EarlyActing, WakeListening):
                                 self.require_key(self.cfg.provider)
                                 planner = self.brain(decider=decider, planning=True, origin=origin, request=request)
                             except (ConfigError, MissingKey, DryRunOnly):
+                                if step.kind == "nth_video":
+                                    raise instant.InstantError(
+                                        "Не вижу столько видео на экране."
+                                        if step.lang == "ru"
+                                        else "I can't see that many videos on the screen."
+                                    ) from None
                                 raise instant.InstantError(
                                     f"Не вижу на экране кнопку «{step.text}»."
                                     if step.lang == "ru"

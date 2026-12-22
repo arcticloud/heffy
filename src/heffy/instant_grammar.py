@@ -122,11 +122,11 @@ def match(text: str, platform: str | None, app: str | None, page: str | None = N
     os = resolve_platform(platform)
     system = "windows" if os == "linux" else os
     if page == "youtube" and instant.is_browser(app):
-        for code in ("en", "ru"):
+        for code in instant_lang.LANGS:
             folded, _ = instant_lang.fold(text, instant_lang.load(code))
             if row := table.get((page, code, folded.rstrip(".!… "))):
                 return _press(row, system, app, code)
-            if intent := instant_player.match(text, code):
+            if code in instant_player.AMOUNT_LANGS and (intent := instant_player.match(text, code)):
                 return intent
     for code in instant_lang.LANGS:
         folded, where = instant_lang.fold(text, instant_lang.load(code))

@@ -32,6 +32,12 @@ def test_the_app_in_front_counts():
     assert phrases.explain("new tab", app="notepad") == "goes to the model"
 
 
+def test_the_site_in_front_counts():
+    assert phrases.explain("subtitles") == "goes to the model"
+    assert phrases.explain("subtitles", page="youtube") == "press c [en, youtube_captions]"
+    assert phrases.explain("skip ahead 15 seconds", page="youtube") == "keys l right [en, youtube_seek]"
+
+
 @pytest.mark.parametrize("code", instant_lang.LANGS)
 def test_every_language_has_a_phrase_for_every_everyday_command(code):
     assert phrases.missing(code) == []

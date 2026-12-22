@@ -6,10 +6,40 @@ import re
 from decimal import ROUND_HALF_UP, Decimal
 
 from . import instant, instant_lang
+from .commands import element_name, element_role
 
 AMOUNT_RULES = frozenset({"youtube_seek", "youtube_speed"})
+AMOUNT_LANGS = ("en", "ru")  # languages whose numbers and directions are read here
 PLAYER_KEYS = frozenset({"k", "f", "c", "t", "i", "0", "l", "j", "right", "left"})
 PLAYER_SHIFT_KEYS = frozenset({"n", "p", ".", ","})
+# A letter pressed there is typed text. A focus without a clear role counts as one too.
+_TEXT_ROLES = frozenset(
+    {
+        "combobox",
+        "edit",
+        "element",
+        "field",
+        "searchfield",
+        "securefield",
+        "securetextfield",
+        "textarea",
+        "textfield",
+        "unknown",
+    }
+)
+
+
+def input_page(state: dict, app: str | None) -> str | None:
+    """ "youtube" when that page has the keyboard and a letter there is a key of the player, not typed text."""
+    focus = state.get("ax_focus")
+    if not isinstance(focus, dict) or focus.get("page") != "youtube" or not instant.is_browser(app):
+        return None
+    program, role = focus.get("program"), element_role(focus)
+    if (isinstance(program, str) and program and not instant.is_browser(program)) or role in _TEXT_ROLES:
+        return None
+    if role == "group" and "youtube" not in (name := element_name(focus).casefold()) and name:
+        return None  # the comment box is a group with a name of its own; the player is called after the site
+    return "youtube"
 
 
 _EN_ONES = (
@@ -68,9 +98,7 @@ _EN_DIRECTION = r"ahead|forward|back(?:ward|wards)?"
 _RU_SEEK = r"перемотай|отмотай|промотай|мотай"
 _SEEK = {
     "en": (
-        re.compile(
-            rf"(?:(?:skip|seek|jump|go) )?(?P<direction>{_EN_DIRECTION})(?: (?:by )?(?P<amount>.+))?"
-        ),
+        re.compile(rf"(?:(?:skip|seek|jump|go) )?(?P<direction>{_EN_DIRECTION})(?: (?:by )?(?P<amount>.+))?"),
         re.compile(rf"(?:skip|seek|jump|go) (?P<amount>.+) (?P<direction>{_EN_DIRECTION})"),
         re.compile(r"(?P<direction>fast[ -]forward|rewind)(?: (?:by )?(?P<amount>.+))?"),
     ),

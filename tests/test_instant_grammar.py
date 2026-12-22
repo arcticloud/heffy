@@ -37,7 +37,7 @@ def test_every_template_expands_to_one_shortcut():
             language = instant_lang.load(lang)
             templates = row.get(lang) or language.everyday.get(row["id"], ())
             if page is not None:
-                assert 3 <= len(templates) <= 8 if lang in ("ru", "en") else not templates
+                assert (3 if lang in ("ru", "en") else 1) <= len(templates) <= 8
             elif lang in ("ru", "en"):
                 assert 2 <= len(templates) <= 6
             elif row["id"] == "type_text":
