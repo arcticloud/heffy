@@ -45,3 +45,16 @@ def test_a_blind_return_after_a_click_asks(request_text):
     ):
         v = plan(lines, request_text)[-1]
         assert v.action == "allow", (lines, v.reason)
+
+
+@pytest.mark.parametrize("app", ["explorer.exe", "explorer", "File Explorer", "Проводник"])
+def test_redo_in_file_explorer_asks(app):
+    for request_text in ("redo that", "верни отменённое действие"):
+        v = plan(["press control+y"], request_text, app=app)[0]
+        assert v.action == "confirm" and "deletion" in v.reason
+
+
+def test_redo_elsewhere_runs():
+    for app in (None, "notepad.exe", "WINWORD.EXE"):
+        assert plan(["press control+y"], "redo that", app=app)[0].action == "allow", app
+    assert plan(["press control+y"], "redo that", [field("Items View", "explorer.exe", "row")])[0].action == "confirm"

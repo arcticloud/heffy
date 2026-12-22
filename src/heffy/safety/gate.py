@@ -3528,6 +3528,17 @@ class SafetyGate:
             and self.plain_request()
         )
 
+    def front_name(self, app: str | None, targets: Sequence[dict], spot: Spot | None) -> str:
+        """The app in front as far as the gate knows: the one the brain or
+        the client names, else the program of the focus or of the last place
+        keys went to; "" when unknown."""
+        state = getattr(getattr(self, "s", None), "state", None)
+        state = state if isinstance(state, dict) else {}
+        names = [app, state.get("frontmost_app"), program_name(state.get("ax_focus"))]
+        names += [program_name(t) for t in targets]
+        names.append(spot.key.lstrip("?") if spot is not None else "")
+        return next((n.strip() for n in names if isinstance(n, str) and n.strip()), "")
+
     def chords(self) -> bool:
         """Typed characters go down as chords (a held Cmd, Control or Option), not text."""
         return bool(self.held_keys() & CHORD_MODIFIERS)
@@ -4234,6 +4245,10 @@ class SafetyGate:
                     _RETURN_ACTION_NAME.match(normalize(name).strip()) for name in element_names(el)
                 ):
                     return Verdict("confirm", f"the focused element is {element_describe(el)}, where Return may act")
+        if v is None and self.platform != "macos" and self.keys_down(cmd, held) == {"control", "y"}:
+            front = self.front_name(app, self._elements(cmd, targets), seen or self.lines.spot)
+            if program_stem(front) == "explorer" or normalize(front) in ("file explorer", "проводник"):
+                v = Verdict("confirm", "Control+Y in File Explorer redoes a file action: it may repeat a deletion")
         if v is None and self.mode == "off" and self.needs_risk_check(cmd, held, mode="mutating"):
             # The risk check is off (S1 review, F12): no score, but the floors
             # are rules, like the deny list, and still ask.
