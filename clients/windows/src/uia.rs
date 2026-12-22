@@ -405,6 +405,7 @@ pub fn focus_report(
         title,
         context,
         program: None,
+        page: None,
         named_by,
     }
 }
@@ -439,10 +440,88 @@ pub fn program_name(image_path: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+pub(crate) fn browser_caption(program: Option<&str>) -> Option<&'static str> {
+    let program = program?.to_ascii_lowercase();
+    match program.strip_suffix(".exe").unwrap_or(&program) {
+        "chrome" => Some("Google Chrome"),
+        "msedge" => Some("Microsoft Edge"),
+        "brave" => Some("Brave"),
+        "opera" => Some("Opera"),
+        "vivaldi" => Some("Vivaldi"),
+        "firefox" => Some("Mozilla Firefox"),
+        "browser" => Some("Yandex Browser"),
+        "thorium" => Some("Thorium"),
+        "arc" => Some("Arc"),
+        _ => None,
+    }
+}
+
+/// Identify a known site without reporting any of the window's caption.
+pub fn known_page(program: Option<&str>, window_title: &str) -> Option<&'static str> {
+    let browser = browser_caption(program)?;
+    let mut title = window_title.to_owned();
+    title.retain(|c| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}'));
+    let title = title.replace(" — ", " - ");
+    let mut parts: Vec<_> = title.rsplit(" - ").take(5).collect();
+    // The home page can have just the site name before the browser suffix and Edge profile.
+    if match parts.as_slice() {
+        ["YouTube"] => true,
+        [caption, "YouTube"] => *caption == browser,
+        ["Microsoft Edge", _, "YouTube"] => browser == "Microsoft Edge",
+        _ => false,
+    } {
+        return Some("youtube");
+    }
+    // Exclude the first part, or the fifth from the end of a longer title.
+    parts.pop();
+    parts.contains(&"YouTube").then_some("youtube")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use heffy_client_core::privacy::element_table;
+
+    #[test]
+    fn known_page_recognizes_youtube_in_a_browser_caption() {
+        for (program, title) in [
+            ("CHROME.EXE", "(3) Funny cats - YouTube - Google Chrome"),
+            (
+                "msedge.exe",
+                "Video - You\u{200b}Tube - Personal - Microsoft\u{200b} Edge",
+            ),
+            ("firefox", "Video - YouTube — Mozilla Firefox"),
+            ("firefox.exe", "Video — YouTube — Mozilla Firefox"),
+            ("brave.exe", "YouTube"),
+            ("chrome.exe", "YouTube - Google Chrome"),
+            ("msedge.exe", "YouTube - Personal - Microsoft\u{200b} Edge"),
+            (
+                "chrome.exe",
+                "First - Second - YouTube - Channel - Profile - Google Chrome",
+            ),
+        ] {
+            assert_eq!(known_page(Some(program), title), Some("youtube"), "{title}");
+        }
+        for program in ["opera", "vivaldi", "browser", "thorium", "arc"] {
+            assert_eq!(known_page(Some(program), "(3) Funny cats - YouTube"), Some("youtube"));
+        }
+    }
+
+    #[test]
+    fn known_page_ignores_other_programs_and_unrelated_titles() {
+        assert_eq!(known_page(None, "Video - YouTube"), None);
+        assert_eq!(known_page(Some("notepad.exe"), "Video - YouTube"), None);
+        for title in [
+            "",
+            "YouTube tips - Blog - Google Chrome",
+            "YouTube - Blog - Google Chrome",
+            "Blog - YouTube tips - Google Chrome",
+            "Blog - youtube - Google Chrome",
+            "First - YouTube - Second - Third - Fourth - Google Chrome",
+        ] {
+            assert_eq!(known_page(Some("chrome.exe"), title), None, "{title}");
+        }
+    }
 
     #[test]
     fn a_bound_report_never_looks_up_another_windows_program() {
