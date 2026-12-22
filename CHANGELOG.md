@@ -6,9 +6,19 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 
 ### Added
 
+- Say the name once and keep talking. Heffy does each request as soon as it hears it and goes on listening until you have been silent for 30 seconds. You can change that time in Settings, and the panel shows when Heffy stops listening.
+- More than a thousand everyday phrases in English and Russian now work without the model: tabs, windows, scrolling, sound, search and about sixty popular sites.
+
 ### Changed
 
+- Apps and sites you name open while you are still speaking.
+- The companion now lives in the bottom right corner. It flies out only to do something and then goes home. Following the pointer is a setting.
+- Heffy asks fewer questions about ordinary clicks, typing and searches. It still asks before deleting, sending, paying, passwords, system settings, installing and terminal commands.
+
 ### Fixed
+
+- "Minimize the window" now works on a maximized window.
+- "Cancel" said while a task runs now stops that task.
 
 ## [0.2.6] - 2026-12-21
 

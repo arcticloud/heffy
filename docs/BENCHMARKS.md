@@ -198,3 +198,25 @@ Separately, a synthetic detector replay at normal sensitivity was run. Windows v
 from 18/31 to 31/31 at 8 paths instead of 4. English stayed at 7/7. The same 1 false activation out of
 48 near-name controls remained. These are synthetic replay diagnostics only and make no claims of
 release success.
+
+## Open conversation, synthetic run, Windows 2026-12-22 (not live results)
+
+`python scripts/bench_talk.py --fast` plays Windows voices at real time into a real session with the real
+name detector and local Parakeet speech-to-text. The planner and the app client are fake, so the numbers end
+when the command line is sent and do not include the app's own start. One run of each build on the same busy
+desktop PC, in milliseconds from the last voiced sample to the command. A negative number means the command
+was sent before the person finished the sentence. "Before" is commit `55fea4b5`, "after" is `9b4e29ba`.
+
+| Said | Command | Before | After |
+|---|---|---:|---:|
+| Heffy, open Microsoft Edge (Russian) | open Edge | 1379 | 375 |
+| "open Pinterest" later, without the name (Russian) | open Pinterest | not supported | 886 |
+| "new tab" later, without the name (Russian) | new tab | not supported | 390 |
+| Heffy. Open. Microsoft Edge. And. Pinterest (Russian, long pauses) | open Edge | -170 | -897 |
+| the same sentence | open Pinterest | not supported | 609 |
+| Heffy, open Edge and Pinterest (English) | open Edge | 268 | 95 |
+| the same sentence | open Pinterest | not supported | 468 |
+
+Speech in the room that asks for nothing ran no command in either build, "stop" was heard in both, and neither
+asked a question. The run has one sample per row, so it shows the difference between the builds and is no
+percentile claim. Other runs of the same builds on a more heavily loaded PC were several hundred milliseconds slower.
