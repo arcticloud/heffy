@@ -228,6 +228,8 @@ async def settle(session):
         await session.transcription
     if session.job is not None:
         await asyncio.wait_for(session.job, 5)
+    if session.scroll_check is not None:  # the screen check of a scroll runs after the task
+        await asyncio.wait_for(session.scroll_check, 5)
 
 
 def voiced(ms):

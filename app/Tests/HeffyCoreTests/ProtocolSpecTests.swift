@@ -89,7 +89,9 @@ import Testing
         state.ax_focus?.program = "Terminal"  // a Windows client's field, in the spec too
         let stateProps = defs["ClientState"]?["properties"] as? [String: Any]
         let focusProps = (stateProps?["ax_focus"] as? [String: Any])?["properties"] as? [String: Any]
-        #expect(try keys(state.ax_focus!) == Set(focusProps?.keys ?? [:].keys))
+        let focusKeys = Set(focusProps?.keys ?? [:].keys)
+        #expect(focusKeys.contains("page"))
+        #expect(try keys(state.ax_focus!) == focusKeys.subtracting(["page"]))
         #expect(try keys(state).isSubset(of: known("ClientState")))
         let meta = FrameMeta(seq: 1, width: 2, height: 3, display: 1, scale: 2, changedRect: [], region: [0, 0, 1, 1], windows: 1,
                              captured: 0.5)

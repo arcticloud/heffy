@@ -100,6 +100,8 @@ pub struct Focused {
     /// at most [`FOCUS_PROGRAM_CHARS`] characters, never a path; None when
     /// the backend cannot tell.
     pub program: Option<String>,
+    /// Id of a known site in the focused browser window.
+    pub page: Option<&'static str>,
     /// `Some("ancestor")` when `title` is a named ancestor's, not the
     /// element's own name: the brain then does not know what a click there
     /// presses (S12). None when the name is its own or empty.

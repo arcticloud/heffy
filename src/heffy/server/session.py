@@ -1874,6 +1874,8 @@ class Session(Talking, EarlyActing, WakeListening):
         Say so afterwards when the screen did not show the scroll."""
         try:
             moved = await b.screen_moved()
+            if moved is not None:
+                voice_latency.mark("verify")  # the screen itself answered, not a guess
             if moved is True or self.stopping:
                 return
             status = "no_change" if moved is False else "unchecked"

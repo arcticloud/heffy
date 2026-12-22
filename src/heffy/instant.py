@@ -532,6 +532,16 @@ def _match_once(
     """One request in the English grammar or the phrase tables (no repeat split)."""
     alias = _site_intent(text)
     if alias is not None:
+        # A verb at the end can turn "Google Maps ..." into a site open.
+        if sites.searching(alias.text) and not _scheme_residue(text):
+            for hit in instant_lang.matches(text):
+                if (
+                    hit.command == "open"
+                    and hit.lang not in ("en", "ru")
+                    and (opened := _open_intent(hit.lang, hit.arg or ""))
+                    and sites.known_url(opened.text)
+                ):
+                    return opened
         return alias
     found = _match_en(text, last_scroll=last_scroll, now=now, platform=platform, app=app)
     if found is not None and found.kind != "open":
@@ -563,6 +573,8 @@ def _match_once(
             return data
         if _scheme_residue(text):
             continue  # "открой ms-settings:" is refused as "open ms-settings:" is
+        if sites.known_url(data.text):
+            return data
         named = instant_lang.open_name(hit.lang, hit.arg or "")
         if named is not None and named.known:
             return data
@@ -758,14 +770,20 @@ def _mixed_scripts(name: str) -> bool:
 
 
 def _open_intent(lang: str, arg: str) -> Intent | None:
+    other_language = lang not in ("en", "ru")
+    # Check the whole name first: an article may be part of a site's name.
+    if other_language and (url := sites.open_url(arg)):
+        return Intent("open", text=url, lang=lang)
     if not any(c.isspace() for c in arg) and (link := instant_link(arg)) and link.startswith("https://"):
         return Intent("open", text=link, lang=lang)
     found = instant_lang.open_name(lang, arg)
     if found is None:
         return None
+    name = found.name
+    if other_language and name != arg and (url := sites.open_url(name)):
+        return Intent("open", text=url, lang=lang)
     if found.known:
         return Intent("open", text=found.known, lang=lang)
-    name = found.name
     if lang in _KNOWN_OPEN_ONLY or found.tasky or len(name) > MAX_OPEN_CHARS or len(name.split()) > 3:
         return None
     if _LATIN_NAME.match(name):

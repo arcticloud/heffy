@@ -187,7 +187,7 @@ process.stdout.write("ok");
     assert out == "ok"
 
 
-EXPECTED_FILES = {"common", "onboarding", "brain", "consent", "notices", "panel", "messages", "settings", "models"}
+EXPECTED_FILES = {"common", "onboarding", "brain", "consent", "notices", "panel", "messages", "settings", "models", "voice"}
 
 
 def test_the_table_files_are_flat_objects_of_non_empty_strings():

@@ -210,8 +210,9 @@ def test_new_google_things_open_at_once(said, url, lang):
     assert found == instant.Intent("open", text=url, lang=lang), said
 
 
-def test_catalog_is_about_two_hundred_sites():
-    assert 190 <= len(CATALOG) <= 210
+def test_catalog_size_includes_regional_sites():
+    # The original catalog, nine groups of 5-10 local sites, and five Wikipedias.
+    assert 240 <= len(CATALOG) <= 305
 
 
 def test_every_name_is_unique_across_all_rows():

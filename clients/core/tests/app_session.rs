@@ -1496,6 +1496,7 @@ impl heffy_client_core::backend::Accessibility for MovingFocus {
             title: (*self.0.lock().unwrap()).into(),
             context: None,
             program: None,
+            page: None,
             named_by: None,
         })
     }
