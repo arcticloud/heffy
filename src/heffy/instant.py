@@ -381,6 +381,10 @@ _RU_OPEN = re.compile(
     rf"(?:{_RU_EXTRA}|открой|открыть|запусти|запустить)(?:\s+сайт)?\s+(.+)",
     re.I,
 )
+_CREATE = {
+    "en": re.compile(r"(?:create|make|start)\s+(.+)", re.I),
+    "ru": re.compile(r"(?:создай|создать|сделай)\s+(.+)", re.I),
+}
 _RU_POLITE = re.compile(r"^(?:пожалуйста\s*,\s*|(?:хеффи|хэффи|heffy)[,\s]+)+", re.I)
 _RU_PLEASE_SUFFIX = re.compile(r"\sпожалуйста[.!]?$", re.I)
 _RU_APP_OPEN = re.compile(rf"({_RU_EXTRA})(\s+сайт)?\s+(.+)", re.I)
@@ -436,6 +440,9 @@ def _site_intent(text: str) -> Intent | None:
         if found := opening.fullmatch(request):
             name = found[1]
             if url := sites.site_url(_sentence_name(name)):
+                return Intent("open", text=url, lang=lang)
+        if found := _CREATE[lang].fullmatch(request):
+            if url := sites.new_page_url(_sentence_name(found[1])):
                 return Intent("open", text=url, lang=lang)
         if url := _search_site(request, lang):
             return Intent("open", text=url, lang=lang)
