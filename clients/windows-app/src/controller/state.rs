@@ -4190,17 +4190,21 @@ impl Controller {
         let Some(talk) = self.wake_word.talk.take() else { return };
         self.overlay(OverlayCmd::Talk { open: false });
         if silence {
+            let name = self.settings.wake_word.trim();
+            let default = name.is_empty() || name.eq_ignore_ascii_case("heffy");
             let text = if talk.russian {
-                "Больше не слушаю. Скажите «Хеффи»."
+                let name = if default { "Хеффи" } else { name };
+                format!("Больше не слушаю. Скажите «{name}».")
             } else {
-                "Stopped listening. Say Heffy."
+                let name = if default { "Heffy" } else { name };
+                format!("Stopped listening. Say {name}.")
             };
             let state = if self.active_task.is_some() {
                 self.view.buddy
             } else {
                 BuddyState::Idle
             };
-            self.buddy(state, Some(text.into()));
+            self.buddy(state, Some(text));
             self.wake_word.talk_closed_until = Some(Instant::now() + Duration::from_secs(3));
         } else if self.view.buddy == BuddyState::Listening && !self.wake_word.heard {
             self.buddy(BuddyState::Idle, None);

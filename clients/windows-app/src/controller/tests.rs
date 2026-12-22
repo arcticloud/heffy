@@ -3127,6 +3127,30 @@ fn open_conversations_clear_on_lock_disconnect_and_the_brains_timeout() {
 }
 
 #[test]
+fn the_conversation_closing_message_says_the_configured_name() {
+    for (request, want) in [
+        ("open Notepad", "Stopped listening. Say Jarvis."),
+        ("открой блокнот", "Больше не слушаю. Скажите «Jarvis»."),
+    ] {
+        let mut h = Harness::listening_for_name(Settings {
+            wake_word: "Jarvis".into(),
+            ..wake_on()
+        });
+        h.brain_listens("Jarvis");
+        h.event(talk_state(true, 30.0, "opened"));
+        h.event(task(1, "active", request));
+        h.event(task(1, "done", request));
+        h.event(talk_state(true, 30.0, "heard"));
+        h.overlay();
+        h.event(talk_state(false, 0.0, "silence"));
+        assert!(h.overlay().contains(&OverlayCmd::State {
+            state: BuddyState::Idle,
+            text: Some(want.into()),
+        }));
+    }
+}
+
+#[test]
 fn a_long_task_does_not_close_the_conversation_by_the_clock() {
     let mut h = Harness::listening_for_name(wake_on());
     h.event(talk_state(true, 0.0, "opened"));
