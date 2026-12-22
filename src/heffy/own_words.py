@@ -39,8 +39,10 @@ _COMMUNICATE = re.compile(
 _INSTRUCTIONS = (
     "The text is what a person said to a voice assistant on a computer. Pick the command they ask for. "
     "Pick a command only when the whole request is exactly this one action, done to the window, tab, sound or "
-    "page in front. Pick none when they ask for anything more or anything else, name a person, a file, a site "
-    "or a program, ask a question, only talk, or when you are not sure."
+    "page in front. A complaint about this computer that one of the commands settles asks for that command: the "
+    "sound is too loud means quieter, the screen is too dark means brighter. Pick none when they ask for anything "
+    "more or anything else, name a person, a file, a site or a program, ask a question, only talk, or when you are "
+    "not sure."
 )
 
 
