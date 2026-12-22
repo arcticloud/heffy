@@ -83,12 +83,33 @@ def test_issue_template_config_is_valid_yaml() -> None:
             assert isinstance(link.get(key), str) and link[key].strip(), f"config.yml: contact link needs {key}"
 
 
-def test_roadmap_has_priority_groups_and_issue_links() -> None:
+def test_roadmap_has_current_work_backlog_and_completed_issues() -> None:
     text = (ROOT / "ROADMAP.md").read_text(encoding="utf-8")
-    for heading in ("## Now", "## Next", "## Later"):
-        assert heading in text, f"ROADMAP.md: missing {heading}"
-    links = re.findall(r"https://github\.com/arcticloud/heffy/issues/\d+", text)
-    assert links, "ROADMAP.md: expected links to open issues"
+    assert len(text.splitlines()) <= 60
+    sections = re.split(r"^## (.+)$", text, flags=re.MULTILINE)
+    assert sections[1::2] == ["Now", "Next", "Good first issues", "Done"]
+    intro, now, backlog, first_issues, done = sections[::2]
+    assert "(CONTRIBUTING.md)" in intro
+    assert "0.2.8" in now
+    assert re.search(r"^- .+", now, flags=re.MULTILINE)
+
+    issue_link = re.compile(r"\[#(\d+)\]\(https://github\.com/arcticloud/heffy/issues/\1\)")
+    open_issues = issue_link.findall(backlog)
+    assert open_issues and len(open_issues) == len(set(open_issues))
+    for line in backlog.strip().splitlines():
+        assert line.startswith("- ") and issue_link.search(line), line
+
+    first_issue_links = issue_link.findall(first_issues)
+    assert first_issue_links and set(first_issue_links) <= set(open_issues)
+    assert "(docs/translating-commands.md)" in first_issues
+
+    completed_issues = []
+    for line in done.strip().splitlines():
+        match = re.fullmatch(r"- #(\d+) .+\b\d+\.\d+\.\d+\.", line)
+        assert match, line
+        completed_issues.append(match[1])
+    assert completed_issues and len(completed_issues) == len(set(completed_issues))
+    assert set(completed_issues).isdisjoint(open_issues)
 
 
 def test_handoff_notes_live_under_docs_history() -> None:
