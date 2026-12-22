@@ -16,12 +16,14 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 ### Changed
 
 - You can put the name in front of any command, also when you type it: "Heffy, copy", "Heffy, press Subscribe".
+- The first step comes sooner, because Heffy gets its picture of the screen ready while you are still speaking.
 - The security promises now fit on one page, with the details on another.
 
 ### Fixed
 
 - Opening an app or a site no longer fails when you start with a small word or say it another way: "now open Notepad", "open VS Code", "create a new Google doc". The panel used to refuse these.
 - "Open Chrome" and the like now work in every language Heffy knows. Before, only the English and Russian ones did.
+- Heffy no longer slows down when WhatsApp or a similar app is open. Checking such a window for password fields took several seconds, so Heffy waited more than a second before every step and the model saw an almost black screen.
 
 ## [0.2.7] - 2026-12-22
 

@@ -45,7 +45,7 @@ When a YouTube video is in front, you can control it without the mouse.
 
 You don't have to remember exact phrases. If Heffy doesn't know yours, it asks a small, fast model which of its commands you mean, and runs that command. When Memory is on, Heffy keeps your words on this PC and understands them at once the next time. If it did the wrong thing, say `cancel` right away, and it forgets those words.
 
-This needs an online decision model, which you can choose in Settings. Without one, such a request goes to the main model.
+This needs an online decision model. You choose it in Settings, in the row "Safety decider". Without one, such a request goes to the main model.
 
 ## Ask and answer
 

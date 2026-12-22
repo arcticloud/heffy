@@ -47,6 +47,9 @@ that". Somebody else will put it into the file.
    python -m pytest -p no:cacheprovider tests/test_instant_lang.py tests/test_instant_grammar.py
    ```
 
+   If you changed how "open {x}" sounds or what an app or folder is called, run `python tests/test_open_requests_fixture.py` too. It updates the examples the
+   Windows app is checked with.
+
 ## What makes a good phrase
 
 - It is what people say out loud, not what a menu says. Short and sloppy forms are the most useful ones.
@@ -59,8 +62,10 @@ that". Somebody else will put it into the file.
 1. Copy `src/heffy/instant_phrases/es.json` to a file with the two-letter code of your language, for example `it.json`, and translate every part. The top of
    `src/heffy/instant_lang.py` explains what each part is for.
 2. Add the code at the end of `LANGS` in `src/heffy/instant_lang.py` and in `tests/test_help_panel.py`.
-3. Add a block for the language to `tests/fixtures/instant_lang_cases.json` with ten phrases or more.
-4. Run the tests above and `tests/test_help_panel.py`, then send a pull request. A first version with half of the everyday commands is welcome.
+3. Add the file to the list in `tables()` in `clients/core/src/open_words.rs`, so that the Windows app opens what people name in your language.
+4. Add a block for the language to `tests/fixtures/instant_lang_cases.json` with ten phrases or more, and run `python tests/test_open_requests_fixture.py`.
+5. Run the tests above, `tests/test_help_panel.py` and `tests/test_open_requests_fixture.py`, then send a pull request. A first version with half of the everyday
+   commands is welcome.
 
 The windows of the Windows app are translated separately. English and Russian exist; the texts are in `clients/windows-app/ui/i18n/`. Open an issue before you start on
 another language there, so that two people do not do the same work.

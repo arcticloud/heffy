@@ -585,6 +585,9 @@ impl Capture for Guarded {
     fn refresh(&mut self) {
         self.inner.refresh()
     }
+    fn prepare(&mut self, plan: &CapturePlan) {
+        self.inner.prepare(plan)
+    }
     fn displays(&self) -> Vec<DisplayInfo> {
         self.inner.displays()
     }

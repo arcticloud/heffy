@@ -1786,18 +1786,28 @@ fn expect_no_frame(h: &heffy_client_core::driver::SessionHandle, brain: &mut Bra
 
 /// Like [`held_driver_with`], with a brain that can listen for the name.
 fn held_wake_driver(held: i32) -> (heffy_client_core::driver::SessionHandle, Brain, Held) {
-    let (connect, brains) = connector();
     let held = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(held));
     let handle = held.clone();
+    let (h, brain) = wake_driver(move || {
+        Box::new(HeldCapture {
+            inner: fakes::FakeCapture::new(),
+            held,
+        })
+    });
+    (h, brain, handle)
+}
+
+/// A driver with this capture, connected to a brain that listens for "Heffy".
+fn wake_driver(
+    capture: impl FnOnce() -> Box<dyn heffy_client_core::backend::Capture> + Send + 'static,
+) -> (heffy_client_core::driver::SessionHandle, Brain) {
+    let (connect, brains) = connector();
     let h = spawn_session_with(
         app_config(),
         connect,
         move || {
             let mut b = fakes::backends(None).0;
-            b.capture = Box::new(HeldCapture {
-                inner: fakes::FakeCapture::new(),
-                held,
-            });
+            b.capture = capture();
             Ok(b)
         },
         || Ok(Box::new(Vec::new)),
@@ -1819,7 +1829,80 @@ fn held_wake_driver(held: i32) -> (heffy_client_core::driver::SessionHandle, Bra
     brain.until("wake.start");
     brain.say("wake.state", json!({"on": true, "word": "Heffy"}));
     wait_for(&h.rx, |e| matches!(e, SessionEvent::WakeState(_)));
-    (h, brain, handle)
+    (h, brain)
+}
+
+/// A capture that writes down what it is asked for, in order.
+struct NotingCapture {
+    inner: fakes::FakeCapture,
+    asked: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
+}
+
+impl heffy_client_core::backend::Capture for NotingCapture {
+    fn prepare(&mut self, _plan: &heffy_client_core::privacy::CapturePlan) {
+        self.asked.lock().unwrap().push("prepare");
+    }
+    fn displays(&self) -> Vec<DisplayInfo> {
+        self.inner.displays()
+    }
+    fn display_bounds(&self, display: u32) -> Option<[f64; 4]> {
+        self.inner.display_bounds(display)
+    }
+    fn windows(&self) -> Vec<heffy_client_core::privacy::WindowInfo> {
+        self.inner.windows()
+    }
+    fn grab(
+        &mut self,
+        display: u32,
+        plan: &heffy_client_core::privacy::CapturePlan,
+    ) -> Result<heffy_client_core::backend::Frame, String> {
+        self.asked.lock().unwrap().push("grab");
+        self.inner.grab(display, plan)
+    }
+}
+
+/// The frame of a request gets ready while the person still speaks, after
+/// the name and with the keys down, again and again until they are done.
+/// Nobody speaking: nothing is prepared, and nothing is captured either way
+/// before the request is over.
+#[test]
+fn the_frame_gets_ready_while_the_person_speaks() {
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = asked.clone();
+    let (h, mut brain) = wake_driver(move || {
+        Box::new(NotingCapture {
+            inner: fakes::FakeCapture::new(),
+            asked: log,
+        })
+    });
+    let take = || std::mem::take(&mut *asked.lock().unwrap());
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(take(), Vec::<&str>::new(), "nobody speaks");
+
+    brain.say("wake.detected", json!({"word": "Heffy", "at": 1.0}));
+    std::thread::sleep(Duration::from_millis(1000));
+    let seen = take();
+    assert!((2..=3).contains(&seen.len()), "{seen:?}");
+    assert!(seen.iter().all(|a| *a == "prepare"), "{seen:?}");
+    brain.say("wake.ended", json!({"heard": true}));
+    wait_for(&h.rx, |e| matches!(e, SessionEvent::WakeEnded(_)));
+    h.send(Inbound::WakeSound(Sound::Silent));
+    brain.until("media.frame.meta");
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(take(), ["grab"], "the person is done: one frame, nothing more");
+
+    h.send(Inbound::TalkStart);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(take(), ["prepare"], "the keys are down, no sound yet");
+    h.send(Inbound::Audio(vec![1; 960].into()));
+    brain.until("media.frame.meta");
+    assert_eq!(take().first(), Some(&"grab"), "the frame of its start");
+    h.send(Inbound::AudioEnd { pointer: None });
+    brain.until("input.audio.end");
+    let _ = take();
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(take(), Vec::<&str>::new(), "the keys are up");
+    h.shutdown();
 }
 
 /// What the brain gets within `wait`, client.state left out.

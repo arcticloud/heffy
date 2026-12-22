@@ -88,7 +88,9 @@ These sections describe the Windows app: what the microphone sends, the wake wor
 - Fields an app does not report to Accessibility, custom controls, and the Python-only capture of the `heffy run` command are not covered (CLI entry point name still internal).
 - The Windows client checks every frame through UI Automation before it is sent.
 - The focused password field is painted black.
-- Every window in the frame is scanned for password fields by a scan of its own (the window in front at most 1 s old, the others at most 5 s, so a field that appears in a background window that did not move can show for up to 5 s), and a window that opened or moved is scanned before the first frame that shows it, which waits up to about 1.2 s.
+- Every window in the frame is scanned for password fields by a scan of its own. The scan of the window in front is at most 1 s old and the scan of any other window at most 5 s, so a field that appears in a background window that did not move can show for up to 5 s.
+- A window that is slow to answer keeps its scan longer: four times as long as the scan took and at most 15 s in front, twelve times and at most 30 s behind.
+- A window that opened or moved is scanned before the first frame that shows it. That frame waits up to 4 s for the window in front and up to half a second for the others. The scan starts while you are still speaking.
 - A window that cannot be scanned in time, or whose scan fails, is painted black where it shows and the rest of the frame is sent; the local log names it.
 - A control that does not say whether it is a password field counts as one unless its kind never takes text (a classic console's text counts as plain).
 - No frame is sent when the window list cannot be read, UI Automation cannot start, or the focused element may be a password field and its bounds cannot be read.

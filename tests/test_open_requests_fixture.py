@@ -19,6 +19,7 @@ from heffy import instant, instant_lang
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "clients/core/tests/fixtures/open_requests.json"
+CLIENT = ROOT / "clients/core/src/open_words.rs"
 PHRASES = ROOT / "src/heffy/instant_phrases"
 NAMES = ("Chrome", "YouTube", "Notepad", "example.com")
 # English and Russian have rules of their own (instant.py) and a list of the words around a command.
@@ -124,6 +125,9 @@ def test_the_client_is_checked_with_the_requests_the_brain_opens():
 
 def test_every_language_is_in_it():
     rows = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    client = CLIENT.read_text(encoding="utf-8")
+    for lang in instant_lang.LANGS[1:]:  # English has no table of its own there
+        assert f"instant_phrases/{lang}.json" in client, f"add {lang}.json to tables() in {CLIENT.name}"
     for lang in instant_lang.LANGS:
         mine = [row for row in rows if row["lang"] == lang]
         assert len(mine) >= 20, lang

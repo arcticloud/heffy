@@ -22,7 +22,7 @@ use crate::media::{self, CapturedAudio, MediaKind};
 use crate::open;
 use crate::owner;
 use crate::plan::{self, Mapping};
-use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
+use crate::privacy::{self, CapturePlan, CaptureScope, FrameGuard, Refusal, TargetBinding};
 use crate::protocol::brain::{AnswerInsert, LiveStart, LocalRoutine, LocalRoutinesSet, MemorySet, TaskAction};
 use crate::protocol::*;
 use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
@@ -1716,12 +1716,8 @@ impl<T: Transport> Client<T> {
         }
     }
 
-    /// Capture and send one frame if the scope allows it, then the target's
-    /// element table (Private mode). Returns whether a frame was sent.
-    pub fn capture_once(&mut self) -> Result<bool, String> {
-        if self.stopped || self.guard.tripped().is_some() {
-            return Ok(false);
-        }
+    /// The display a frame would show now, and what of it the scope allows.
+    fn frame_plan(&mut self) -> Result<(u32, Result<CapturePlan, Refusal>), String> {
         // Live layout first (#748): bounds, windows and input must agree
         // with the OS right now, not with startup coordinates.
         self.b.capture.refresh();
@@ -1734,7 +1730,35 @@ impl<T: Transport> Client<T> {
         };
         let bounds = self.b.capture.display_bounds(display).ok_or("unknown display")?;
         let windows = self.b.capture.windows();
-        let plan = match privacy::plan_capture(&self.cfg.scope, bounds, &windows) {
+        Ok((display, privacy::plan_capture(&self.cfg.scope, bounds, &windows)))
+    }
+
+    /// The name, or the next request of an open conversation, was heard, and
+    /// its end was not yet: someone is speaking to Heffy.
+    pub(crate) fn hearing(&self) -> bool {
+        self.wake_heard
+    }
+
+    /// Let the backend get ready for a frame while the person still speaks
+    /// ([`Capture::prepare`]). Nothing is captured or sent.
+    ///
+    /// [`Capture::prepare`]: crate::backend::Capture::prepare
+    pub(crate) fn prepare_frame(&mut self) {
+        if self.guard.tripped().is_none()
+            && let Ok((_, Ok(plan))) = self.frame_plan()
+        {
+            self.b.capture.prepare(&plan);
+        }
+    }
+
+    /// Capture and send one frame if the scope allows it, then the target's
+    /// element table (Private mode). Returns whether a frame was sent.
+    pub fn capture_once(&mut self) -> Result<bool, String> {
+        if self.stopped || self.guard.tripped().is_some() {
+            return Ok(false);
+        }
+        let (display, plan) = self.frame_plan()?;
+        let plan = match plan {
             Ok(p) => p,
             Err(why) => {
                 self.note(format!("no frame: {why:?}"));

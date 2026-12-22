@@ -76,6 +76,13 @@ pub trait Capture {
     }
     /// Top-level windows with their owning process (for Private mode).
     fn windows(&self) -> Vec<WindowInfo>;
+    /// A frame of `plan` is wanted soon: someone is speaking to Heffy. A
+    /// backend that has to learn something about the windows before a frame
+    /// can use them (Windows: the password scan) starts now and never waits
+    /// for it here, so the request does not wait for it later.
+    fn prepare(&mut self, plan: &CapturePlan) {
+        let _ = plan;
+    }
     /// A grab is about to change which of the app's own windows screen
     /// capture may show (Windows hides them for the grab). Backends that keep
     /// queued frames should take what they already have now.

@@ -86,11 +86,12 @@ jobs:
         run: make ci-python
       # The Makefile uses .venv/bin; Windows runs the same install and tests.
       # Tests that cannot pass on Windows yet are skipped one by one in tests/conftest.py.
+      # Heffy does not work as administrator, and this machine runs every step as one.
       - name: Tests (Windows)
         if: runner.os == 'Windows'
         run: |
           python -m pip install --disable-pip-version-check -e ".[dev,local-stt]"
-          python -m pytest -p no:cacheprovider
+          python scripts/run_as_user.py python -m pytest -p no:cacheprovider
 
   rust:
     name: rust-${{ matrix.name }}
