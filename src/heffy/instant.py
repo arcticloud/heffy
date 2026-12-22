@@ -43,7 +43,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from . import instant_lang, sites
+from . import instant_grammar, instant_lang, sites
 from .act.keys import parse_combo
 from .platforms import resolve_platform
 from .commands import MAX_TYPE_CHARS, quote
@@ -192,7 +192,9 @@ _BROWSER_NAMES = frozenset(
         "dia",
         "comet",
         "thorium",
+        "browser",
         "yandex",
+        "yandex browser",
         "whale",
         "naver whale",
         "epiphany",
@@ -252,6 +254,7 @@ class Intent:
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
     lang: str = "en"  # the language the phrase was said in (help answers in it)
     named: bool = False  # run: the phrase said "routine", so an unknown name is an error, not a task
+    rule: str = ""  # the everyday shortcut row, when the phrase tables did not match
 
 
 _QUOTE_PAIRS = {
@@ -454,7 +457,12 @@ def _match_once(
         if named is not None and named.known:
             return data
         first = first or data
-    return found or first
+    found = found or first
+    grammar = instant_grammar.match(text, platform, app)
+    if found is not None and found.kind == "open" and (grammar or instant_grammar.match(text, platform, "chrome")):
+        # An exact shortcut like "open an incognito window" is not an app name.
+        return grammar
+    return found or grammar
 
 
 _QUOTE_MARKS = frozenset("\"'\u201c\u201d\u2018\u2019\u00ab\u00bb\u201e\u300c\u300d\u300e\u300f")
@@ -788,7 +796,7 @@ def _match_en(
             # Unquoted: literal text only when it does not read like a task
             # ("type a reply to Anna" goes to the model; quote it to type it).
             body = rest
-            if _ARTICLE.match(body) or _TASKY.search(body):
+            if _ARTICLE.match(body) or _TASKY.search(body) or instant_grammar.addresses_recipient(body):
                 return None
         if not body or len(body) > MAX_TYPE_CHARS or "\n" in body or not body.isprintable():
             return None
@@ -825,7 +833,7 @@ def _match_en(
                 return None
         elif key not in _KNOWN_APPS or (verb == "go" and key == "settings"):
             return None
-        return Intent("open", text=name)
+        return Intent("open", text="Visual Studio Code" if key == "vs code" else name)
 
     m = _SCROLL.match(low)
     if m:
@@ -925,7 +933,7 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
     if k == "repeat":
         return [f"scroll {x} {y} {_scaled(intent.dx, intent.scale)} {_scaled(intent.dy, intent.scale)}"]
     if k == "press":
-        return ["press " + "+".join(intent.keys)]
+        return ["press " + "+".join(intent.keys)] * intent.count
     if k == "type":
         return ["type " + quote(intent.text)]
     if k == "open":

@@ -1616,6 +1616,8 @@ TEXT_INPUT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", 
 # Single-line inputs, where a search or address field's Return only searches
 # or opens the address. A text area or document is never one of these.
 SINGLE_LINE_ROLES = {"AXTextField", "AXSearchField", "AXComboBox", "field", "combobox"}
+_RETURN_ACTION_NAME = re.compile(r"^(?:send|delete|pay|отправить|удалить|оплатить)(?:\b|$)")
+_ORDINARY_RETURN_NAMES = frozenset({"search", "address bar", "поиск"})
 # Browser address bars, by their exact identifier or exact accessible name,
 # never by a word in a label ("Email address" and "Search notes" are form
 # fields): Safari's and Firefox's identifiers, the Chromium browsers' name,
@@ -3069,12 +3071,20 @@ SAFE_COMBOS = [
 ]
 # Windows and Linux use these (the session's platform; ctrl is "control",
 # alt "option", the Windows or Super key "cmd" after normalize_key).
-WINDOWS_SAFE_COMBOS = [{"control", key} for key in ("l", "t", "f", "c", "a", "z", "r", "tab", "=", "+", "-")] + [
-    {"shift", "tab"},
-    {"option", "tab"},
-    {"control", "shift", "tab"},
-    {"control", "shift", "t"},
-]
+WINDOWS_SAFE_COMBOS = (
+    [{"control", key} for key in "l t f c a z r tab = + - v x y s d h j n home end 0 1 2 3 4 5 6 7 8 9".split()]
+    + [{"cmd", key} for key in ("d", "tab", "up", "down", "left", "right")]
+    + [{key} for key in ("f11", "volumeup", "volumedown", "mute", "playpause", "nexttrack", "prevtrack", "mediastop")]
+    + [
+        {"shift", "tab"},
+        {"option", "tab"},
+        {"control", "shift", "tab"},
+        {"control", "shift", "t"},
+        {"control", "shift", "n"},
+        {"control", "shift", "r"},
+        {"cmd", "shift", "s"},
+    ]
+)
 CHECK_VERBS = {"click", "double", "drag", "type", "press", "el_press", "el_type", "open"}
 # Element commands are gated like the pixel commands they replace: `press #N`
 # like a click (always risk-checked, with the element's role and name in the
@@ -4207,6 +4217,12 @@ class SafetyGate:
             # score (S1), also with the risk check off (a rule, like the close
             # shortcuts), and ordered_verdict shows the line.
             return Verdict("confirm", self.terminal_reason(seen.where, cmd), terminal=seen.where)
+        if enters:
+            for el in self._elements(cmd, targets):
+                if el.get("role") in SINGLE_LINE_ROLES and any(
+                    _RETURN_ACTION_NAME.match(normalize(name).strip()) for name in element_names(el)
+                ):
+                    return Verdict("confirm", f"the focused element is {element_describe(el)}, where Return may act")
         if v is None and self.mode == "off" and self.needs_risk_check(cmd, held, mode="mutating"):
             # The risk check is off (S1 review, F12): no score, but the floors
             # are rules, like the deny list, and still ask.
@@ -4351,9 +4367,16 @@ class SafetyGate:
             editor = app if plain and self.platform == "macos" else None
             els = self._elements(cmd, targets)
             searching = self.search_return(cmd, held, els, app, seen)
+            ordinary = plain and self.keys_down(cmd, held) == {"return"} and self.acts_plainly(els, app, seen)
             field = None
             for el in els:
                 if searching and (prefixed_search_field(el) or browser_page(el)):
+                    continue
+                if (
+                    ordinary
+                    and el.get("role") in SINGLE_LINE_ROLES
+                    and any(normalize(n).strip() in _ORDINARY_RETURN_NAMES for n in element_names(el))
+                ):
                     continue
                 if not return_may_send(el, editor):
                     continue

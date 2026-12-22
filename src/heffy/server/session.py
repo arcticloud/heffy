@@ -15,7 +15,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant, instant_lang, voice_latency
+from .. import draw, instant, instant_grammar, instant_lang, voice_latency
 from ..app_notes import AppNotes
 from ..voice_latency import VoiceLatency
 from ..brand import preview_only, words
@@ -29,7 +29,7 @@ from ..brain import BrainConfig
 from ..brain.loop import REFUSED_STUCK
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS, element_names
-from ..config import split_spec
+from ..config import ConfigError, split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
@@ -39,7 +39,7 @@ from ..providers import get_provider
 from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..safety import egress
-from ..safety.gate import SENSITIVE_FIELD, Lines
+from ..safety.gate import SENSITIVE_FIELD, Lines, secure_element
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
@@ -1962,15 +1962,9 @@ class Session(Talking, EarlyActing, WakeListening):
         "unchecked": "scroll sent, but no new screen frame came to check that anything moved.",
     }
 
-    def wake_nav_intent(self, intent, text, app, mode):
-        """May a request heard after the wake word run this instant command
-        without the planner? Only a modern Windows direct client in Background
-        or Drive, and only an exact safe scroll or an exact browser navigation
-        phrase in a recognized browser: next/previous/new tab, go back, go
-        forward or find on the page (Russian phrase table or English grammar,
-        matching the intent's keys). No pointer, click, typing, reload, undo,
-        other shortcut, repeat or generic key chord."""
-        if intent is None or intent.kind not in ("scroll", "press"):
+    def wake_nav_intent(self, intent, text, app, mode, *, brain=None):
+        """Allow exact voice shortcuts on a direct Windows client in an acting mode."""
+        if intent is None or intent.kind not in ("scroll", "press", "type"):
             return False
         if not (
             self.launch_direct() and resolve_platform(self.platform) == "windows" and mode in ("background", "drive")
@@ -1978,6 +1972,18 @@ class Session(Talking, EarlyActing, WakeListening):
             return False
         if intent.kind == "scroll":
             return intent.dx == 0 and (intent.dy != 0 or intent.pages != 0)
+        rule = intent.rule
+        if not rule and (grammar := instant_grammar.match(text, self.platform, app)) is not None:
+            # Existing matches keep their intent, even when their exact phrase is also a wake shortcut.
+            if (intent.kind, intent.text, intent.count) == (grammar.kind, grammar.text, grammar.count) and (
+                intent.keys == grammar.keys
+                or instant.parse_combo("+".join(intent.keys)) == instant.parse_combo("+".join(grammar.keys))
+            ):
+                rule = grammar.rule
+        if instant_grammar.wake_allowed(rule, app):
+            if rule in {"delete_char", "cut", "paste", "type_text"}:
+                return not self.typing_secret(brain if brain is not None else self.brain(model=NoModel()))
+            return True
         action = {
             ("control", "tab"): "next_tab",
             ("control", "shift", "tab"): "prev_tab",
@@ -2026,15 +2032,13 @@ class Session(Talking, EarlyActing, WakeListening):
         """Run an instant command as a task of its own (src/heffy/instant.py).
         `pointer`: where the person pointed with this request (theirs only).
         `saved`: (routine, words for its blank) when `intent` runs a local routine.
-        origin="wake": only an `open` in the launch step, or an exact safe
-        scroll or browser next/previous tab for a modern Windows direct client
-        in Background or Drive (see start)."""
+        origin="wake": a launch-step open or an exact shortcut allowed by wake_nav_intent."""
         wake = origin == "wake"
         if wake:
             app = self.input_app()
             open_ok = intent.kind == "open" and self.launch_stage() and instant.launchable(intent.text)
             if user or not (open_ok or self.wake_nav_intent(intent, text, app, mode or self.mode)):
-                raise ValueError("a wake request runs no instant command but a direct open, scroll or browser tab")
+                raise ValueError("a wake request runs no instant command without a direct open or an allowed shortcut")
         self.mode = mode or self.mode
         t = self.tasks.add(self._task_title or text, activate=True)
         self.planned_by[t.id] = "routine" if intent.kind == "run" else "builtin"
@@ -2054,6 +2058,7 @@ class Session(Talking, EarlyActing, WakeListening):
         # or after the name) opens for real; a model, an MCP client, Live or a
         # model-added task never gets it (TASK-OPEN-APP).
         launch = (user or wake) and intent.kind == "open" and self.launch_stage() and instant.launchable(intent.text)
+        user_shortcut = user and (launch or bool(intent.rule))
         # Started early from a held recording: the number the act took when it started (only for its own words, once).
         early, self.talk_launch_recording = self.talk_launch_recording, None
         if launch and user and early is not None and early[0] is not None and early[1] == text:
@@ -2078,8 +2083,8 @@ class Session(Talking, EarlyActing, WakeListening):
                     decider,
                     pointer if user else None,
                     saved,
-                    origin="wake" if wake else ("user" if launch else "model"),
-                    request=text if wake or launch else "",
+                    origin="wake" if wake else ("user" if user_shortcut else "model"),
+                    request=text if wake or user_shortcut else "",
                     launch=launch,
                 )
             )
@@ -2120,8 +2125,7 @@ class Session(Talking, EarlyActing, WakeListening):
         focus = b.client_focus()
         if not isinstance(focus, dict):
             return True
-        role = f"{focus.get('role') or ''} {focus.get('subrole') or ''}".lower()
-        if "secure" in role:
+        if secure_element(focus):
             return True
         return any(SENSITIVE_FIELD.search(n.casefold()) for n in element_names(focus))
 
@@ -2175,6 +2179,12 @@ class Session(Talking, EarlyActing, WakeListening):
                 if not (launch and self.talk_client()):
                     await self.fresh(allow_held=True)  # opening an app or a site needs nothing from the screen
                 b = self.brain(decider=decider, model=NoModel(), origin=origin, request=request)
+                if (
+                    origin == "wake"
+                    and not launch
+                    and not self.wake_nav_intent(intent, request, self.input_app(), self.mode, brain=b)
+                ):
+                    raise instant.InstantError("The focused app or field changed before the shortcut ran.")
                 if launch:
                     b.cfg.dry_run = False
                     b.cfg.guide = False
@@ -2230,7 +2240,7 @@ class Session(Talking, EarlyActing, WakeListening):
                     lines = instant.plan(step, frame.width, frame.height, self.pointer_px(frame, pointer))
                     before_scroll = self.last_scroll
                     await self.publish_tasks()
-                    if launch:
+                    if request and saved is None:
                         await b.raw(lines, task=request)
                     else:
                         await b.raw(lines)
@@ -2261,7 +2271,6 @@ class Session(Talking, EarlyActing, WakeListening):
                 self.tasks.note(why, t.id)
                 await self.emit("error", code="instant", message=f"\u201c{t.title[:80]}\u201d: {why}"[:300])
             elif not ran:
-                self.stopped.add(t.id)
                 why = (
                     failed[0].extra.get("error")
                     if failed and failed[0].extra.get("error")
@@ -2273,6 +2282,26 @@ class Session(Talking, EarlyActing, WakeListening):
                         else "stopped"
                     )
                 )
+                if (
+                    launch
+                    and intent.kind == "open"
+                    and not instant.SCHEME.match(intent.text)
+                    and len(b.timings) == 1
+                    and not self.stopping
+                    and why.split(":", 1)[0] == "open_not_found"
+                    and not (scripted(self.cfg.provider) and not self.scripted_ok(self.mode))
+                ):
+                    try:
+                        self.require_key(self.cfg.provider)
+                        planner = self.brain(decider=decider, planning=True, origin=origin, request=request)
+                    except (ConfigError, MissingKey):
+                        pass
+                    else:
+                        self.planned_by[t.id] = self.cfg.provider
+                        self.local_tasks.pop(t.id, None)
+                        await self.plan(planner, replace(t, title=request))
+                        return
+                self.stopped.add(t.id)
                 why = self.INSTANT_ERRORS.get(why.split(":")[0], why)
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
             else:
