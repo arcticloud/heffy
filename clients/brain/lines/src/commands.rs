@@ -45,7 +45,7 @@ pub const MAX_WAIT_MS: i64 = 10_000;
 pub const MIN_COPY_PX: i64 = 8;
 pub const MAX_TYPE_CHARS: usize = 2_000;
 pub const MAX_POINT_CHARS: usize = 200;
-pub const MAX_OPEN_CHARS: usize = 200;
+pub const MAX_OPEN_CHARS: usize = 800;
 pub const MAX_LABEL_CHARS: usize = 120;
 /// A task the model adds (B2 review, N13), like a card.
 pub const MAX_TASK_CHARS: usize = 600;

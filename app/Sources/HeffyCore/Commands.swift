@@ -155,7 +155,7 @@ public enum CommandParser {
         "wait", "inspect", "say", "done", "task", "note", "focus", "open", "point", "ink", "copy",
     ]).union(inkVerbs)
     public static let maxElementID = 100_000
-    public static let maxOpenChars = 200
+    public static let maxOpenChars = 800
     public static let maxLabelChars = 120
     static let verbAliases: [String: String] = [
         "doubleclick": "double", "double_click": "double", "dblclick": "double",

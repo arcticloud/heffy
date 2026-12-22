@@ -43,7 +43,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from . import instant_lang
+from . import instant_lang, sites
 from .act.keys import parse_combo
 from .platforms import resolve_platform
 from .commands import MAX_TYPE_CHARS, quote
@@ -68,6 +68,63 @@ _TASKY = re.compile(
 )
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
+_HOME_FOLDERS = frozenset({"downloads", "documents", "desktop", "pictures", "music", "videos"})
+_KNOWN_APPS = (
+    frozenset(name.casefold() for name in instant_lang.load("ru").names.values()) - _HOME_FOLDERS
+) | frozenset(
+    {
+        "chrome",
+        "google chrome",
+        "edge",
+        "microsoft edge",
+        "firefox",
+        "brave",
+        "opera",
+        "vivaldi",
+        "yandex browser",
+        "notepad",
+        "notepad++",
+        "calculator",
+        "paint",
+        "terminal",
+        "powershell",
+        "explorer",
+        "file explorer",
+        "settings",
+        "word",
+        "excel",
+        "powerpoint",
+        "outlook",
+        "onenote",
+        "teams",
+        "slack",
+        "zoom",
+        "discord",
+        "telegram",
+        "whatsapp",
+        "spotify",
+        "steam",
+        "vlc",
+        "obs",
+        "obs studio",
+        "photoshop",
+        "figma",
+        "notion",
+        "obsidian",
+        "cursor",
+        "visual studio code",
+        "vs code",
+        "vscode",
+        "visual studio",
+        "blender",
+        "davinci resolve",
+        "capcut",
+        "task manager",
+        "snipping tool",
+        "epic games",
+        "epic games launcher",
+    }
+)
 _POLITE = re.compile(r"^(?:please\s+|hey\s+heffy[,\s]+|heffy[,\s]+|can you\s+|could you\s+)+", re.I)
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
@@ -284,33 +341,70 @@ def match(
     return _match_repeated_open(text, platform=platform, app=app)
 
 
-_SITE_ALIASES = {
-    "pinterest": "https://www.pinterest.com",
-    "\u043f\u0438\u043d\u0442\u0435\u0440\u0435\u0441\u0442": "https://www.pinterest.com",
-    "\u043f\u0438\u043d\u0442\u0435\u0440\u0435\u0441": "https://www.pinterest.com",
-}
-_EN_SITE_OPEN = re.compile(r"open\s+([^\s.!,;:?]+)[.!]?$", re.I)
-_RU_SITE_OPEN = re.compile(
-    r"(?:\u043f\u043e\u0436\u0430\u043b\u0443\u0439\u0441\u0442\u0430\s*,\s*)?"
-    r"(?:\u043e\u0442\u043a\u0440\u043e\u0439|\u043e\u0442\u043a\u0440\u044b\u0442\u044c|"
-    r"\u0437\u0430\u043f\u0443\u0441\u0442\u0438|\u0437\u0430\u043f\u0443\u0441\u0442\u0438\u0442\u044c)\s+"
-    r"(?:pinterest|\u043f\u0438\u043d\u0442\u0435\u0440\u0435\u0441\u0442|\u043f\u0438\u043d\u0442\u0435\u0440\u0435\u0441)"
-    r"(?:\s+\u043f\u043e\u0436\u0430\u043b\u0443\u0439\u0441\u0442\u0430)?[.!]?",
+_EN_OPEN = re.compile(r"(?:open(?:\s+up)?|go\s+to|visit|launch|start|switch\s+to)\s+(.+)", re.I)
+_RU_EXTRA = r"открой\s+мне|переключись\s+на|перейди\s+в|(?:зайди|заходи)\s+(?:на|в)|перейди\s+на"
+_RU_OPEN = re.compile(
+    rf"(?:{_RU_EXTRA}|открой|открыть|запусти|запустить)(?:\s+сайт)?\s+(.+)",
     re.I,
 )
+_RU_POLITE = re.compile(r"^(?:пожалуйста\s*,\s*|(?:хеффи|хэффи|heffy)[,\s]+)+", re.I)
+_RU_PLEASE_SUFFIX = re.compile(r"\sпожалуйста[.!]?$", re.I)
+_RU_APP_OPEN = re.compile(rf"({_RU_EXTRA})(\s+сайт)?\s+(.+)", re.I)
 
 
-def _site_alias(name: str) -> str | None:
-    return _SITE_ALIASES.get(name.strip().casefold())
-
-
-def _english_site_alias(text: str) -> Intent | None:
-    request = _POLITE.sub("", text.strip())
-    if please := _PLEASE_SUFFIX.search(request):
+def _site_request(text: str, lang: str) -> str:
+    lead, trail = (_POLITE, _PLEASE_SUFFIX) if lang == "en" else (_RU_POLITE, _RU_PLEASE_SUFFIX)
+    request = lead.sub("", text.strip())
+    if please := trail.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
-    found = _EN_SITE_OPEN.fullmatch(request.strip())
-    if found and (alias := _site_alias(found.group(1))):
-        return Intent("open", text=alias)
+    return request.strip()
+
+
+def _sentence_name(name: str) -> str:
+    return name[:-1] if name.endswith((".", "!")) else name
+
+
+def _search_site(request: str, lang: str) -> str | None:
+    if lang == "en":
+        if found := re.fullmatch(r"google\s+(.+)", request, re.I):
+            name = _sentence_name(request)
+            if sites.site_url(name) or re.match(r"google\s+(?:chrome|it|this|that)\b", name, re.I):
+                return None  # "Google Chrome", "Google Maps": a name, not a search
+            return sites.search_url("google", found[1])
+        if found := re.fullmatch(r"search\s+(.+?)\s+for\s+(.+)", request, re.I):
+            if url := sites.search_url(found[1], found[2]):
+                return url
+        suffix = r"(?:search\s+for|find)\s+(.+)\s+(?:on|in)\s+(.+)"
+    else:
+        if found := re.fullmatch(r"загугли\s+(.+)", request, re.I):
+            return sites.search_url("google", found[1])
+        if found := re.fullmatch(r"найди\s+(?:на|в)\s+(.+)", request, re.I):
+            body = found[1]
+            # Try the longest site name first ("яндекс карты", not "яндекс").
+            for gap in reversed(list(re.finditer(r"\s+", body))):
+                name = body[: gap.start()]
+                if sites.site_url(name):
+                    return sites.search_url(name, body[gap.end() :])
+        suffix = r"(?:найди|поищи|включи)\s+(.+)\s+(?:на|в)\s+(.+)"
+    if found := re.fullmatch(suffix, request, re.I):
+        url = sites.search_url(_sentence_name(found[2]), found[1])
+        if lang == "ru" and request.casefold().startswith("включи ") and url != sites.search_url("youtube", found[1]):
+            return None
+        return url
+    return None
+
+
+def _site_intent(text: str) -> Intent | None:
+    if len(text) > 600:
+        return None
+    for lang, opening in (("en", _EN_OPEN), ("ru", _RU_OPEN)):
+        request = _site_request(text, lang)
+        if found := opening.fullmatch(request):
+            name = found[1]
+            if url := sites.site_url(_sentence_name(name)):
+                return Intent("open", text=url, lang=lang)
+        if url := _search_site(request, lang):
+            return Intent("open", text=url, lang=lang)
     return None
 
 
@@ -323,12 +417,22 @@ def _match_once(
     app: str | None = None,
 ) -> Intent | None:
     """One request in the English grammar or the phrase tables (no repeat split)."""
-    alias = _english_site_alias(text)
+    alias = _site_intent(text)
     if alias is not None:
         return alias
     found = _match_en(text, last_scroll=last_scroll, now=now, platform=platform, app=app)
     if found is not None and found.kind != "open":
         return found
+    if extra := _RU_APP_OPEN.fullmatch(_site_request(text, "ru")):
+        head = " ".join(extra[1].casefold().split())
+        data = _open_intent("ru", _sentence_name(extra[3]))
+        if data is not None:
+            if head == "перейди в" and data.text.casefold() == "settings":
+                return None  # the settings of the app on screen
+            exact = extra[2] or head in {"зайди в", "зайди на", "заходи в", "заходи на", "перейди на"}
+            if not exact or data.text.casefold() in _KNOWN_APPS:
+                return data
+        # Not an app: the phrase tables may know it ("перейди на следующую вкладку").
     # "abre os downloads": the English and Spanish rules read a name "os
     # downloads", the Portuguese table reads the Downloads folder. A folder or
     # app a table knows wins, then the first reading.
@@ -339,13 +443,6 @@ def _match_once(
         # do they all ("label" is a word in English and German alike).
         hits = [h for h in hits if h.command != "label"]
     for hit in hits:
-        if (
-            hit.lang == "ru"
-            and hit.command == "open"
-            and _RU_SITE_OPEN.fullmatch(text.strip()) is not None
-            and (alias := _site_alias(hit.arg or ""))
-        ):
-            return Intent("open", text=alias, lang="ru")
         data = _from_hit(hit, last_scroll=last_scroll, now=now, platform=platform, app=app)
         if data is None:
             continue
@@ -582,8 +679,12 @@ def open_head(text: str) -> str | None:
     a finished open the same verb ("open Edge and Pinterest" opens Pinterest
     the same direct way, server/early_act.py)."""
     s = " ".join((text or "").split())
-    if not s:
+    if not s or (intent := match(text)) is None or intent.kind != "open":
         return None
+    for lang, opening in (("en", _EN_OPEN), ("ru", _RU_OPEN)):
+        plain = _site_request(s, lang)
+        if m := opening.fullmatch(plain):
+            return plain[: m.start(1)].rstrip() or None
     for hit in instant_lang.matches(s):
         if hit.command != "open":
             continue
@@ -593,11 +694,6 @@ def open_head(text: str) -> str | None:
             if head:
                 return head
         return None  # the name is not the end of what was said: no safe head
-    plain = _POLITE.sub("", s)
-    if please := _PLEASE_SUFFIX.search(plain):
-        plain = plain[: please.start()].rstrip().removesuffix(",")
-    if m := re.fullmatch(r"open\s+(.+)", plain, re.I | re.S):
-        return plain[: m.start(1)].rstrip() or None
     return None
 
 
@@ -611,6 +707,8 @@ def clear_target(intent: Intent, said: str) -> bool:
     if not t or not launchable(t):
         return False
     if SCHEME.match(t) or " " not in t:
+        return True
+    if " ".join(t.casefold().split()) in _KNOWN_APPS:
         return True
     return any(
         (found := instant_lang.open_name(code, said)) is not None and found.known is not None
@@ -632,7 +730,7 @@ def _match_en(
     request = _POLITE.sub("", text.strip())
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
-    if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
+    if match_open := _EN_OPEN.fullmatch(request):
         rest = match_open[1]
         quoted = _quoted(rest)
         if quoted is not None or not any(c.isspace() for c in rest):
@@ -696,7 +794,13 @@ def _match_en(
             return None
         return Intent("type", text=body)
 
-    if verb == "open" and rest:
+    m = _TAB.match(low)
+    if m:
+        keys = ("control", "tab") if m.group(1) == "next" else ("control", "shift", "tab")
+        return Intent("press", keys=keys)
+
+    if (opening := _EN_OPEN.fullmatch(s)) and not s.casefold().startswith("visit "):
+        rest = opening[1]
         name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
         name = re.sub(r"\s(app|application)$", "", name, flags=re.I).strip()
         name = re.sub(r"\sfolder$", "", name, flags=re.I).strip()
@@ -709,6 +813,17 @@ def _match_en(
             or _TASKY.search(name)
             or name.lower() in {"tab", "window", "it", "this", "that", "up", "a new tab", "new tab"}
         ):
+            return None
+        key = " ".join(name.casefold().split())
+        if verb == "open":
+            if name.casefold().endswith((" door", " doors")) or name.casefold().startswith(
+                ("next page", "previous page")
+            ):
+                return None
+        elif key in _HOME_FOLDERS:
+            if verb != "go":
+                return None
+        elif key not in _KNOWN_APPS or (verb == "go" and key == "settings"):
             return None
         return Intent("open", text=name)
 
@@ -747,11 +862,6 @@ def _match_en(
         if low.startswith("another") and "page" not in low and "screen" not in low:
             return None  # a bare "another" means nothing without a scroll just before
         return Intent("scroll", pages=1.0)
-
-    m = _TAB.match(low)
-    if m:
-        keys = ("control", "tab") if m.group(1) == "next" else ("control", "shift", "tab")
-        return Intent("press", keys=keys)
 
     m = _ZOOM.match(low)
     if m:
