@@ -199,6 +199,9 @@ pub struct Settings {
     pub wake_word: String,
     /// `low`, `normal` or `high`.
     pub wake_sensitivity: String,
+    /// Seconds to keep listening after a phrase (0: one request per name).
+    #[serde(default = "talk_idle_default", deserialize_with = "talk_idle_or_default")]
+    pub talk_idle_s: u32,
     /// A short soft sound when the name is heard.
     pub wake_chime: bool,
     /// Where an `openai-compatible:` planner is (a custom endpoint the
@@ -265,6 +268,24 @@ fn font_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::
         .to_string())
 }
 
+pub const fn talk_idle_default() -> u32 {
+    30
+}
+
+pub const fn valid_talk_idle(seconds: u32) -> u32 {
+    match seconds {
+        0 | 10 | 20 | 30 | 60 | 120 => seconds,
+        _ => talk_idle_default(),
+    }
+}
+
+pub fn talk_idle_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .map_or(talk_idle_default(), valid_talk_idle))
+}
+
 /// A custom OpenAI-compatible endpoint (Settings > Models, "Custom").
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -317,6 +338,7 @@ impl Default for Settings {
             wake_on: false,
             wake_word: WAKE_WORD_DEFAULT.into(),
             wake_sensitivity: "normal".into(),
+            talk_idle_s: talk_idle_default(),
             wake_chime: true,
             provider_base_url: String::new(),
             custom_providers: Vec::new(),
@@ -499,6 +521,9 @@ pub struct WakeView {
     pub listening: bool,
     /// The name was heard and the request is being said.
     pub heard: bool,
+    /// The name need not be said again while the conversation is open.
+    pub talk_open: bool,
+    pub talk_left_s: u32,
     /// How the detector spells the name ("HEH-fee", "хеффи").
     pub heard_as: Vec<String>,
     /// Why it does not listen.
@@ -1572,6 +1597,10 @@ pub enum OverlayCmd {
     /// Wake word listening is on: a small mark by the companion while idle.
     Wake {
         on: bool,
+    },
+    /// The conversation stays open between requests.
+    Talk {
+        open: bool,
     },
     /// Draw this companion (an id from `companion::all()`; an unknown one
     /// draws the default).

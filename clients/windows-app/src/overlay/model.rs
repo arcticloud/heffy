@@ -274,6 +274,7 @@ pub struct Model {
     pub mic_level: f64,
     /// Wake-word listening is on: a faint slow ring shows it while idle.
     pub wake_on: bool,
+    pub talk_open: bool,
     pub bubble: Option<Bubble>,
     pub confirm: Option<Confirm>,
     /// The compact top status pill's own state (UX-3b).
@@ -329,6 +330,7 @@ impl Model {
             trail: Vec::new(),
             mic_level: 0.0,
             wake_on: false,
+            talk_open: false,
             bubble: None,
             confirm: None,
             top: TopStatus::default(),
@@ -446,6 +448,10 @@ impl Model {
             }
             OverlayCmd::Show { visible } => self.visible = visible,
             OverlayCmd::Wake { on } => self.wake_on = on,
+            OverlayCmd::Talk { open } => {
+                self.talk_open = open;
+                self.update_top(self.state, now);
+            }
             OverlayCmd::Companion { id } => {
                 self.companion = companion::by_id(&id);
                 // The new one starts its state from the beginning (a picker
@@ -478,13 +484,17 @@ impl Model {
         if s == BuddyState::Done {
             self.burst_start = Some(now);
         }
-        self.state_reset = matches!(s, BuddyState::Error | BuddyState::Done).then_some(now + 4.0);
+        self.state_reset = if s == BuddyState::Idle && !self.label.is_empty() {
+            Some(now + 3.0)
+        } else {
+            matches!(s, BuddyState::Error | BuddyState::Done).then_some(now + 4.0)
+        };
         self.update_top(s, now);
     }
 
     /// Keep the compact top pill in step with the companion's state.
     fn update_top(&mut self, s: BuddyState, now: f64) {
-        if top_state(s) {
+        if top_state(s) || (self.talk_open && s == BuddyState::Thinking) {
             // Stop hides the pill until a new task starts (Listening or
             // Working); a Stopped/Paused notice right after Stop stays hidden.
             let resume = self.top.dismissed && matches!(s, BuddyState::Listening | BuddyState::Working);
@@ -498,6 +508,11 @@ impl Model {
             self.top.label = self.label.clone();
             self.top.hide_at = None;
             self.top.live = true;
+        } else if s == BuddyState::Idle && !self.label.is_empty() {
+            self.top.live = false;
+            self.top.state = s;
+            self.top.label = self.label.clone();
+            self.top.hide_at = Some(now + 3.0);
         } else if self.top.live {
             self.top.live = false;
             self.top.hide_at = Some(now + TOP_LINGER);

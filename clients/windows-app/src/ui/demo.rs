@@ -197,6 +197,8 @@ pub fn base_view() -> AppView {
         wake: WakeView {
             listening: true,
             heard: false,
+            talk_open: false,
+            talk_left_s: 0,
             heard_as: vec!["HEH-fee".into(), "\u{0445}\u{0435}\u{0444}\u{0444}\u{0438}".into()],
             error: None,
             off: None,
