@@ -585,7 +585,7 @@ def test_unmatched_text_still_goes_to_the_model(monkeypatch):
         # stop stays an app, and a host keeps its https link.
         ("Open Notes.", 'open "Notes"', "open_not_found", "no app or folder"),
         ("Open Amazon.com.", 'open "https://Amazon.com"', "open_not_found", "no app or folder"),
-        ("open YouTube", 'open "YouTube"', "off_target_app", "only acts in its target app"),
+        ("open YouTube", 'open "https://www.youtube.com"', "off_target_app", "only acts in its target app"),
     ],
 )
 def test_open_refusals_stay_instant_and_never_call_planner(
