@@ -78,8 +78,10 @@ pub fn random_place() -> (f64, f64) {
 pub const SETTLE_TIME: f64 = 0.5;
 pub const LAND_OVERSHOOT: f64 = 4.0;
 
-/// How long Guide points stay before the companion goes back to the pointer.
+/// How long a point stays when no task is running.
 pub const POINT_HOLD: f64 = 6.0;
+/// Leave enough time to see what the companion touched before it goes home.
+const ARRIVAL_HOLD: f64 = 1.2;
 /// A transcript stays this long after its last update, then fades.
 pub const TRANSCRIPT_LIFE: f64 = 6.0;
 pub const FADE: f64 = 0.4;
@@ -123,7 +125,7 @@ impl Bubble {
         k_in * k_out
     }
     pub fn expired(&self, t: f64) -> bool {
-        t > self.fade_start() + FADE
+        t >= self.fade_start() + FADE
     }
     fn animating(&self, t: f64) -> bool {
         t < self.start + self.typed().max(0.15) || t >= self.fade_start()
@@ -256,6 +258,10 @@ pub struct Model {
     pub label: String,
     pub visible: bool,
     pub follow: bool,
+    /// The tip's resting position in global physical pixels.
+    pub home: Vec2,
+    home_scale: f64,
+    pointer_scale: Option<f64>,
     /// Tip (hotspot) in global physical pixels.
     pub tip: Vec2,
     pub tilt: f64,
@@ -294,6 +300,9 @@ pub struct Model {
     flight: Option<Flight>,
     flight_ripples: bool,
     hold_until: Option<f64>,
+    away: bool,
+    return_requested: bool,
+    last_arrival: Option<f64>,
     trace: Option<Trace>,
     mic_raw: f64,
     last_advance: f64,
@@ -319,7 +328,10 @@ impl Model {
             state: BuddyState::Idle,
             label: String::new(),
             visible: true,
-            follow: true,
+            follow: false,
+            home: Vec2::default(),
+            home_scale: 1.0,
+            pointer_scale: None,
             tip: Vec2::default(),
             tilt: 0.0,
             pose_scale: 1.0,
@@ -345,6 +357,9 @@ impl Model {
             flight: None,
             flight_ripples: true,
             hold_until: None,
+            away: false,
+            return_requested: false,
+            last_arrival: None,
             trace: None,
             mic_raw: 0.0,
             last_advance: 0.0,
@@ -362,6 +377,27 @@ impl Model {
             pointer.x + buddy::REST_OFFSET.0 * scale,
             pointer.y + buddy::REST_OFFSET.1 * scale,
         )
+    }
+
+    pub fn set_home(&mut self, tip: Vec2, scale: f64) {
+        self.home = tip;
+        self.home_scale = scale;
+    }
+
+    pub(super) fn set_pointer_scale(&mut self, scale: f64) {
+        self.pointer_scale = Some(scale);
+    }
+
+    fn resting(&self, pointer: Vec2, scale: f64) -> Vec2 {
+        if self.follow {
+            Self::rest(pointer, self.pointer_scale.unwrap_or(scale))
+        } else {
+            self.home
+        }
+    }
+
+    pub fn at_home(&self) -> bool {
+        !self.follow && self.tip == self.home && self.flight.is_none()
     }
 
     /// One command from the controller. `scale` = px per pt where the
@@ -382,16 +418,15 @@ impl Model {
             OverlayCmd::Point { x, y } if !anim::sane(Vec2::new(x, y)) => {
                 self.log.push("point refused: not a screen position".into());
             }
-            OverlayCmd::Point { x, y } => {
-                self.fly(Vec2::new(x, y), now, scale, true);
-                self.hold_until = Some(now + POINT_HOLD + self.flight.map_or(0.0, |f| f.duration));
-            }
-            OverlayCmd::Follow => {
-                self.follow = true;
-                if self.hold_until.take().is_some() || self.trace.take().is_some() {
-                    // Back to the pointer, no ripple: nothing was clicked.
-                    self.fly(Self::rest(pointer, scale), now, scale, false);
-                }
+            OverlayCmd::Point { x, y } => self.act_at(Vec2::new(x, y), now, scale, true, false),
+            OverlayCmd::Act { .. } => {} // The window layer supplies the target.
+            OverlayCmd::Rest { follow } => {
+                let changed = self.follow != follow;
+                self.follow = follow;
+                self.hold_until = None;
+                self.trace = None;
+                self.return_requested |= changed || self.away;
+                self.update_rest(pointer, scale, now);
             }
             OverlayCmd::Ink { event } => match draw::from_ink(&event) {
                 Ok((parsed, life)) => self.draw(parsed, None, now, life, scale),
@@ -407,7 +442,9 @@ impl Model {
             OverlayCmd::Clear => {
                 self.board.clear();
                 self.trace = None;
-                self.hold_until = None;
+                if self.follow {
+                    self.hold_until = None;
+                }
             }
             OverlayCmd::Confirm {
                 id,
@@ -435,8 +472,18 @@ impl Model {
                     yes_entered: None,
                     settle_from: now + FADE_IN,
                     away: false,
-                    place: (pointer, fx, fy),
-                    avoid: self.visible.then(|| self.rest_extent(scale)),
+                    place: (
+                        if self.visible && self.at_home() {
+                            self.home
+                        } else {
+                            pointer
+                        },
+                        fx,
+                        fy,
+                    ),
+                    avoid: self
+                        .visible
+                        .then(|| self.rest_extent(if self.at_home() { self.home_scale } else { scale })),
                     more,
                 });
                 self.set_state(BuddyState::Waiting, None, now);
@@ -466,7 +513,71 @@ impl Model {
     fn place_once(&mut self, pointer: Vec2, scale: f64) {
         if !self.placed {
             self.placed = true;
-            self.tip = Self::rest(pointer, scale);
+            self.tip = self.resting(pointer, scale);
+        }
+    }
+
+    pub(super) fn act(&mut self, target: Vec2, now: f64, pointer: Vec2, scale: f64, ripple: bool, same_window: bool) {
+        self.place_once(pointer, scale);
+        self.act_at(target, now, scale, ripple, same_window);
+    }
+
+    fn act_at(&mut self, target: Vec2, now: f64, scale: f64, ripple: bool, same_window: bool) {
+        if self.confirm.is_some() || !anim::sane(target) {
+            return;
+        }
+        self.return_requested = false;
+        if same_window && self.away {
+            if self.flight.is_some() {
+                self.flight_ripples |= ripple;
+            } else if ripple && self.ripple.is_none() {
+                self.ripple = Some((self.tip, now));
+                self.last_arrival = Some(now);
+            }
+        } else {
+            self.trace = None;
+            self.fly(target, now, scale, ripple);
+            self.away = true;
+            self.last_arrival = None;
+        }
+        self.hold_until = Some(self.flight.map_or(now, |f| f.end_time()) + POINT_HOLD);
+    }
+
+    fn task_running(&self) -> bool {
+        matches!(
+            self.state,
+            BuddyState::Thinking | BuddyState::Working | BuddyState::Waiting
+        )
+    }
+
+    fn return_due(&self) -> Option<f64> {
+        if !self.return_requested || self.confirm.is_some() {
+            return None;
+        }
+        if self.follow || !self.away {
+            return Some(self.time);
+        }
+        self.flight
+            .is_none()
+            .then(|| self.last_arrival.map_or(self.time, |t| t + ARRIVAL_HOLD))
+    }
+
+    fn update_rest(&mut self, pointer: Vec2, scale: f64, now: f64) {
+        if self.hold_until.is_some_and(|h| now >= h) {
+            self.hold_until = None;
+            self.velocity = Vec2::default();
+            if !self.follow && !self.task_running() {
+                self.return_requested = true;
+            }
+        }
+        let resting = self.resting(pointer, scale);
+        let home_moved = !self.follow && !self.away && self.rest_point() != resting;
+        if self.confirm.is_none() && (home_moved || self.return_due().is_some_and(|t| now >= t)) {
+            self.away = false;
+            self.return_requested = false;
+            if self.rest_point() != resting {
+                self.fly(resting, now, scale, false);
+            }
         }
     }
 
@@ -592,7 +703,9 @@ impl Model {
 
     fn draw(&mut self, parsed: Parsed, rect: Option<Rect>, now: f64, life: f64, scale: f64) {
         let mut at = now;
-        if let Parsed::Draw(spec) = &parsed {
+        if self.follow
+            && let Parsed::Draw(spec) = &parsed
+        {
             if spec.shape().is_ink() {
                 if let Ok(place) = draw::place(spec, rect) {
                     let speed = spec.speed.unwrap_or(700) as f64;
@@ -617,6 +730,7 @@ impl Model {
             return 0.0;
         }
         self.fly(first, now, scale, false);
+        self.away = true;
         let begin = self.flight.map_or(now, |f| f.end_time()) + 0.05;
         self.trace = Some(Trace {
             points,
@@ -667,10 +781,16 @@ impl Model {
     /// What every drawing of the companion covers at [`Self::rest_point`],
     /// global px at `scale` px per pt.
     pub fn rest_extent(&self, scale: f64) -> Rect {
+        let extent = self.tip_extent(scale);
+        let p = self.rest_point();
+        extent.offset(p.x, p.y)
+    }
+
+    /// Bounds relative to the tip, at the given monitor's scale.
+    pub fn tip_extent(&self, scale: f64) -> Rect {
         let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
         let (l, t, r, b) = self.companion.extent();
-        let p = self.rest_point();
-        Rect::new(p.x + l * s, p.y + t * s, (r - l) * s, (b - t) * s)
+        Rect::new(l * s, t * s, (r - l) * s, (b - t) * s)
     }
 
     /// Where the hotspot points, degrees, mirrored while it flies mirrored.
@@ -790,15 +910,18 @@ impl Model {
         })
     }
 
-    /// One frame. `scale` = px per pt at the pointer.
+    /// One frame. `scale` = px per pt at the tip.
     pub fn advance(&mut self, pointer: Vec2, scale: f64, now: f64) {
         self.place_once(pointer, scale);
-        // Never stuck off the screen or at NaN: back to the pointer.
+        // A bad position goes back to rest.
         if !anim::sane(self.tip) || !self.velocity.x.is_finite() || !self.velocity.y.is_finite() {
-            self.tip = Self::rest(pointer, scale);
+            self.tip = self.resting(pointer, scale);
             self.velocity = Vec2::new(0.0, 0.0);
             self.flight = None;
             self.trace = None;
+            self.away = false;
+            self.return_requested = false;
+            self.hold_until = None;
         }
         let dt = if self.last_advance == 0.0 {
             1.0 / 60.0
@@ -807,6 +930,7 @@ impl Model {
         };
         self.last_advance = now;
         self.time = now;
+        self.update_rest(pointer, scale, now);
         // Mic level: 40 ms attack, 180 ms release.
         let tau = if self.mic_raw > self.mic_level { 0.04 } else { 0.18 };
         self.mic_level += (self.mic_raw - self.mic_level) * (1.0 - (-dt / tau).exp());
@@ -844,6 +968,7 @@ impl Model {
             self.pose_scale = pz.scale;
             self.trail = f.trail(now);
             if f.finished(now) {
+                self.tip = f.end;
                 self.flight = None;
                 self.trail.clear();
                 self.tilt = 0.0;
@@ -851,18 +976,22 @@ impl Model {
                 self.velocity = Vec2::default();
                 self.facing = 1.0;
                 self.settle = Some(now);
+                if self.away {
+                    self.last_arrival = Some(now);
+                }
                 if self.flight_ripples {
                     self.ripple = Some((f.end, now));
                 }
             }
         } else if self.follows(now) {
-            let (p, v) = spring_step(self.tip, self.velocity, Self::rest(pointer, scale), dt);
+            let rest = self.resting(pointer, scale);
+            let (p, v) = spring_step(self.tip, self.velocity, rest, dt);
             self.tip = p;
             self.velocity = v;
             self.trail.clear();
-            if self.velocity.len() < 0.5 && self.tip.dist(Self::rest(pointer, scale)) < 0.25 {
+            if self.velocity.len() < 0.5 && self.tip.dist(rest) < 0.25 {
                 self.velocity = Vec2::default();
-                self.tip = Self::rest(pointer, scale);
+                self.tip = rest;
             }
         }
         // Turning over: 0.18 s from one side to the other.
@@ -914,10 +1043,6 @@ impl Model {
             }
         }
         self.board.expire(now);
-        if self.hold_until.is_some_and(|h| now >= h) {
-            self.hold_until = None;
-            self.velocity = Vec2::default();
-        }
         if self.ripple.is_some_and(|(_, t)| now - t > 0.6) {
             self.ripple = None;
         }
@@ -964,7 +1089,7 @@ impl Model {
             || companion::activity(self.companion.art(self.art_key()), self.state_age(now)).0
             || self.bubble.as_ref().is_some_and(|b| b.animating(now))
             || self.board.animating(now)
-            || (self.follows(now) && (self.velocity.len() > 0.0 || self.tip.dist(Self::rest(pointer, scale)) > 0.25))
+            || (self.follows(now) && (self.velocity.len() > 0.0 || self.tip.dist(self.resting(pointer, scale)) > 0.25))
     }
 
     /// When something changes next without input (a fade starts, a state
@@ -973,13 +1098,17 @@ impl Model {
         let mut t: Option<f64> = None;
         let mut take = |v: f64| t = Some(t.map_or(v, |x: f64| x.min(v)));
         if let Some(b) = &self.bubble {
-            take(b.fade_start());
+            let fade = b.fade_start();
+            take(if self.time < fade { fade } else { fade + FADE });
         }
         if let Some(r) = self.state_reset {
             take(r);
         }
         if let Some(h) = self.hold_until {
             take(h);
+        }
+        if let Some(t) = self.return_due() {
+            take(t);
         }
         if self.top_visible(self.time) {
             let mut future = |v: f64| {
@@ -1023,6 +1152,20 @@ impl Model {
     pub fn flight_target(&self) -> Option<Vec2> {
         self.flight.map(|f| f.end)
     }
+}
+
+/// Where the tip sits so the whole drawing clears the work area's edges.
+/// `extent` is in physical pixels relative to the tip.
+pub(super) fn home_tip(work: Rect, extent: Rect, scale: f64) -> Vec2 {
+    let margin = 20.0 * scale;
+    Vec2::new(
+        work.right() - margin - extent.right(),
+        work.bottom() - margin - extent.bottom(),
+    )
+}
+
+pub(super) fn foreground_tip(bounds: Option<Rect>, work: Rect) -> Vec2 {
+    bounds.map_or_else(|| work.center(), |r| Vec2::new(r.center().x, r.y + 0.35 * r.h))
 }
 
 #[cfg(test)]
@@ -1365,8 +1508,10 @@ mod tests {
     fn point_flies_ripples_and_holds() {
         let mut m = Model::new();
         let pointer = Vec2::new(100.0, 100.0);
+        let home = Vec2::new(1700.0, 950.0);
+        m.set_home(home, 1.0);
         m.advance(pointer, 1.0, 0.0);
-        assert_eq!(m.tip, Vec2::new(124.0, 120.0));
+        assert_eq!(m.tip, home);
         m.apply(OverlayCmd::Point { x: 900.0, y: 600.0 }, 0.0, pointer, 1.0);
         let mut t = 0.0;
         while t < 2.0 {
@@ -1381,21 +1526,25 @@ mod tests {
         // Holds there while the pointer stays elsewhere.
         m.advance(pointer, 1.0, t + 1.0);
         assert!(m.tip.dist(Vec2::new(900.0, 600.0)) < 1e-6);
-        // Follow brings it home without a ripple.
-        m.apply(OverlayCmd::Follow, t + 1.0, pointer, 1.0);
+        m.apply(OverlayCmd::Rest { follow: false }, t + 1.0, pointer, 1.0);
+        m.advance(pointer, 1.0, t + 1.19);
+        assert_eq!(m.flight_target(), None, "still showing what it poked");
+        m.advance(pointer, 1.0, t + ARRIVAL_HOLD);
+        assert_eq!(m.flight_target(), Some(home), "the return was scheduled");
         let mut u = t + 1.0;
         for _ in 0..200 {
             u += 1.0 / 60.0;
             m.advance(pointer, 1.0, u);
         }
-        assert!(m.tip.dist(Model::rest(pointer, 1.0)) < 1.0);
+        assert_eq!(m.tip, home);
+        assert!(m.ripple.is_none(), "a return does not make a ripple");
         // Idle and settled: no frames, but for a blink now and then, which
         // is scheduled rather than polled.
         let mut still = None;
         for _ in 0..400 {
             u += 1.0 / 60.0;
             m.advance(pointer, 1.0, u);
-            if !m.animating(pointer, 1.0, u) {
+            if !m.animating(Vec2::new(750.0, 900.0), 1.0, u) {
                 still = Some(u);
                 break;
             }
@@ -1422,10 +1571,112 @@ mod tests {
     #[test]
     fn follows_with_lag() {
         let mut m = Model::new();
-        m.advance(Vec2::new(0.0, 0.0), 1.0, 0.0);
-        m.advance(Vec2::new(500.0, 0.0), 1.0, 1.0 / 60.0);
-        assert!(m.tip.x > 24.0 && m.tip.x < 300.0, "lags behind: {:?}", m.tip);
-        assert!(m.animating(Vec2::new(500.0, 0.0), 1.0, 1.0 / 60.0));
+        let pointer = Vec2::default();
+        m.set_pointer_scale(2.0);
+        m.apply(OverlayCmd::Rest { follow: true }, 0.0, pointer, 1.0);
+        m.advance(pointer, 1.0, 2.0);
+        assert_eq!(m.tip, Model::rest(pointer, 2.0));
+        let moved = Vec2::new(500.0, 0.0);
+        m.advance(moved, 1.0, 2.0 + 1.0 / 60.0);
+        assert!(m.tip.x > 48.0 && m.tip.x < 300.0, "lags behind: {:?}", m.tip);
+        assert!(m.animating(moved, 1.0, 2.0 + 1.0 / 60.0));
+        m.apply(OverlayCmd::Rest { follow: false }, 3.0, moved, 1.0);
+        m.advance(moved, 1.0, 5.0);
+        assert!(m.at_home());
+    }
+
+    #[test]
+    fn home_clears_the_work_area_at_each_scale() {
+        for s in [1.0, 1.5, 2.0] {
+            for m in [
+                Rect::new(0.0, 0.0, 1920.0, 1040.0),  // Bottom taskbar
+                Rect::new(0.0, 0.0, 1880.0, 1080.0),  // Right taskbar
+                Rect::new(0.0, 40.0, 1920.0, 1040.0), // Top taskbar
+                Rect::new(-1920.0, -1080.0, 1920.0, 1040.0),
+            ] {
+                for c in companion::all() {
+                    let mut model = Model::new();
+                    model.companion = c;
+                    let extent = model.tip_extent(s);
+                    let home = home_tip(m, extent, s);
+                    let body = extent.offset(home.x, home.y);
+                    assert!(body.x >= m.x + 20.0 * s && body.y >= m.y + 20.0 * s);
+                    assert!((m.right() - body.right() - 20.0 * s).abs() < 1e-8);
+                    assert!((m.bottom() - body.bottom() - 20.0 * s).abs() < 1e-8);
+                    assert!(m.contains(home));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_action_points_into_the_window_or_the_work_area() {
+        let work = Rect::new(0.0, 0.0, 1920.0, 1040.0);
+        let window = Rect::new(-900.0, 40.0, 800.0, 600.0);
+        assert_eq!(foreground_tip(Some(window), work), Vec2::new(-500.0, 250.0));
+        assert_eq!(foreground_tip(None, work), Vec2::new(960.0, 520.0));
+    }
+
+    #[test]
+    fn a_standalone_point_times_out_then_the_corner_can_move() {
+        let mut m = Model::new();
+        let p = Vec2::new(400.0, 300.0);
+        let home = Vec2::new(1700.0, 950.0);
+        m.set_home(home, 1.0);
+        m.apply(OverlayCmd::Point { x: p.x, y: p.y }, 1.0, p, 1.0);
+        let deadline = m.flight.unwrap().end_time() + POINT_HOLD;
+        m.advance(p, 1.0, 3.0);
+        m.advance(p, 1.0, deadline - 0.01);
+        assert_eq!(m.tip, p);
+        m.advance(p, 1.0, deadline);
+        assert_eq!(m.flight_target(), Some(home));
+        m.advance(p, 1.0, deadline + 2.0);
+        let moved = Vec2::new(1700.0, 875.0);
+        m.set_home(moved, 1.0);
+        m.advance(p, 1.0, deadline + 2.1);
+        assert_eq!(m.tip, home, "the corner change starts a flight");
+        assert_eq!(m.flight_target(), Some(moved));
+        m.advance(p, 1.0, deadline + 4.0);
+        assert!(m.at_home());
+    }
+
+    #[test]
+    fn actions_stay_between_steps_and_rest_waits_for_the_last_landing() {
+        let mut m = Model::new();
+        let p = Vec2::default();
+        let home = Vec2::new(1700.0, 950.0);
+        let first = Vec2::new(400.0, 300.0);
+        let second = Vec2::new(900.0, 500.0);
+        m.set_home(home, 1.0);
+        m.set_state(BuddyState::Thinking, None, 1.0);
+        m.act(first, 1.0, p, 1.0, false, false);
+        let arrival = m.flight.unwrap().end_time();
+        m.act(first, 1.1, p, 1.0, false, true);
+        assert_eq!(m.flight.unwrap().end_time(), arrival, "same window keeps the flight");
+        m.advance(p, 1.0, arrival);
+        assert!(m.ripple.is_none(), "a keypress does not ripple");
+        for (i, state) in [BuddyState::Thinking, BuddyState::Working, BuddyState::Waiting]
+            .into_iter()
+            .enumerate()
+        {
+            let now = 10.0 * (i + 1) as f64;
+            m.set_state(state, None, now);
+            m.advance(p, 1.0, now);
+            assert_eq!(m.tip, first);
+            assert_eq!(m.flight_target(), None);
+        }
+        m.act(second, 31.0, p, 1.0, true, false);
+        m.set_state(BuddyState::Error, None, 31.1);
+        m.apply(OverlayCmd::Rest { follow: false }, 31.1, p, 1.0);
+        assert_eq!(m.flight_target(), Some(second));
+        let landed = m.flight.unwrap().end_time();
+        m.advance(p, 1.0, landed);
+        assert_eq!(m.ripple, Some((second, landed)));
+        m.advance(p, 1.0, landed + ARRIVAL_HOLD - 0.01);
+        assert_eq!(m.tip, second);
+        assert_eq!(m.flight_target(), None);
+        m.advance(p, 1.0, landed + ARRIVAL_HOLD);
+        assert_eq!(m.flight_target(), Some(home));
     }
 
     #[test]
@@ -1576,7 +1827,7 @@ mod tests {
     #[test]
     fn pen_traces_before_ink_starts() {
         let mut m = Model::new();
-        m.advance(Vec2::new(0.0, 0.0), 1.0, 0.0);
+        m.apply(OverlayCmd::Rest { follow: true }, 0.0, Vec2::default(), 1.0);
         m.apply(
             OverlayCmd::Draw {
                 command: serde_json::json!("pen 400 400 100 0 0 100"),
@@ -1589,6 +1840,18 @@ mod tests {
         assert!(m.board.items[0].start > 0.5, "ink waits for the companion to land");
         m.apply(OverlayCmd::Clear, 0.1, Vec2::default(), 1.0);
         assert!(m.board.items.is_empty());
+        let mut home = Model::new();
+        home.set_home(Vec2::new(1700.0, 950.0), 1.0);
+        home.apply(
+            OverlayCmd::Draw {
+                command: serde_json::json!("pen 400 400 100 0 0 100"),
+            },
+            3.0,
+            Vec2::default(),
+            1.0,
+        );
+        assert!(home.at_home());
+        assert_eq!(home.board.items[0].start, 3.0);
     }
 }
 

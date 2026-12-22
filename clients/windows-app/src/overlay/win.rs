@@ -4,7 +4,7 @@
 //! and stop when nothing does: an idle companion costs ~0 % CPU.
 
 use super::anim::{Rect, Vec2};
-use super::model::{ConfirmButton, Model, TopButton};
+use super::model::{ConfirmButton, Model, TopButton, foreground_tip, home_tip};
 use super::render::{Gfx, Target, build_scene};
 use super::theme::Palette;
 use super::{Msg, Options, WM_OVERLAY_WAKE};
@@ -13,13 +13,13 @@ use std::cell::{Cell, RefCell};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError};
 use std::time::Instant;
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmFlush, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-use windows::Win32::System::Threading::{GetCurrentThreadId, INFINITE};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::{
     GetCurrentInputMessageSource, IMDT_MOUSE, IMO_HARDWARE, INPUT_MESSAGE_ORIGIN_ID, INPUT_MESSAGE_SOURCE,
@@ -123,7 +123,60 @@ struct Surface {
 
 pub struct Monitor {
     pub rect: Rect,
+    pub work: Rect,
+    pub primary: bool,
     pub scale: f64,
+}
+
+fn rect_px(r: RECT) -> Rect {
+    Rect::new(
+        r.left.into(),
+        r.top.into(),
+        (r.right - r.left).into(),
+        (r.bottom - r.top).into(),
+    )
+}
+
+fn monitor_info(h: HMONITOR) -> Option<MONITORINFO> {
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetMonitorInfoW(h, &mut mi).as_bool() }.then_some(mi)
+}
+
+fn foreground_bounds() -> Option<(HWND, Rect)> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid()
+            || hwnd == GetDesktopWindow()
+            || hwnd == GetShellWindow()
+            || IsIconic(hwnd).as_bool()
+            || !IsWindowVisible(hwnd).as_bool()
+        {
+            return None;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
+        let mut class = [0u16; 256];
+        let n = GetClassNameW(hwnd, &mut class) as usize;
+        if heffy_windows::winlist::is_shell_window(&String::from_utf16_lossy(&class[..n])) {
+            return None;
+        }
+        let mut bounds = RECT::default();
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut bounds as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .ok()?;
+        let bounds = rect_px(bounds);
+        (bounds.w > 0.0 && bounds.h > 0.0).then_some((hwnd, bounds))
+    }
 }
 
 /// Monitors in virtual-screen physical pixels (the calling thread must be
@@ -132,21 +185,13 @@ pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn each(h: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
         unsafe {
             let out = &mut *(lp.0 as *mut Vec<Monitor>);
-            let mut mi = MONITORINFO {
-                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
-            if GetMonitorInfoW(h, &mut mi).as_bool() {
+            if let Some(mi) = monitor_info(h) {
                 let (mut dx, mut dy) = (96u32, 96u32);
                 let _ = GetDpiForMonitor(h, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-                let r = mi.rcMonitor;
                 out.push(Monitor {
-                    rect: Rect::new(
-                        r.left as f64,
-                        r.top as f64,
-                        (r.right - r.left) as f64,
-                        (r.bottom - r.top) as f64,
-                    ),
+                    rect: rect_px(mi.rcMonitor),
+                    work: rect_px(mi.rcWork),
+                    primary: mi.dwFlags & MONITORINFOF_PRIMARY != 0,
                     scale: dx.max(96) as f64 / 96.0,
                 });
             }
@@ -228,6 +273,10 @@ struct Overlay {
     clock: Option<WaitClock>,
     dirty: bool,
     last_pointer: Vec2,
+    primary_work: Rect,
+    primary_scale: f64,
+    home_check: f64,
+    act_window: Option<HWND>,
     frames: u64,
     /// The click witness's count of moves programs made, at the last look.
     moves_seen: u64,
@@ -249,6 +298,28 @@ impl Overlay {
             .iter()
             .find(|s| s.rect.contains(p))
             .map_or_else(|| self.surfaces.first().map_or(1.0, |s| s.scale), |s| s.scale)
+    }
+
+    fn set_home(&mut self) {
+        let scale = self.primary_scale;
+        let tip = home_tip(self.primary_work, self.model.tip_extent(scale), scale);
+        if tip != self.model.home {
+            self.dirty = true;
+        }
+        self.model.set_home(tip, scale);
+    }
+
+    fn check_home(&mut self, now: f64) {
+        if now < self.home_check {
+            return;
+        }
+        self.home_check = now + 1.0;
+        // The primary monitor contains the virtual desktop's origin.
+        let h = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        if let Some(mi) = monitor_info(h) {
+            self.primary_work = rect_px(mi.rcWork);
+            self.set_home();
+        }
     }
 
     fn create_surface(&self, m: &Monitor) -> Result<Surface, String> {
@@ -333,7 +404,13 @@ impl Overlay {
             }
             crate::ui::shield::forget(s.hwnd.0 as isize);
         }
-        for m in monitors() {
+        let monitors = monitors();
+        if let Some(m) = monitors.iter().find(|m| m.primary).or(monitors.first()) {
+            self.primary_work = m.work;
+            self.primary_scale = m.scale;
+            self.set_home();
+        }
+        for m in monitors {
             match self.create_surface(&m) {
                 Ok(s) => self.surfaces.push(s),
                 Err(e) => self.log(&format!("monitor {:?}: {e}", m.rect)),
@@ -393,8 +470,27 @@ impl Overlay {
         }
         let now = self.now();
         let p = cursor();
+        self.model.set_pointer_scale(self.scale_at(p));
         let s = self.scale_at(self.model.tip);
-        self.model.apply(cmd, now, p, s);
+        self.check_home(now);
+        self.set_home();
+        match cmd {
+            C::Act { ripple } => {
+                let foreground = foreground_bounds();
+                let hwnd = foreground.map_or(HWND::default(), |(hwnd, _)| hwnd);
+                let point = foreground_tip(foreground.map(|(_, r)| r), self.primary_work);
+                self.model.act(point, now, p, s, ripple, Some(hwnd) == self.act_window);
+                if self.model.confirm.is_none() {
+                    self.act_window = Some(hwnd);
+                }
+            }
+            cmd => {
+                if matches!(cmd, C::Point { .. } | C::Ink { .. } | C::Draw { .. }) {
+                    self.act_window = None;
+                }
+                self.model.apply(cmd, now, p, s);
+            }
+        }
         self.dirty = true;
     }
 
@@ -563,7 +659,9 @@ impl Overlay {
     fn frame(&mut self) {
         let now = self.now();
         let p = cursor();
-        let s = self.scale_at(p);
+        self.model.set_pointer_scale(self.scale_at(p));
+        let s = self.scale_at(self.model.tip);
+        self.set_home();
         self.model.advance(p, s, now);
         for a in self.model.outbox.drain(..) {
             if self.opts.log {
@@ -596,7 +694,7 @@ impl Overlay {
         if self.shown {
             for surf in &mut self.surfaces {
                 let r = surf.rect;
-                if super::render::surface_draws(&scene, r, p) {
+                if super::render::surface_draws(&scene, r) {
                     if let Err(e) = self.gfx.frame(&surf.target, r, Some(&scene)) {
                         failed = Some(e);
                     } else if self.pill_px.is_some_and(|(pill, _, _)| r.contains(pill.center())) {
@@ -710,6 +808,10 @@ pub(super) fn run(rx: Receiver<Msg>, actions: Sender<UiAction>, opts: Options, r
             clock: compositor_clock(),
             dirty: true,
             last_pointer: cursor(),
+            primary_work: Rect::default(),
+            primary_scale: 1.0,
+            home_check: 0.0,
+            act_window: None,
             moves_seen: crate::ui::clicks::injected_moves(),
             frames: 0,
         };
@@ -744,10 +846,12 @@ pub(super) fn run(rx: Receiver<Msg>, actions: Sender<UiAction>, opts: Options, r
             }
             ov.events();
             let now = ov.now();
+            ov.check_home(now);
             let p = cursor();
-            let s = ov.scale_at(p);
+            ov.model.set_pointer_scale(ov.scale_at(p));
+            let s = ov.scale_at(ov.model.tip);
             let moving = ov.model.animating(p, s, now);
-            if moving || ov.dirty {
+            if moving || ov.dirty || ov.model.next_event().is_some_and(|t| t <= now) {
                 ov.frame();
             }
             let now = ov.now();
@@ -755,11 +859,10 @@ pub(super) fn run(rx: Receiver<Msg>, actions: Sender<UiAction>, opts: Options, r
                 ov.wait_frame();
                 continue;
             }
-            // Idle: wake for messages, the next scheduled change, or a cheap
-            // pointer check when following it.
-            let mut timeout = INFINITE;
+            // Idle: wake for messages, a scheduled change, or a work-area check.
+            let mut timeout = 1000;
             if let Some(t) = ov.model.next_event() {
-                timeout = (((t - now) * 1000.0).ceil().max(1.0)) as u32;
+                timeout = timeout.min((((t - now) * 1000.0).ceil().max(1.0)) as u32);
             }
             if ((ov.model.follow && ov.model.visible) || ov.model.top_visible(now)) && ov.shown {
                 timeout = timeout.min(50);
@@ -769,7 +872,7 @@ pub(super) fn run(rx: Receiver<Msg>, actions: Sender<UiAction>, opts: Options, r
             // follow or the top status pill can be clicked.
             let np = cursor();
             let nnow = ov.now();
-            if np != ov.last_pointer && (ov.model.animating(np, ov.scale_at(np), nnow) || ov.model.top_visible(nnow)) {
+            if np != ov.last_pointer && ov.model.top_visible(nnow) {
                 ov.dirty = true;
             }
         }

@@ -421,7 +421,8 @@ pub struct Controller {
 
     tasks: HashMap<String, TaskRec>,
     active_task: Option<String>,
-    cmd_lines: HashMap<String, String>,
+    /// The command line and whether it requested a direct launch.
+    cmd_lines: HashMap<String, (String, bool)>,
     /// Commands sent to the screen and not yet done, by when they came.
     in_flight: HashMap<String, Instant>,
     /// The last command that came outside a task and outside an insert.
@@ -1195,9 +1196,7 @@ impl Controller {
             text_size: self.settings.text_size.clone(),
             font: self.settings.font.clone(),
         });
-        if self.settings.follow_cursor {
-            self.overlay(OverlayCmd::Follow);
-        }
+        self.rest_companion();
         if !self.settings.onboarded || !self.settings.disclosure_accepted {
             self.effects.push(Effect::ShowOnboarding);
         }
@@ -1319,6 +1318,12 @@ impl Controller {
 
     fn overlay(&mut self, cmd: OverlayCmd) {
         self.effects.push(Effect::Overlay(cmd));
+    }
+
+    fn rest_companion(&mut self) {
+        self.overlay(OverlayCmd::Rest {
+            follow: self.settings.follow_cursor,
+        });
     }
 
     fn buddy(&mut self, mut state: BuddyState, text: Option<String>) {
@@ -1728,7 +1733,9 @@ impl Controller {
             s.close();
         }
         // Its tasks, commands and insert ended with it.
-        self.active_task = None;
+        if self.active_task.take().is_some() {
+            self.rest_companion();
+        }
         self.open_tasks.clear();
         self.launches.clear();
         self.view.brain_unverified = false;
@@ -2040,6 +2047,7 @@ impl Controller {
                 r.buffer.clear();
                 drop(r);
                 self.send(Inbound::Stop);
+                self.rest_companion();
             }
             UiAction::ConfirmReply { id, ok, injected } => self.confirm_reply(id, ok, injected),
             UiAction::ConfirmShown { id } => {
@@ -2868,8 +2876,10 @@ impl Controller {
         if old.see_heffy != s.see_heffy {
             self.overlay(OverlayCmd::VisibleToCapture { visible: s.see_heffy });
         }
-        if old.follow_cursor != s.follow_cursor && s.follow_cursor {
-            self.overlay(OverlayCmd::Follow);
+        if old.follow_cursor != s.follow_cursor {
+            self.overlay(OverlayCmd::Rest {
+                follow: s.follow_cursor,
+            });
         }
         if old.memory_enabled != s.memory_enabled && self.conn == Conn::Connected {
             let m = self.memory_context();
@@ -4448,7 +4458,9 @@ impl Controller {
                 // The brain's side of an asked confirmation, and its task,
                 // ended with the socket.
                 self.drop_confirm();
-                self.active_task = None;
+                if self.active_task.take().is_some() {
+                    self.rest_companion();
+                }
                 self.open_tasks.clear();
                 self.launches.clear();
                 if self.brain_owned {
@@ -4535,10 +4547,12 @@ impl Controller {
             SessionEvent::Task(t) => self.task_updated(t),
             SessionEvent::Command { cmd, at, .. } => {
                 self.trace(format!("command:{}", cmd.cmd_id));
+                let verb = cmd.line.split_whitespace().next().unwrap_or_default();
                 if let Some([x, y]) = at {
                     self.overlay(OverlayCmd::Point { x, y });
+                } else if matches!(verb, "open" | "press" | "hold" | "type" | "insert" | "scroll") {
+                    self.overlay(OverlayCmd::Act { ripple: verb == "open" });
                 }
-                let verb = cmd.line.split_whitespace().next().unwrap_or_default();
                 if verb == "clear" || cmd.line.trim() == "ink clear" {
                     self.overlay(OverlayCmd::Clear);
                 }
@@ -4552,11 +4566,11 @@ impl Controller {
                     self.open_tasks.insert(id.clone());
                 }
                 self.in_flight.insert(cmd.cmd_id.clone(), now);
-                self.cmd_lines.insert(cmd.cmd_id, cmd.line);
+                self.cmd_lines.insert(cmd.cmd_id, (cmd.line, cmd.launch == Some(true)));
             }
             SessionEvent::CommandDone { cmd_id, ok, error } => {
                 self.trace(format!("command_done:{cmd_id}:{ok}"));
-                let line = self.cmd_lines.remove(&cmd_id).unwrap_or_default();
+                let (line, launch) = self.cmd_lines.remove(&cmd_id).unwrap_or_default();
                 self.in_flight.remove(&cmd_id);
                 if book::is_type_line(&line) && self.insert_pending.is_some() {
                     self.insert_pending = None;
@@ -4571,12 +4585,18 @@ impl Controller {
                 if let Some(e) = &error {
                     log(&format!("command {cmd_id} failed: {}", applog::kind(e)));
                 }
-                let launched = line.starts_with("open ")
+                let open = line.split_whitespace().next() == Some("open");
+                let launched = open
+                    && launch
                     && self
                         .active_task
                         .as_ref()
                         .is_some_and(|id| self.launches.contains_key(id));
                 let preview = matches!(self.session_mode.as_str(), "dry-run" | "guide") && !launched;
+                // Direct launches already cue the overlay through `Opened`.
+                if open && ok && !preview && !launch {
+                    self.overlay(OverlayCmd::Act { ripple: true });
+                }
                 let russian = russian_request(
                     &self.settings,
                     self.active_task
@@ -4739,6 +4759,9 @@ impl Controller {
                     }
                 }
                 self.show_error(&message);
+                if code == "wake_stop" || self.active_task.is_none() {
+                    self.rest_companion();
+                }
                 // 026-B2: an error that is true only in one mode is tracked
                 // like a mode notice, so it goes when the mode changes and
                 // never stays on screen for a mode that is gone. Guide never
@@ -4791,6 +4814,7 @@ impl Controller {
                 self.close_talk(false);
                 self.ports.speech.stop();
                 self.buddy(BuddyState::Paused, Some("Stopped".into()));
+                self.rest_companion();
             }
             SessionEvent::Resumed => self.stopped = false,
             SessionEvent::WakeState(w) => self.wake_state(w),
@@ -4882,6 +4906,7 @@ impl Controller {
             SessionEvent::Log(line) => log(&format!("session: {line}")),
             SessionEvent::Opened { kind, name, exe } => {
                 // The launch step opened it for real (the client checked it).
+                self.overlay(OverlayCmd::Act { ripple: true });
                 let Some(id) = self.active_task.clone() else {
                     return;
                 };
@@ -5078,8 +5103,8 @@ impl Controller {
             );
         }
         if finished {
-            if self.settings.follow_cursor {
-                self.overlay(OverlayCmd::Follow);
+            if self.active_task.is_none() {
+                self.rest_companion();
             }
             self.apply_background_request();
         }

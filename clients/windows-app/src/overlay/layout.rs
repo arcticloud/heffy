@@ -75,6 +75,40 @@ pub fn status_pill(m: &dyn Measure, text: &str, wave: bool, bounds: &Rect) -> St
     }
 }
 
+/// Place a corner companion's label above its bubble and to the left of its body.
+pub fn corner_status(mut pill: StatusPill, bounds: &Rect, body: Rect, bubble: Option<Rect>) -> StatusPill {
+    let top = bubble.map_or(body.y, |r| r.y.min(body.y));
+    let rect = clamp_y(
+        clamp_x(
+            Rect::new(
+                body.x - pill.rect.w - 8.0,
+                top - pill.rect.h - 8.0,
+                pill.rect.w,
+                pill.rect.h,
+            ),
+            bounds,
+        ),
+        bounds,
+    );
+    let (dx, dy) = (rect.x - pill.rect.x, rect.y - pill.rect.y);
+    pill.rect = rect;
+    pill.dot = (pill.dot.0 + dx, pill.dot.1 + dy);
+    pill.text = pill.text.offset(dx, dy);
+    pill
+}
+
+/// Position an answer card above and left of the corner companion.
+pub fn corner_card(body: Rect, w: f64, h: f64, monitor: Rect, s: f64) -> Rect {
+    let margin = 8.0 * s;
+    let (w, h) = (w * s, h * s);
+    Rect::new(
+        (body.x - margin - w).max(monitor.x + margin),
+        (body.y - margin - h).max(monitor.y + margin),
+        w,
+        h,
+    )
+}
+
 /// The compact status pill at the top centre of a monitor (UX-3b):
 /// dot (or listening bars), one line of status and a Stop button. Points
 /// relative to the monitor's top-left; `s` = its px per pt.
@@ -273,7 +307,7 @@ pub fn confirm_pill(
         let lines = ((th / line_h.max(1.0)).round() as usize).max(1);
         let top_h = th.max(pill::RING);
         let h = pill::PAD_V + 4.0 + top_h + pill::GAP + btn_h + pill::PAD_V;
-        let rect = clamp_x(Rect::new(-w / 2.0, 0.0, w, h), bounds);
+        let rect = question_rect(w, h, bounds);
         let top = rect.y + pill::PAD_V + 4.0;
         let ring = Rect::new(
             rect.x + pill::PAD_L,
@@ -306,7 +340,7 @@ pub fn confirm_pill(
     }
     let (tw, w) = if fits { (qw, full_w) } else { (hw, hand_w) };
     let th = if fits { qh.max(line_h) } else { line_h };
-    let rect = clamp_x(Rect::new(-w / 2.0, 0.0, w, h), bounds);
+    let rect = question_rect(w, h, bounds);
     let cy = rect.y + h / 2.0;
     let mut x = rect.x + pill::PAD_L;
     let ring = Rect::new(x, cy - pill::RING / 2.0, pill::RING, pill::RING);
@@ -342,6 +376,10 @@ pub fn confirm_pill(
         yes_text,
         look,
     }
+}
+
+fn question_rect(w: f64, h: f64, bounds: &Rect) -> Rect {
+    clamp_y(clamp_x(Rect::new(-w / 2.0, 0.0, w, h), bounds), bounds)
 }
 
 /// Points around the confirmation pill where no drawing the model made is
@@ -445,7 +483,7 @@ impl ConfirmHome {
     /// Global px rect a pill of `w` x `h` points takes here (kept on the
     /// monitor as [`confirm_pill`] keeps it).
     fn pill_at(&self, w: f64, h: f64) -> Rect {
-        self.to_px(clamp_x(Rect::new(-w / 2.0, 0.0, w, h), &self.bounds))
+        self.to_px(question_rect(w, h, &self.bounds))
     }
 }
 
@@ -528,7 +566,7 @@ pub fn clear_of(home: ConfirmHome, w: f64, h: f64, avoid: Rect) -> ConfirmHome {
         .x
         .clamp(mon.x + pw / 2.0, (mon.right() - pw / 2.0).max(mon.x + pw / 2.0));
     let under = home.at(Vec2::new(x, avoid.bottom() + keep));
-    if under.pill_at(w, h).bottom() <= mon.bottom() {
+    if !hits(&under) && under.pill_at(w, h).bottom() <= mon.bottom() {
         return under;
     }
     home.at(Vec2::new(x, (avoid.y - keep - ph).max(mon.y)))
@@ -621,8 +659,8 @@ pub fn bubble(m: &dyn Measure, text: &str, bounds: &Rect, marked: bool) -> Bubbl
     bubble_at(m, text, bounds, marked, 16.0)
 }
 
-/// [`bubble`] starting `left` points right of the body centre (or as far
-/// left of it when it flips at the monitor's edge).
+/// [`bubble`] starting `left` points right of the body centre. A negative
+/// offset puts it on the left even when the right has room.
 pub fn bubble_at(m: &dyn Measure, text: &str, bounds: &Rect, marked: bool, left: f64) -> BubbleLayout {
     let inner = size::BUBBLE_MAX_W - 24.0;
     let (tw, th) = m.measure(text, Font::Bubble, inner, size::BUBBLE_LINES);
@@ -636,9 +674,9 @@ pub fn bubble_at(m: &dyn Measure, text: &str, bounds: &Rect, marked: bool, left:
     let tail = size::BUBBLE_TAIL;
     let w = tw + 24.0 + tail;
     let h = th + 18.0 + mark;
-    let flip = left + 8.0 + size::BUBBLE_MAX_W > bounds.right();
-    let x = if flip { -left - w } else { left };
-    let rect = clamp_y(Rect::new(x, -h / 2.0, w, h), bounds);
+    let flip = left < 0.0 || left + 8.0 + size::BUBBLE_MAX_W > bounds.right();
+    let x = if flip { -left.abs() - w } else { left };
+    let rect = clamp_y(clamp_x(Rect::new(x, -h / 2.0, w, h), bounds), bounds);
     let body = if flip {
         Rect::new(rect.x, rect.y, w - tail, h)
     } else {

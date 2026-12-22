@@ -8,7 +8,7 @@
 //! is looked at through the app's own renderer before it replaces anything.
 
 use super::anim::{Rect, Vec2};
-use super::model::Model;
+use super::model::{Model, home_tip};
 use super::render::{Gfx, Mat, build_scene, mat_mul, scale, translate};
 use super::theme::{Appearance, FontChoice, Palette, Rgba, TextSize};
 use crate::companion::{self, Companion};
@@ -240,6 +240,7 @@ fn scene(
     };
     // Set directly: an asset file from the command line is not built in.
     m.companion = c;
+    m.set_home(home_tip(mon, m.tip_extent(s), s), s);
     // The pill's random spot, fixed so the frames can be compared.
     m.fixed_place = Some((0.55, 0.62));
     run(&mut m, Some(OverlayCmd::Show { visible: true }), 0.5, &mut now);
@@ -580,6 +581,8 @@ fn desk(g: &mut Gfx, kind: &str, look: Appearance, s: f64, dark: bool, back: Rgb
     let mon = Rect::new(0.0, 0.0, w as f64, h as f64);
     let ptr = Vec2::new(430.0 * s, 440.0 * s);
     let mut m = Model::new();
+    let work = Rect::new(mon.x, mon.y, mon.w, mon.h - 40.0 * s);
+    m.set_home(home_tip(work, m.tip_extent(s), s), s);
     m.fixed_place = Some((0.42, 0.63));
     let mut now = 100.0;
     let run = |m: &mut Model, cmd: Option<OverlayCmd>, secs: f64, now: &mut f64| {
@@ -653,6 +656,29 @@ fn desk(g: &mut Gfx, kind: &str, look: Appearance, s: f64, dark: bool, back: Rgb
         .offscreen(w, h, back, |g| g.scene(&sc, mon))
         .map_err(|e| e.to_string())?;
     write_png(out, w, h, &px, false)
+}
+
+#[cfg(test)]
+#[test]
+fn the_corner_sheet_renders_offscreen() {
+    let dir = crate::settings::temp_dir("companion-corner-sheet");
+    let path = dir.join("companion-home.png");
+    let mut gfx = Gfx::new().unwrap();
+    desk(
+        &mut gfx,
+        "listening",
+        Appearance::default(),
+        1.0,
+        false,
+        DESKS[0].1,
+        &path,
+    )
+    .unwrap();
+    let png = std::fs::read(&path).unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&png[16..20], &1366_u32.to_be_bytes());
+    assert_eq!(&png[20..24], &768_u32.to_be_bytes());
+    println!("{}", path.display());
 }
 
 /// PNG with stored (uncompressed) deflate blocks: tiny and dependency-free.

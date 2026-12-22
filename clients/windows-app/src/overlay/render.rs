@@ -383,7 +383,17 @@ impl Scene<'_> {
 
     /// Global px rect of everything the companion draws where it rests.
     pub fn companion_px(&self) -> Option<Rect> {
-        self.model.visible.then(|| self.model.rest_extent(self.s))
+        self.model
+            .visible
+            .then(|| self.model.rest_extent(self.monitor_of(self.model.rest_point()).1))
+    }
+
+    fn answer_anchor(&self) -> Vec2 {
+        if self.model.visible && !self.model.follow {
+            self.model.tip
+        } else {
+            self.pointer
+        }
     }
 
     /// Global px rects of the question pill, its No (only beside a question
@@ -799,11 +809,13 @@ impl Gfx {
         let base = translate(-mon.x, -mon.y);
         let m = sc.model;
         // Drawings under everything else; while a question waits, none of
-        // them near its pill (S14d), and no answer card that follows the
-        // pointer.
+        // them near its pill (S14d), and no free answer card.
         let pill = sc.confirm_px().map(|(r, _, _)| r);
         for it in &m.board.items {
             let (mrect, ms) = sc.monitor_of(it.place.anchor);
+            if it.place.free && !mon.contains(sc.answer_anchor()) {
+                continue;
+            }
             if !it.place.free && !it.place.rect.inset(-400.0, -400.0).intersects(&mon) {
                 continue;
             }
@@ -1702,8 +1714,15 @@ impl Gfx {
         let pal = sc.pal;
         let text = it.spec.text.clone().unwrap_or_default();
         let blocks = draw::answer_blocks(&text);
-        const W: f64 = 380.0;
-        const INNER: f64 = W - 28.0;
+        let (anchor, pm, ps) = if it.place.free {
+            let anchor = sc.answer_anchor();
+            let (mon, s) = sc.monitor_of(anchor);
+            (anchor, mon, s)
+        } else {
+            (it.place.anchor, mon, s)
+        };
+        let w = 380.0_f64.min((pm.w / ps - 16.0).max(64.0));
+        let inner = w - 28.0;
         // Lay out the blocks: (kind, y, h).
         let mut y = 40.0;
         let mut rows: Vec<(Block, f64, f64)> = Vec::new();
@@ -1711,39 +1730,37 @@ impl Gfx {
             let h = match &b {
                 Block::Heading(l, t) => {
                     self.text
-                        .measure(t, if *l == 1 { Font::Heading } else { Font::Heading2 }, INNER, 20)
+                        .measure(t, if *l == 1 { Font::Heading } else { Font::Heading2 }, inner, 20)
                         .1
                         + 2.0
                 }
-                Block::Paragraph(t) => self.text.measure(t, Font::Body, INNER, 60).1,
+                Block::Paragraph(t) => self.text.measure(t, Font::Body, inner, 60).1,
                 Block::Bullet(t) | Block::Numbered(_, t) => {
-                    self.text.measure(t, Font::Body, INNER - 25.0, 40).1.max(18.0)
+                    self.text.measure(t, Font::Body, inner - 25.0, 40).1.max(18.0)
                 }
-                Block::Code(t) => self.text.measure(t, Font::Code, INNER - 16.0, 60).1 + 16.0,
+                Block::Code(t) => self.text.measure(t, Font::Code, inner - 16.0, 60).1 + 16.0,
                 Block::Rule => 1.0,
             };
             rows.push((b, y, h));
             y += h + 8.0;
         }
-        let h = (y + 6.0).min(420.0);
-        let anchor = if it.place.free { sc.pointer } else { it.place.anchor };
-        let (pm, ps) = if it.place.free {
-            sc.monitor_of(sc.pointer)
+        let h = (y + 6.0).min(420.0).min((pm.h / ps - 16.0).max(40.0));
+        let px = if let Some(body) = sc.companion_px().filter(|_| it.place.free && sc.model.at_home()) {
+            layout::corner_card(body, w, h, pm, ps)
         } else {
-            (mon, s)
+            Self::place_card(anchor, w, h, pm, ps)
         };
-        let px = Self::place_card(anchor, W, h, pm, ps);
         let k = super::anim::ease_out_cubic(it.progress(sc.time));
         self.set_xf(mat_mul(
             mat_mul(scale(0.96 + 0.04 * k), scale(ps)),
             mat_mul(translate(px.x, px.y), base),
         ));
-        let r = Rect::new(0.0, 0.0, W, h);
+        let r = Rect::new(0.0, 0.0, w, h);
         self.surface_rrect(r, 14.0, &pal, alpha);
         self.header(14.0, 12.0, color, alpha, &pal);
         unsafe {
             self.dc.PushAxisAlignedClip(
-                &rf(Rect::new(0.0, 30.0, W, h - 36.0)),
+                &rf(Rect::new(0.0, 30.0, w, h - 36.0)),
                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
             )
         };
@@ -1756,15 +1773,15 @@ impl Gfx {
                 Block::Heading(l, t) => self.text(
                     &t,
                     if l == 1 { Font::Heading } else { Font::Heading2 },
-                    INNER,
+                    inner,
                     20,
                     Vec2::new(14.0, y + 2.0),
                     ink,
                 ),
-                Block::Paragraph(t) => self.text(&t, Font::Body, INNER, 60, Vec2::new(14.0, y), ink),
+                Block::Paragraph(t) => self.text(&t, Font::Body, inner, 60, Vec2::new(14.0, y), ink),
                 Block::Bullet(t) => {
                     self.fill_circle(Vec2::new(14.0 + 4.0, y + 9.0), 2.5, color.alpha(alpha));
-                    self.text(&t, Font::Body, INNER - 25.0, 40, Vec2::new(14.0 + 13.0, y), ink);
+                    self.text(&t, Font::Body, inner - 25.0, 40, Vec2::new(14.0 + 13.0, y), ink);
                 }
                 Block::Numbered(n, t) => {
                     self.fill_circle(Vec2::new(14.0 + 9.0, y + 9.0), 9.0, color.alpha(alpha));
@@ -1778,15 +1795,15 @@ impl Gfx {
                         Vec2::new(23.0 - nw / 2.0, y + 9.0 - nh / 2.0),
                         Rgba::WHITE.alpha(alpha),
                     );
-                    self.text(&t, Font::Body, INNER - 25.0, 40, Vec2::new(14.0 + 25.0, y), ink);
+                    self.text(&t, Font::Body, inner - 25.0, 40, Vec2::new(14.0 + 25.0, y), ink);
                 }
                 Block::Code(t) => {
-                    self.fill_rrect(Rect::new(14.0, y, INNER, bh), 6.0, pal.surface_sunken.alpha(alpha));
-                    self.text(&t, Font::Code, INNER - 16.0, 60, Vec2::new(22.0, y + 8.0), ink);
+                    self.fill_rrect(Rect::new(14.0, y, inner, bh), 6.0, pal.surface_sunken.alpha(alpha));
+                    self.text(&t, Font::Code, inner - 16.0, 60, Vec2::new(22.0, y + 8.0), ink);
                 }
                 Block::Rule => unsafe {
                     self.dc.FillRectangle(
-                        &rf(Rect::new(14.0, y, INNER, 1.0)),
+                        &rf(Rect::new(14.0, y, inner, 1.0)),
                         self.color(pal.hairline_strong.alpha(alpha)),
                     )
                 },
@@ -1870,15 +1887,29 @@ pub fn build_scene<'a>(
         let wave = model.state == BuddyState::Listening;
         sc.pill = Some(layout::status_pill(text, model.shown_label(), wave, &bounds));
     }
-    // Right of the drawing and its props, not over them.
+    // Beside the drawing and its props.
     let c = model.companion;
-    let reach = c.reach_right(model.art_key(), c.small_at(s)).max(10.0) + 6.0;
+    let body = model.tip_extent(1.0).offset(-cx, -cy);
+    let reach = if model.at_home() {
+        body.x.min(-10.0) - 6.0
+    } else {
+        c.reach_right(model.art_key(), c.small_at(s)).max(10.0) + 6.0
+    };
     if let Some(b) = model.shown_bubble() {
         sc.bubble = Some(layout::bubble_at(text, &b.text, &bounds, b.say, reach));
     }
     // Listening (the prototype): the red capsule beside the companion and
     // the person's words under it, where the monitor has room.
-    if sc.pill.as_ref().is_some_and(|p| p.wave) {
+    if model.at_home() {
+        if let Some(pill) = sc.pill.take() {
+            sc.pill = Some(layout::corner_status(
+                pill,
+                &bounds,
+                body,
+                sc.bubble.as_ref().map(|b| b.rect),
+            ));
+        }
+    } else if sc.pill.as_ref().is_some_and(|p| p.wave) {
         let words = model.shown_bubble().filter(|b| !b.say).map(|b| b.text.as_str());
         let say = model.shown_bubble().is_some_and(|b| b.say);
         if !say {
@@ -1891,17 +1922,17 @@ pub fn build_scene<'a>(
     sc
 }
 
-/// Whether the monitor surface at `r` has anything to draw (the pointer at
-/// `p`). A waiting confirmation always does on its monitor, whether the
+/// Whether the monitor surface at `r` has anything to draw.
+/// A waiting confirmation always does on its monitor, whether the
 /// companion is shown or not (U3-8).
-pub fn surface_draws(sc: &Scene, r: Rect, p: Vec2) -> bool {
+pub fn surface_draws(sc: &Scene, r: Rect) -> bool {
     let m = sc.model;
     (m.visible && (sc.group_bounds().intersects(&r) || !m.trail.is_empty() || m.ripple.is_some()))
         || sc.confirm_px().is_some_and(|(pill, _, _)| pill.intersects(&r))
         || sc.top_px().is_some_and(|(pill, _)| pill.intersects(&r))
         || m.board.items.iter().any(|it| {
             if it.place.free {
-                r.contains(p)
+                r.contains(sc.answer_anchor())
             } else {
                 it.place.rect.inset(-500.0, -500.0).intersects(&r) || r.contains(it.place.anchor)
             }
@@ -1939,7 +1970,7 @@ mod tests {
         m.fixed_place = Some((0.5, 0.4));
         m.apply(OverlayCmd::Show { visible: false }, 0.0, p, 1.0);
         let sc = build_scene(&m, &text, Palette::new(true), mons.clone(), p, None);
-        assert!(!surface_draws(&sc, mons[0].0, p) && !surface_draws(&sc, mons[1].0, p));
+        assert!(!surface_draws(&sc, mons[0].0) && !surface_draws(&sc, mons[1].0));
         m.apply(
             OverlayCmd::Confirm {
                 id: "c1".into(),
@@ -1954,8 +1985,8 @@ mod tests {
         assert!(!m.visible, "the companion stays hidden");
         let sc = build_scene(&m, &text, Palette::new(true), mons.clone(), p, None);
         assert!(sc.confirm_px().is_some(), "the pill is laid out");
-        assert!(surface_draws(&sc, mons[0].0, p), "and drawn on the pointer's monitor");
-        assert!(!surface_draws(&sc, mons[1].0, p));
+        assert!(surface_draws(&sc, mons[0].0), "and drawn on the pointer's monitor");
+        assert!(!surface_draws(&sc, mons[1].0));
     }
 
     /// UX-3b: the compact top pill lies top-centre, is drawn even while the
@@ -1981,7 +2012,7 @@ mod tests {
         let (rect, stop) = sc.top_px().expect("top pill laid out");
         assert!(rect.w >= 240.0 && rect.w <= 320.0, "{rect:?}");
         assert!((rect.center().x - 960.0).abs() < 0.5 && rect.y <= 24.0, "{rect:?}");
-        assert!(surface_draws(&sc, mons[0].0, p));
+        assert!(surface_draws(&sc, mons[0].0));
         assert!(
             stop.x >= rect.x && stop.right() <= rect.right(),
             "stop inside: {stop:?}"
@@ -1990,7 +2021,7 @@ mod tests {
         m.apply(OverlayCmd::Show { visible: false }, 0.6, p, 1.0);
         let sc = build_scene(&m, &text, Palette::new(true), mons.clone(), p, None);
         assert!(
-            sc.top_px().is_some() && surface_draws(&sc, mons[0].0, p),
+            sc.top_px().is_some() && surface_draws(&sc, mons[0].0),
             "shown with companion hidden"
         );
         m.apply(
@@ -2006,6 +2037,76 @@ mod tests {
         );
         let sc = build_scene(&m, &text, Palette::new(true), mons.clone(), p, None);
         assert!(sc.top_px().is_none() && sc.confirm_px().is_some(), "no duplicate pill");
+    }
+
+    #[test]
+    fn the_corner_keeps_companion_content_on_screen_at_its_own_scale() {
+        use crate::contracts::OverlayCmd;
+        let text = Text::new().expect("DirectWrite");
+        for s in [1.0, 1.5, 2.0] {
+            let mon = Rect::new(0.0, 0.0, 1366.0, 768.0);
+            let other = Rect::new(-1920.0, 0.0, 1920.0, 1080.0);
+            let mons = vec![(mon, s), (other, 1.0)];
+            let p = other.center();
+            let mut m = Model::new();
+            let work = Rect::new(0.0, 0.0, mon.w, mon.h - 40.0 * s);
+            m.set_home(super::super::model::home_tip(work, m.tip_extent(s), s), s);
+            m.apply(
+                OverlayCmd::State {
+                    state: BuddyState::Done,
+                    text: Some("Opened Microsoft Edge".into()),
+                },
+                1.0,
+                p,
+                s,
+            );
+            m.apply(
+                OverlayCmd::Say {
+                    text: "Here’s the report you asked for.".into(),
+                },
+                1.0,
+                p,
+                s,
+            );
+            m.apply(
+                OverlayCmd::Draw {
+                    command: serde_json::json!("answer \"The report is ready.\""),
+                },
+                1.0,
+                p,
+                s,
+            );
+            let pal = Palette::new(true);
+            let sc = build_scene(&m, &text, pal, mons.clone(), p, None);
+            let px = |r: Rect| Rect::new(r.x * s + sc.center.x, r.y * s + sc.center.y, r.w * s, r.h * s);
+            let body = sc.companion_px().unwrap();
+            let bubble = px(sc.bubble.as_ref().unwrap().rect);
+            let label = px(sc.pill.as_ref().unwrap().rect);
+            let card = layout::corner_card(body, 380.0, 200.0, mon, s);
+            assert_eq!(sc.s, s);
+            assert_eq!(sc.answer_anchor(), m.home);
+            assert!(m.board.items[0].place.free);
+            assert!(surface_draws(&sc, mon) && !surface_draws(&sc, other));
+            assert!(within(body, work) && within(bubble, mon) && within(label, mon) && within(card, mon));
+            assert!(bubble.right() <= body.x && label.right() <= body.x && card.right() <= body.x);
+            assert!(card.bottom() <= body.y && !label.intersects(&bubble));
+            m.fixed_place = Some((0.92, 0.8));
+            m.apply(
+                OverlayCmd::Confirm {
+                    id: "c1".into(),
+                    summary: "Send the report?".into(),
+                    seconds: 8.0,
+                    more: false,
+                },
+                1.1,
+                p,
+                s,
+            );
+            let sc = build_scene(&m, &text, pal, mons, p, None);
+            let (pill, _, _) = sc.confirm_px().unwrap();
+            assert!(within(pill, mon));
+            assert!(!body.intersects(&pill));
+        }
     }
 
     /// While a question waits, no status capsule stands by the companion:
@@ -2073,6 +2174,7 @@ mod tests {
                         let q = if i % 2 == 0 { QUESTIONS[0] } else { QUESTIONS[5] };
                         let p = Vec2::new(cx * mon.w, cy * mon.h);
                         let mut m = Model::new();
+                        m.follow = true;
                         m.fixed_place = Some((fx, fy));
                         let set = OverlayCmd::Appearance {
                             text_size: look.size.key().into(),
