@@ -207,6 +207,7 @@ fn brain_payloads_round_trip_with_every_field() {
     check::<WakeState>(&s, "WakeState");
     check::<WakeDetected>(&s, "WakeDetected");
     check::<WakeEnded>(&s, "WakeEnded");
+    check::<TalkState>(&s, "TalkState");
     check::<WakeTestState>(&s, "WakeTestState");
     check::<WakeTestLevel>(&s, "WakeTestLevel");
     check::<WakeTestResult>(&s, "WakeTestResult");

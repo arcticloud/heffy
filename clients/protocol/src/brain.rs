@@ -609,7 +609,7 @@ impl Incoming {
 // decode them; they are re-exported here for the brain.
 pub use crate::{
     ClockReport, ConfirmDone, InkDraw, InkShape, LiveActivity, LiveState, LiveTranscript, SafetyEvent, SafetyOutcome,
-    SafetyTarget, Sound, Speaker, WakeDetected, WakeEnded, WakeSensitivity, WakeSound, WakeStart, WakeState,
+    SafetyTarget, Sound, Speaker, TalkState, WakeDetected, WakeEnded, WakeSensitivity, WakeSound, WakeStart, WakeState,
     WakeTestLevel, WakeTestResult, WakeTestStart, WakeTestState,
 };
 

@@ -154,6 +154,7 @@ pub enum SessionEvent {
     WakeDetected(WakeDetected),
     /// The request after the name ended (`heard`: a transcript and task follow).
     WakeEnded(WakeEnded),
+    TalkState(TalkState),
     /// A verified local voice request to switch to Background.
     VoiceActNow,
     /// "Test the name": the brain's answer to `wake.test.start` for the name
@@ -480,10 +481,12 @@ pub struct Client<T: Transport> {
     /// then (S19).
     wake_name: Option<String>,
     wake_listen: bool, // the brain acknowledged this name
+    talk_open: bool,
     /// A detection was taken; its wake.ended is awaited.
     wake_heard: bool,
     /// When detections were taken, for the rate limit (S19).
     wake_hits: VecDeque<Instant>,
+    follow_hits: VecDeque<Instant>,
     /// wake.ended {heard: true} was taken and the driver has not seen it yet.
     wake_request: bool,
     /// How many wake.ended {heard: true} this client took, ever: the driver
@@ -540,8 +543,10 @@ pub struct Client<T: Transport> {
     launch_request: Option<(String, &'static str, bool)>,
     launch_task: Option<(String, String, &'static str)>,
     /// Origin, expiry, and whether local evidence permits a direct request.
-    /// Wake starts with no permission until the app reports silence.
+    /// Wake starts with no permission until the app reports sound.
     launch_voice: Option<(&'static str, Instant, bool)>,
+    /// A wake launch may open an arbitrary web address after silence or approval.
+    launch_silent: bool,
     launch_heard: Option<(String, String, &'static str)>,
     talk_audio: bool,
     /// Push-to-talk recordings the app reported pressed (`begin_talk`), and
@@ -624,8 +629,10 @@ impl<T: Transport> Client<T> {
             wake: None,
             wake_name: None,
             wake_listen: false,
+            talk_open: false,
             wake_heard: false,
             wake_hits: VecDeque::new(),
+            follow_hits: VecDeque::new(),
             wake_request: false,
             wake_requests: 0,
             brain_wake: false,
@@ -653,6 +660,7 @@ impl<T: Transport> Client<T> {
             launch_request: None,
             launch_task: None,
             launch_voice: None,
+            launch_silent: false,
             launch_heard: None,
             talk_audio: false,
             talk_seq: 0,
@@ -850,6 +858,10 @@ impl<T: Transport> Client<T> {
         !self.queue.is_empty()
     }
 
+    pub(crate) fn last_command_finished(&self) -> Option<Instant> {
+        self.last_ran.as_ref().map(|(_, at)| *at)
+    }
+
     /// A new connection to the brain (the driver's reconnect), after
     /// [`Client::link_lost`]. Call [`Client::start`] next.
     pub fn replace_transport(&mut self, t: T) {
@@ -867,6 +879,7 @@ impl<T: Transport> Client<T> {
         self.session = None;
         self.wake_name = None;
         self.wake_listen = false;
+        self.talk_open = false;
         self.wake_heard = false;
         self.wake_request = false;
         self.brain_wake = false;
@@ -989,6 +1002,9 @@ impl<T: Transport> Client<T> {
             if !capabilities.contains(c) {
                 capabilities.push(c.clone());
             }
+        }
+        if capabilities.iter().any(|c| c == CAP_WAKE) && !capabilities.iter().any(|c| c == CAP_WAKE_TALK) {
+            capabilities.push(CAP_WAKE_TALK.to_string());
         }
         // The launcher's token: core computes both HMACs itself (the owner
         // module), the caller only passes the token through. An OwnerAuth the
@@ -1155,6 +1171,7 @@ impl<T: Transport> Client<T> {
     /// told (the link is gone): locally everything stopped all the same.
     fn stop_all(&mut self) -> Result<(), String> {
         self.stopped = true;
+        self.talk_open = false;
         self.clear_launch();
         self.talk_audio = false;
         self.talk_held = None;
@@ -1345,6 +1362,7 @@ impl<T: Transport> Client<T> {
     pub fn start_live(&mut self, provider: Option<String>, speak: bool) -> Result<(), String> {
         self.resume();
         self.clear_launch();
+        self.talk_open = false;
         self.talk_audio = false;
         self.talk_held = None;
         self.live_asked = Some(Instant::now() + LIVE_ASKED_WINDOW);
@@ -1372,6 +1390,7 @@ impl<T: Transport> Client<T> {
         self.send(ev::WAKE_START, wake)?;
         self.wake_name = wake.words.first().map(|s| s.trim().to_lowercase());
         self.wake_listen = false;
+        self.talk_open = false;
         self.wake_heard = false;
         self.wake_request = false;
         Ok(())
@@ -1416,6 +1435,7 @@ impl<T: Transport> Client<T> {
         self.clear_launch();
         self.wake_name = None;
         self.wake_listen = false;
+        self.talk_open = false;
         self.wake_heard = false;
         self.wake_request = false;
         self.send(ev::WAKE_STOP, &json!({}))
@@ -1423,7 +1443,7 @@ impl<T: Transport> Client<T> {
 
     /// True once after a request heard after the name ended on the brain's
     /// side (a wake.ended {heard: true} this client took): the app's sound
-    /// report for it is sent, with a fresh frame first. It never clears a
+    /// report for it is sent, followed by a fresh frame. It never clears a
     /// stop by itself (S19).
     pub fn take_wake_request(&mut self) -> bool {
         let heard = std::mem::take(&mut self.wake_request);
@@ -1443,7 +1463,7 @@ impl<T: Transport> Client<T> {
 
     /// A wake.detected counts only from a proven brain, while this client
     /// listens for the name, and within the rate (S19).
-    fn take_wake_detected(&mut self, word: &str, now: Instant) -> bool {
+    fn take_wake_detected(&mut self, word: &str, follow: bool, now: Instant) -> bool {
         if self.session.is_none()
             || !self.wake_listen
             || self.live_on()
@@ -1454,7 +1474,12 @@ impl<T: Transport> Client<T> {
         {
             return false;
         }
-        if !wake_rate_ok(&mut self.wake_hits, now) {
+        let rate_ok = if follow {
+            self.talk_open && detection_rate_ok(&mut self.follow_hits, now, 60, Duration::ZERO)
+        } else {
+            wake_rate_ok(&mut self.wake_hits, now)
+        };
+        if !rate_ok {
             return false;
         }
         self.wake_heard = true;
@@ -1467,7 +1492,8 @@ impl<T: Transport> Client<T> {
         if let Some((origin, until, direct)) = self.launch_voice.as_mut()
             && *origin == "wake"
         {
-            *direct = sound == Sound::Silent && Instant::now() < *until;
+            *direct = Instant::now() < *until;
+            self.launch_silent = sound == Sound::Silent;
         }
         self.send(ev::WAKE_SOUND, &WakeSound { sound })
     }
@@ -2105,6 +2131,8 @@ impl<T: Transport> Client<T> {
                         let matches =
                             builtin && t.origin.as_deref() == Some(origin) && (t.title == request || heard == request);
                         self.launch_task = matches.then_some((key.clone(), t.title.clone(), origin));
+                        // A matched local request or spoken/clicked approval authorizes its link.
+                        self.launch_silent = matches;
                         self.talk_launch = None;
                     } else if !builtin
                         || self.launch_task.as_ref().is_some_and(|(id, title, origin)| {
@@ -2139,6 +2167,7 @@ impl<T: Transport> Client<T> {
                 self.live_asked = None;
                 if l.on {
                     self.clear_launch();
+                    self.talk_open = false;
                     self.talk_held = None;
                 }
                 self.emit(SessionEvent::LiveState(l.clone()));
@@ -2149,6 +2178,7 @@ impl<T: Transport> Client<T> {
                 if self.session.is_some() {
                     if !w.on || w.error.is_some() {
                         self.wake_listen = false;
+                        self.talk_open = false;
                         self.wake_heard = false;
                         self.wake_request = false;
                     } else if let (Some(name), Some(word)) = (&self.wake_name, &w.word)
@@ -2159,10 +2189,16 @@ impl<T: Transport> Client<T> {
                     self.emit(SessionEvent::WakeState(w.clone()));
                 }
             }
+            BrainEvent::TalkState(t) => {
+                if self.wake_listen && !self.live_on() {
+                    self.talk_open = t.open;
+                    self.emit(SessionEvent::TalkState(t.clone()));
+                }
+            }
             // S19: what the brain says it heard counts only while this client
             // listens for the name, after the proof, paired and rate limited.
             BrainEvent::WakeDetected(w) => {
-                if self.take_wake_detected(&w.word, Instant::now()) {
+                if self.take_wake_detected(&w.word, w.follow, Instant::now()) {
                     self.emit(SessionEvent::WakeDetected(w.clone()));
                 } else {
                     self.note("wake: a detection this client did not listen for, dropped".into());
@@ -2570,6 +2606,7 @@ impl<T: Transport> Client<T> {
         self.launch_request = None;
         self.launch_task = None;
         self.launch_voice = None;
+        self.launch_silent = false;
         self.launch_heard = None;
         self.held_grant = None;
         self.talk_launch = None;
@@ -2604,7 +2641,15 @@ impl<T: Transport> Client<T> {
             return Err(open::LAUNCH_REFUSED.into());
         }
         let ok = match link {
-            Some(l) => !l.mailto,
+            Some(l) => {
+                !l.mailto
+                    && (self.launch_silent
+                        || open::known_site(&l.url)
+                        || self
+                            .launch_task
+                            .as_ref()
+                            .is_some_and(|(_, _, origin)| *origin != "wake"))
+            }
             None => open::launch_name(text),
         };
         if !ok {
@@ -2932,17 +2977,17 @@ const WAKE_MAX_PER_MINUTE: usize = 10;
 
 /// Takes a detection at `now` when it keeps to the rate, and records it.
 fn wake_rate_ok(hits: &mut VecDeque<Instant>, now: Instant) -> bool {
+    detection_rate_ok(hits, now, WAKE_MAX_PER_MINUTE, WAKE_MIN_GAP)
+}
+
+fn detection_rate_ok(hits: &mut VecDeque<Instant>, now: Instant, max: usize, min_gap: Duration) -> bool {
     while hits
         .front()
         .is_some_and(|t| now.saturating_duration_since(*t) >= Duration::from_secs(60))
     {
         hits.pop_front();
     }
-    if hits.len() >= WAKE_MAX_PER_MINUTE
-        || hits
-            .back()
-            .is_some_and(|t| now.saturating_duration_since(*t) < WAKE_MIN_GAP)
-    {
+    if hits.len() >= max || hits.back().is_some_and(|t| now.saturating_duration_since(*t) < min_gap) {
         return false;
     }
     hits.push_back(now);
@@ -2980,6 +3025,22 @@ mod tests {
         }
         assert!(!wake_rate_ok(&mut hits, at(20.0)), "ten a minute");
         assert!(wake_rate_ok(&mut hits, at(60.5)), "the first one aged out");
+    }
+
+    #[test]
+    fn follow_detections_allow_sixty_per_minute_without_a_gap() {
+        let mut hits = VecDeque::new();
+        let now = Instant::now();
+        for _ in 0..60 {
+            assert!(detection_rate_ok(&mut hits, now, 60, Duration::ZERO));
+        }
+        assert!(!detection_rate_ok(&mut hits, now, 60, Duration::ZERO));
+        assert!(detection_rate_ok(
+            &mut hits,
+            now + Duration::from_secs(60),
+            60,
+            Duration::ZERO
+        ));
     }
 
     #[test]

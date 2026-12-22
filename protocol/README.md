@@ -235,6 +235,19 @@ never saved for push to talk or replayed across connections. Its indicator (on W
 a red dot on the tray icon and a line in the panel) follows the microphone,
 not the brain's state.
 
+Clients that support open conversation also advertise `wake.talk`. With
+`wake.start {talk_idle_s: 30}`, one name opens a conversation and further
+commands run without saying the name again. `talk_idle_s` accepts 0–120
+seconds (missing or zero means one request per name). The brain sends
+`talk.state {open, idle_s, left_s, reason}` on opening, restarting the
+silence timer, and closing. Reasons are `opened`, `heard`, `silence`,
+`stop` and `off`. The conversation closes after the configured continuous
+silence. For each subsequent command the brain sends `wake.detected
+{word, at, follow: true}` and `wake.ended {heard: true}` together, just
+before running it and after the preceding command finishes. The client
+accepts follows only in an open conversation, without a chime or stopping
+speech. Older clients keep the one-request behaviour.
+
 From then on every media kind 2 chunk goes to the brain's local wake word
 detector and nowhere else: no speech-to-text, no early transcription, no
 cloud service, nothing written to disk, and at most 1.5 s kept in memory for
@@ -300,7 +313,7 @@ mode. The client matches the target to the request and consumes its
 permission on the first open. `open.launch` alone keeps the older contract:
 a spoken open waits for the person's confirmed transcript, and that transcript
 (stripped of the wake name) is the exact task title. With `open.launch.direct`,
-a silent paired wake open and a talk-key open start without a question, and a
+a paired wake open and a talk-key open start without a question, and a
 wake task title keeps the words as heard, name included. With
 `open.launch.early` as well, the client already holds the talk-key authority
 while the keys are held, so the brain may start that open from a stable partial
@@ -326,15 +339,16 @@ interval covers the answer audio from its first sample through the end of its
 last sample; a stale silent sent before the audio ended, or a client without
 coverage, cannot approve it.
 
-A paired wake request can open directly when the client reports silence
-and has a fresh frame, whatever the sound. The launch path checks the
+A paired wake request can directly open an installed app by name, a home
+folder or a known site or search template, whatever the sound report.
+Other web addresses require a silent report or the person's approval. The launch path checks the
 mandatory URL and shell rules without a risk model. Other wake requests
 use the planner with confirmations on and stay out of Memory and the
 planner's history. Re-activating a wake task keeps its origin.
 
 When the client offers `voice.mode`, the brain can report an exact spoken
 request to switch to Background. The client accepts it only for current
-talk-key audio or a wake request that passed its sound and frame checks
+talk-key audio or a wake request that received its sound report
 or received the person's approval. The command does not answer other questions.
 
 Opening an address, or typing one into a browser's address bar,
@@ -345,10 +359,10 @@ every task.
 
 A heard request plans on a screen from after it. The Windows client sends
 its `wake.sound` only for a request the app accepted (its microphone open
-and unmuted, the person at the desk, the name the brain acknowledged), and
-takes a frame for it just before (after lifting the person's own stop for a
-`silent` one); while it has none (frames held) it reports `unknown`
-instead of `silent`, so the brain asks. From every `wake.ended {heard:
+and unmuted, the person at the desk, the name the brain acknowledged).
+It lifts the person's stop, sends the sound report immediately, then
+tries to take a fresh frame. A held frame does not change the sound verdict
+or prevent an app from opening. From every `wake.ended {heard:
 true}` until a frame goes out, reported or not, it answers a yes with a no
 and says why (the app's resume for the yes takes one first). The brain
 plans a task with origin `wake` only on a frame shown after the request
@@ -402,6 +416,7 @@ A client acts on `wake.detected` and `wake.ended` only while it listens
 itself: after the owner proof, after its own `wake.start` on this connection
 and before its `wake.stop`, for the name it sent, not while its stream is
 muted for its own voice, one `wake.ended` per detection, and detections no
-closer than a second apart and at most ten a minute. Others are dropped.
+closer than a second apart and at most ten a minute. Follows have their
+own limit of sixty a minute, with no minimum gap. Others are dropped.
 Neither event clears the person's stop; a request that passed the rule above
-does (the client resumes before it reports `silent`, or on the real yes).
+does (the client resumes before it reports sound, or on the real yes).

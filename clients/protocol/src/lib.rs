@@ -75,6 +75,7 @@ pub mod ev {
     pub const WAKE_DETECTED: &str = "wake.detected";
     pub const VOICE_ACT_NOW: &str = "voice.mode";
     pub const WAKE_ENDED: &str = "wake.ended";
+    pub const TALK_STATE: &str = "talk.state";
     /// Test the name for 10 s (Settings > Voice); the brain says `wake_test`.
     pub const WAKE_TEST_START: &str = "wake.test.start";
     pub const WAKE_TEST_STOP: &str = "wake.test.stop";
@@ -114,7 +115,7 @@ pub const CLIENT_TO_BRAIN: [&str; 29] = [
     ev::WAKE_TEST_START,
     ev::WAKE_TEST_STOP,
 ];
-pub const BRAIN_TO_CLIENT: [&str; 23] = [
+pub const BRAIN_TO_CLIENT: [&str; 24] = [
     ev::SESSION_CREATED,
     ev::LABEL_UPDATED,
     ev::COMMANDS,
@@ -134,6 +135,7 @@ pub const BRAIN_TO_CLIENT: [&str; 23] = [
     ev::WAKE_STATE,
     ev::WAKE_DETECTED,
     ev::WAKE_ENDED,
+    ev::TALK_STATE,
     ev::VOICE_ACT_NOW,
     ev::WAKE_TEST_STATE,
     ev::WAKE_TEST_LEVEL,
@@ -154,8 +156,8 @@ pub const CAP_OPEN: &str = "open";
 /// (`WireCommand::launch`) opens for real. Sent only with [`CAP_OPEN`] and
 /// only when `ClientConfig::open_launch` is set.
 pub const CAP_OPEN_LAUNCH: &str = "open.launch";
-/// The 0.2.4 direct-launch contract, sent with [`CAP_OPEN_LAUNCH`]. The brain
-/// may start a silent paired wake open or a talk-key open without a question,
+/// The direct-launch contract, sent with [`CAP_OPEN_LAUNCH`]. The brain
+/// may start a paired wake open or a talk-key open without a question,
 /// and a wake task title may keep the spoken name. A client that offers only
 /// `open.launch` keeps the older contract: a confirmed transcript before a
 /// spoken launch and the stripped request as the exact task title.
@@ -172,6 +174,8 @@ pub const CAP_VOICE_OUT: &str = "voice.out";
 /// Wake word listening (`wake.start`): the desktop app streams the microphone
 /// and the brain's local detector listens for the assistant's name.
 pub const CAP_WAKE: &str = "wake";
+/// Continuous conversation after the name (`talk.state`).
+pub const CAP_WAKE_TALK: &str = "wake.talk";
 /// `ax.query` with `at`: the client names the control under a point before
 /// a pixel click (S12). Sent by a client whose accessibility backend can
 /// (`Accessibility::names_points`).
@@ -883,6 +887,9 @@ pub struct WakeStart {
     pub words: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensitivity: Option<WakeSensitivity>,
+    /// Seconds of silence before the conversation closes; zero disables it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub talk_idle_s: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -918,9 +925,9 @@ impl WakeSensitivity {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Sound {
-    /// Nothing played: the request starts hands-free.
+    /// Nothing played while the request was heard.
     Silent,
-    /// Something played: the request is shown and needs a click.
+    /// Something played while the request was heard.
     Playing,
     /// The client could not tell: as `Playing`.
     Unknown,
@@ -946,17 +953,28 @@ pub struct WakeState {
     pub error: Option<String>,
 }
 
-/// `wake.detected`: the name was heard; the request follows.
+/// `wake.detected`: the name was heard or a further command is ready.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct WakeDetected {
     pub word: String,
     pub at: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow: bool,
 }
 
 /// `wake.ended`: the request after the name ended (`heard`: it is being transcribed).
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WakeEnded {
     pub heard: bool,
+}
+
+/// `talk.state`: whether the conversation is open and its silence timer.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct TalkState {
+    pub open: bool,
+    pub idle_s: u32,
+    pub left_s: f64,
+    pub reason: String,
 }
 
 /// `wake.test.start`: listen for the name for 10 s and say whether it was
@@ -1050,6 +1068,7 @@ pub enum BrainEvent {
     WakeState(WakeState),
     WakeDetected(WakeDetected),
     WakeEnded(WakeEnded),
+    TalkState(TalkState),
     VoiceActNow(VoiceActNow),
     WakeTestState(WakeTestState),
     WakeTestLevel(WakeTestLevel),
@@ -1097,6 +1116,7 @@ impl BrainEvent {
             ev::WAKE_DETECTED => lenient(&env, BrainEvent::WakeDetected),
             ev::VOICE_ACT_NOW => lenient(&env, BrainEvent::VoiceActNow),
             ev::WAKE_ENDED => lenient(&env, BrainEvent::WakeEnded),
+            ev::TALK_STATE => lenient(&env, BrainEvent::TalkState),
             ev::WAKE_TEST_STATE => lenient(&env, BrainEvent::WakeTestState),
             ev::WAKE_TEST_LEVEL => lenient(&env, BrainEvent::WakeTestLevel),
             ev::WAKE_TEST_RESULT => lenient(&env, BrainEvent::WakeTestResult),
