@@ -2970,6 +2970,9 @@ class Lines:
         # not end the terminal's line, and text typed elsewhere does not join it.
         self.records: dict[str, TypedLine] = {}
         self.key = ""
+        # A click or element press ran and no typed text after it: where a
+        # Return would now land is not known.
+        self.clicked = False
 
     @property
     def line(self) -> TypedLine:
@@ -3233,6 +3236,9 @@ class Verdict:
     # The line types into a known password field: the question stays a
     # physical click, never a spoken yes.
     secret: bool = False
+    # A plain Return on no known focused element: it asks when a click was
+    # the last thing to move the focus (Lines.clicked), in command order.
+    blind_return: bool = False
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -4165,6 +4171,9 @@ class SafetyGate:
         seen, sure = self.evidence(cmd, targets, recent, app)
         v = await self._assess(cmd, frame, context, under, targets, held, allow_fast, app, seen)
         v.seen, v.sure = seen, sure
+        v.blind_return = (
+            not command_element(cmd) and not targets and not under and self.keys_down(cmd, held) == {"return"}
+        )
         if v.action == "confirm" and not v.secret:
             # Whatever path asked (score, floor, rule, a broken score), a line
             # about money or a secret stays a click.
@@ -4458,6 +4467,9 @@ class SafetyGate:
         if line is not None and v.action != "deny" and (line.action == "deny" or v.action == "allow"):
             # Escalate only: a Return runs the whole line typed before it.
             v = replace(v, action=line.action, reason=line.reason, terminal="")
+        if v.action == "allow" and v.blind_return and self.lines.clicked:
+            # The click may have put the focus on a Send button.
+            v = replace(v, action="confirm", reason="the focused element is unknown", terminal="")
         if v.action == "allow" and v.fast and (self.held_keys() or self.mouse_held()):
             # The fast path was granted with nothing held. A key or button
             # the line into a chord the decider never saw: fail closed.
@@ -4645,6 +4657,12 @@ class SafetyGate:
             chord = self.chord_spot(cmd)
             if self.presses_go(cmd, v):
                 self.lines.records[self.lines.key] = TypedLine()  # Go loaded it
+            if cmd.verb in TEXT_VERBS:
+                self.lines.clicked = False
+            elif cmd.verb in ("click", "double", "drag", "el_press") or (
+                cmd.verb == "release" and cmd.args.get("key") == "mouse"
+            ):
+                self.lines.clicked = True
             self.track_line(cmd, terminal=spot is not None and spot.kind == "terminal")
             if sub is not None:
                 self.lines.records[sub.key] = TypedLine()  # OK ran it

@@ -474,6 +474,7 @@ class GateMark:
     spot: object
     key: str
     has_lines: bool
+    clicked: bool = False
 
 
 class Brain:
@@ -1366,7 +1367,12 @@ class Brain:
         lines = getattr(self.gate, "lines", None)
         records = {k: replace(v) for k, v in lines.records.items()} if lines is not None else {}
         return GateMark(
-            set(self.gate.held), records, getattr(lines, "spot", None), getattr(lines, "key", ""), lines is not None
+            set(self.gate.held),
+            records,
+            getattr(lines, "spot", None),
+            getattr(lines, "key", ""),
+            lines is not None,
+            getattr(lines, "clicked", False),
         )
 
     def _skip_stopped(
@@ -1386,7 +1392,7 @@ class Brain:
                 lines = self.gate.lines
                 lines.records.clear()
                 lines.records.update(held.records)
-                lines.spot, lines.key = held.spot, held.key
+                lines.spot, lines.key, lines.clicked = held.spot, held.key, held.clicked
         if cmd.verb in MUTATING and self._turn_actions and self._turn_actions[-1] == cmd.as_written:
             self._turn_actions.pop()  # _repeats recorded a line that never ran
         if cmd.verb in draw.ALL_DRAW_VERBS:
