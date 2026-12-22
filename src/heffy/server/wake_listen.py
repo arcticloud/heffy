@@ -26,7 +26,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 
-from .. import instant, instant_everyday, voice_latency
+from .. import instant, voice_latency
 from ..audio import wake
 from ..audio.utterance import SILENCE_DBFS
 from ..audio.vad import EnergyVAD, rms_dbfs
@@ -1694,9 +1694,6 @@ class WakeListening:
         # direct open; clients with `open.launch.direct` start it in silence.
         # `ask`: early_act.py found a dangerous clause the whole-text check may not see.
         safe = not ask and (not risky(text) or harmless_lead(text) or self.plain_search(text))
-        if origin == "wake" and self.system_basic(start_kw.get("mode") or self.mode):
-            intent = instant_everyday.match(text, platform=self.platform)
-            safe = safe or (intent is not None and intent.kind == "system")
         direct = self.launch_direct()
         if safe and (direct or not self.launch_request(text)):
             sound = None

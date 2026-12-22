@@ -147,23 +147,6 @@ _RU_BRIGHTNESS = re.compile(rf"(?:{_RU_VERBS} )?яркость(?: на)? (?P<lev
 _EN_BRIGHTNESS = re.compile(
     rf"(?:(?:set|turn) )?(?:the )?(?:screen )?brightness(?: (?:to|at))? (?P<level>{_LEVEL})(?: ?(?:percent|%))?"
 )
-_SYSTEM = {
-    "lock the computer": ("lock", "en"),
-    "lock my pc": ("lock", "en"),
-    "lock the screen": ("lock", "en"),
-    "заблокируй компьютер": ("lock", "ru"),
-    "заблокируй экран": ("lock", "ru"),
-    "brighter": ("brightness +10", "en"),
-    "make it brighter": ("brightness +10", "en"),
-    "dim the screen": ("brightness -10", "en"),
-    "darker": ("brightness -10", "en"),
-    "ярче": ("brightness +10", "ru"),
-    "сделай ярче": ("brightness +10", "ru"),
-    "темнее": ("brightness -10", "ru"),
-    "сделай темнее": ("brightness -10", "ru"),
-    "прибавь яркость": ("brightness +10", "ru"),
-    "убавь яркость": ("brightness -10", "ru"),
-}
 
 _EN_LEAD = ("hey heffy", "ok heffy", "heffy", "please", "can you", "could you")
 _EN_TRAIL = ("please",)
@@ -261,14 +244,9 @@ def match(text: str, *, platform: str | None = None):
         return Intent("volume", count=100, lang="en") if resolve_platform(platform) == "windows" else None
     if resolve_platform(platform) != "windows":
         return None
-    if s in _SYSTEM:
-        action, lang = _SYSTEM[s]
-        return Intent("system", text=action, lang=lang)
     for lang, rx, words in (("ru", _RU_BRIGHTNESS, _RU_LEVELS), ("en", _EN_BRIGHTNESS, _EN_LEVELS)):
         if (found := rx.fullmatch(s)) is not None and (n := _level(found["level"], words)) is not None:
-            return Intent(
-                "system", text=f"brightness {max(10, n) if n == 0 and not found['level'].isdigit() else n}", lang=lang
-            )
+            return Intent("system", text=f"brightness {n}", lang=lang)
     for lang, rx, words in (
         ("ru", _RU_VOLUME, _RU_LEVELS),
         ("ru", _RU_VOLUME_VERB, _RU_LEVELS),

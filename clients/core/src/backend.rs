@@ -11,10 +11,11 @@ use crate::plan::PlannedEvent;
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode, SystemAction};
 
+/// How long a `system` line may take: a monitor answers slowly over its cable.
 pub const SYSTEM_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// The command thread polls the result. Dropping it cancels work that has
-/// yet to reach the OS write.
+/// A `system` line at work on another thread. The command thread polls the
+/// result; dropping this cancels what has not reached the screen yet.
 pub struct SystemWork {
     reply: Receiver<Result<(), String>>,
     cancelled: Arc<AtomicBool>,
@@ -203,6 +204,8 @@ pub trait Accessibility {
 pub trait Input {
     /// `input_backend` in session.create.
     fn name(&self) -> &'static str;
+    /// Whether this computer can be locked and its screen made brighter or
+    /// darker (capability `system.basic`).
     fn can_run_system(&self) -> bool {
         false
     }
@@ -259,4 +262,40 @@ pub struct Backends {
     pub ax: Box<dyn Accessibility>,
     pub input: Box<dyn Input>,
     pub probe: Box<dyn ProcessProbe>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn work_answers_once_the_os_does_and_gives_up_at_the_deadline() {
+        let (send, reply) = mpsc::channel();
+        let work = SystemWork::new(reply, Arc::default(), Instant::now() + SYSTEM_TIMEOUT);
+        assert_eq!(work.poll(), None);
+        send.send(Ok(())).unwrap();
+        assert_eq!(work.poll(), Some(Ok(())));
+
+        let (_send, reply) = mpsc::channel();
+        let work = SystemWork::new(reply, Arc::default(), Instant::now());
+        assert_eq!(work.poll(), Some(Err("system_timeout".into())));
+
+        let (send, reply) = mpsc::channel();
+        drop(send);
+        let work = SystemWork::new(reply, Arc::default(), Instant::now() + SYSTEM_TIMEOUT);
+        assert_eq!(work.poll(), Some(Err("system_failed".into())));
+    }
+
+    #[test]
+    fn dropping_the_work_tells_its_thread_to_stop() {
+        let (_send, reply) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        drop(SystemWork::new(
+            reply,
+            cancelled.clone(),
+            Instant::now() + SYSTEM_TIMEOUT,
+        ));
+        assert!(cancelled.load(Ordering::Acquire));
+    }
 }

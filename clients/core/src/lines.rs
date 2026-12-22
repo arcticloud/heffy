@@ -402,6 +402,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn system_lines_are_exact() {
+        use SystemAction::{Brightness as Level, Lock};
+        assert_eq!(parse("system lock"), Ok(Line::System(Lock)));
+        assert_eq!(
+            parse("system brightness 0"),
+            Ok(Line::System(Level(Brightness::Absolute(0))))
+        );
+        assert_eq!(
+            parse("system brightness 100"),
+            Ok(Line::System(Level(Brightness::Absolute(100))))
+        );
+        assert_eq!(
+            parse("system brightness +10"),
+            Ok(Line::System(Level(Brightness::Relative(10))))
+        );
+        assert_eq!(
+            parse("system brightness -100"),
+            Ok(Line::System(Level(Brightness::Relative(-100))))
+        );
+        for wrong in [
+            "system",
+            "system unlock",
+            "system lock now",
+            "system brightness",
+            "system brightness 101",
+            "system brightness -101",
+            "system brightness 1e1",
+            "system brightness + 5",
+            "system brightness 0050",
+            "system brightness 5 5",
+        ] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
+        assert!(Line::System(Lock).posts_input());
+    }
+
+    #[test]
     fn parses_the_demo_script_and_elements() {
         assert_eq!(parse("move 640 360").unwrap(), Line::Move { x: 640, y: 360 });
         assert_eq!(

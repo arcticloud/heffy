@@ -4577,7 +4577,12 @@ impl Controller {
                 let acts = cmd.launch == Some(true) || !matches!(self.session_mode.as_str(), "dry-run" | "guide");
                 if let Some([x, y]) = at {
                     self.overlay(OverlayCmd::Point { x, y });
-                } else if acts && matches!(verb, "open" | "press" | "hold" | "type" | "insert" | "scroll") {
+                } else if acts
+                    && matches!(
+                        verb,
+                        "open" | "press" | "hold" | "type" | "insert" | "scroll" | "system"
+                    )
+                {
                     self.overlay(OverlayCmd::Act { ripple: verb == "open" });
                 }
                 if verb == "clear" || cmd.line.trim() == "ink clear" {

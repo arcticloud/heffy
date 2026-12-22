@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use heffy_client_core::backend::{AxAction, Focused, Input};
-use heffy_client_core::fakes::{self, FakeHandles};
+use heffy_client_core::fakes::{self, FakeHandles, FakeSystem};
 use heffy_client_core::media;
 use heffy_client_core::plan::PlannedEvent;
 use heffy_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
@@ -2269,4 +2269,210 @@ fn launch_needs_the_launch_step() {
     );
     assert_eq!(r[0]["observed"], json!({"via": "dry-run", "open": "app"}));
     assert!(!seen.borrow().iter().any(|e| matches!(e, SessionEvent::Opened { .. })));
+}
+
+/// A session on a computer that can be locked and dimmed.
+fn system_session(mode: Mode, answer: Option<Result<(), String>>) -> (Client<MemTransport>, Brain, FakeHandles, Value) {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    *h.system.borrow_mut() = Some(FakeSystem::new(answer));
+    let mut cfg = ClientConfig::new("heffy-test/0.1");
+    cfg.mode = mode;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "heffy/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let create = brain.expect("session.create");
+    (c, brain, h, create)
+}
+
+/// A task as the brain numbers it.
+fn numbered(brain: &mut Brain, c: &mut Client<MemTransport>, id: u32, state: &str, origin: &str, planned_by: &str) {
+    brain.say(
+        "task.updated",
+        json!({"task_id": id, "state": state, "title": "brighter", "origin": origin, "planned_by": planned_by, "local": "command"}),
+    );
+    c.pump(T).unwrap();
+}
+
+fn system_cmd(id: &str, line: &str, task: Option<u32>, mode: &str) -> Value {
+    let mut cmd = json!({"cmd_id": id, "line": line, "mode": mode});
+    if let Some(task) = task {
+        cmd["task_id"] = json!(task.to_string());
+    }
+    json!([cmd])
+}
+
+fn asked(h: &FakeHandles) -> Vec<SystemAction> {
+    h.system.borrow().as_ref().unwrap().asked.clone()
+}
+
+#[test]
+fn a_computer_that_can_be_locked_and_dimmed_says_so_and_no_other_does() {
+    let (_c, _brain, _h, create) = system_session(Mode::Background, None);
+    let caps = create["capabilities"].as_array().unwrap();
+    assert!(caps.contains(&json!("system.basic")));
+
+    // An app cannot offer it for a computer that cannot do it.
+    let (client_end, brain_end) = mem_pair();
+    let (backends, _h) = fakes::backends(None);
+    let mut cfg = ClientConfig::new("heffy-test/0.1");
+    cfg.extra_capabilities.push("system.basic".into());
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "heffy/0.2"}));
+    Client::new(cfg, client_end, backends)
+        .start(Duration::from_secs(1))
+        .unwrap();
+    let create = brain.expect("session.create");
+    assert!(
+        !create["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("system.basic"))
+    );
+}
+
+#[test]
+fn the_persons_own_request_locks_the_computer_and_changes_the_brightness() {
+    for (mode, origin) in [(Mode::Background, "user"), (Mode::Drive, "wake")] {
+        let (mut c, mut brain, h, _) = system_session(mode, Some(Ok(())));
+        for (id, line, action) in [
+            (
+                1,
+                "system brightness 60",
+                SystemAction::Brightness(Brightness::Absolute(60)),
+            ),
+            (
+                2,
+                "system brightness +10",
+                SystemAction::Brightness(Brightness::Relative(10)),
+            ),
+            (
+                3,
+                "system brightness -10",
+                SystemAction::Brightness(Brightness::Relative(-10)),
+            ),
+            (4, "system lock", SystemAction::Lock),
+        ] {
+            numbered(&mut brain, &mut c, id, "active", origin, "builtin");
+            let r = command(&mut brain, &mut c, system_cmd("c1", line, Some(id), mode.as_str()));
+            assert_eq!(r[0]["ok"], true, "{line}: {r:?}");
+            assert_eq!(r[0]["observed"], json!({"via": "system"}));
+            assert_eq!(asked(&h).last(), Some(&action));
+            numbered(&mut brain, &mut c, id, "done", origin, "builtin");
+        }
+        assert_eq!(asked(&h).len(), 4);
+        assert!(h.posted.borrow().is_empty(), "no key or click stands in for it");
+    }
+}
+
+#[test]
+fn a_system_line_needs_the_persons_own_builtin_task_and_runs_once() {
+    let (mut c, mut brain, h, _) = system_session(Mode::Background, Some(Ok(())));
+    let refused = |r: &[Value]| r[0]["ok"] == false && r[0]["error"] == "system_refused";
+    // No task at all, then a task of a model, then one that a routine or an agent started.
+    assert!(refused(&command(
+        &mut brain,
+        &mut c,
+        system_cmd("c1", "system lock", None, "background")
+    )));
+    numbered(&mut brain, &mut c, 1, "active", "user", "model");
+    assert!(refused(&command(
+        &mut brain,
+        &mut c,
+        system_cmd("c2", "system lock", Some(1), "background")
+    )));
+    numbered(&mut brain, &mut c, 2, "active", "mcp", "builtin");
+    assert!(refused(&command(
+        &mut brain,
+        &mut c,
+        system_cmd("c3", "system lock", Some(2), "background")
+    )));
+    // The right task, under another mode or another number.
+    numbered(&mut brain, &mut c, 3, "active", "user", "builtin");
+    assert!(refused(&command(
+        &mut brain,
+        &mut c,
+        system_cmd("c4", "system lock", Some(3), "drive")
+    )));
+    assert!(refused(&command(
+        &mut brain,
+        &mut c,
+        system_cmd("c5", "system lock", Some(9), "background")
+    )));
+    assert!(asked(&h).is_empty());
+    // One line for one request.
+    let r = command(
+        &mut brain,
+        &mut c,
+        system_cmd("c6", "system brightness 60", Some(3), "background"),
+    );
+    assert_eq!(r[0]["ok"], true);
+    assert!(refused(&command(
+        &mut brain,
+        &mut c,
+        system_cmd("c7", "system lock", Some(3), "background")
+    )));
+    assert_eq!(asked(&h).len(), 1);
+}
+
+#[test]
+fn guide_and_a_plain_dry_run_never_touch_the_computer() {
+    for mode in [Mode::Guide, Mode::DryRun] {
+        let (mut c, mut brain, h, _) = system_session(mode, Some(Ok(())));
+        numbered(&mut brain, &mut c, 1, "active", "user", "builtin");
+        let r = command(
+            &mut brain,
+            &mut c,
+            system_cmd("c1", "system lock", Some(1), mode.as_str()),
+        );
+        assert_eq!(r[0]["error"], "system_refused", "{mode:?}");
+        assert!(asked(&h).is_empty());
+    }
+}
+
+#[test]
+fn a_monitor_that_refuses_is_reported_and_a_wrong_line_is_not_run() {
+    let (mut c, mut brain, h, _) = system_session(Mode::Background, Some(Err("brightness_unsupported".into())));
+    numbered(&mut brain, &mut c, 1, "active", "user", "builtin");
+    let r = command(
+        &mut brain,
+        &mut c,
+        system_cmd("c1", "system brightness 60", Some(1), "background"),
+    );
+    assert_eq!(r[0]["error"], "brightness_unsupported");
+    for (i, line) in [
+        "system",
+        "system brightness 101",
+        "system brightness +-5",
+        "system lock now",
+        "system shutdown",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let task = 10 + i as u32;
+        numbered(&mut brain, &mut c, task, "active", "user", "builtin");
+        let r = command(&mut brain, &mut c, system_cmd("c1", line, Some(task), "background"));
+        assert_eq!(r[0]["ok"], false, "{line}");
+    }
+    assert_eq!(asked(&h).len(), 1);
+}
+
+#[test]
+fn a_slow_monitor_holds_the_line_and_a_stop_gives_it_up() {
+    let (mut c, mut brain, h, _) = system_session(Mode::Background, None);
+    numbered(&mut brain, &mut c, 1, "active", "user", "builtin");
+    brain.say(
+        "computer.commands",
+        json!({"cmds": system_cmd("c1", "system brightness 60", Some(1), "background")}),
+    );
+    c.pump(T).unwrap();
+    c.pump(Duration::from_millis(5)).unwrap();
+    assert!(brain.idle(), "nothing is reported while the monitor is still at it");
+    assert_eq!(asked(&h).len(), 1, "it is asked once");
+    let cancelled = h.system.borrow().as_ref().unwrap().cancelled.clone();
+    assert!(!cancelled.load(std::sync::atomic::Ordering::Acquire));
+    c.user_stop().unwrap();
+    assert!(cancelled.load(std::sync::atomic::Ordering::Acquire));
 }

@@ -344,7 +344,6 @@ LAUNCH_CAPABILITY = "open.launch"
 # only `open.launch` keeps the older contract (confirmed voice launches and
 # the stripped request as the exact task title).
 DIRECT_LAUNCH_CAPABILITY = "open.launch.direct"
-SYSTEM_CAPABILITY = "system.basic"
 # A file name the shell would run or follow, never an app name.
 _LAUNCH_SUFFIX = re.compile(
     r"\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|msi|msc|msp|scr|pif|cpl|lnk|url|reg|appref-ms)$", re.I
@@ -421,7 +420,7 @@ def _read(text: str, **where) -> tuple[str, Intent | None]:
             return plain, short
     if found is None:
         found = _match_repeated_open(text, platform=where.get("platform"), app=where.get("app"))
-    return text, found or _press_named(text)
+    return text, found or _press_named(text) or (_press_named(plain) if plain is not None else None)
 
 
 def _video_request(text: str) -> Intent | None:

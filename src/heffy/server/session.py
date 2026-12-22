@@ -2028,10 +2028,12 @@ class Session(Talking, EarlyActing, WakeListening):
     }
 
     def system_basic(self, mode):
+        """This client may lock the computer and change its brightness in `mode`. Like an open, it is
+        done for real in Dry-run too when the client has the one-use launcher."""
         return (
             not self.local
             and resolve_platform(self.platform) == "windows"
-            and instant.SYSTEM_CAPABILITY in self.capabilities
+            and "system.basic" in self.capabilities
             and (mode in ("background", "drive") or (mode == "dry-run" and self.launch_stage()))
         )
 
@@ -2593,9 +2595,10 @@ class Session(Talking, EarlyActing, WakeListening):
         await self.label("Listening")
 
     async def run_instant_system(self, task, intent):
+        """The brightness or the lock: one `system` line. No key does it, and no model may send it."""
         (line,) = instant.plan(intent, 0, 0)
         gate = WireGate(self, None)
-        gate.origin = "instant"  # Only this built-in path writes system lines.
+        gate.origin = "instant"  # only this path writes system lines
         verdict = gate.rule_check(parse_line(line))
         if verdict.action != "allow":
             raise instant.InstantError(verdict.reason)
@@ -2603,31 +2606,21 @@ class Session(Talking, EarlyActing, WakeListening):
         await self.label("Working")
         if self.stopping:
             return "stopped"
+        lock = intent.text == "lock"
+        if lock:  # said first: Heffy does not listen while the computer is locked
+            await self.emit("say", text=instant_lang.text(intent.lang, "locking"), local=True)
         self.serial += 1
         cmd_id = self.cmd_id = self.sent_cmd_id = f"c_{self.serial:012d}"
         item = dict(cmd_id=cmd_id, line=line, mode=self.mode, task_id=str(task.id))
         voice_latency.mark("action_start")
-        reply = await self.request(cmd_id, "computer.commands", 10, cmds=[item])
-        if reply and reply.get("ok") is True:
+        reply = await self.request(cmd_id, "computer.commands", 10, cmds=[item]) or {}
+        if reply.get("ok") is True:
             voice_latency.mark("action_done")
             self.tasks.note("instant: " + line, task.id)
             return "done"
-        error = (reply or {}).get("error") or "no acknowledgement"
-        if error == "brightness_unsupported":
-            message = (
-                "Этот монитор не позволяет программам менять яркость."
-                if intent.lang == "ru"
-                else "This monitor does not let programs change its brightness."
-            )
-        elif error == "system_timeout":
-            message = "Brightness control did not respond in time."
-        elif intent.text == "lock":
-            message = "Could not lock the computer."
-        else:
-            message = "Could not change the screen brightness."
-        self.stopped.add(task.id)
-        await self.emit("error", code=error, message=message)
-        return "stopped"
+        refused = reply.get("error") == "brightness_unsupported"
+        failed = "lock_failed" if lock else "brightness_unsupported" if refused else "brightness_failed"
+        raise instant.InstantError(instant_lang.text(intent.lang, failed))
 
     def _log_instant(self, kind, status, timings):
         # Omit arguments, client errors and the placeholder model timestamps from raw().

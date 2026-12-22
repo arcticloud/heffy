@@ -62,6 +62,8 @@ def test_every_template_expands_to_one_shortcut():
                         assert parse_line(line).verb == intent.kind
                         if keys:
                             assert line == f"press {keys}"
+                        elif "system" in row:
+                            assert line == f"system {row['system']}"
                         else:
                             assert intent.text in ("Hello", "Привет")
                     assert instant_grammar.wake_allowed(row["id"], app, page=page) == row["wake"]
@@ -73,7 +75,7 @@ def test_every_template_expands_to_one_shortcut():
                         other = instant_grammar.match(phrase, "windows", other_app, page=page)
                         assert other is None or (page is not None and other.page is None)
                         assert not instant_grammar.wake_allowed(row["id"], other_app, page=page)
-                    if "keys" in row and "macos" not in row["keys"]:
+                    if "system" in row or "macos" not in row.get("keys", {"macos": None}):
                         assert instant_grammar.match(phrase, "macos", app) is None
         # Both languages now have more ways to ask for the bottom of a page.
         assert total <= (75 if row["id"] == "bottom" else 60), row["id"]
@@ -191,10 +193,6 @@ type the text to Bob
 напиши текст маме привет
 напиши текст Маше спасибо
 напиши текст @anna привет
-lock my computer
-заблокируй компьютер
-brighter
-сделай ярче
 поставь лайк
 play music
 включи музыку
@@ -574,3 +572,28 @@ def test_safe_paste_chord_still_asks_in_a_terminal(monkeypatch):
         ordered_gate("press control+v", "paste", {"role": "field", "title": "Terminal", "program": "cmd.exe"})
     )
     assert verdict.action == "confirm" and "pastes" in verdict.reason
+
+
+@pytest.mark.parametrize(
+    "said, rule",
+    [
+        ("Heffy, copy", "copy"),
+        ("Hey Heffy, minimize the window", "minimize"),
+        ("Heffy, louder, please", "volume_up"),
+        ("Хеффи, закрой вкладку", "close_tab"),
+        ("Эй, Хеффи, сделай жирным", "bold"),
+        ("Хэффи, выдели всё, пожалуйста", "select_all"),
+    ],
+)
+def test_the_name_before_a_command_changes_nothing(said, rule):
+    # A spoken request loses the name earlier; a typed one, or one with the talk key held, brings it along.
+    got = instant.match(said, platform="windows", app="chrome.exe")
+    assert got is not None and got.rule == rule
+
+
+def test_the_name_before_a_named_button_changes_nothing():
+    assert instant.match("Heffy, press Subscribe", platform="windows") == instant.match(
+        "press Subscribe", platform="windows"
+    )
+    assert instant.match("Хеффи, нажми Подписаться", platform="windows").text == "Подписаться"
+    assert instant.match("Heffy, type heffy, hello", platform="windows") is None

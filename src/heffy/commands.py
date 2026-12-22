@@ -419,12 +419,13 @@ def parse_line(
 
     verb_word = m.group(1)
     if verb == "system":
+        # Heffy's own instant commands only: the gate refuses a model's.
         if rest == "lock":
             return Command("system", {"action": "lock"}, raw, index)
         level = re.fullmatch(r"brightness\s+([+-]?[0-9]{1,3})", rest)
         if level and abs(n := int(level[1])) <= 100:
             return Command("system", {"action": "brightness", "level": n, "relative": level[1][0] in "+-"}, raw, index)
-        return bad("system needs lock or brightness with a level from 0 to 100 or a signed change")
+        return None  # "System settings are open" is prose
 
     if verb == "ink":
         sub = re.match(r"([A-Za-z_]+)\b(.*)$", rest)

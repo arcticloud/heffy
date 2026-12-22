@@ -20,7 +20,8 @@ MAX_CHARS = 160
 _LEADS = (
     r"привет|здравствуй(?:те)?|слушай(?:те)?|смотри(?:те)?|послушай|давай(?:те|\s+ка)?|теперь|сейчас|короче|значит|"
     r"ну|так|а|и|ой|ага|окей|ок|хорошо|ладно|будь\s+добр[аы]?|будьте\s+добры|быстренько|быстро|сразу|тогда|"
-    r"hey|hi|hello|ok|okay|so|now|well|listen|look|alright|all\s+right|just|quickly|then|and"
+    r"hey|hi|hello|ok|okay|so|now|well|listen|look|alright|all\s+right|just|quickly|then|and|"
+    r"эй|хеффи|хэффи|heffy"  # said before a typed request or with the talk key held, as it is before a spoken one
 )
 _ASKS = (
     r"(?:ты\s+)?(?:можешь|можете|сможешь|сможете|мог\s+бы|могла\s+бы|могли\s+бы)(?:\s+ты|\s+вы)?|"

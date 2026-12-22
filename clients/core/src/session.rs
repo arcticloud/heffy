@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::backend::{AxAction, Backends, SYSTEM_TIMEOUT, SystemWork};
+use crate::backend::{AxAction, Backends, SystemWork};
 use crate::lines::{self, Line};
 use crate::media::{self, CapturedAudio, MediaKind};
 use crate::open;
@@ -122,7 +122,6 @@ pub enum SessionEvent {
     /// Heffy's own words (`say` with `local: true`): written on this
     /// computer with no model. Only these may be shown as Heffy's answer.
     HeffySaid(String),
-    SystemLocking { cmd_id: String },
     Task(TaskUpdated),
     /// A command is about to run. `at` is its target in global points.
     Command {
@@ -370,8 +369,6 @@ pub struct ClientConfig {
     /// Offer the one-use launcher for the person's own open requests.
     /// Only a connection with owner proof and a backend that can open.
     pub open_launch: bool,
-    /// The desktop app plays the lock announcement before the OS call.
-    pub announce_system_lock: bool,
 }
 
 impl ClientConfig {
@@ -390,7 +387,6 @@ impl ClientConfig {
             owner: None,
             owner_token: None,
             open_launch: false,
-            announce_system_lock: false,
         }
     }
 }
@@ -546,8 +542,10 @@ pub struct Client<T: Transport> {
     live: bool,
     /// Tasks the brain reports as active or queued (frames go on meanwhile).
     tasks: HashSet<String>,
+    /// The person's own built-in task that may still send its one `system` line.
     system_task: Option<String>,
-    system_pending: Option<PendingSystem>,
+    /// The `system` line at the head of the queue, being done by the OS.
+    system_pending: Option<SystemWork>,
     /// One local request, then one matched active task, then one launch.
     /// Neither a task update nor a launch flag can mint this permission.
     launch_request: Option<(String, &'static str, bool)>,
@@ -581,11 +579,6 @@ pub struct Client<T: Transport> {
     last_ran: Option<(String, Instant)>,
     /// What the last `client.state` from [`Client::report_state`] said, and when.
     state_sent: Option<(StateKey, Instant)>,
-}
-
-enum PendingSystem {
-    Announcing { until: Instant, ready: bool },
-    Running(SystemWork),
 }
 
 /// `client.state` as compared between reports: the pointer only coarsely.
@@ -2410,62 +2403,40 @@ impl<T: Transport> Client<T> {
         }
     }
 
-    pub(crate) fn system_lock_ready(&mut self, cmd_id: &str) -> Result<(), String> {
-        if self.queue.front().is_some_and(|c| c.cmd_id == cmd_id)
-            && let Some(PendingSystem::Announcing { ready, .. }) = &mut self.system_pending
-        {
-            *ready = true;
-            self.run_queue()?;
+    /// One `system` line. None while the OS is still at it: the line stays at
+    /// the head of the queue and is asked again on the next turn.
+    fn run_system(&mut self, c: &WireCommand, action: SystemAction) -> Option<Result<Value, String>> {
+        if self.system_pending.is_none() {
+            if !self.may_run_system(c) {
+                return Some(Err("system_refused".into()));
+            }
+            self.system_task = None;
+            match self.b.input.start_system(action) {
+                Ok(work) => self.system_pending = Some(work),
+                Err(error) => return Some(Err(error)),
+            }
         }
-        Ok(())
+        let result = self.system_pending.as_ref()?.poll()?;
+        self.system_pending = None;
+        Some(result.map(|()| json!({ "via": "system" })))
     }
 
-    fn run_system(&mut self, c: &WireCommand, action: SystemAction) -> Option<Result<Value, String>> {
-        match &self.system_pending {
-            Some(PendingSystem::Running(work)) => {
-                let result = work.poll()?;
-                self.system_pending = None;
-                return Some(result.map(|()| json!({ "via": "system" })));
-            }
-            Some(PendingSystem::Announcing { until, ready }) if !ready && Instant::now() < *until => return None,
-            Some(PendingSystem::Announcing { .. }) => {}
-            None => {
-                if self.stopped
-                    || self.session.is_none()
-                    || self.live_on()
-                    || !self.b.input.can_run_system()
-                    || c.mode != Some(self.cfg.mode)
-                    || self.cfg.mode == Mode::Guide
-                    || (self.cfg.mode == Mode::DryRun && !self.launch_step())
-                    || c.task_id.is_none()
-                    || c.task_id != self.system_task
-                {
-                    return Some(Err("system_refused".into()));
-                }
-                self.system_task = None;
-                if action == SystemAction::Lock {
-                    if self.cfg.announce_system_lock && self.events.is_some() {
-                        self.system_pending = Some(PendingSystem::Announcing {
-                            until: Instant::now() + SYSTEM_TIMEOUT,
-                            ready: false,
-                        });
-                        self.emit(SessionEvent::SystemLocking { cmd_id: c.cmd_id.clone() });
-                        return None;
-                    }
-                    self.said.push("Locking.".into());
-                }
-            }
-        }
-        match self.b.input.start_system(action) {
-            Ok(work) => {
-                self.system_pending = Some(PendingSystem::Running(work));
-                self.run_system(c, action)
-            }
-            Err(error) => {
-                self.system_pending = None;
-                Some(Err(error))
-            }
-        }
+    /// Only the one line of a task that the person asked for and Heffy planned
+    /// itself, never a line from a model.
+    fn may_run_system(&self, c: &WireCommand) -> bool {
+        let acting = match self.cfg.mode {
+            Mode::Guide => false,
+            Mode::DryRun => self.launch_step(),
+            _ => true,
+        };
+        acting
+            && !self.stopped
+            && self.session.is_some()
+            && !self.live_on()
+            && self.b.input.can_run_system()
+            && c.mode == Some(self.cfg.mode)
+            && c.task_id.is_some()
+            && c.task_id == self.system_task
     }
 
     fn run(&mut self, c: &WireCommand) -> Result<Value, String> {

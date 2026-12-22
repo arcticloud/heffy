@@ -23,6 +23,7 @@
 pub mod agent;
 pub mod background;
 pub mod brain;
+pub mod brightness;
 pub mod datadir;
 pub mod frame;
 pub mod hooks;

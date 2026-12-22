@@ -68,6 +68,11 @@
     "volume_up": ["(augmente|augmenter|monte) le volume", "plus fort"],
     "volume_down": ["(baisse|baisser|diminue|diminuer) le volume", "moins fort"],
     "mute": ["coupe le son", "désactive le son"],
+    "brightness_up": ["plus lumineux", "(augmente|augmenter|monte) la luminosité", "plus de luminosité"],
+    "brightness_down": ["(moins lumineux|plus sombre)", "(baisse|baisser|diminue|diminuer) la luminosité", "moins de luminosité"],
+    "brightness_max": ["[mets la ]luminosité (au maximum|à fond)", "luminosité maximale"],
+    "brightness_min": ["[mets la ]luminosité au minimum", "luminosité minimale"],
+    "lock_computer": ["(verrouille|verrouiller) (l'ordinateur|l'ordi|le pc|l'écran)", "verrouille mon (ordinateur|ordi|pc)"],
     "play_pause": ["mets en pause", "(mets en pause|reprends) la lecture"],
     "next_track": ["(morceau|titre) suivant", "chanson suivante"],
     "prev_track": ["(morceau|titre) précédent", "chanson précédente"],
@@ -270,6 +275,10 @@
     "save_hint": "Les routines s'enregistrent et se suppriment seulement dans le panneau de Heffy : tapes-y « save last 2 as NOM » ou « delete routine NOM ». À la voix, tu peux les lancer : « lance la routine NOM ».",
     "blank": "tes mots",
     "routine_unknown": "Aucune routine ne s’appelle « {name} ». Dis « mes routines » pour entendre la liste.",
-    "routine_needs_words": "« {name} » tape les mots que tu ajoutes : dis « exécute {name} avec… » et les mots."
+    "routine_needs_words": "« {name} » tape les mots que tu ajoutes : dis « exécute {name} avec… » et les mots.",
+    "locking": "Je verrouille.",
+    "lock_failed": "Windows n'a pas verrouillé l'ordinateur. Appuie sur Win+L.",
+    "brightness_unsupported": "Cet écran ne laisse pas les programmes changer sa luminosité.",
+    "brightness_failed": "L'écran n'a pas pris la nouvelle luminosité. Dis-le encore une fois."
   }
 }

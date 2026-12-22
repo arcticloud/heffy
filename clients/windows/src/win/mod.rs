@@ -10,6 +10,7 @@ pub mod open;
 pub mod probe;
 pub mod secure;
 pub mod shellview;
+pub mod system;
 
 use heffy_client_core::backend::Backends;
 use heffy_client_core::privacy::TargetBinding;

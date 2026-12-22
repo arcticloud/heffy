@@ -107,7 +107,6 @@ pub enum Inbound {
         sensitivity: WakeSensitivity,
     },
     WakeTestStop,
-    SystemLockReady(String),
     /// The user's answer to a `ConfirmAsk`. The UI drops synthetic clicks
     /// before they get here.
     Confirm {
@@ -1066,7 +1065,6 @@ fn request<T: Transport>(
             sensitivity: Some(sensitivity),
         }),
         Inbound::WakeTestStop => c.stop_wake_test(),
-        Inbound::SystemLockReady(cmd_id) => c.system_lock_ready(&cmd_id),
         Inbound::WakeSound(sound) => {
             // Only the controller knows the microphone was open and unmuted.
             // Wait for its report before taking a frame or clearing a stop.
@@ -1221,7 +1219,6 @@ fn offline<T: Transport>(
             | Inbound::WakeSound(_)
             | Inbound::WakeStart { .. }
             | Inbound::WakeStop
-            | Inbound::SystemLockReady(_)
             | Inbound::LocalRoutines(_)
             | Inbound::WakeTestStart { .. }
             | Inbound::WakeTestStop => {}

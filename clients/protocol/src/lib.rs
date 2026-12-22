@@ -167,7 +167,8 @@ pub const CAP_OPEN_LAUNCH_DIRECT: &str = "open.launch.direct";
 /// brain may start a talk-key open from a stable partial transcript while the
 /// person is still speaking. Without it the brain waits for the release.
 pub const CAP_OPEN_LAUNCH_EARLY: &str = "open.launch.early";
-/// The client can lock its session and change monitor brightness.
+/// The client runs `system` lines: it can lock the computer and change the
+/// brightness of the screen.
 pub const CAP_SYSTEM_BASIC: &str = "system.basic";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

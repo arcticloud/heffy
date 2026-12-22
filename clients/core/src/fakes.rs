@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -144,13 +145,33 @@ pub type FakeOpener = Rc<RefCell<Option<Box<dyn FnMut(&OpenRequest) -> Result<Op
 /// What the fake opened: text, mode and the target's name.
 pub type FakeOpened = Rc<RefCell<Vec<(String, Mode, Option<String>)>>>;
 
+/// What the fake does with `system` lines (lock, brightness).
+#[derive(Default)]
+pub struct FakeSystem {
+    /// What the OS answers; None: it never does.
+    pub answer: Option<Result<(), String>>,
+    pub asked: Vec<SystemAction>,
+    /// Set when the session gave up on the last one asked.
+    pub cancelled: Arc<AtomicBool>,
+    unanswered: Vec<mpsc::Sender<Result<(), String>>>,
+}
+
+impl FakeSystem {
+    pub fn new(answer: Option<Result<(), String>>) -> FakeSystem {
+        FakeSystem {
+            answer,
+            ..Default::default()
+        }
+    }
+}
+
 /// Records what would be posted and what the agent would hold. `fail_after`
 /// makes the next post stop after that many events, like a SendInput call
 /// that Windows cuts short; the fake then releases, as a real backend must.
 #[derive(Default)]
 pub struct FakeInput {
-    pub system: Rc<RefCell<Option<Result<(), String>>>>,
-    pub system_actions: Rc<RefCell<Vec<SystemAction>>>,
+    /// None: this computer runs no `system` lines.
+    pub system: Rc<RefCell<Option<FakeSystem>>>,
     pub posted: Rc<RefCell<Vec<(Mode, PlannedEvent)>>>,
     pub held: Rc<RefCell<Held>>,
     /// Every release, with what it let go of.
@@ -165,11 +186,20 @@ impl Input for FakeInput {
         self.system.borrow().is_some()
     }
     fn start_system(&mut self, action: SystemAction) -> Result<SystemWork, String> {
-        let result = self.system.borrow().clone().ok_or("system_unsupported")?;
-        self.system_actions.borrow_mut().push(action);
+        let mut system = self.system.borrow_mut();
+        let system = system.as_mut().ok_or("system_unsupported")?;
+        system.asked.push(action);
+        system.cancelled = Arc::default();
         let (send, reply) = mpsc::channel();
-        let _ = send.send(result);
-        Ok(SystemWork::new(reply, Arc::default(), Instant::now() + SYSTEM_TIMEOUT))
+        match &system.answer {
+            Some(answer) => drop(send.send(answer.clone())),
+            None => system.unanswered.push(send),
+        }
+        Ok(SystemWork::new(
+            reply,
+            system.cancelled.clone(),
+            Instant::now() + SYSTEM_TIMEOUT,
+        ))
     }
     fn can_open(&self) -> bool {
         self.opener.borrow().is_some()
@@ -269,6 +299,7 @@ pub struct FakeHandles {
     pub points: Rc<RefCell<bool>>,
     pub opener: FakeOpener,
     pub opened: FakeOpened,
+    pub system: Rc<RefCell<Option<FakeSystem>>>,
     /// What the fake capture reports as the pointer (None: no state of its own).
     pub pointer: Rc<RefCell<Option<[f64; 2]>>>,
 }
@@ -306,6 +337,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         under_reads: ax.under_reads.clone(),
         points: ax.points.clone(),
         opener: input.opener.clone(),
+        system: input.system.clone(),
         opened: input.opened.clone(),
         pointer: capture.pointer.clone(),
     };

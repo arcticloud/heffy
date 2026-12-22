@@ -68,6 +68,11 @@
     "volume_up": ["(aumenta|aumente|aumentar|sobe) o volume", "mais volume"],
     "volume_down": ["(baixa|abaixa|diminui|diminua) o volume", "menos volume"],
     "mute": ["silenciar [o som]", "(silencia|desliga) o som"],
+    "brightness_up": ["mais brilho", "(aumenta|aumente|aumentar) o brilho"],
+    "brightness_down": ["menos brilho", "(diminui|diminua|reduz|reduza|baixa|abaixa) o brilho", "(escurece|escureça) (a tela|o ecrã)"],
+    "brightness_max": ["[(coloca|coloque|põe) o ]brilho no máximo", "brilho máximo"],
+    "brightness_min": ["[(coloca|coloque|põe) o ]brilho no mínimo", "brilho mínimo"],
+    "lock_computer": ["(bloqueia|bloqueie|bloquear) (o computador|o pc|o notebook|o portátil|a tela|o ecrã)", "(bloqueia|bloqueie) meu (computador|pc|notebook)"],
     "play_pause": ["(pausa|retoma) a (música|reprodução)", "pausa o vídeo"],
     "next_track": ["próxima (faixa|música)", "toca a próxima música"],
     "prev_track": ["(faixa|música) anterior", "toca a música anterior"],
@@ -274,6 +279,10 @@
     "save_hint": "As rotinas são salvas e apagadas só no painel do Heffy: digite lá “save last 2 as NOME” ou “delete routine NOME”. Por voz você pode executá-las: “execute a rotina NOME”.",
     "blank": "as suas palavras",
     "routine_unknown": "Não existe uma rotina chamada “{name}”. Diga “minhas rotinas” para ouvir a lista.",
-    "routine_needs_words": "“{name}” digita as palavras que você acrescentar: diga “execute {name} com…” e as palavras."
+    "routine_needs_words": "“{name}” digita as palavras que você acrescentar: diga “execute {name} com…” e as palavras.",
+    "locking": "Bloqueando.",
+    "lock_failed": "O Windows não bloqueou o computador. Pressione Win+L.",
+    "brightness_unsupported": "Este monitor não deixa os programas mudarem o brilho.",
+    "brightness_failed": "A tela não aceitou o novo brilho. Diga mais uma vez."
   }
 }
