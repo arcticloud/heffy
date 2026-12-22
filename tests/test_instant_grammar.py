@@ -6,6 +6,7 @@ import pytest
 
 from brain_host import as_brain_host
 from heffy import instant, instant_grammar, instant_lang
+from heffy.act.keys import parse_combo
 from heffy.commands import parse_line
 from heffy.decide.local import LocalDecider
 from heffy.safety.gate import SafetyGate
@@ -16,6 +17,13 @@ def test_every_template_expands_to_one_shortcut():
     seen = {}
     for row in rows:
         total = 0
+        app = {"any": None, "browser": "chrome.exe", "editor": "winword.exe", "explorer": "explorer.exe"}[row["target"]]
+        wrong = {
+            "any": (),
+            "browser": (None, "notepad.exe"),
+            "editor": (None, "explorer.exe"),
+            "explorer": (None, "winword.exe"),
+        }[row["target"]]
         for lang in ("ru", "en"):
             assert 2 <= len(row[lang]) <= 6
             for template in row[lang]:
@@ -25,7 +33,7 @@ def test_every_template_expands_to_one_shortcut():
                     assert seen.setdefault(key, row["id"]) == row["id"]
                     total += 1
                     for platform, keys in row.get("keys", {"windows": None}).items():
-                        intent = instant_grammar.match(phrase, platform, "chrome.exe")
+                        intent = instant_grammar.match(phrase, platform, app)
                         assert intent is not None and intent.rule == row["id"], phrase
                         line = instant.plan(intent, 100, 100)[0]
                         assert parse_line(line).verb == intent.kind
@@ -33,9 +41,14 @@ def test_every_template_expands_to_one_shortcut():
                             assert line == f"press {keys}"
                         else:
                             assert intent.text in ("Hello", "Привет")
-                    if row["target"] == "browser":
-                        assert instant_grammar.match(phrase, "windows", "notepad.exe") is None
-        assert total <= 60, row["id"]
+                    assert instant_grammar.wake_allowed(row["id"], app) == row["wake"]
+                    for other_app in wrong:
+                        assert instant_grammar.match(phrase, "windows", other_app) is None
+                        assert not instant_grammar.wake_allowed(row["id"], other_app)
+                    if "keys" in row and "macos" not in row["keys"]:
+                        assert instant_grammar.match(phrase, "macos", app) is None
+        # Both languages now have more ways to ask for the bottom of a page.
+        assert total <= (75 if row["id"] == "bottom" else 60), row["id"]
     assert len(seen) > 500
 
 
@@ -100,6 +113,17 @@ type the text to Bob
 напиши текст маме привет
 напиши текст Маше спасибо
 напиши текст @anna привет
+lock my computer
+заблокируй компьютер
+brighter
+сделай ярче
+поставь лайк
+нажми подписаться
+play music
+включи музыку
+make it bigger
+save it as a new document
+save it to my desktop
 """.strip().splitlines()
 
 
@@ -157,6 +181,260 @@ def test_typing_keeps_the_persons_text_and_volume_repeats():
         volume = instant.match(word, platform="windows")
         assert volume is not None
         assert instant.plan(volume, 100, 100) == [f"press {key}"] * 5
+
+
+@pytest.mark.parametrize(
+    "rule, app, keys, ru, en",
+    [
+        ("bold", "winword.exe", "control+b", ("сделай жирным", "выдели жирным"), ("make it bold", "toggle bold")),
+        (
+            "italic",
+            "excel.exe",
+            "control+i",
+            ("сделай курсивом", "включи курсив"),
+            ("make it italic", "toggle italics"),
+        ),
+        (
+            "underline",
+            "chrome.exe",
+            "control+u",
+            ("подчеркни текст", "включи подчёркивание"),
+            ("underline it", "toggle underline"),
+        ),
+        (
+            "new_folder",
+            "explorer.exe",
+            "control+shift+n",
+            ("создай папку", "новая папка"),
+            ("create a new folder", "new folder"),
+        ),
+        (
+            "rename",
+            "File Explorer",
+            "f2",
+            ("переименуй файл", "переименуй папку"),
+            ("rename this file", "rename the folder"),
+        ),
+        (
+            "emoji_panel",
+            None,
+            "cmd+.",
+            ("открой эмодзи", "покажи панель эмодзи"),
+            ("show the emoji picker", "emoji panel"),
+        ),
+        (
+            "clipboard_history",
+            None,
+            "cmd+v",
+            ("открой историю буфера обмена", "покажи историю буфера"),
+            ("show clipboard history", "clipboard history"),
+        ),
+        (
+            "desktop_next",
+            None,
+            "control+cmd+right",
+            ("следующий рабочий стол", "перейди на следующий рабочий стол"),
+            ("next desktop", "switch to the next desktop"),
+        ),
+        (
+            "desktop_prev",
+            None,
+            "control+cmd+left",
+            ("предыдущий рабочий стол", "перейди на предыдущий рабочий стол"),
+            ("previous desktop", "switch to the previous desktop"),
+        ),
+        (
+            "desktop_new",
+            None,
+            "cmd+control+d",
+            ("новый рабочий стол", "создай рабочий стол"),
+            ("new desktop", "create a new desktop"),
+        ),
+        (
+            "window_next_monitor",
+            None,
+            "cmd+shift+right",
+            ("перемести окно на второй монитор", "перенеси окно на экран справа"),
+            ("move this window to the other monitor", "move the window to the right monitor"),
+        ),
+        (
+            "window_prev_monitor",
+            None,
+            "cmd+shift+left",
+            ("перемести окно на левый монитор", "перенеси окно на экран слева"),
+            ("move this window to the previous monitor", "move the window to the left monitor"),
+        ),
+        (
+            "switch_layout",
+            None,
+            "cmd+space",
+            ("переключи раскладку", "смени язык ввода"),
+            ("switch keyboard layout", "change input language"),
+        ),
+        (
+            "windows_search",
+            None,
+            "cmd+s",
+            ("открой поиск", "открой поиск windows"),
+            ("open search", "show Windows search"),
+        ),
+        (
+            "notifications",
+            None,
+            "cmd+n",
+            ("покажи уведомления", "открой центр уведомлений"),
+            ("show notifications", "bring up notifications"),
+        ),
+        (
+            "quick_settings",
+            None,
+            "cmd+a",
+            ("открой быстрые настройки", "покажи быстрые настройки"),
+            ("show quick settings", "quick settings panel"),
+        ),
+        (
+            "print_page",
+            None,
+            "control+p",
+            ("открой окно печати", "покажи диалог печати"),
+            ("open the print dialog", "show the print dialog"),
+        ),
+        ("minimize", None, "cmd+down", ("сверни это", "спрячь это окно"), ("minimize this", "hide this window")),
+        (
+            "maximize",
+            None,
+            "cmd+up",
+            ("разверни это", "разверни текущее окно целиком"),
+            ("maximize this", "maximize this window"),
+        ),
+        ("save", None, "control+s", ("сохрани это", "сохрани этот файл"), ("save it", "save this file")),
+        ("volume_up", None, "volumeup", ("погромче", "прибавь звук"), ("turn it up", "turn my volume up")),
+        ("volume_down", None, "volumedown", ("потише", "убавь звук"), ("turn it down", "turn the volume down")),
+        (
+            "play_pause",
+            None,
+            "playpause",
+            ("продолжай воспроизведение", "включи видео", "останови видео"),
+            ("resume", "play"),
+        ),
+        (
+            "top",
+            "chrome.exe",
+            "control+home",
+            ("пролистай в самый верх", "наверх страницы"),
+            ("scroll up to the top", "scroll all the way up to the very top"),
+        ),
+        (
+            "bottom",
+            "chrome.exe",
+            "control+end",
+            ("пролистай в самый низ", "перейди в низ страницы"),
+            ("scroll down to the bottom", "scroll all the way down to the very bottom"),
+        ),
+    ],
+)
+def test_everyday_shortcuts_reach_the_planner_and_gate(monkeypatch, rule, app, keys, ru, en):
+    as_brain_host(monkeypatch, "windows")
+    for phrase in (*ru, *en):
+        intent = instant.match(phrase, platform="windows", app=app)
+        assert intent is not None and intent.rule == rule
+        assert intent.keys == tuple(keys.split("+"))
+        assert parse_combo(keys) == list(intent.keys)
+        gate = SafetyGate(platform="windows", request=phrase)
+        assert set(intent.keys) in gate.safe_combos
+        assert not gate.needs_risk_check(parse_line(f"press {keys}"))
+
+
+@pytest.mark.parametrize(
+    "phrase, keys, reason",
+    [
+        ("switch keyboard layout", "cmd+space", "the focused element is unknown"),
+        ("открой поиск", "cmd+s", "opens Start search"),
+    ],
+)
+def test_system_shortcuts_ask_only_when_the_person_did_not_say_them(monkeypatch, phrase, keys, reason):
+    as_brain_host(monkeypatch, "windows")
+
+    def verdict(line, **kw):
+        return asyncio.run(SafetyGate(LocalDecider(), platform="windows", **kw).assess(parse_line(line)))
+
+    for origin in ("user", "wake"):
+        assert verdict(f"press {keys}", request=phrase, origin=origin).action == "allow"
+    for kw in ({"request": phrase, "origin": "model"}, {"request": "write a letter"}, {}):
+        found = verdict(f"press {keys}", **kw)
+        assert found.action == "confirm" and reason in found.reason
+    assert verdict("press cmd+r", request=phrase).action == "confirm"
+
+
+@pytest.mark.parametrize("app", ["explorer.exe", "File Explorer", "Проводник", "Finder"])
+def test_explorer_names(app):
+    assert instant_grammar.match("создай папку", "windows", app).rule == "new_folder"
+    assert instant_grammar.wake_allowed("rename", app)
+    assert instant_grammar.match("make it bold", "windows", app) is None
+
+
+@pytest.mark.parametrize(
+    "app",
+    [
+        "Word",
+        "winword.exe",
+        "excel.exe",
+        "powerpnt.exe",
+        "outlook.exe",
+        "notepad.exe",
+        "wordpad.exe",
+        "onenote.exe",
+        "Microsoft Word",
+        "Google Chrome",
+        "firefox.exe",
+    ],
+)
+def test_editor_names(app):
+    assert instant_grammar.match("сделай жирным", "windows", app).rule == "bold"
+    assert instant_grammar.wake_allowed("italic", app)
+    assert instant_grammar.match("создай папку", "windows", app) is None
+    assert not instant_grammar.wake_allowed("new_folder", app)
+
+
+@pytest.mark.parametrize(
+    "phrase, app, key",
+    [
+        ("создай папку", "explorer.exe", "control+shift+n"),
+        ("make it bold", "winword.exe", "control+b"),
+        ("show clipboard history", None, "cmd+v"),
+    ],
+)
+def test_wake_shortcuts_run_without_questions(monkeypatch, phrase, app, key):
+    from heffy.decide.fake import FakeDecider
+    from heffy.server import session as session_mod
+    from test_speed_nav import WINDOWS, client, heard
+
+    as_brain_host(monkeypatch, "windows")
+    decider = FakeDecider({"risk": 4})
+    monkeypatch.setattr(session_mod, "get_decider", lambda *_: decider)
+
+    async def run():
+        async with client("background", **WINDOWS) as (ws, s):
+            return await heard(ws, s, phrase, front=app)
+
+    sent, questions, done = asyncio.run(run())
+    assert [cmd["line"] for cmd in sent] == [f"press {key}"]
+    assert questions == [] and decider.calls == []
+    assert done["state"] == "done" and done["origin"] == "wake"
+
+
+def test_name_then_new_folder_has_no_questions(monkeypatch):
+    from test_talk import talk_test
+
+    async def scenario(rig):
+        await rig.name()
+        await rig.say("create a new folder")
+        await rig.quiet(1.5)
+        await rig.until(lambda: bool(rig.ran))
+        assert rig.ran == [("press", "control+shift+n", "wake")]
+        assert rig.ws.of("confirm.request") == []
+
+    talk_test(monkeypatch, scenario, front="explorer.exe")
 
 
 def test_app_aliases_resolve_to_client_names():
