@@ -195,6 +195,37 @@ fn with_a_target_open_stays_on_it() {
     assert_eq!(pids_of("heffy-fixture"), vec![target.pid], "no second instance");
 }
 
+#[test]
+fn drive_open_brings_the_requested_window_forward() {
+    if !enabled() {
+        return;
+    }
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor, GetForegroundWindow};
+
+    win::init().unwrap();
+    let (_requested, target) = fixture();
+    let (_other, other) = fixture();
+    let target_window = top_window(target).unwrap();
+    let other_window = top_window(other).unwrap();
+    let foreground = || {
+        // SAFETY: read-only queries of the current foreground window.
+        unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) }
+    };
+    focus_control(other_window, 1);
+    assert_eq!(foreground(), other_window, "the requested fixture starts behind");
+
+    let cfg = OpenConfig::system();
+    let bound = Some((target, "heffy-fixture"));
+    let background = ask(&cfg, "heffy-fixture", Mode::Background, bound).unwrap();
+    assert_eq!(background.opened_app, None);
+    assert_eq!(foreground(), other_window, "Background leaves focus alone");
+
+    let result = ask(&cfg, "heffy-fixture", Mode::Drive, bound).unwrap();
+    let front = foreground();
+    assert_eq!(result.opened_app.as_deref(), Some("heffy-fixture"));
+    assert!(front == target_window || win::probe::pid_of(front) == target.pid);
+}
+
 /// Writes `<dir>\<name>.lnk` pointing at `exe`.
 fn shortcut(dir: &Path, name: &str, exe: &Path) -> PathBuf {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
