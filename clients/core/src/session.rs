@@ -544,6 +544,8 @@ pub struct Client<T: Transport> {
     tasks: HashSet<String>,
     /// The person's own built-in task that may still send its one `system` line.
     system_task: Option<String>,
+    /// Running tasks that were given that right already: once for each.
+    system_granted: HashSet<String>,
     /// The `system` line at the head of the queue, being done by the OS.
     system_pending: Option<SystemWork>,
     /// One local request, then one matched active task, then one launch.
@@ -668,6 +670,7 @@ impl<T: Transport> Client<T> {
             launch_request: None,
             launch_task: None,
             system_task: None,
+            system_granted: HashSet::new(),
             system_pending: None,
             launch_voice: None,
             launch_silent: false,
@@ -928,6 +931,7 @@ impl<T: Transport> Client<T> {
             }));
         }
         self.tasks.clear();
+        self.system_granted.clear();
         self.clear_launch();
         self.talk_audio = false;
         self.talk_held = None;
@@ -2111,16 +2115,23 @@ impl<T: Transport> Client<T> {
                 let key = t.task_id.to_string();
                 if matches!(t.state.as_str(), "active" | "queued") {
                     let new = self.tasks.insert(key.clone());
-                    if new
+                    let own_command = match t.planned_by.as_deref() {
+                        Some("builtin") => new && t.local.as_deref() == Some("command"),
+                        // The decider named a command for the person's own
+                        // words: the task began as one for the planner.
+                        Some("words") => true,
+                        _ => false,
+                    };
+                    if own_command
                         && t.state == "active"
-                        && t.planned_by.as_deref() == Some("builtin")
-                        && t.local.as_deref() == Some("command")
                         && matches!(t.origin.as_deref(), Some("user" | "wake"))
+                        && self.system_granted.insert(key.clone())
                     {
                         self.system_task = Some(key.clone());
                     }
                 } else {
                     self.tasks.remove(&key);
+                    self.system_granted.remove(&key);
                     if self.system_task.as_ref() == Some(&key) {
                         self.system_task = None;
                     }

@@ -55,7 +55,8 @@ from ..tasks.routines import Recording
 from ..elements import ElementStore, parse_table
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
-from .early_act import EarlyActing
+from .early_act import EARLY_START_HINT, EarlyActing
+from .own_words import CommandFound, OwnWords
 from .talk import Split, Talking
 from .wake_listen import WakeListening
 from .. import disclosure
@@ -335,7 +336,7 @@ AX_AT_S = 1.0
 MAX_TALK_S = 120
 
 
-class Session(Talking, EarlyActing, WakeListening):
+class Session(Talking, EarlyActing, OwnWords, WakeListening):
     def __init__(self, cfg, ws=None, task_ids=None):
         self.ws = ws
         self.local = ws is None
@@ -483,7 +484,8 @@ class Session(Talking, EarlyActing, WakeListening):
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         # task id -> how it was planned, for the app's History (task.updated
         # planned_by): "builtin" (an instant command), "routine" (a saved
-        # routine replayed) or the planner's provider spec. No model was
+        # routine replayed), "words" (the decider named an instant command for
+        # the person's own words) or the planner's provider spec. No model was
         # called for the first two.
         self.planned_by = {}
         self.routines = {}  # supplied by this client only, never read from another session
@@ -1242,8 +1244,9 @@ class Session(Talking, EarlyActing, WakeListening):
                 if not isinstance(text, str) or len(text) > MAX_MEMORY_CHARS:
                     raise ValueError("invalid memory")
                 self.memory = text.strip()
-                if not self.memory:  # Memory turned off or cleared: forget the earlier tasks too
+                if not self.memory:  # Memory turned off or cleared: forget the earlier tasks and words too
                     self._history.clear()
+                    self.forget_own_words()
             case "answer.insert":
                 await self.insert_answer(d.get("text"))
             case "draw.event":
@@ -1630,6 +1633,8 @@ class Session(Talking, EarlyActing, WakeListening):
         if (voice or wake) and self.act_now_request(text):
             await self.emit("voice.mode", text=text, origin="wake" if wake else "user")
             return
+        if user or wake:
+            self.own_words_regret(text)
         routine = None
         if user and key is None and provider is None:
             routine = routines.match(self.routines, text)
@@ -1657,6 +1662,8 @@ class Session(Talking, EarlyActing, WakeListening):
                 app=app,
                 page=self.input_page(),
             )
+            if intent is None and (user or wake):
+                intent = self.learned_intent(text, wake, mode or self.mode)
             if (
                 intent is not None
                 and intent.kind == "system"
@@ -1781,7 +1788,16 @@ class Session(Talking, EarlyActing, WakeListening):
         self.current = t.id
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
-        self.job = asyncio.create_task(self.plan(b, t, routine))
+        own = None
+        if (
+            (user or wake)
+            and not (routine or key or provider)
+            and EARLY_START_HINT not in extra_hints  # only the beginning of what the person is still saying
+            and (rows := self.own_words_rows(text, decider or self.cfg.decider, wake))
+        ):
+            own = asyncio.create_task(self.own_words_answer(b.decider, text, rows, wake))
+            b.first_hold = own
+        self.job = asyncio.create_task(self.plan(b, t, routine, **({"own": (own, text, decider)} if own else {})))
         return self.describe(t)
 
     def _note_capture(self, f):
@@ -1909,8 +1925,9 @@ class Session(Talking, EarlyActing, WakeListening):
         except Exception as exc:  # a closed connection must not leave an unretrieved task error
             log(f"scroll check ended: {type(exc).__name__}")
 
-    async def plan(self, b, t, routine=None, *, request=None):
-        candidate = None
+    async def plan(self, b, t, routine=None, *, request=None, own=None):
+        """own: (the decider's coming answer, the words it was asked about, the decider's name) of own_words.py."""
+        candidate = found = None
         # A question back in an acting mode keeps the task active while the
         # person answers: it must NOT reach done before the answer (026-B5
         # review round 2, finding 13).
@@ -1925,6 +1942,9 @@ class Session(Talking, EarlyActing, WakeListening):
                     self.early_act_bind(t, b)
                     if routine is None:
                         result = await b.run(t.title if request is None else request)
+                        if own is not None and result.status == "own_words":
+                            found = own[0].result()
+                            raise CommandFound
                         b, result = await self.early_act_finish(b, t, result)
                     else:
                         result = await routines.replay(b, routine)
@@ -1938,6 +1958,8 @@ class Session(Talking, EarlyActing, WakeListening):
                             result = await b.run(routine.request)
                 finally:
                     self.planning = None
+                    if own is not None:
+                        own[0].cancel()
                     self.early_act_ended(t, expired=deadline.expired())
             waiting = bool(getattr(b, "awaiting_answer", False))
             if b.cfg.guide:
@@ -1977,6 +1999,8 @@ class Session(Talking, EarlyActing, WakeListening):
                 self.stopped.add(t.id)
                 log(f"task {t.id} {result.status}: {message}")
                 await self.emit("error", code=result.status, message=message)
+        except CommandFound:
+            return await self.run_own_words(t, found, own[1], own[2])  # it ends the task itself
         except TimeoutError:
             message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg, self.platform))
             self.stopped.add(t.id)
@@ -2882,6 +2906,8 @@ class Session(Talking, EarlyActing, WakeListening):
 
     async def stop(self, notify=True):
         talk_over = self.talk_stopping()  # first: nothing that waits may start while the rest below is awaited
+        if notify:
+            self.own_words_regret()
         await self.withdraw_wake_question()
         # 026-B5 review round 2, findings 2 and 6: Stop ends the conversation:
         # the answer window closes, the recording (its PCM and early

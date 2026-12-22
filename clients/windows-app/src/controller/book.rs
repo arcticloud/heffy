@@ -94,6 +94,7 @@ pub fn how_done(planned_by: &str) -> Option<String> {
     match p {
         "builtin" => return Some("Done by a built-in command, no model used".into()),
         "routine" => return Some("Done from a saved routine, no model used".into()),
+        "words" => return Some("Done by a built-in command, understood from your own words".into()),
         _ => {}
     }
     let (vendor, model) = p.split_once(':').unwrap_or((p, ""));

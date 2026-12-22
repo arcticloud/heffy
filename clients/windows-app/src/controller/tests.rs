@@ -6998,6 +6998,10 @@ fn history_says_whether_a_model_planned_the_task_and_which() {
         Some("Done from a saved routine, no model used")
     );
     assert_eq!(
+        how_done("words").as_deref(),
+        Some("Done by a built-in command, understood from your own words")
+    );
+    assert_eq!(
         how_done("anthropic:claude-haiku-5-5").as_deref(),
         Some("Planned by Claude Haiku 5.5")
     );

@@ -4,6 +4,25 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+
+- Heffy's panel, settings and first steps now speak Russian. Pick the language in Settings, or let Heffy follow Windows.
+- The everyday phrases now work in nine more languages: Spanish, Portuguese, German, French, Chinese, Japanese, Korean, Arabic and Hindi.
+- Control YouTube by voice: pause, full screen, subtitles, the next video, "skip ahead 30 seconds", "speed 1.5", "skip the ad" and "open the second video".
+- Say "brighter", "brightness 40" or "lock the computer".
+- Say it your own way. When no phrase fits, a small model picks the command you mean while the main model is still thinking, and with Memory on Heffy remembers your words for the next time.
+- A user guide in English and Russian, and a page that explains how to teach Heffy your language.
+
+### Changed
+
+- You can put the name in front of any command, also when you type it: "Heffy, copy", "Heffy, press Subscribe".
+- The security promises now fit on one page, with the details on another.
+
+### Fixed
+
+- Opening an app or a site no longer fails when you start with a small word or say it another way: "now open Notepad", "open VS Code", "create a new Google doc". The panel used to refuse these.
+- "Open Chrome" and the like now work in every language Heffy knows. Before, only the English and Russian ones did.
+
 ## [0.2.7] - 2026-12-22
 
 ### Added

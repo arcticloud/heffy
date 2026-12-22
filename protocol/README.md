@@ -306,9 +306,12 @@ is open, and not while the stream is muted for its own voice). Then:
 
 `task.updated {planned_by}` (optional) says how a task was planned once it
 started: `builtin` for an instant command and `routine` for a saved routine
-(no model was called for either), otherwise the planner's provider spec
-(`anthropic:claude-haiku-5-5`). Apps show it in History so a person can see
-whether a request reached a model. It carries no token count or price.
+(no model was called for either), `words` for an instant command that the
+decider named when no phrase matched the person's own words, otherwise the
+planner's provider spec (`anthropic:claude-haiku-5-5`). A task can change from
+the provider spec to `words` once, before anything was sent for it. Apps show
+it in History so a person can see whether a request reached a model. It
+carries no token count or price.
 
 The Windows client offers `open.launch` and `open.launch.direct` with its
 owner-verified brain. An explicit open, typed or spoken, can use it in any
@@ -336,10 +339,11 @@ line is `system lock`, `system brightness 60` (percent) or
 `system brightness +10` (a step up or down). Only Heffy's own instant commands
 send it, one line for one request. The command carries the `task_id` of that
 task, as `task.updated` numbered it, and the client runs it only while a
-`builtin` task with that number, made by the person (origin `user` or `wake`),
-is active and has not used its line. Models, saved routines, MCP and Live never
-get one. The client answers `brightness_unsupported` for a monitor that does
-not let programs change its brightness, and `system_timeout` after 3 seconds.
+`builtin` or `words` task with that number, made by the person (origin `user`
+or `wake`), is active and has not used its line. Models, saved routines, MCP
+and Live never get one. The client answers `brightness_unsupported` for a
+monitor that does not let programs change its brightness, and
+`system_timeout` after 3 seconds.
 
 For audio media (kind 2) `ts` is the capture time of the chunk's first PCM
 sample, not when the client later sent it; the end of the last sample is
