@@ -1,4 +1,4 @@
-"""Match a spoken label to one enabled, visible accessibility control."""
+"""Find enabled, visible accessibility controls for spoken requests."""
 
 import re
 import unicodedata
@@ -24,6 +24,40 @@ _ROLES = {
 # The client names at most this many controls (privacy::MAX_NAMED): a full list may miss a second one of the name.
 CUT_AT = 600
 _SUFFIX = re.compile(r"(?:\s*\(&[^\W_]\)|\s*(?:…|\.\.\.|:))\s*$")
+_SKIP_NAMES = (
+    "Skip",
+    "Skip Ad",
+    "Skip Ads",
+    "Пропустить",
+    "Пропустить рекламу",
+    "Omitir",
+    "Omitir anuncio",
+    "Pular",
+    "Pular anúncio",
+    "Überspringen",
+    "Passer",
+    "Passer l'annonce",
+    "スキップ",
+    "건너뛰기",
+    "跳过",
+    "تخطي",
+    "छोड़ें",
+)
+_TIME_UNITS = {
+    "hours": (
+        3600,
+        r"hours?|час(?:а|ов)?|horas?|stunden?|heures?|小[时時]|[钟鐘][头頭]|時間|시간|ساعتان|ساعتين|ساعات|ساعة|घंट[ाेों]",
+    ),
+    "minutes": (60, r"minutes?|минут(?:а|ы|у)?|minutos?|minuten?|分[钟鐘]?|분|دقيقتان|دقيقتين|دقائق|دقيقة|मिनट"),
+    "seconds": (
+        1,
+        r"seconde?s?|секунд(?:а|ы|у)?|segundos?|sekunden?|秒[钟鐘]?|초|ثانيتان|ثانيتين|ثوان[يٍ]?|ثانية|सेक(?:ंड|ेंड|ण्ड)",
+    ),
+}
+_TIME_PART = re.compile(
+    r"(?<!\d)(\d{1,9})\s*(?:" + "|".join(f"(?P<{unit}>{words})" for unit, (_, words) in _TIME_UNITS.items()) + ")"
+)
+_TIME_JOIN = re.compile(r"\s*(?:[,،、，]\s*)?(?:(?:and|и|y|e|und|et)\s+|و\s*)?")
 
 
 def _name(text: str) -> str:
@@ -68,6 +102,19 @@ def _word_character(char: str) -> bool:
     return char.isalnum() or char in "_\u200c\u200d" or unicodedata.category(char).startswith("M")
 
 
+def _visible(element: dict, frame: tuple[int, int] | None) -> bool:
+    if (
+        element.get("enabled") is False
+        or element.get("offscreen") is True
+        or secure_element(element)
+        or any(type(element.get(key)) is not int for key in ("x", "y", "w", "h"))
+        or min(element["w"], element["h"]) <= 0
+    ):
+        return False
+    x, y = center(element)
+    return min(x, y) >= 0 and (frame is None or (x < frame[0] and y < frame[1]))
+
+
 def pick(name: str, elements: list[dict], *, frame: tuple[int, int] | None = None) -> dict | None:
     """Prefer an exact label, then a unique whole-word prefix, in frame pixels."""
     name = _name(name)
@@ -76,17 +123,7 @@ def pick(name: str, elements: list[dict], *, frame: tuple[int, int] | None = Non
     exact = []
     prefixes = []
     for el in elements:
-        if (
-            element_role(el) not in _ROLES
-            or el.get("enabled") is False
-            or el.get("offscreen") is True
-            or secure_element(el)
-            or any(type(el.get(key)) is not int for key in ("x", "y", "w", "h"))
-            or min(el["w"], el["h"]) <= 0
-        ):
-            continue
-        x, y = center(el)
-        if min(x, y) < 0 or (frame is not None and (x >= frame[0] or y >= frame[1])):
+        if element_role(el) not in _ROLES or not _visible(el, frame):
             continue
         label = _label(el)
         if label == name:
@@ -97,3 +134,70 @@ def pick(name: str, elements: list[dict], *, frame: tuple[int, int] | None = Non
     if any(a != b or not _same_control(x, y) for (a, x), (b, y) in combinations(candidates, 2)):
         return None
     return min((el for _, el in candidates), key=lambda el: el["w"] * el["h"], default=None)
+
+
+def skip_ad(elements: list[dict], *, frame: tuple[int, int] | None = None) -> dict | None:
+    return next((hit for name in _SKIP_NAMES if (hit := pick(name, elements, frame=frame)) is not None), None)
+
+
+def _video_duration(label: str) -> tuple[str, int] | None:
+    end = len(label.rstrip(".。"))
+    start, seconds, unit = end, 0, 0
+    for part in reversed(list(_TIME_PART.finditer(label, 0, end))):
+        if (start == end and part.end() != end) or not _TIME_JOIN.fullmatch(label[part.end() : start]):
+            break
+        factor = _TIME_UNITS[part.lastgroup][0]
+        if factor <= unit:
+            break
+        start, unit = part.start(), factor
+        seconds += int(part[1]) * factor
+    if start != end and (title := _name(label[:start].rstrip(" ,،、，:–—-·"))):
+        return title, seconds
+    return None
+
+
+def _below(title: dict, thumbnail: dict) -> bool:
+    x, y = center(title)
+    return (
+        thumbnail["y"] + thumbnail["h"] <= y
+        and title["y"] - (thumbnail["y"] + thumbnail["h"]) < 1.2 * thumbnail["h"]
+        and thumbnail["x"] <= x < thumbnail["x"] + thumbnail["w"]
+    )
+
+
+def nth_video(n: int, elements: list[dict], *, frame: tuple[int, int] | None = None) -> dict | None:
+    """Resolve a one-based video ordinal in thumbnail reading order."""
+    if n < 1 or len(elements) >= CUT_AT:
+        return None
+    thumbnails = []
+    titles = {}
+    for element in elements:
+        if element_role(element) != "link" or not _visible(element, frame) or not (label := _label(element)):
+            continue
+        if (duration := _video_duration(label)) is None:
+            titles.setdefault(label, []).append(element)
+        else:
+            title, seconds = duration
+            thumbnails.append((element, title, seconds))
+
+    # Give a title to the nearest thumbnail above it when several cards use the same text.
+    thumbnails.sort(key=lambda card: center(card[0])[1], reverse=True)
+    videos = []
+    for thumbnail, title, seconds in thumbnails:
+        links = titles.get(title, [])
+        target = min((link for link in links if _below(link, thumbnail)), key=lambda el: el["y"], default=None)
+        if target is not None:
+            links.remove(target)
+        if seconds >= 60 or thumbnail["h"] <= thumbnail["w"]:
+            videos.append((thumbnail, target or thumbnail))
+
+    rows = []
+    row_y, row_height = 0, 0
+    for thumbnail, target in reversed(videos):
+        y = center(thumbnail)[1]
+        if not rows or y - row_y > min(row_height, thumbnail["h"]) / 2:
+            rows.append([])
+            row_y, row_height = y, thumbnail["h"]
+        rows[-1].append((thumbnail, target))
+    ordered = [target for row in rows for _, target in sorted(row, key=lambda card: center(card[0])[0])]
+    return ordered[n - 1] if n <= len(ordered) else None

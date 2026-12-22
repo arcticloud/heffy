@@ -262,7 +262,7 @@ ENGLISH_SETTINGS = [
         "Rate",
         "Slow",
         "Fast",
-        "Spoken by Windows on this PC: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
+        "Spoken by Windows on this PC: no key, nothing leaves your computer. The talk keys or Esc stop it at once.",
     ],
     [
         "Heffy",
@@ -356,7 +356,7 @@ ENGLISH_SETTINGS = [
         "Setup",
         "Setup",
         "Runs the first-run setup again. Your settings and consent stay.",
-        "Run setup again"
+        "Run setup again",
     ],
     [
         "Heffy",
@@ -372,22 +372,14 @@ ENGLISH_SETTINGS = [
         "When Heffy crashes, it sends the app version, the Windows build, the processor architecture, the error code, the stack frames with user names and file paths removed, and a random report number. Nothing is sent unless you turn this on.",
         "Privacy policy",
         "What a crash report holds, how long it is kept and how to turn it off.",
-        "Read the privacy policy"
-    ]
+        "Read the privacy policy",
+    ],
 ]
 
 ENGLISH_HISTORY = [
     {
-        "texts": [
-            "History",
-            "No tasks yet",
-            "No tasks yet. Ask Heffy for something and it shows up here."
-        ],
-        "titles": [
-            "Search tasks",
-            "placeholder:Search tasks",
-            "Tasks"
-        ]
+        "texts": ["History", "No tasks yet", "No tasks yet. Ask Heffy for something and it shows up here."],
+        "titles": ["Search tasks", "placeholder:Search tasks", "Tasks"],
     },
     {
         "texts": [
@@ -415,7 +407,7 @@ ENGLISH_HISTORY = [
             "1",
             "Готово",
             "Replay in Dry-run",
-            "Copy log"
+            "Copy log",
         ],
         "titles": [
             "Search tasks",
@@ -423,7 +415,7 @@ ENGLISH_HISTORY = [
             "Tasks",
             "Heard after the wake word, not typed or said with the talk key. Any voice near the microphone can say the name.",
             "Heffy ran this command itself. No AI model was asked.",
-            "Runs the same request again as a dry run: it plans and clicks nothing."
-        ]
-    }
+            "Runs the same request again as a dry run: it plans and clicks nothing.",
+        ],
+    },
 ]

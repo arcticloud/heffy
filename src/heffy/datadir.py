@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .app_notes import FILE_NAME as NOTES_FILE
+from .learned_words import FILE_NAME as LEARNED_WORDS_FILE
+from .learned_words import _read_words
 
 TASKS_FILE = "tasks.sqlite"
 CATALOG_DIR = "catalog"
@@ -113,6 +115,19 @@ def _notes_problem(path: Path) -> str:
     return ""
 
 
+def _learned_words_store(path: Path) -> Store:
+    count, problem = 0, ""
+    try:
+        count = len(_read_words(path))
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        problem = f"cannot be read ({exc.strerror or type(exc).__name__})"
+    except (ValueError, RecursionError):
+        problem = "is not valid JSON (delete it; Heffy learns again)"
+    return Store(path.name, f"words you use for commands ({count})", _tree_size(path), problem)
+
+
 def _tasks_problem(path: Path) -> str:
     if not path.exists():
         return ""
@@ -143,13 +158,16 @@ def _catalog_problem(folder: Path) -> str:
 
 
 def stores(data_dir: str | Path) -> list[Store]:
-    """Every store in the folder, in the order the README lists them."""
+    """Every store in the folder."""
     folder = Path(data_dir).expanduser()
     out: list[Store] = []
 
     notes = folder / NOTES_FILE
     if notes.exists():
         out.append(Store(NOTES_FILE, "per-app notes", _tree_size(notes), _notes_problem(notes)))
+    learned_words = folder / LEARNED_WORDS_FILE
+    if learned_words.exists():
+        out.append(_learned_words_store(learned_words))
     tasks = folder / TASKS_FILE
     if tasks.exists():
         out.append(Store(TASKS_FILE, "tasks, notes and history", _tree_size(tasks), _tasks_problem(tasks)))

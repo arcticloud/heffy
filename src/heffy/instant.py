@@ -14,6 +14,7 @@
     press <key chord>          -> press <chord>
     click | double click | right click   -> at the pointer
     click <control name>       -> click the matching accessible control
+    skip the ad | open the first video -> click the matching accessible control or video
     type <text>                -> type "<text>"
     again | a little more      -> within 15 s of a scroll: the same scroll
                                   (a little more: half of it)
@@ -62,6 +63,7 @@ MAX_LABEL_WORDS = 6  # without quotes: more words read like a task for the model
 MAX_LABEL_CHARS = 80  # a note, not a page (the overlay draws up to draw.MAX_LABEL)
 # Kinds that post no input: the session answers them itself.
 SPOKEN = frozenset({"help", "routines", "save_hint", "clock", "date"})
+CONTROL_CLICKS = frozenset({"press_named", "skip_ad", "nth_video"})
 
 # Words that make a phrase a task for the model rather than an instant command.
 _TASKY = re.compile(
@@ -166,6 +168,26 @@ _NAMED_RU = re.compile(
     r"(?:(?:кнопку|ссылку|вкладку)\s+)?(?P<label>.+)",
     re.I,
 )
+_VIDEO_ORDINALS = {
+    word: n
+    for n, words in enumerate(
+        (
+            ("first", "первое", "первый"),
+            ("second", "второе", "второй"),
+            ("third", "третье", "третий"),
+            ("fourth", "четвертое", "четвертый"),
+            ("fifth", "пятое", "пятый"),
+        ),
+        1,
+    )
+    for word in words
+}
+_SKIP_EN = frozenset({"skip ad", "skip ads", "skip the ad", "skip the ads", "skip this ad"})
+_SKIP_RU = frozenset(
+    {"пропусти рекламу", "пропустить рекламу", "скип рекламу", "скипни рекламу", "промотай рекламу", "закрой рекламу"}
+)
+_VIDEO_EN = re.compile(r"(?P<verb>open|play|click(?:\s+on)?)\s+(?:the\s+)?(?P<order>[a-z]+)\s+(?P<noun>video|one)")
+_VIDEO_RU = re.compile(r"(?:открой|включи|нажми(?:\s+на)?)\s+(?P<order>[а-я]+)\s+(?P<noun>видео|ролик)")
 _CONTROL_DESCRIPTION = re.compile(
     r"\b(?:a|an|the|my|some|this|that|these|those|it|them|one|another|here|there|above|below|left|right|top|bottom|"
     r"upper|lower|middle|center|corner|under|beside|near|between|next to|next (?:one|video|item)|previous|"
@@ -282,8 +304,8 @@ class InstantError(ValueError):
 
 @dataclass(frozen=True)
 class Intent:
-    # open | scroll | press | click | press_named | type | repeat | label | screenshot
-    # | help | routines | save_hint | run | volume | clock | date | system
+    # open | scroll | press | click | press_named | skip_ad | nth_video | type | repeat | label | screenshot
+    # | help | routines | save_hint | run | keys | volume | clock | date | system
     kind: str
     text: str = ""  # open, press_named: the name; type, label: the text; run: what follows the verb
     keys: tuple[str, ...] = ()
@@ -296,6 +318,8 @@ class Intent:
     lang: str = "en"  # the language the phrase was said in (help answers in it)
     named: bool = False  # run: the phrase said "routine", so an unknown name is an error, not a task
     rule: str = ""  # the everyday shortcut row, when the phrase tables did not match
+    page: str | None = None  # the site this shortcut needs
+    combos: tuple[str, ...] = ()  # keys: the chords to press in order
 
 
 _QUOTE_PAIRS = {
@@ -368,6 +392,7 @@ def match(
     now: float | None = None,
     platform: str | None = None,
     app: str | None = None,
+    page: str | None = None,
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
 
@@ -380,21 +405,38 @@ def match(
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
-    return _read(text, last_scroll=last_scroll, now=now, platform=platform, app=app)[1]
+    return _read(text, last_scroll=last_scroll, now=now, platform=platform, app=app, page=page)[1]
 
 
 def _read(text: str, **where) -> tuple[str, Intent | None]:
     """The words an intent was read from: `text`, or the plain command inside it ("а теперь открой там Пинтерест"
     is "открой Пинтерест") when only that reads as one, or as the open of a site or an app known by name."""
+    if video := _video_request(text):
+        return text, video
     found = _match_once(text, **where)
     plain = instant_tidy.plain(text)
-    if plain is not None and (found is None or found.kind == "open"):
+    if plain is not None and (found is None or found.kind == "open") and _video_request(plain) is None:
         short = _match_once(plain, **where)
         if short is not None and (found is None or _named(short) and short.text != found.text):
             return plain, short
     if found is None:
         found = _match_repeated_open(text, platform=where.get("platform"), app=where.get("app"))
     return text, found or _press_named(text)
+
+
+def _video_request(text: str) -> Intent | None:
+    said = " ".join(text.split()).casefold().replace("ё", "е")
+    for lang, skips, ordinal in (
+        ("en", _SKIP_EN, _VIDEO_EN),
+        ("ru", _SKIP_RU, _VIDEO_RU),
+    ):
+        request = _site_request(said, lang).rstrip(" .!…")
+        if request in skips:
+            return Intent("skip_ad", lang=lang)
+        if (hit := ordinal.fullmatch(request)) and (n := _VIDEO_ORDINALS.get(hit["order"])):
+            if hit["noun"] != "one" or hit["verb"] == "play":
+                return Intent("nth_video", count=n, lang=lang)
+    return None
 
 
 # Button labels that hold a word _TASKY reads as the start of a longer request.
@@ -529,8 +571,12 @@ def _match_once(
     now: float | None = None,
     platform: str | None = None,
     app: str | None = None,
+    page: str | None = None,
 ) -> Intent | None:
     """One request in the English grammar or the phrase tables (no repeat split)."""
+    grammar = instant_grammar.match(text, platform, app, page=page) if page else None
+    if grammar is not None and grammar.page == page:
+        return grammar
     alias = _site_intent(text)
     if alias is not None:
         # A verb at the end can turn "Google Maps ..." into a site open.
@@ -581,7 +627,8 @@ def _match_once(
             return data
         first = first or data
     found = found or first
-    grammar = instant_grammar.match(text, platform, app)
+    if not page:
+        grammar = instant_grammar.match(text, platform, app)
     if found is not None and found.kind == "open" and (grammar or instant_grammar.match(text, platform, "chrome")):
         # An exact shortcut like "open an incognito window" is not an app name.
         return grammar
@@ -785,7 +832,13 @@ def _open_intent(lang: str, arg: str) -> Intent | None:
         return Intent("open", text=url, lang=lang)
     if found.known:
         return Intent("open", text=found.known, lang=lang)
-    if lang in _KNOWN_OPEN_ONLY or found.tasky or len(name) > MAX_OPEN_CHARS or len(name.split()) > 3:
+    if (
+        lang in _KNOWN_OPEN_ONLY
+        or found.tasky
+        or len(name) > MAX_OPEN_CHARS
+        or len(name.split()) > 3
+        or (lang == "ru" and name.casefold().replace("ё", "е") in _VIDEO_ORDINALS)
+    ):
         return None
     if _LATIN_NAME.match(name):
         # Latin letters: the English rules ("open Chrome" in any language).
@@ -953,6 +1006,8 @@ def _match_en(
             or _ARTICLE.match(name)
             or _TASKY.search(name)
             or name.lower() in {"tab", "window", "it", "this", "that", "up", "a new tab", "new tab"}
+            or key in _VIDEO_ORDINALS
+            or (key.endswith(" one") and key.removesuffix(" one") in _VIDEO_ORDINALS)
         ):
             return None
         if verb == "open":
@@ -1068,6 +1123,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return [f"scroll {x} {y} {_scaled(intent.dx, intent.scale)} {_scaled(intent.dy, intent.scale)}"]
     if k == "press":
         return ["press " + "+".join(intent.keys)] * intent.count
+    if k == "keys":
+        return [f"press {combo}" for combo in intent.combos]
     if k == "volume":
         # The Windows volume keys move the level 2% each: down to 0, then up to the level.
         return ["press volumedown"] * 50 + ["press volumeup"] * round(intent.count / 2)

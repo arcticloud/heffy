@@ -1,6 +1,16 @@
 {
   "lang": "pt",
   "everyday": {
+    "youtube_play_pause": ["pausa", "(pausa|pausar|pare|continua|continue) o vídeo", "(reproduzir|continuar|retomar)"],
+    "youtube_fullscreen": ["(tela cheia|ecrã inteiro)", "coloca o vídeo em (tela cheia|ecrã inteiro)", "(sai|sair) (da tela cheia|do ecrã inteiro)"],
+    "youtube_captions": ["legendas", "(ativa|desativa|liga|desliga|mostra) as legendas"],
+    "youtube_theater": ["modo (teatro|cinema)", "(ativa|desativa) o modo (teatro|cinema)"],
+    "youtube_miniplayer": ["mini player", "miniplayer", "(abre|fecha|ativa) o (mini player|miniplayer)"],
+    "youtube_next": ["próximo vídeo", "vídeo seguinte", "(vai|passa) para o próximo vídeo"],
+    "youtube_previous": ["vídeo anterior", "(volta|vai) para o vídeo anterior"],
+    "youtube_restart": ["do (início|começo)", "(coloca|põe) o vídeo do (início|começo)", "reinicia o vídeo"],
+    "youtube_faster": ["mais rápido", "acelera o vídeo"],
+    "youtube_slower": ["mais (devagar|lento)", "(desacelera|abranda) o vídeo"],
     "new_tab": ["[(abra|abre|abrir)] [uma] (nova aba|aba nova|nova guia)", "[(abra|abre|abrir)] [um] (novo separador|separador novo)"],
     "close_tab": ["(fecha|feche|fechar) [esta |a ](aba|guia)", "fecha o separador"],
     "reopen_tab": ["(reabre|reabra|reabrir) a (aba|guia) fechada", "recupera a última aba fechada"],

@@ -37,6 +37,8 @@ API keys live in Windows Credential Manager under `dev.heffy.app`. Heffy checks 
 
 The name detector runs locally. It keeps only a short audio buffer before it hears the name. Settings, history and logs stay on your PC. History can include request titles and answers. It records typed actions by character count.
 
+When you say a command in your own words, Heffy remembers those words on this PC, so that next time it acts at once. It does this only while Memory is on, and clearing Memory deletes them.
+
 Depending on the providers you choose, your voice, requests, screenshots and the names of controls can leave the PC. "Keep it on this PC" runs the vision and speech models locally after downloading them. Update checks and model downloads contact their hosts.
 
 Heffy blacks out password fields Windows identifies through UI Automation. If it cannot safely check the focused field, it holds the screenshot. Custom fields may be missed, and a new password field in an unchanged background window can show until the next scan, up to five seconds later.

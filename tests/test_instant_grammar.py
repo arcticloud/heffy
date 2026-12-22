@@ -18,6 +18,7 @@ def test_every_template_expands_to_one_shortcut():
     seen = {}
     for row in rows:
         total = 0
+        page = row.get("page")
         app = {
             "any": None,
             "browser": "chrome.exe",
@@ -35,7 +36,9 @@ def test_every_template_expands_to_one_shortcut():
         for lang in instant_lang.LANGS:
             language = instant_lang.load(lang)
             templates = row.get(lang) or language.everyday.get(row["id"], ())
-            if lang in ("ru", "en"):
+            if page is not None:
+                assert (3 if lang in ("ru", "en") else 1) <= len(templates) <= 8
+            elif lang in ("ru", "en"):
                 assert 2 <= len(templates) <= 6
             elif row["id"] == "type_text":
                 assert not templates
@@ -49,11 +52,11 @@ def test_every_template_expands_to_one_shortcut():
                     phrase = phrase.strip().replace("{x}", "Hello" if lang == "en" else "Привет")
                     key, _ = instant_lang.fold(phrase, language)
                     assert key
-                    assert seen.setdefault(key, row["id"]) == row["id"]
+                    assert seen.setdefault((page, key), row["id"]) == row["id"]
                     if lang in ("ru", "en"):
                         total += 1
                     for platform, keys in row.get("keys", {"windows": None}).items():
-                        intent = instant_grammar.match(phrase, platform, app)
+                        intent = instant_grammar.match(phrase, platform, app, page=page)
                         assert intent is not None and intent.rule == row["id"], phrase
                         line = instant.plan(intent, 100, 100)[0]
                         assert parse_line(line).verb == intent.kind
@@ -61,10 +64,15 @@ def test_every_template_expands_to_one_shortcut():
                             assert line == f"press {keys}"
                         else:
                             assert intent.text in ("Hello", "Привет")
-                    assert instant_grammar.wake_allowed(row["id"], app) == row["wake"]
+                    assert instant_grammar.wake_allowed(row["id"], app, page=page) == row["wake"]
+                    if page is not None:
+                        general = instant_grammar.match(phrase, "windows", app)
+                        assert general is None or general.page is None
+                        assert not instant_grammar.wake_allowed(row["id"], app)
                     for other_app in wrong:
-                        assert instant_grammar.match(phrase, "windows", other_app) is None
-                        assert not instant_grammar.wake_allowed(row["id"], other_app)
+                        other = instant_grammar.match(phrase, "windows", other_app, page=page)
+                        assert other is None or (page is not None and other.page is None)
+                        assert not instant_grammar.wake_allowed(row["id"], other_app, page=page)
                     if "keys" in row and "macos" not in row["keys"]:
                         assert instant_grammar.match(phrase, "macos", app) is None
         # Both languages now have more ways to ask for the bottom of a page.
@@ -100,6 +108,23 @@ def test_duplicate_everyday_phrase_is_refused(monkeypatch):
     instant_grammar._load.cache_clear()
     try:
         with pytest.raises(ValueError, match="es:.*copiar"):
+            instant_grammar._load()
+    finally:
+        instant_grammar._load.cache_clear()
+
+
+def test_duplicate_player_phrase_is_refused(monkeypatch):
+    original = instant_lang.load
+
+    def load(code):
+        lang = original(code)
+        everyday = {"youtube_fullscreen": ("pantalla",), "youtube_next": ("pantalla",)}
+        return replace(lang, everyday=everyday) if code == "es" else lang
+
+    monkeypatch.setattr(instant_lang, "load", load)
+    instant_grammar._load.cache_clear()
+    try:
+        with pytest.raises(ValueError, match="es:.*pantalla"):
             instant_grammar._load()
     finally:
         instant_grammar._load.cache_clear()

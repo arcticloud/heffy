@@ -423,9 +423,7 @@ def parse_line(
             return Command("system", {"action": "lock"}, raw, index)
         level = re.fullmatch(r"brightness\s+([+-]?[0-9]{1,3})", rest)
         if level and abs(n := int(level[1])) <= 100:
-            return Command(
-                "system", {"action": "brightness", "level": n, "relative": level[1][0] in "+-"}, raw, index
-            )
+            return Command("system", {"action": "brightness", "level": n, "relative": level[1][0] in "+-"}, raw, index)
         return bad("system needs lock or brightness with a level from 0 to 100 or a signed change")
 
     if verb == "ink":

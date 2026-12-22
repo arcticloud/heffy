@@ -396,7 +396,12 @@ class EarlyActing:
             return
         app = self.input_app()
         intent = instant.match(
-            candidate, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
+            candidate,
+            last_scroll=self.instant_scroll(),
+            now=self.clock.now(),
+            platform=self.platform,
+            app=app,
+            page=self.input_page(),
         )
         if wake and self.launch_request(candidate) and not self.launch_direct():
             return  # an older client asks "Heard: open X?" first, as for the whole request
@@ -711,7 +716,12 @@ class EarlyActing:
     def _instant_command(self, said: str):
         app = self.input_app()
         return instant.match(
-            said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
+            said,
+            last_scroll=self.instant_scroll(),
+            now=self.clock.now(),
+            platform=self.platform,
+            app=app,
+            page=self.input_page(),
         )
 
     def _open_target_changed(self, act: EarlyAct, text: str, rest: str) -> bool:
@@ -720,7 +730,12 @@ class EarlyActing:
 
         def target(said: str):
             intent = instant.match(
-                said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
+                said,
+                last_scroll=self.instant_scroll(),
+                now=self.clock.now(),
+                platform=self.platform,
+                app=app,
+                page=self.input_page(),
             )
             if intent is None or intent.kind != "open":
                 return None

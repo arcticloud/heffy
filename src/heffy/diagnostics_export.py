@@ -44,6 +44,7 @@ _PRIVATE_NAMES = frozenset(
         "memory.json.bad",
         "app-notes.json",
         "app-notes.json.bad",
+        "learned-words.json",
         "tasks.sqlite",
         "tasks.sqlite-journal",
         "tasks.sqlite-wal",

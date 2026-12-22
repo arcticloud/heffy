@@ -1306,6 +1306,7 @@ class WakeListening:
                 now=self.clock.now(),
                 platform=self.platform,
                 app=app,
+                page=self.input_page(),
             )
         except Exception:
             intent = None
