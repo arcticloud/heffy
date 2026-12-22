@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use heffy_client_core::driver::{Inbound, OwnerSource};
 use heffy_client_core::open::OpenKind;
 use heffy_client_core::protocol::{
-    ClockReport, LabelUpdated, NackScope, Point, Say, SayKind, SessionCreated, TaskUpdated, WakeDetected, WakeEnded,
-    WakeSensitivity, WakeState, WireCommand,
+    ClockReport, LabelUpdated, NackScope, Point, Say, SayKind, SessionCreated, TalkState, TaskUpdated, WakeDetected,
+    WakeEnded, WakeSensitivity, WakeState, WireCommand,
 };
 use heffy_client_core::session::{ConfirmAsk, SessionEvent};
 use serde_json::json;
@@ -2925,7 +2925,221 @@ fn wake_start(word: &str) -> Inbound {
     Inbound::WakeStart {
         words: vec![word.into()],
         sensitivity: WakeSensitivity::Normal,
+        talk_idle_s: Some(30),
     }
+}
+
+fn talk_state(open: bool, left_s: f64, reason: &str) -> SessionEvent {
+    SessionEvent::TalkState(TalkState {
+        open,
+        idle_s: 30,
+        left_s,
+        reason: reason.into(),
+    })
+}
+
+#[test]
+fn an_open_conversation_stays_listening_between_tasks() {
+    use crate::overlay::model::Model;
+    let mut h = Harness::listening_for_name(wake_on());
+    let mut model = Model::new();
+    let pointer = Default::default();
+    h.event(SessionEvent::WakeDetected(WakeDetected {
+        word: "Heffy".into(),
+        at: 1.0,
+        follow: false,
+    }));
+    h.event(talk_state(true, 30.0, "opened"));
+    h.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
+    assert_eq!(h.ctl.view().buddy, BuddyState::Listening);
+    assert!(h.ctl.view().wake.talk_open);
+    assert_eq!(h.ctl.view().wake.talk_left_s, 30);
+    for cmd in h.overlay() {
+        model.apply(cmd, 1.0, pointer, 1.0);
+    }
+    assert!(model.top_visible(1.0));
+    assert_eq!(model.top_shown_state(), BuddyState::Listening);
+
+    h.event(task(1, "active", "open Notepad"));
+    assert_eq!(h.ctl.view().buddy, BuddyState::Thinking);
+    for cmd in h.overlay() {
+        model.apply(cmd, 2.0, pointer, 1.0);
+    }
+    assert_eq!(model.top_shown_state(), BuddyState::Thinking);
+    assert!(model.top_visible(5.0));
+    h.event(SessionEvent::Label(LabelUpdated {
+        label: "Working".into(),
+        detail: None,
+    }));
+    h.event(talk_state(true, 30.0, "heard"));
+    assert_eq!(h.ctl.view().buddy, BuddyState::Working);
+    h.event(task(1, "done", "open Notepad"));
+    assert_eq!(h.ctl.view().buddy, BuddyState::Listening);
+    for cmd in h.overlay() {
+        model.apply(cmd, 6.0, pointer, 1.0);
+    }
+    assert!(model.top_visible(10.0));
+    assert_eq!(model.top_shown_label(), "Listening");
+}
+
+#[test]
+fn a_follow_detection_reports_sound_once_without_interrupting_speech() {
+    let mut h = Harness::listening_for_name(wake_on());
+    h.event(talk_state(true, 30.0, "opened"));
+    h.sent();
+    let (stops, chimes) = {
+        let r = h.rec.borrow();
+        (r.speech_stops, r.chimes)
+    };
+    // The command may have been heard before the previous task spoke.
+    h.rec.borrow_mut().speaking = true;
+    h.ctl.tick();
+    h.event(SessionEvent::WakeDetected(WakeDetected {
+        word: "Heffy".into(),
+        at: 2.0,
+        follow: true,
+    }));
+    assert!(h.ctl.view().wake.heard);
+    h.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
+    h.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
+    assert_eq!(
+        h.sent().iter().filter(|m| matches!(m, Inbound::WakeSound(_))).count(),
+        1
+    );
+    assert_eq!(h.rec.borrow().speech_stops, stops);
+    assert_eq!(h.rec.borrow().chimes, chimes);
+    assert!(h.ctl.view().wake.talk_open && !h.ctl.view().wake.heard);
+}
+
+#[test]
+fn a_silent_conversation_shows_the_closing_message_for_three_seconds() {
+    use crate::overlay::model::Model;
+    let mut h = Harness::listening_for_name(wake_on());
+    let mut model = Model::new();
+    let p = Default::default();
+    h.event(talk_state(true, 2.0, "opened"));
+    for cmd in h.overlay() {
+        model.apply(cmd, 1.0, p, 1.0);
+    }
+    h.event(talk_state(false, 0.0, "silence"));
+    assert!(!h.ctl.view().wake.talk_open);
+    assert_eq!(h.ctl.view().wake.talk_left_s, 0);
+    for cmd in h.overlay() {
+        model.apply(cmd, 2.0, p, 1.0);
+    }
+    assert_eq!(model.top_shown_label(), "Stopped listening. Say Heffy.");
+    assert!(model.top_visible(4.9));
+    model.advance(p, 1.0, 5.01);
+    assert!(!model.top_visible(5.01));
+    assert_eq!(model.state, BuddyState::Idle);
+    assert!(model.label.is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(3050));
+    h.ctl.tick();
+    assert_eq!(h.ctl.view().buddy, BuddyState::Idle);
+    assert!(h.overlay().contains(&OverlayCmd::State {
+        state: BuddyState::Idle,
+        text: None
+    }));
+}
+
+#[test]
+fn talk_duration_is_sealed_and_restarts_the_detector() {
+    let mut h = Harness::listening_for_name(wake_on());
+    h.event(talk_state(true, 30.0, "opened"));
+    let mut s = h.ctl.settings().clone();
+    s.talk_idle_s = 60;
+    assert_eq!(weakens_safety(h.ctl.settings(), &s), None);
+    h.act(UiAction::SaveSettings { settings: s.clone() });
+    let sent = h.sent();
+    assert!(sent.contains(&Inbound::WakeStop));
+    assert!(sent.contains(&Inbound::WakeStart {
+        words: vec!["Heffy".into()],
+        sensitivity: WakeSensitivity::Normal,
+        talk_idle_s: Some(60)
+    }));
+    assert!(!h.ctl.view().wake.talk_open);
+    assert_eq!(sealed_safety(&h.rec).talk_idle_s, 60);
+    h.brain_listens("Heffy");
+    s.talk_idle_s = 11;
+    h.act(UiAction::SaveSettings { settings: s });
+    assert_eq!(h.ctl.settings().talk_idle_s, 30);
+    assert!(h.sent().contains(&wake_start("Heffy")));
+    h.brain_listens("Heffy");
+    let mut s = h.ctl.settings().clone();
+    s.talk_idle_s = 0;
+    h.act(UiAction::SaveSettings { settings: s });
+    assert!(h.sent().contains(&Inbound::WakeStart {
+        words: vec!["Heffy".into()],
+        sensitivity: WakeSensitivity::Normal,
+        talk_idle_s: Some(0),
+    }));
+    h.brain_listens("Heffy");
+    h.event(talk_state(true, 30.0, "opened"));
+    assert!(!h.ctl.view().wake.talk_open);
+}
+
+#[test]
+fn an_older_sealed_record_defaults_to_thirty_seconds() {
+    let s = wake_on();
+    let mut old = serde_json::to_value(crate::seal::Safety::of(&s)).unwrap();
+    old.as_object_mut().unwrap().remove("talk_idle_s");
+    let copy = crate::seal::decode_copy(&old.to_string()).unwrap();
+    assert_eq!(copy.talk_idle_s, 30);
+    assert_eq!(copy.apply(&s).talk_idle_s, 30);
+    assert_eq!(
+        crate::seal::start(&s, true, crate::seal::Stored::Found(old.to_string())),
+        crate::seal::Start::Use {
+            settings: s,
+            write: false,
+            notice: None
+        }
+    );
+    for bad in [json!(1), json!(121), json!(-1), json!("bad"), json!(null)] {
+        let mut settings = serde_json::to_value(Settings::default()).unwrap();
+        settings["talk_idle_s"] = bad;
+        assert_eq!(serde_json::from_value::<Settings>(settings).unwrap().talk_idle_s, 30);
+    }
+}
+
+#[test]
+fn open_conversations_clear_on_lock_disconnect_and_timeout() {
+    let mut h = Harness::listening_for_name(wake_on());
+    h.event(talk_state(true, 30.0, "opened"));
+    h.rec.borrow_mut().away = true;
+    h.ctl.tick();
+    assert!(!h.ctl.view().wake.talk_open);
+    assert_eq!(h.ctl.view().buddy, BuddyState::Idle);
+
+    h.rec.borrow_mut().away = false;
+    h.ctl.tick();
+    h.brain_listens("Heffy");
+    h.event(talk_state(true, 0.0, "opened"));
+    std::thread::sleep(std::time::Duration::from_millis(5050));
+    h.ctl.tick();
+    assert!(!h.ctl.view().wake.talk_open);
+    assert_eq!(h.ctl.view().buddy, BuddyState::Idle);
+
+    h.event(talk_state(true, 30.0, "opened"));
+    h.event(SessionEvent::Disconnected {
+        reason: "gone".into(),
+        retry_in: None,
+    });
+    assert!(!h.ctl.view().wake.talk_open);
+}
+
+#[test]
+fn the_conversation_closing_message_uses_the_last_requests_language() {
+    let mut h = Harness::listening_for_name(wake_on());
+    h.event(talk_state(true, 30.0, "opened"));
+    h.event(task(1, "active", "открой блокнот"));
+    h.event(task(1, "done", "открой блокнот"));
+    h.event(talk_state(true, 30.0, "heard"));
+    h.overlay();
+    h.event(talk_state(false, 0.0, "silence"));
+    assert!(h.overlay().contains(&OverlayCmd::State {
+        state: BuddyState::Idle,
+        text: Some("Больше не слушаю. Скажите «Хеффи».".into()),
+    }));
 }
 
 impl Harness {
@@ -3047,6 +3261,7 @@ fn the_name_heard_listens_like_the_talk_key_then_thinks() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     assert_eq!(h.rec.borrow().speech_stops, stops + 1, "Heffy goes quiet");
     assert_eq!(h.rec.borrow().chimes, 1, "the soft sound is on by default");
@@ -3073,6 +3288,7 @@ fn the_name_heard_listens_like_the_talk_key_then_thinks() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 2.0,
+        follow: false,
     }));
     h.event(SessionEvent::WakeEnded(WakeEnded { heard: false }));
     assert_eq!(h.rec.borrow().chimes, 1);
@@ -3371,6 +3587,7 @@ fn a_request_ending_while_muted_gets_no_sound_report() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     h.rec.borrow_mut().speaking = true;
     h.ctl.tick();
@@ -3394,6 +3611,7 @@ fn no_listening_while_windows_is_locked() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     h.sent();
     let stops = h.rec.borrow().mic_stops;
@@ -3429,6 +3647,7 @@ fn a_request_the_brain_never_ends_does_not_stick() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     assert!(h.ctl.view().wake.heard);
     h.sent();
@@ -3447,6 +3666,7 @@ fn a_request_the_brain_never_ends_does_not_stick() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 9.0,
+        follow: false,
     }));
     assert!(h.ctl.view().wake.heard, "the name is heard again");
 }
@@ -3463,6 +3683,7 @@ fn heffys_voice_is_muted_while_a_request_is_said_too() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     h.sent();
     h.chunk(1);
@@ -3641,6 +3862,7 @@ impl Harness {
         self.event(SessionEvent::WakeDetected(WakeDetected {
             word: "Heffy".into(),
             at: 1.0,
+            follow: false,
         }));
         self.sent();
         self.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
@@ -3667,6 +3889,7 @@ fn a_heard_request_says_whether_this_computer_played_sound() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     h.sent();
     h.event(SessionEvent::WakeEnded(WakeEnded { heard: false }));
@@ -3693,6 +3916,7 @@ fn heffys_own_chime_is_not_counted_as_playing() {
         h.event(SessionEvent::WakeDetected(WakeDetected {
             word: "Heffy".into(),
             at: 1.0,
+            follow: false,
         }));
         h.sent();
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -3729,6 +3953,7 @@ fn heffys_own_voice_while_muted_is_not_counted_as_playing() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     assert!(!h.ctl.view().wake.heard);
     // Heffy is quiet again (and the reply's mute ran out): the playing
@@ -3740,6 +3965,7 @@ fn heffys_own_voice_while_muted_is_not_counted_as_playing() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     h.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
     let sent = h.sent();
@@ -4097,6 +4323,7 @@ fn wake_events_act_only_on_the_apps_own_stream_and_never_clear_a_stop() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     h.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
     assert!(h.sent().is_empty(), "no resume, no sound report");
@@ -4138,11 +4365,13 @@ fn wake_events_act_only_on_the_apps_own_stream_and_never_clear_a_stop() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     assert!(!h.ctl.view().wake.heard);
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "jarvis".into(),
         at: 1.0,
+        follow: false,
     }));
     assert!(h.ctl.view().wake.heard);
 }
@@ -5662,6 +5891,7 @@ fn every_way_a_request_is_dropped_ends_on_screen_with_the_reason() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     assert_eq!(h.ctl.view().buddy, BuddyState::Listening);
     h.event(SessionEvent::Disconnected {
@@ -5675,6 +5905,7 @@ fn every_way_a_request_is_dropped_ends_on_screen_with_the_reason() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     h.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
     assert_eq!(h.ctl.view().buddy, BuddyState::Thinking);
@@ -7388,6 +7619,7 @@ fn a_heard_name_test_starts_nothing() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     h.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
     h.event(test_result(true));
@@ -7487,6 +7719,7 @@ fn the_name_test_and_the_other_microphone_users_refuse_each_other() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     assert!(h.ctl.view().wake.heard);
     h.act(real_test_click());
@@ -8475,6 +8708,7 @@ fn a_filler_round_with_nothing_real_returns_the_buddy_to_listening() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     assert_eq!(h.ctl.view().buddy, BuddyState::Listening);
     assert!(h.ctl.view().wake.heard);
@@ -8485,6 +8719,7 @@ fn a_filler_round_with_nothing_real_returns_the_buddy_to_listening() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 2.0,
+        follow: false,
     }));
     assert!(h.ctl.view().wake.heard);
 }
@@ -9184,6 +9419,7 @@ fn a_push_to_talk_that_heard_nothing_ends_quietly() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     assert!(h.ctl.view().wake.heard);
     h.event(SessionEvent::WakeEnded(WakeEnded { heard: true }));
@@ -10647,6 +10883,7 @@ fn the_chime_and_a_sound_right_behind_it_are_both_left_out() {
     h.event(SessionEvent::WakeDetected(WakeDetected {
         word: "Heffy".into(),
         at: 1.0,
+        follow: false,
     }));
     h.sent();
     let (c_at, c_len) = h.rec.borrow().chime_heard.expect("the chime played");
