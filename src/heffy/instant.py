@@ -305,7 +305,7 @@ class InstantError(ValueError):
 @dataclass(frozen=True)
 class Intent:
     # open | scroll | press | click | press_named | skip_ad | nth_video | type | repeat | label | screenshot
-    # | help | routines | save_hint | run | keys | volume | clock | date
+    # | help | routines | save_hint | run | keys | volume | clock | date | system
     kind: str
     text: str = ""  # open, press_named: the name; type, label: the text; run: what follows the verb
     keys: tuple[str, ...] = ()
@@ -420,7 +420,7 @@ def _read(text: str, **where) -> tuple[str, Intent | None]:
             return plain, short
     if found is None:
         found = _match_repeated_open(text, platform=where.get("platform"), app=where.get("app"))
-    return text, found or _press_named(text)
+    return text, found or _press_named(text) or (_press_named(plain) if plain is not None else None)
 
 
 def _video_request(text: str) -> Intent | None:
@@ -1105,6 +1105,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
     (the pointer then does not jump), else at the frame centre. A click
     needs the pointer.
     """
+    if intent.kind == "system":
+        return [f"system {intent.text}"]
     if width <= 0 or height <= 0:
         raise InstantError("no screen frame yet")
     if pointer is not None and not (0 <= pointer[0] < width and 0 <= pointer[1] < height):

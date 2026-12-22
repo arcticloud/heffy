@@ -68,6 +68,11 @@
     "volume_up": ["lautstärke (erhöhen|rauf)", "lauter [machen]"],
     "volume_down": ["lautstärke (senken|runter)", "leiser [machen]"],
     "mute": ["ton aus", "stumm schalten"],
+    "brightness_up": ["heller", "(mach|mache) (es|den bildschirm) heller", "helligkeit (erhöhen|hoch|rauf)", "(erhöh|erhöhe) die helligkeit"],
+    "brightness_down": ["dunkler", "(mach|mache) (es|den bildschirm) dunkler", "helligkeit (senken|verringern|runter)", "(senk|senke|verringere) die helligkeit"],
+    "brightness_max": ["(maximale|volle) helligkeit", "helligkeit auf maximum"],
+    "brightness_min": ["minimale helligkeit", "helligkeit auf minimum"],
+    "lock_computer": ["(computer|rechner|pc|laptop|bildschirm) sperren", "(sperr|sperre) (den|meinen) (computer|rechner|pc|laptop|bildschirm)"],
     "play_pause": ["wiedergabe (pausieren|fortsetzen)", "musik (pausieren|fortsetzen)"],
     "next_track": ["nächster (titel|track|song)", "nächstes lied"],
     "prev_track": ["vorheriger (titel|track|song)", "vorheriges lied"],
@@ -299,6 +304,10 @@
     "save_hint": "Routinen werden nur im Heffy-Fenster gespeichert und gelöscht: Tippe dort „save last 2 as NAME“ oder „delete routine NAME“. Per Stimme kannst du sie starten: „starte die routine NAME“.",
     "blank": "deine Wörter",
     "routine_unknown": "Es gibt keine Routine „{name}“. Sag „meine Routinen“, um die Liste zu hören.",
-    "routine_needs_words": "„{name}“ tippt die Wörter, die du dazusagst: sag „führe {name} mit … aus“."
+    "routine_needs_words": "„{name}“ tippt die Wörter, die du dazusagst: sag „führe {name} mit … aus“.",
+    "locking": "Ich sperre.",
+    "lock_failed": "Windows hat den Computer nicht gesperrt. Drück Win+L.",
+    "brightness_unsupported": "Bei diesem Monitor können Programme die Helligkeit nicht ändern.",
+    "brightness_failed": "Der Bildschirm hat die neue Helligkeit nicht übernommen. Sag es noch einmal."
   }
 }

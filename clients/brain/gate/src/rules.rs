@@ -415,6 +415,13 @@ impl Rules {
 
     /// Rules 1 and 2: hard deny and always-confirm, or None.
     pub fn rule_check(&self, cmd: &Command, held: &[String]) -> Option<Verdict> {
+        if cmd.verb == "system" {
+            // A line of a model: Heffy's own instant requests are not judged here.
+            return Some(Verdict::new(
+                Action::Deny,
+                "system commands are only for Heffy's own instant requests on Windows",
+            ));
+        }
         if TEXT_VERBS.contains(&cmd.verb.as_str()) {
             let text = cmd.text.as_deref().unwrap_or("");
             if let Some(v) = self.text_rules(text) {

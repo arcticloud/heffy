@@ -5,12 +5,16 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
+use std::time::Instant;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Focused, Frame, Input};
+use crate::backend::{Accessibility, AxAction, Backends, Capture, Focused, Frame, Input, SYSTEM_TIMEOUT, SystemWork};
 use crate::open::{OpenOutcome, OpenRequest};
 use crate::plan::{Held, PlannedEvent};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
-use crate::protocol::{AxElement, DisplayInfo, Mode};
+use crate::protocol::{AxElement, DisplayInfo, Mode, SystemAction};
 
 /// 1280x800 JPEG: white, a blue button-sized block in the middle.
 pub const FIXTURE_JPEG: &[u8] = include_bytes!("../fixtures/frame.jpg");
@@ -141,11 +145,33 @@ pub type FakeOpener = Rc<RefCell<Option<Box<dyn FnMut(&OpenRequest) -> Result<Op
 /// What the fake opened: text, mode and the target's name.
 pub type FakeOpened = Rc<RefCell<Vec<(String, Mode, Option<String>)>>>;
 
+/// What the fake does with `system` lines (lock, brightness).
+#[derive(Default)]
+pub struct FakeSystem {
+    /// What the OS answers; None: it never does.
+    pub answer: Option<Result<(), String>>,
+    pub asked: Vec<SystemAction>,
+    /// Set when the session gave up on the last one asked.
+    pub cancelled: Arc<AtomicBool>,
+    unanswered: Vec<mpsc::Sender<Result<(), String>>>,
+}
+
+impl FakeSystem {
+    pub fn new(answer: Option<Result<(), String>>) -> FakeSystem {
+        FakeSystem {
+            answer,
+            ..Default::default()
+        }
+    }
+}
+
 /// Records what would be posted and what the agent would hold. `fail_after`
 /// makes the next post stop after that many events, like a SendInput call
 /// that Windows cuts short; the fake then releases, as a real backend must.
 #[derive(Default)]
 pub struct FakeInput {
+    /// None: this computer runs no `system` lines.
+    pub system: Rc<RefCell<Option<FakeSystem>>>,
     pub posted: Rc<RefCell<Vec<(Mode, PlannedEvent)>>>,
     pub held: Rc<RefCell<Held>>,
     /// Every release, with what it let go of.
@@ -156,6 +182,25 @@ pub struct FakeInput {
 }
 
 impl Input for FakeInput {
+    fn can_run_system(&self) -> bool {
+        self.system.borrow().is_some()
+    }
+    fn start_system(&mut self, action: SystemAction) -> Result<SystemWork, String> {
+        let mut system = self.system.borrow_mut();
+        let system = system.as_mut().ok_or("system_unsupported")?;
+        system.asked.push(action);
+        system.cancelled = Arc::default();
+        let (send, reply) = mpsc::channel();
+        match &system.answer {
+            Some(answer) => drop(send.send(answer.clone())),
+            None => system.unanswered.push(send),
+        }
+        Ok(SystemWork::new(
+            reply,
+            system.cancelled.clone(),
+            Instant::now() + SYSTEM_TIMEOUT,
+        ))
+    }
     fn can_open(&self) -> bool {
         self.opener.borrow().is_some()
     }
@@ -254,6 +299,7 @@ pub struct FakeHandles {
     pub points: Rc<RefCell<bool>>,
     pub opener: FakeOpener,
     pub opened: FakeOpened,
+    pub system: Rc<RefCell<Option<FakeSystem>>>,
     /// What the fake capture reports as the pointer (None: no state of its own).
     pub pointer: Rc<RefCell<Option<[f64; 2]>>>,
 }
@@ -291,6 +337,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         under_reads: ax.under_reads.clone(),
         points: ax.points.clone(),
         opener: input.opener.clone(),
+        system: input.system.clone(),
         opened: input.opened.clone(),
         pointer: capture.pointer.clone(),
     };

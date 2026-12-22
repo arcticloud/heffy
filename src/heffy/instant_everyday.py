@@ -1,4 +1,4 @@
-"""Everyday phrases Heffy answers or runs itself: the time, the date and the volume level.
+"""Everyday phrases Heffy answers or runs itself.
 
 The time and the date are answered as a `say` line in the language of the
 question (Russian or English), with the month and weekday names from the
@@ -143,6 +143,11 @@ _RU_VOLUME = re.compile(rf"^(?:{_RU_VERBS} )?{_RU_NOUN}(?: на)? (?P<level>{_LE
 _RU_VOLUME_VERB = re.compile(rf"^{_RU_VERBS}(?: на)? (?P<level>{_RU_LEVEL_WORDS})(?: ?(?:процентов|процент|%))$")
 _EN_VOLUME = re.compile(rf"^(?:(?:set|turn) )?(?:the )?volume(?: (?:to|at))? (?P<level>{_LEVEL})(?: ?(?:percent|%))?$")
 
+_RU_BRIGHTNESS = re.compile(rf"(?:{_RU_VERBS} )?яркость(?: на)? (?P<level>{_LEVEL}){_RU_SUFFIX}")
+_EN_BRIGHTNESS = re.compile(
+    rf"(?:(?:set|turn) )?(?:the )?(?:screen )?brightness(?: (?:to|at))? (?P<level>{_LEVEL})(?: ?(?:percent|%))?"
+)
+
 _EN_LEAD = ("hey heffy", "ok heffy", "heffy", "please", "can you", "could you")
 _EN_TRAIL = ("please",)
 _RU_LEAD = ("эй хеффи", "эй хэффи", "хеффи", "хэффи", "heffy", "пожалуйста", "слушай", "можешь", "давай")
@@ -239,6 +244,9 @@ def match(text: str, *, platform: str | None = None):
         return Intent("volume", count=100, lang="en") if resolve_platform(platform) == "windows" else None
     if resolve_platform(platform) != "windows":
         return None
+    for lang, rx, words in (("ru", _RU_BRIGHTNESS, _RU_LEVELS), ("en", _EN_BRIGHTNESS, _EN_LEVELS)):
+        if (found := rx.fullmatch(s)) is not None and (n := _level(found["level"], words)) is not None:
+            return Intent("system", text=f"brightness {n}", lang=lang)
     for lang, rx, words in (
         ("ru", _RU_VOLUME, _RU_LEVELS),
         ("ru", _RU_VOLUME_VERB, _RU_LEVELS),

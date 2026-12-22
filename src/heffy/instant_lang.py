@@ -72,7 +72,16 @@ COMMANDS = frozenset(
 )
 ARG_ORDER = ("run_named", "save_hint", "run", "label", "type", "press", "open")
 ARGS = frozenset(ARG_ORDER)
-TEXTS = ("routines_title", "routines_none", "save_hint", "blank")
+TEXTS = (
+    "routines_title",
+    "routines_none",
+    "save_hint",
+    "blank",
+    "locking",
+    "lock_failed",
+    "brightness_unsupported",
+    "brightness_failed",
+)
 MAX_EXPANSIONS = 4096  # per template: a typo in a data file must not hang the brain
 
 # Ends of an utterance that are never part of a command: sentence marks of

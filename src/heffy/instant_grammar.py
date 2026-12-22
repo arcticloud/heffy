@@ -98,9 +98,12 @@ def addresses_recipient(text: str) -> bool:
     return bool(_RECIPIENT.match(folded) or _NAMED_RECIPIENT.match(text))
 
 
-def _press(row: dict, system: str, app: str | None, code: str) -> instant.Intent | None:
+def _press(row: dict, os: str, app: str | None, code: str) -> instant.Intent | None:
     if not _in_target(row, app):
         return None
+    if action := row.get("system"):  # no key does it: the client asks Windows
+        return instant.Intent("system", text=action, lang=code, rule=row["id"]) if os == "windows" else None
+    system = "windows" if os == "linux" else os
     own = row.get("firefox", {}) if (app or "").strip().lower().removesuffix(".exe").endswith("firefox") else {}
     if keys := own.get(system) or row["keys"].get(system):
         count = 5 if row["id"] in ("volume_up", "volume_down") else 1
@@ -120,19 +123,18 @@ def match(text: str, platform: str | None, app: str | None, page: str | None = N
     if not table and not slots:
         return None
     os = resolve_platform(platform)
-    system = "windows" if os == "linux" else os
     if page == "youtube" and instant.is_browser(app):
         for code in instant_lang.LANGS:
             folded, _ = instant_lang.fold(text, instant_lang.load(code))
             if row := table.get((page, code, folded.rstrip(".!… "))):
-                return _press(row, system, app, code)
+                return _press(row, os, app, code)
             if code in instant_player.AMOUNT_LANGS and (intent := instant_player.match(text, code)):
                 return intent
     for code in instant_lang.LANGS:
         folded, where = instant_lang.fold(text, instant_lang.load(code))
         key = folded.rstrip(".!… ")
         if row := table.get((None, code, key)):
-            return _press(row, system, app, code)
+            return _press(row, os, app, code)
         slot = slots.get(code)
         if slot is None:
             continue

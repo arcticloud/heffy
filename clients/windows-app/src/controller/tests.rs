@@ -7244,7 +7244,14 @@ fn the_companion_acts_without_a_point_and_returns_on_stop_or_error() {
         ..accepted()
     });
     h.event(task(1, "active", "Edit a note"));
-    for line in ["press tab", "hold shift", "type \"text\"", "insert", "scroll down"] {
+    for line in [
+        "press tab",
+        "hold shift",
+        "type \"text\"",
+        "insert",
+        "scroll down",
+        "system brightness +10",
+    ] {
         h.event(command(line, line));
         assert_eq!(h.overlay(), [OverlayCmd::Act { ripple: false }]);
     }

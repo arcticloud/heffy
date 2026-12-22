@@ -20,7 +20,7 @@ use crate::links::link_error;
 
 pub const VERBS: &[&str] = &[
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "wait", "inspect", "say", "done",
-    "task", "note", "point", "focus", "open", "ink", "copy",
+    "task", "note", "point", "focus", "open", "ink", "copy", "system",
 ];
 pub const VERB_ALIASES: &[(&str, &str)] = &[
     ("doubleclick", "double"),
@@ -654,6 +654,24 @@ pub fn parse_line(
                 return bad("inspect needs positive W H".into());
             }
             cmd("inspect", args! {"x" => v[0], "y" => v[1], "w" => v[2], "h" => v[3]})
+        }
+        // Heffy's own instant commands only: the gate refuses a model's.
+        "system" => {
+            if rest == "lock" {
+                return cmd("system", args! {"action" => "lock"});
+            }
+            let tail = rest.strip_prefix("brightness")?;
+            let level = strip(tail);
+            let digits = level.strip_prefix(['+', '-']).unwrap_or(level);
+            let told = level.len() < tail.len()
+                && (1..=3).contains(&digits.len())
+                && digits.bytes().all(|b| b.is_ascii_digit());
+            let n: i64 = digits.parse().ok().filter(|n| told && *n <= 100)?;
+            let n = if level.starts_with('-') { -n } else { n };
+            cmd(
+                "system",
+                args! {"action" => "brightness", "level" => n, "relative" => digits.len() < level.len()},
+            )
         }
         "copy" => {
             let Some(v) = nums(&tokens, 4) else {

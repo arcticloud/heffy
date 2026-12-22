@@ -381,7 +381,7 @@ impl FrameGate {
         let Ok(parsed) = crate::lines::parse(line) else {
             return Ok(());
         };
-        if !parsed.posts_input() || matches!(parsed, Line::Release { .. } | Line::Open { .. }) {
+        if !parsed.posts_input() || matches!(parsed, Line::Release { .. } | Line::Open { .. } | Line::System(_)) {
             return Ok(());
         }
         if let Some(why) = &self.held {

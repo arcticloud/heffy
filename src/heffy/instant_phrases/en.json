@@ -56,7 +56,11 @@
     "save_hint": "Routines are saved and deleted only in the Heffy panel: type “save last 2 as NAME” or “delete routine NAME” there. By voice you can run them: “run NAME”.",
     "blank": "the words you add",
     "routine_unknown": "No routine is called “{name}”. Say “routines” to hear the list.",
-    "routine_needs_words": "“{name}” types the words you add: say “run {name} with…” and the words."
+    "routine_needs_words": "“{name}” types the words you add: say “run {name} with…” and the words.",
+    "locking": "Locking.",
+    "lock_failed": "Windows did not lock the computer. Press Win+L.",
+    "brightness_unsupported": "This monitor does not let programs change its brightness.",
+    "brightness_failed": "The screen did not take the new brightness. Say it once more."
   },
   "tasky": [
     "as",

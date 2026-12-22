@@ -68,6 +68,11 @@
     "volume_up": ["(sube|subir|aumenta|aumentar) el volumen", "más volumen"],
     "volume_down": ["(baja|bajar|reduce|reducir) el volumen", "menos volumen"],
     "mute": ["silenciar [el sonido]", "(silencia|quita) el sonido"],
+    "brightness_up": ["más brillo", "(sube|aumenta|subir|aumentar) el brillo", "aclara la pantalla"],
+    "brightness_down": ["menos brillo", "(baja|reduce|bajar|reducir) el brillo", "(oscurece|atenúa) la pantalla"],
+    "brightness_max": ["[pon el ]brillo al máximo", "brillo máximo"],
+    "brightness_min": ["[pon el ]brillo al mínimo", "brillo mínimo"],
+    "lock_computer": ["(bloquea|bloquear) (el ordenador|la computadora|el equipo|el pc|el portátil|la pantalla)", "bloquea mi (ordenador|computadora|pc|portátil)"],
     "play_pause": ["(pausa|reanuda) la (reproducción|música)", "pausa el vídeo"],
     "next_track": ["siguiente (canción|pista)", "pon la siguiente canción"],
     "prev_track": ["(canción|pista) anterior", "pon la canción anterior"],
@@ -273,6 +278,10 @@
     "save_hint": "Las rutinas se guardan y se borran solo en el panel de Heffy: escribe allí “save last 2 as NOMBRE” o “delete routine NOMBRE”. Con la voz puedes ejecutarlas: “ejecuta la rutina NOMBRE”.",
     "blank": "tus palabras",
     "routine_unknown": "No hay ninguna rutina llamada “{name}”. Di “mis rutinas” para oír la lista.",
-    "routine_needs_words": "“{name}” escribe las palabras que añadas: di “ejecuta {name} con…” y las palabras."
+    "routine_needs_words": "“{name}” escribe las palabras que añadas: di “ejecuta {name} con…” y las palabras.",
+    "locking": "Bloqueando.",
+    "lock_failed": "Windows no bloqueó el ordenador. Pulsa Win+L.",
+    "brightness_unsupported": "Este monitor no deja que los programas cambien su brillo.",
+    "brightness_failed": "La pantalla no aceptó el nuevo brillo. Dilo otra vez."
   }
 }
