@@ -40,6 +40,8 @@ python -m pytest -p no:cacheprovider
 cargo test --locked --manifest-path clients/Cargo.toml -p heffy-app -p heffy-windows
 ```
 
+Heffy does not work as administrator. In an administrator terminal, start the tests with ordinary rights: `python scripts/run_as_user.py python -m pytest -p no:cacheprovider`.
+
 Use the [Windows test stand](docs/testing/windows-stand.md) to test the installer, voice and desktop on a clean Windows machine. The Tests section of the [Windows client README](clients/windows/README.md) lists the automated targets and desktop fixture tests.
 
 Keep Win32 calls behind platform checks. Test event encoding with a fake dispatcher, use synthetic frames, and bind local test servers to loopback only. The Swift app builds on macOS only.
