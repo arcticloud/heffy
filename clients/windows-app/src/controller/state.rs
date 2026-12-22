@@ -4546,9 +4546,11 @@ impl Controller {
             SessionEvent::Command { cmd, at, .. } => {
                 self.trace(format!("command:{}", cmd.cmd_id));
                 let verb = cmd.line.split_whitespace().next().unwrap_or_default();
+                // A previewed command posts nothing: the mascot stays home.
+                let acts = cmd.launch == Some(true) || !matches!(self.session_mode.as_str(), "dry-run" | "guide");
                 if let Some([x, y]) = at {
                     self.overlay(OverlayCmd::Point { x, y });
-                } else if matches!(verb, "open" | "press" | "hold" | "type" | "insert" | "scroll") {
+                } else if acts && matches!(verb, "open" | "press" | "hold" | "type" | "insert" | "scroll") {
                     self.overlay(OverlayCmd::Act { ripple: verb == "open" });
                 }
                 if verb == "clear" || cmd.line.trim() == "ink clear" {

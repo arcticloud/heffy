@@ -7142,6 +7142,32 @@ fn the_companion_acts_without_a_point_and_returns_on_stop_or_error() {
     assert!(h.overlay().contains(&OverlayCmd::Rest { follow: false }));
 }
 
+#[test]
+fn a_previewed_command_does_not_fly_the_companion_out() {
+    for mode in ["dry-run", "guide"] {
+        let mut h = Harness::connected(Settings {
+            mode: mode.into(),
+            ..accepted()
+        });
+        h.event(task(1, "active", "Edit a note"));
+        h.overlay();
+        for line in ["press tab", "type \"text\"", "scroll down", "open Mail"] {
+            h.event(command(line, line));
+            let shown = h.overlay();
+            assert!(
+                !shown.iter().any(|c| matches!(c, OverlayCmd::Act { .. })),
+                "{mode} {line}: {shown:?}"
+            );
+        }
+        let mut launch = command("launch", "open Mail");
+        if let SessionEvent::Command { cmd, .. } = &mut launch {
+            cmd.launch = Some(true);
+        }
+        h.event(launch);
+        assert_eq!(h.overlay(), [OverlayCmd::Act { ripple: true }], "{mode}");
+    }
+}
+
 /// The owner's first run: "open Microsoft Edge" in "Do it for me" opens it,
 /// says so, offers to work inside it, and History says no model was used.
 #[test]
