@@ -369,7 +369,7 @@ class Config:
     max_seconds: float = 300.0
     max_tokens: int = 1800
     frames_per_turn: int = 1
-    app_response_timeout_s: float = 1.5
+    app_response_timeout_s: float = 0.7
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
 
     # safety
