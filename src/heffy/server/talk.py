@@ -53,6 +53,7 @@ from ..audio.partials import PartialTicker, partial_ticker
 from ..audio.stt import MissingSTTKey, SpeechOff, make_stt
 from ..audio.local_speech import LocalSpeechError
 from ..audio.utterance import _norm, clean_transcript, heard_speech, is_stop
+from ..audio.vad import rms_dbfs
 from ..audio.wake import is_filler, strip_name
 from ..decide.local import imperative
 from ..instant_chain import leading
@@ -86,12 +87,13 @@ PARTIAL_EVERY_S = 0.25
 PARTIAL_MIN_NEW_S = 0.2
 PARTIAL_IDLE_EVERY_S = 0.7  # nothing to do in what was said so far: no need to hurry
 PARTIAL_IDLE_AFTER_S = 4.0
-COMPLETE_HANGOVER_MS = 500  # the words so far are complete local commands
+COMPLETE_HANGOVER_MS = 400  # the words so far are complete local commands
 LAST_OPEN_AGE_S = 0.35  # an app name at the very end of a partial must hold this long, or be followed by a pause
-LAST_OPEN_QUIET_S = 0.15
-COVER_S = 0.2  # a partial with this much audio after the last voiced sound already is the whole utterance
+COVER_S = 0.16  # a partial with this much audio after the last voiced sound already is the whole utterance
 
 JOIN_S = 4.0  # an utterance this soon after the last one may continue its sentence
+JOIN_WORDS = 4  # a longer one is understood on its own
+SQUEEZED_PAUSE_S = 0.2  # pauses inside two utterances heard again as one sentence
 OPEN_SETTLE_S = 4.0  # the most a command waits for the app opened before it to come to the front
 SETTLE_POLL_S = 0.05
 
@@ -151,6 +153,29 @@ def known_site(url: str) -> bool:
     return bool(known_url(url))
 
 
+def warm_words() -> None:
+    """Load the phrase tables. The first match builds them (a quarter of a second and more), and that must not
+    happen while somebody waits for the first command."""
+    for said in ("open Edge", "открой Edge", "новая вкладка"):
+        instant_grammar.split_target(said)
+        leading(said, lambda one: instant.match(one, platform="windows", app="chrome.exe"))
+
+
+def squeeze(pcm: bytes, rate: int = RATE) -> bytes:
+    """The sound with its long pauses cut short and the silence around it taken off. A speech model hears a lone
+    "and Pinterest" badly; next to the words it belongs to, without the gap, it hears the sentence."""
+    step = rate // 50 * 2
+    frames = [pcm[i : i + step] for i in range(0, len(pcm) - step + 1, step)]
+    levels = [rms_dbfs(f) for f in frames]
+    if not levels:
+        return b""
+    gate = max(levels) - 32.0
+    keep = max(1, round(SQUEEZED_PAUSE_S * 50 / 2))  # frames kept on each side of a pause
+    voiced = [i for i, level in enumerate(levels) if level > gate]
+    near = {j for i in voiced for j in range(i - keep, i + keep + 1)}
+    return b"".join(f for i, f in enumerate(frames) if i in near)
+
+
 def intent_key(intent) -> tuple:
     """What an instant command does, however it was spelled."""
     if intent.kind == "open":
@@ -203,7 +228,6 @@ class Utterance(WakeRequest):
     ended_at: float = 0.0
     ticker: PartialTicker | None = field(default=None, repr=False)
     snap_fed: int = 0  # bytes fed when the newest partial's audio was copied
-    snap_quiet: int = 0  # how much of that came after the last voiced chunk
     partial_fed: int = -1  # the same, for the newest partial with a text
     raw: str = field(default="", repr=False)
     said: str | None = field(default=None, repr=False)  # the newest partial's words, name off
@@ -214,6 +238,8 @@ class Utterance(WakeRequest):
     done_said: list = field(default_factory=list, repr=False)
     traced: bool = False
     stopped: bool = False  # a "stop" at its start was carried out already
+    again: int = 0  # bytes fed when it was last heard again together with the utterance before it
+    joined: bool = False  # that found the open its few words meant
     ended: bool = False
     dropped: bool = False
     pcm: bytes = field(default=b"", repr=False)
@@ -248,7 +274,7 @@ class Talk:
     worker: asyncio.Task | None = None
     watch: asyncio.Task | None = None
     question: dict | None = None  # a question back the next utterance answers
-    last_open: tuple | None = None  # (verb, when) of an utterance that ended on an open
+    last_open: tuple | None = None  # (verb, when, key, audio) of an utterance that ended on an open
     planned: tuple | None = None  # (task id, Work) of the last planner request
 
     def hearing(self) -> bool:
@@ -258,6 +284,8 @@ class Talk:
 
 class Talking:
     """Mixed into Session (server/session.py)."""
+
+    warm_words = staticmethod(warm_words)
 
     def init_talk(self) -> None:
         self.talk: Talk | None = None
@@ -436,7 +464,9 @@ class Talking:
         if not u.vad._silent_samples:
             u.voiced_at = u.fed
         if u.ticker is not None:
-            u.ticker.poke(u.fed)
+            # A pause: hear the words so far now, not at the next tick. Once per pause (the copy moves snap_fed).
+            hurry = u.covered(u.fed) and not u.covered(u.snap_fed) and not partials_are_cloud(self.cfg)
+            u.ticker.poke(u.fed, hurry=hurry)
 
     def _talk_hangover(self, u: Utterance) -> tuple[int, int]:
         """The pause that ends the utterance: short when the words so far are complete local commands and nothing
@@ -480,7 +510,7 @@ class Talking:
             pcm = u.vad.utterance()
             if not pcm:
                 return None
-            u.snap_fed, u.snap_quiet = u.fed, u.fed - u.voiced_at
+            u.snap_fed = u.fed
             return u.lead(pcm)
 
         async def heard(raw):
@@ -508,7 +538,7 @@ class Talking:
     async def _talk_partial(self, talk: Talk, u: Utterance, raw: str) -> None:
         if self.talk is not talk or u.dropped:
             return
-        fed, quiet = u.snap_fed, u.snap_quiet
+        fed = u.snap_fed
         before, u.said = u.said, self._talk_words(talk, u, raw)
         u.raw, u.partial_fed = raw, fed
         if u.ended:
@@ -519,25 +549,44 @@ class Talking:
         if u.ticker is not None and not partials_are_cloud(self.cfg):
             slow = not now.commands and fed > PARTIAL_IDLE_AFTER_S * RATE * 2
             u.ticker.every_s = PARTIAL_IDLE_EVERY_S if slow else PARTIAL_EVERY_S
-        if before is None or not u.said:
+        paused = u.covered(fed)  # said to the end of a pause: as good as a second partial that agrees
+        if not u.said or (before is None and not paused):
             return
-        if is_stop(u.said) and is_stop(before):
+        if paused and not now.commands and not u.done and not u.covered(u.again) and self._talk_early_ok():
+            u.again = fed
+            joined = await self._talk_heard_again(talk, u, u.said, u.lead(u.vad.utterance()))
+            if joined is not None and not u.ended and not u.dropped:
+                u.joined = u.complete = True
+                self._talk_queue(talk, u, [joined])
+                return
+        if is_stop(u.said) and (paused or is_stop(before)):
             if self.work_busy():
                 await self._talk_spoken_stop(talk, u)
             return
         if not self._talk_early_ok():
             return
         ready: list[Command] = []
-        for i, command in enumerate(earlier.commands):  # both partials say it, at the same place
-            if i >= len(now.commands) or now.commands[i].key != command.key:
+        for i, command in enumerate(now.commands):
+            agreed = i < len(earlier.commands) and earlier.commands[i].key == command.key  # at the same place
+            if not agreed and not (paused and self._talk_known_open(command)):
                 break
             last = i == len(now.commands) - 1 and not now.rest
-            if last and not self._talk_last_open(u, now.commands[i], fed, quiet):
+            if last and not self._talk_last_open(u, command, fed, paused):
                 break
-            ready.append(now.commands[i])
+            ready.append(command)
         self._talk_queue(talk, u, ready)
 
-    def _talk_last_open(self, u: Utterance, command: Command, fed: int, quiet: int) -> bool:
+    @staticmethod
+    def _talk_known_open(command: Command) -> bool:
+        """An open of a site or an app Heffy knows by name: a misheard word is hardly ever one of those."""
+        t = command.intent.text or ""
+        if command.intent.kind != "open":
+            return False
+        if instant.SCHEME.match(t):
+            return known_site(t)
+        return instant.is_browser(t) or " ".join(t.casefold().split()) in instant._KNOWN_APPS
+
+    def _talk_last_open(self, u: Utterance, command: Command, fed: int, paused: bool) -> bool:
         """The newest words may start already: only an open of one clear thing, and only once its name stopped
         growing. Anything else that may still go on waits for the next words or the final."""
         if command.intent.kind != "open":
@@ -545,7 +594,7 @@ class Talking:
         first = u.last_open if u.last_open is not None and u.last_open[0] == command.key else (command.key, fed)
         u.last_open = first
         clear = instant.clear_target(command.intent, command.text)
-        settled = fed - first[1] >= LAST_OPEN_AGE_S * RATE * 2 or quiet >= LAST_OPEN_QUIET_S * RATE * 2
+        settled = paused or fed - first[1] >= LAST_OPEN_AGE_S * RATE * 2
         return clear and settled and words(command.text)[-1] not in _MULTIWORD_APP_CONTINUATIONS
 
     def _talk_early_ok(self) -> bool:
@@ -566,6 +615,8 @@ class Talking:
             pieces.pop(0)
         if u.stopped and pieces and is_stop(" ".join(pieces)):
             return ""  # that stop was carried out while it was said
+        if len(pieces) > 1 and (verb := pieces[0].rstrip(",.:;…")) != pieces[0] and instant.open_head(f"{verb} Edge"):
+            pieces[0] = verb  # a breath after the verb ("Open, Pinterest.") is no end of the sentence
         return " ".join(pieces)
 
     def _talk_split(self, text: str) -> Split:
@@ -706,10 +757,16 @@ class Talking:
             if self.talk is not talk:
                 return
             text = after
+        if u.joined and len(words(text)) <= JOIN_WORDS:
+            talk.last_open = None
+            return  # those few words were the site or app already opened
         split = self._talk_split(text)
         rest = "" if split.rest and (_only_polite(split.rest) or is_filler(split.rest)) else split.rest
         if not split.commands and not u.done:
-            if (joined := self._talk_joined_open(talk, u, raw, text)) is not None:
+            joined = self._talk_joined_open(talk, u, raw, text) or await self._talk_heard_again(talk, u, text, u.pcm)
+            if self.talk is not talk or u.dropped:
+                return
+            if joined is not None:
                 split, rest = Split([joined], ""), ""
             elif self.act_now_request(text):
                 talk.useful_at = _now()
@@ -725,7 +782,7 @@ class Talking:
         self._talk_queue(talk, u, split.commands)
         last = split.commands[-1] if split.commands and not rest else None
         verb = instant.open_head(last.text) if last is not None and last.intent.kind == "open" else None
-        talk.last_open = (verb, u.ended_at) if verb else None
+        talk.last_open = (verb, u.ended_at, last.key, u.pcm) if verb else None
         if rest:
             self._talk_put(talk, u, Work(rest, self._talk_trace(u), hint=self._talk_hint(u, text, rest)))
 
@@ -754,6 +811,26 @@ class Talking:
         if not (first and first[0] in _JOINERS) and not (instant.SCHEME.match(intent.text) and known_site(intent.text)):
             return None
         return Command(said, intent)
+
+    async def _talk_heard_again(self, talk: Talk, u: Utterance, text: str, mine: bytes) -> Command | None:
+        """ "open Edge" (a pause) "and Pinterest", where the short second part alone came out as other words
+        ("interesting"): hear both parts again as one sentence. Only a site or an app Heffy knows counts."""
+        opened = talk.last_open
+        if opened is None or not opened[3] or not mine or partials_are_cloud(self.cfg):
+            return None
+        if u.began_at - opened[1] > JOIN_S or len(words(text)) > JOIN_WORDS or request_like(text) or is_stop(text):
+            return None
+        try:
+            both = clean_transcript(await self.transcribe(squeeze(opened[3]) + squeeze(mine)))
+        except Exception:
+            return None  # what was heard the first time stands
+        if self.talk is not talk or has_quote(both) or opposed(both):
+            return None
+        split = self._talk_split(self._talk_words(talk, u, both))
+        if split.rest or len(split.commands) < 2:
+            return None
+        last = split.commands[-1]
+        return last if last.key != opened[2] and self._talk_known_open(last) else None
 
     def _talk_answer(self, talk: Talk, u: Utterance, text: str) -> bool:
         """The planner asked something back: the next words are the answer, whatever they are."""

@@ -655,6 +655,8 @@ class WakeListening:
         if self.talk is not None:
             await self.talk_close("off")
         self.talk_idle_s = idle
+        if idle and self.talk_client():
+            asyncio.get_running_loop().run_in_executor(None, self.warm_words)
         self._wake_gen += 1
         gen = self._wake_gen
         if self.wake_request is not None or self._wake_active:

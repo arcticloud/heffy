@@ -82,17 +82,18 @@ class PartialTicker:
     def closed(self) -> bool:
         return self._closed
 
-    def poke(self, total_bytes: int) -> None:
-        """Called for every microphone chunk with the length of the recording."""
+    def poke(self, total_bytes: int, *, hurry: bool = False) -> None:
+        """Called for every microphone chunk with the length of the recording.
+        `hurry`: the person paused, so do not wait out the interval."""
         if self._closed or (self._task is not None and not self._task.done()):
             return
         if self.max_runs is not None and self._runs >= self.max_runs:
             return
         now = self.clock()
-        if self._last_start is not None and now - self._last_start < self.every_s:
+        if not hurry and self._last_start is not None and now - self._last_start < self.every_s:
             return
         spacing = self.min_new_s if self._last_start is not None else max(self.initial_audio_s, self.min_new_s)
-        if total_bytes - self._last_bytes < spacing * self.rate * 2:
+        if not hurry and total_bytes - self._last_bytes < spacing * self.rate * 2:
             return
         pcm = self.snapshot()
         if not pcm or not heard_speech(pcm, self.rate):

@@ -21,7 +21,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
-    PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    IsZoomed, PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_MINIMIZE,
+    ShowWindowAsync,
 };
 
 use super::{monitor, probe};
@@ -252,6 +253,15 @@ impl WinInput {
             // as in background mode. Checked before anything is sent.
             let on_target = |x: f64, y: f64| owned_by(at(x, y), target);
             keys::require_on_target(events, cursor, &on_target, owned_by(front, target))?;
+        }
+        // Win+Down means "minimize this window" here, but Windows only
+        // restores a maximized one with it.
+        if self.held.names().is_empty() && keys::is_minimize(events) {
+            // SAFETY: a query and a posted show command on the window in front.
+            let zoomed = unsafe { IsZoomed(front) }.as_bool();
+            if zoomed && unsafe { ShowWindowAsync(front, SW_MINIMIZE) }.as_bool() {
+                return Ok("hid-events");
+            }
         }
         let layout = self.held_layout.for_batch(layout);
         // Checked again before each typed character after the first (#939

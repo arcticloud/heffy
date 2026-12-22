@@ -349,6 +349,83 @@ def test_words_after_a_short_pause_join_the_open_before_them(monkeypatch):
     talk_test(monkeypatch, scenario)
 
 
+def test_a_known_open_starts_at_the_pause_not_at_the_end_of_the_utterance(monkeypatch):
+    async def scenario(rig):
+        await rig.name()
+        await rig.say("открой Edge")
+        await rig.quiet(0.14)  # 0.2 s with the pause after the word
+        await rig.settle()
+        assert rig.opened == ["Edge"]
+        assert rig.s.talk.utterance.started_at is not None  # still the same utterance
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_a_short_second_part_misheard_alone_is_heard_again_with_the_first(monkeypatch):
+    async def scenario(rig):
+        plain = rig.voice.transcribe
+
+        async def transcribe(pcm, rate):
+            text = await plain(pcm, rate)
+            return "интерес" if text in ("и", "и Pinterest", "Pinterest") else text
+
+        rig.voice.transcribe = transcribe
+        await rig.name()
+        await rig.say("открой Edge")
+        await rig.quiet(1)
+        await rig.say("и Pinterest")
+        await rig.quiet(0.5)  # at the pause, not a second and a half later
+        assert rig.opened == ["Edge", "https://www.pinterest.com"]
+        await rig.quiet(3)
+        assert len(rig.opened) == 2 and not rig.brains  # the final adds nothing
+        await rig.say("Pinterest")  # nothing was opened right before it: talk in the room
+        await rig.quiet(3)
+        assert len(rig.opened) == 2
+
+    talk_test(monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("word", ["интересно", "Vasya", "и Vasya"])
+def test_hearing_again_opens_only_what_heffy_knows(monkeypatch, word):
+    async def scenario(rig):
+        plain = rig.voice.transcribe
+
+        async def transcribe(pcm, rate):
+            text = await plain(pcm, rate)
+            return "интерес" if text == word else text
+
+        rig.voice.transcribe = transcribe
+        await rig.name()
+        await rig.say("открой Edge")
+        await rig.quiet(1)
+        await rig.say(word)
+        await rig.quiet(3)
+        assert rig.opened == ["Edge"]
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_long_pauses_are_squeezed_and_the_speech_is_kept():
+    voice = Voice()
+    word = b"".join(voice.word("Edge")[:12])
+    gap = bytes(RATE * 2)
+    out = talk_mod.squeeze(gap + word + gap + word + gap)
+    assert out.count(word) == 2
+    assert len(out) <= 2 * len(word) + int(0.6 * RATE) * 2
+    assert talk_mod.squeeze(b"") == b""
+
+
+@pytest.mark.parametrize("said", ["Открой, Pinterest.", "Open. Pinterest", "открой Pinterest"])
+def test_a_breath_after_the_verb_does_not_break_the_command(monkeypatch, said):
+    async def scenario(rig):
+        await rig.name()
+        await rig.say(said)
+        await rig.quiet(3)
+        assert rig.opened == ["https://www.pinterest.com"] and not rig.brains
+
+    talk_test(monkeypatch, scenario)
+
+
 def test_the_word_glued_to_the_name_is_kept(monkeypatch):
     async def scenario(rig):
         glued = b"".join(rig.voice.word("открой"))

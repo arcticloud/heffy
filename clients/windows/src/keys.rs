@@ -196,6 +196,25 @@ pub fn virtual_key(key: &str) -> Result<Vk, String> {
     }
 }
 
+/// The whole batch is one press of Win+Down.
+pub fn is_minimize(events: &[PlannedEvent]) -> bool {
+    let steps: Vec<(bool, Vk)> = events
+        .iter()
+        .filter(|e| !matches!(e, PlannedEvent::Sleep { .. }))
+        .map_while(|e| match e {
+            PlannedEvent::KeyDown { key } => virtual_key(key).ok().map(|vk| (true, vk)),
+            PlannedEvent::KeyUp { key } => virtual_key(key).ok().map(|vk| (false, vk)),
+            _ => None,
+        })
+        .collect();
+    let keys = events
+        .iter()
+        .filter(|e| !matches!(e, PlannedEvent::Sleep { .. }))
+        .count();
+    let (win, down) = (Vk::Code(0x5B), Vk::Code(0x28));
+    keys == 4 && steps == [(true, win.clone()), (true, down.clone()), (false, down), (false, win)]
+}
+
 /// The virtual keys of [`EXTENDED`], for messages built from a code.
 pub const EXTENDED_VKS: [u16; 20] = [
     0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2E, 0x5B, 0x5C, 0xA3, 0xA5, 0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2,
@@ -889,6 +908,22 @@ mod tests {
         for k in ["ret", "opt", "super", "command", "meta", "Ctl", "PgDn"] {
             assert!(virtual_key(k).is_ok(), "{k}");
         }
+    }
+
+    #[test]
+    fn only_one_press_of_win_down_minimizes() {
+        let down = |k: &str| PlannedEvent::KeyDown { key: k.into() };
+        let up = |k: &str| PlannedEvent::KeyUp { key: k.into() };
+        let press = |a, b| vec![down(a), down(b), up(b), up(a)];
+        assert!(is_minimize(&press("cmd", "down")));
+        assert!(is_minimize(&press("win", "arrowdown")));
+        let mut paused = press("cmd", "down");
+        paused.insert(2, PlannedEvent::Sleep { ms: 20 });
+        assert!(is_minimize(&paused));
+        assert!(!is_minimize(&press("cmd", "up")));
+        assert!(!is_minimize(&press("control", "down")));
+        assert!(!is_minimize(&[down("down"), up("down")]));
+        assert!(!is_minimize(&[press("cmd", "down"), press("cmd", "down")].concat()));
     }
 
     #[test]
