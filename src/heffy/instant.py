@@ -70,8 +70,19 @@ _TASKY = re.compile(
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
 _HOME_FOLDERS = frozenset({"downloads", "documents", "desktop", "pictures", "music", "videos"})
+_SETTINGS_PAGE_NAMES = (
+    "sound|volume|display|screen|bluetooth|wi-fi|wifi|network|internet|vpn|notifications|battery|power|storage|"
+    "apps|installed apps|default apps|startup apps|date and time|time|language|keyboard|typing|mouse|touchpad|"
+    "printers|camera privacy|microphone privacy|microphone|wallpaper|background|colors|dark mode|lock screen|"
+    "taskbar|windows update|update|accounts|night light|about|system information"
+)
+_SETTINGS_PAGES = frozenset(
+    form.format(name)
+    for name in _SETTINGS_PAGE_NAMES.split("|")
+    for form in ("{} settings", "settings {}", "{} in settings")
+)
 _KNOWN_APPS = (
-    frozenset(name.casefold() for name in instant_lang.load("ru").names.values()) - _HOME_FOLDERS
+    (frozenset(name.casefold() for name in instant_lang.load("ru").names.values()) - _HOME_FOLDERS) | _SETTINGS_PAGES
 ) | frozenset(
     {
         "chrome",
@@ -92,6 +103,7 @@ _KNOWN_APPS = (
         "explorer",
         "file explorer",
         "settings",
+        "trash",
         "word",
         "excel",
         "powerpoint",
@@ -902,6 +914,9 @@ def _match_en(
         name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
         name = re.sub(r"\s(app|application)$", "", name, flags=re.I).strip()
         name = re.sub(r"\sfolder$", "", name, flags=re.I).strip()
+        key = " ".join(name.casefold().split())
+        if platform in (None, "windows") and key in _SETTINGS_PAGES:
+            return Intent("open", text=name)
         if (
             not name
             or len(name) > MAX_OPEN_CHARS
@@ -912,7 +927,6 @@ def _match_en(
             or name.lower() in {"tab", "window", "it", "this", "that", "up", "a new tab", "new tab"}
         ):
             return None
-        key = " ".join(name.casefold().split())
         if verb == "open":
             if name.casefold().endswith((" door", " doors")) or name.casefold().startswith(
                 ("next page", "previous page")

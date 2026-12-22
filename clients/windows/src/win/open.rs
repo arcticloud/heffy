@@ -382,6 +382,11 @@ fn the_launch_step_refuses_before_it_looks_anything_up() {
         "~",
         "notepad C:\\secret.txt",
         "cmd /c whoami",
+        "ms-settings:",
+        "ms-settings:sound",
+        "ms-settings:privacy-microphone",
+        "shell:RecycleBinFolder",
+        "shell:AppsFolder",
     ] {
         assert_eq!(
             launch_only(&cfg, &job(bad, None, None)).unwrap_err(),
@@ -393,6 +398,54 @@ fn the_launch_step_refuses_before_it_looks_anything_up() {
         launch_only(&cfg, &job("Zz No Such App", None, None)).unwrap_err(),
         NOT_FOUND
     );
+}
+
+#[test]
+fn only_fixed_builtin_names_authorize_system_uris() {
+    use heffy_client_core::open::{launch_matches, link};
+
+    let cfg = OpenConfig::only(Vec::new());
+    let index = Mutex::new(None);
+    for (name, uri) in [
+        ("Settings", "ms-settings:"),
+        ("Sound settings", "ms-settings:sound"),
+        ("settings camera privacy", "ms-settings:privacy-webcam"),
+        ("Recycle Bin", "shell:RecycleBinFolder"),
+    ] {
+        let entry = resolve_launch_in(&index, &cfg, name).unwrap();
+        assert_eq!(entry.launch, Launch::Shell(uri.into()));
+        assert!(link(uri).is_err());
+        for other in ["Unrelated app", uri] {
+            assert_eq!(
+                check_launch_entry(&index, &cfg, other, entry.clone()),
+                Err(LAUNCH_REFUSED.into()),
+            );
+        }
+        for other in [
+            "ms-settings:unknown",
+            "ms-settings:sound?other=value",
+            "shell:AppsFolder",
+        ] {
+            let forged = AppEntry {
+                launch: Launch::Shell(other.into()),
+                ..entry.clone()
+            };
+            assert_eq!(
+                check_launch_entry(&index, &cfg, name, forged),
+                Err(LAUNCH_REFUSED.into())
+            );
+        }
+    }
+    for (request, name) in [
+        ("open Sound settings", "Sound settings"),
+        ("open time in settings", "time in settings"),
+        ("открой настройки звука", "Sound settings"),
+        ("открой параметры wi-fi", "Wi-Fi settings"),
+        ("открой корзину", "Recycle Bin"),
+    ] {
+        assert!(launch_matches(request, name), "{request}");
+        assert!(resolve_launch_in(&index, &cfg, name).is_ok(), "{name}");
+    }
 }
 
 fn run(cfg: &OpenConfig, job: &Job) -> Result<OpenOutcome, String> {
@@ -597,8 +650,7 @@ fn check_launch_entry(
             return Ok(entry);
         }
     }
-    // Settings, selected by its built-in name, has a fixed OS activation URI.
-    if matches!(&entry.launch, Launch::Shell(uri) if uri == "ms-settings:") && builtin {
+    if builtin && matches!(&entry.launch, Launch::Shell(uri) if rules::builtin_open_uri(uri)) {
         return Ok(entry);
     }
     let path = match &entry.launch {
@@ -1054,9 +1106,13 @@ fn target_window(t: TargetBinding) -> Option<HWND> {
 
 fn open_app_window(entry: &AppEntry, wait: Duration, resolve_time: Duration) -> Result<(isize, u32), String> {
     let start = Instant::now();
-    let (h, pid) = match running_window(entry) {
-        Some(w) if !entry.fresh => w,
-        _ => launch(entry, wait)?,
+    let (h, pid) = if !entry.fresh
+        && !entry.opens_settings_page()
+        && let Some(w) = running_window(entry)
+    {
+        w
+    } else {
+        launch(entry, wait)?
     };
     // A window of Heffy or its brain stays where it is.
     if probe::is_own_pid(pid) || (h != 0 && probe::is_own_window(probe::hwnd(h))) {
@@ -1073,8 +1129,8 @@ fn open_app_window(entry: &AppEntry, wait: Duration, resolve_time: Duration) -> 
     Ok((h, pid))
 }
 
-/// Start the app, then wait for a new window of the started process or of
-/// the app's program (a launcher such as calc.exe hands over to another).
+/// Start the app, then wait for its window. A Settings page can reuse the
+/// open window. Launchers like calc.exe can hand off to another process.
 fn launch(entry: &AppEntry, wait: Duration) -> Result<(isize, u32), String> {
     let before: HashSet<isize> = app_windows().into_iter().map(|(h, _)| h).collect();
     let pid = match &entry.launch {
@@ -1097,14 +1153,12 @@ fn launch(entry: &AppEntry, wait: Duration) -> Result<(isize, u32), String> {
     let deadline = Instant::now() + wait;
     let mut images: HashMap<u32, Option<String>> = HashMap::new();
     loop {
-        let found = app_windows().into_iter().find(|(h, p)| {
-            !before.contains(h)
-                && (Some(*p) == pid
-                    || images
-                        .entry(*p)
-                        .or_insert_with(|| probe::image_path(*p))
-                        .as_deref()
-                        .is_some_and(|image| rules::runs_as(entry, image)))
+        let found = find_launch_window(entry, &before, pid, app_windows(), |p| {
+            images
+                .entry(p)
+                .or_insert_with(|| probe::image_path(p))
+                .as_deref()
+                .is_some_and(|image| rules::runs_as(entry, image))
         });
         if let Some(w) = found {
             return Ok(w);
@@ -1115,6 +1169,52 @@ fn launch(entry: &AppEntry, wait: Duration) -> Result<(isize, u32), String> {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+fn find_launch_window(
+    entry: &AppEntry,
+    before: &HashSet<isize>,
+    launched_pid: Option<u32>,
+    windows: Vec<(isize, u32)>,
+    mut is_app: impl FnMut(u32) -> bool,
+) -> Option<(isize, u32)> {
+    let settings_page = entry.opens_settings_page();
+    windows.into_iter().find(|(h, pid)| {
+        if settings_page {
+            // The shell may report a broker PID while Settings handles the URI.
+            is_app(*pid)
+        } else {
+            !before.contains(h) && (Some(*pid) == launched_pid || is_app(*pid))
+        }
+    })
+}
+
+#[test]
+fn opening_a_settings_page_finds_an_already_open_settings_window() {
+    let dirs = super::system_dirs();
+    let sound = rules::well_known("Sound settings", &dirs).unwrap();
+    let explorer = rules::well_known("File Explorer", &dirs).unwrap();
+    let before = HashSet::from([10, 20]);
+    let windows = vec![(30, 3), (20, 2), (10, 1)];
+    let image = |pid| match pid {
+        1 => r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe",
+        2 => r"C:\Windows\explorer.exe",
+        _ => r"C:\Windows\System32\RuntimeBroker.exe",
+    };
+    assert_eq!(
+        find_launch_window(&sound, &before, Some(3), windows.clone(), |p| rules::runs_as(
+            &sound,
+            image(p)
+        )),
+        Some((10, 1)),
+    );
+    assert_eq!(
+        find_launch_window(&explorer, &before, None, windows, |p| rules::runs_as(
+            &explorer,
+            image(p)
+        )),
+        None,
+    );
 }
 
 /// A program file that is Heffy's ([`winlist::is_own_image`]).
