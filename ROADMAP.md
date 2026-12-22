@@ -1,36 +1,40 @@
 # Heffy roadmap
 
-This roadmap comes from the open issues in this repository. The groups follow the priority labels: **Now** holds `priority: p0`, **Next** holds `priority: p1`, and **Later** holds `priority: p2`. There are no dates or promised deadlines here. The open issue list is the source of truth.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for what the labels mean and how to pick an issue.
+Heffy is an early version of a project that one person started, and co-authors are welcome. Today it opens apps and sites by voice, scrolls, clicks and types for you, and understands everyday commands in eleven languages. After you download its models it can work without the internet. This page says what comes next and where your help matters most. [How to contribute](CONTRIBUTING.md).
 
 ## Now
 
-These issues block the next release or the core promise.
+This is the work for 0.2.8.
 
-- [#1 P0: Exclude Heffy's own chime and other own sounds from the 'sound is playing' verdict](https://github.com/arcticloud/heffy/issues/1) (`priority: p0`, `bug`, `area: agent`, `size: M`)
-- [#2 P0: Make acting mode (drive) the default with one-time consent and profile migration](https://github.com/arcticloud/heffy/issues/2) (`priority: p0`, `enhancement`, `area: agent`, `area: ux`, `size: M`)
-- [#3 P0: One request, one action - do not launch the same app twice](https://github.com/arcticloud/heffy/issues/3) (`priority: p0`, `bug`, `area: agent`, `size: M`)
-- [#4 Make Authenticode signing mandatory for Windows releases](https://github.com/arcticloud/heffy/issues/4) (`priority: p0`, `help wanted`, `area: installer`, `area: trust`, `size: M`, `needs-owner-decision`, `security`)
-- [#11 Implement an exactly-once task action ledger](https://github.com/arcticloud/heffy/issues/11) (`priority: p0`, `help wanted`, `area: agent`, `size: L`, `security`)
+- Everyday commands such as volume, tabs and windows work in all eleven languages, and Heffy opens more than 250 sites by name.
+- YouTube listens to your voice: full screen, skip ahead, subtitles, speed.
+- Heffy changes the screen brightness and locks the computer when you ask.
+- Heffy understands everyday requests said in your own words without waiting for a large model.
+- The Windows app speaks Russian. [#8](https://github.com/arcticloud/heffy/issues/8)
+- The contributor guide, the security page and this roadmap match what Heffy does today. [#10](https://github.com/arcticloud/heffy/issues/10)
 
 ## Next
 
-These issues are important for the next milestone.
+- Sign the Windows installer, so that Windows stops warning about an unknown publisher. [#4](https://github.com/arcticloud/heffy/issues/4)
+- Tell Heffy's own chime from music, so that a request in a quiet room starts right away. [#1](https://github.com/arcticloud/heffy/issues/1)
+- Notice other sound on the computer even when it plays at the same moment as Heffy's own. [#12](https://github.com/arcticloud/heffy/issues/12)
+- Add tests that a request for an app that is already open brings its window forward and is reported once. [#3](https://github.com/arcticloud/heffy/issues/3)
+- Walk through the test stand on a clean Windows machine with a real microphone. [#9](https://github.com/arcticloud/heffy/issues/9)
+- Make sure on macOS and Linux that no action runs twice, the way Windows already does. [#11](https://github.com/arcticloud/heffy/issues/11)
+- Decide how a new version reaches people in steps and how a bad one is stopped. [#14](https://github.com/arcticloud/heffy/issues/14)
 
-- [#5 Add installer preflight and stable compatibility / error reasons](https://github.com/arcticloud/heffy/issues/5) (`priority: p1`, `help wanted`, `area: installer`, `area: diagnostics`, `size: M`)
-- [#6 Add 'Export diagnostics' bundle with redacted local logs](https://github.com/arcticloud/heffy/issues/6) (`priority: p1`, `help wanted`, `good first issue`, `area: diagnostics`, `size: S`)
-- [#7 Add an explicit settings schema version and generic migrations](https://github.com/arcticloud/heffy/issues/7) (`priority: p1`, `help wanted`, `area: agent`, `size: S`, `security`)
-- [#8 Add Russian UI localization for onboarding, consent and errors](https://github.com/arcticloud/heffy/issues/8) (`priority: p1`, `help wanted`, `good first issue`, `area: ux`, `area: i18n`, `size: M`)
-- [#9 Add a Windows test stand recipe and smoke script](https://github.com/arcticloud/heffy/issues/9) (`priority: p1`, `help wanted`, `good first issue`, `area: dx`, `size: S`, `needs-windows-hw`)
-- [#10 Refresh CONTRIBUTING, PR template, issue templates and public roadmap](https://github.com/arcticloud/heffy/issues/10) (`priority: p1`, `documentation`, `help wanted`, `good first issue`, `area: dx`, `size: S`)
-- [#12 Build a unified timeline of Heffy's own audio spans](https://github.com/arcticloud/heffy/issues/12) (`priority: p1`, `help wanted`, `area: agent`, `size: M`)
-- [#13 Add update retry/backoff and a fallback release mirror](https://github.com/arcticloud/heffy/issues/13) (`priority: p1`, `help wanted`, `area: installer`, `area: trust`, `size: M`)
-- [#14 Add a signed runtime config for channels, staged rollout and kill switch](https://github.com/arcticloud/heffy/issues/14) (`priority: p1`, `help wanted`, `area: agent`, `area: trust`, `size: L`, `needs-owner-decision`, `security`)
+## Good first issues
 
-## Later
+- Teach Heffy your language: add the phrases that people really say. You do not have to write code. [How to do it](docs/translating-commands.md).
+- Follow the test stand guide on a spare Windows machine and tell us which step was unclear. [#9](https://github.com/arcticloud/heffy/issues/9)
+- Write the two missing tests for apps that are already open. [#3](https://github.com/arcticloud/heffy/issues/3)
 
-These issues are useful later.
+## Done
 
-- [#15 Add update result inventory and a repair/rollback status view](https://github.com/arcticloud/heffy/issues/15) (`priority: p2`, `help wanted`, `good first issue`, `area: installer`, `area: diagnostics`, `size: M`)
-- [#16 Decide and implement optional opt-in diagnostics telemetry (local-first)](https://github.com/arcticloud/heffy/issues/16) (`priority: p2`, `help wanted`, `area: diagnostics`, `size: M`, `needs-owner-decision`, `security`)
+- #2 Heffy acts by default after setup since 0.2.5.
+- #5 Windows startup checks give clear reasons and next steps since 0.2.6.
+- #6 Settings can export a diagnostics file without private data since 0.2.6.
+- #7 Settings carry a version and move to new versions by themselves since 0.2.6.
+- #13 Updates try again after a failure and can use a verified mirror since 0.2.6.
+- #15 Settings show how the last update went and can repair it since 0.2.6.
+- #16 Anonymous crash reports exist and stay off until you turn them on since 0.2.6.
