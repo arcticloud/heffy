@@ -40,6 +40,7 @@ import pytest
 from brain_host import as_brain_host
 from heffy.commands import Command, parse_line
 from heffy.decide.local import LocalDecider, click_only
+from heffy.instant import spoken_command
 from heffy.safety.gate import Lines
 from heffy.server import wake_listen
 from heffy.server.dispatch import WireGate, summary_action
@@ -146,7 +147,7 @@ def _wake_mismatches(row: dict) -> list[tuple[str, str]]:
                     f"ordinary request asked instead of starting: asked={asked!r} starts={starts!r}",
                 )
             )
-        elif asked or starts != [(text, {"origin": "wake"})]:
+        elif asked or starts != [(spoken_command(text, "windows"), {"origin": "wake"})]:
             out.append(
                 (
                     "wake_start_count",
