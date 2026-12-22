@@ -855,3 +855,29 @@ def test_the_real_detector_hears_the_name(text, voice):
 def test_the_real_detector_ignores_other_speech(text, voice):
     det = detector_or_skip("normal")
     assert feed_all(det, sapi_wav(text, voice)) == []
+
+
+@pytest.mark.parametrize(
+    "said,left",
+    [
+        ("Ифи, открой Microsoft Edge.", "открой Microsoft Edge."),  # Parakeet v3, measured
+        ("Ифи открой Edge", "открой Edge"),
+        ("Эфи, открой Edge", "открой Edge"),
+        ("Хэви, открой Edge", "открой Edge"),
+        ("Happy, open Edge", "open Edge"),
+        ("Effie open Edge", "open Edge"),
+    ],
+)
+def test_a_misheard_name_is_still_the_name(said, left):
+    from heffy.audio.wake import strip_name
+
+    assert strip_name(said, "Heffy") == left
+
+
+@pytest.mark.parametrize(
+    "said", ["Heavy metal songs", "Happy new year card", "Если, открой Edge", "Или, открой", "кофе купи", "UFO videos"]
+)
+def test_ordinary_first_words_are_not_the_name(said):
+    from heffy.audio.wake import strip_name
+
+    assert strip_name(said, "Heffy") == said

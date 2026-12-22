@@ -1060,7 +1060,7 @@ def strip_name(text: str, word: str) -> str:
             break
     parts = out.split()
     heard_name = out != plain
-    while parts and _sounds_like(_bare(parts[0]), forms):
+    while parts and (_sounds_like(_bare(parts[0]), forms) or (not heard_name and _misheard(parts[0], forms))):
         parts.pop(0)
         heard_name = True
     if heard_name:
@@ -1071,6 +1071,30 @@ def strip_name(text: str, word: str) -> str:
 def _sounds_like(a: str, forms: set[str]) -> bool:
     a = _collapse(_ru_from_latin(a) if a.isascii() else a)
     return any(_distance(a, _collapse(f)) <= max(1, len(f) // 4) for f in forms)
+
+
+_FRONT_VOWELS = str.maketrans("аяэиыйё", "еееееее")
+_LIP_SOUNDS = str.maketrans("вп", "фф")
+
+
+def _misheard(token: str, forms: set[str]) -> bool:
+    """A speech model's real word for a made-up name ("Ифи", "Эфи", "Happy," for Heffy): the same sounds without
+    the breathy first letter and with any front vowels. A word that also mixes up f, v and p counts only when
+    a comma or a stop sets it apart: "Heavy, open Edge", not "heavy metal"."""
+    word = _bare(token)
+    apart = _plain(token)[-1:] in tuple(",.!?:;")
+
+    def sounds(s: str) -> str:
+        s = _collapse(_ru_from_latin(s) if s.isascii() else s).removeprefix("х").translate(_FRONT_VOWELS)
+        return _collapse(s)
+
+    said = sounds(word)
+    if len(said) < 3:
+        return False
+    names = {sounds(f) for f in forms}
+    if said in names:
+        return True
+    return apart and said.translate(_LIP_SOUNDS) in {n.translate(_LIP_SOUNDS) for n in names}
 
 
 # B4: words that on their own are not a request after the name ("Okay.").
