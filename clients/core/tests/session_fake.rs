@@ -265,6 +265,58 @@ fn confirmations_are_denied_and_queries_never_read_other_apps() {
 }
 
 #[test]
+fn a_whole_screen_session_names_the_controls_of_the_window_in_front() {
+    let query = |c: &mut Client<MemTransport>, brain: &mut Brain| {
+        brain.say("ax.query", json!({"query_id": "q1"}));
+        c.pump(T).unwrap();
+        brain.expect("ax.result")
+    };
+    for (mode, shown) in [(Mode::Background, true), (Mode::Drive, true), (Mode::DryRun, false)] {
+        let (mut c, mut brain, h) = session(mode, false);
+        let mut field = button("Search", [10, 10, 80, 30], true);
+        field.role = "field".into();
+        field.value = Some("my private words".into());
+        let mut text = button("A long article", [10, 50, 80, 30], true);
+        text.role = "text".into();
+        let mut foreign = button("Elsewhere", [10, 90, 80, 30], true);
+        foreign.owner = None;
+        h.tree
+            .borrow_mut()
+            .extend([field, text, foreign, button("Save", [600, 300, 80, 30], true)]);
+        assert!(c.capture_once().unwrap());
+        brain.expect("media");
+        brain.expect("media.frame.meta");
+        // Heffy itself, or nothing, in front.
+        assert_eq!(query(&mut c, &mut brain)["elements"], json!([]));
+        *h.front.borrow_mut() = Some(APP);
+        let r = query(&mut c, &mut brain);
+        assert_eq!(r["app"], json!(null));
+        let names: Vec<_> = r["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["title"].clone())
+            .collect();
+        assert_eq!(
+            names,
+            if shown {
+                vec![json!("Search"), json!("Save")]
+            } else {
+                vec![]
+            }
+        );
+        assert_eq!(r.get("frame").is_some_and(|f| !f.is_null()), shown);
+        assert!(!r.to_string().contains("private words"));
+        assert!(h.ax_reads.borrow().is_empty()); // no bound app was read
+
+        // Too many to be sure that a name stands for one control: none.
+        let many = (0..700).map(|i| button(&format!("b{i}"), [i % 500, i / 2, 10, 10], true));
+        *h.tree.borrow_mut() = many.collect();
+        assert_eq!(query(&mut c, &mut brain)["elements"], json!([]));
+    }
+}
+
+#[test]
 fn private_background_session_acts_on_the_target_without_the_pointer() {
     let (mut c, mut brain, h) = session(Mode::Background, true);
     h.tree.borrow_mut().extend([

@@ -2054,12 +2054,19 @@ impl<T: Transport> Client<T> {
                 )?;
             }
             BrainEvent::AxQuery(q) => {
-                // Only the bound target's elements; without one, nothing (no other app is read).
+                // Only the bound target's elements. Without one, the controls of the window
+                // in front, whose picture the brain has already, and only in an acting mode.
                 let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
                     (Some(target), Some(m)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
                         (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
                     }
+                    (None, Some(m)) if self.cfg.mode != Mode::DryRun => self
+                        .b
+                        .ax
+                        .front_tree(m.region, m.frame)
+                        .and_then(|(front, tree)| privacy::front_controls(&tree, front, m.frame))
+                        .map_or((Vec::new(), None), |found| (found, Some(m.frame))),
                     _ => (Vec::new(), None),
                 };
                 let app = match &self.cfg.scope {
