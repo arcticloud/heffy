@@ -78,6 +78,9 @@ on one side and not here fails the tests.
   terminal). Older clients, macOS and Linux can omit this field.
   A pre-S1 Python brain ignores the extra field. A validator using the
   pre-S1 schema rejects it, so update strict receivers before senders.
+  Windows reports `page: "youtube"` when a supported browser's foreground
+  window title identifies YouTube. The caption and URL are never sent as
+  `page`. The field is omitted for unknown sites and on macOS and Linux.
 - `ax.query` with `at` (capability `ax.at`, the Windows client): before a pixel
   click, double click, drag, mouse press or release goes out in a session
   without an element table (or on no entry of its table), the brain asks the client to name the control

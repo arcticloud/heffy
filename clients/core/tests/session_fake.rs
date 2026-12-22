@@ -1073,6 +1073,7 @@ fn client_state_reports_the_focused_element_with_the_last_command() {
         title: "Password".into(),
         context: None,
         program: None,
+        page: None,
         named_by: None,
     });
     assert!(c.report_state(None).unwrap());
@@ -1086,6 +1087,7 @@ fn client_state_reports_the_focused_element_with_the_last_command() {
         title: "Windows PowerShell".into(),
         context: None,
         program: Some("WindowsTerminal.exe".into()),
+        page: None,
         named_by: None,
     });
     assert!(c.report_state(None).unwrap());
@@ -1099,6 +1101,7 @@ fn client_state_reports_the_focused_element_with_the_last_command() {
         title: "Windows PowerShell".into(),
         context: None,
         program: Some(String::new()),
+        page: None,
         named_by: None,
     });
     assert!(c.report_state(None).unwrap());
@@ -1123,6 +1126,32 @@ fn client_state_reports_the_focused_element_with_the_last_command() {
         (s["pointer"]["x"].clone(), s["frontmost_app"].clone()),
         (json!(900.0), Value::Null)
     );
+}
+
+#[test]
+fn changing_only_the_focused_tab_page_sends_another_client_state() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, true);
+    *h.pointer.borrow_mut() = Some([100.0, 200.0]);
+    *h.focus.borrow_mut() = Some(Focused {
+        role: "document".into(),
+        title: String::new(),
+        context: None,
+        program: Some("chrome.exe".into()),
+        page: Some("youtube"),
+        named_by: None,
+    });
+    assert!(c.report_state(None).unwrap());
+    let mut youtube = brain.expect(ev::CLIENT_STATE);
+    assert_eq!(
+        youtube["ax_focus"].as_object_mut().unwrap().remove("page"),
+        Some(json!("youtube"))
+    );
+    assert!(!c.report_state(None).unwrap());
+
+    h.focus.borrow_mut().as_mut().unwrap().page = None;
+    assert!(c.report_state(None).unwrap());
+    assert_eq!(brain.expect(ev::CLIENT_STATE), youtube);
+    assert!(!c.report_state(None).unwrap());
 }
 
 #[test]
@@ -1364,6 +1393,7 @@ fn a_point_query_names_the_control_under_a_pixel_click() {
         title: "Send".into(),
         context: Some("".into()),
         program: Some("olk.exe".into()),
+        page: None,
         named_by: Some("ancestor"),
     });
     brain.say(
@@ -1395,6 +1425,7 @@ fn a_point_query_names_the_control_under_a_pixel_click() {
         title: "".into(),
         context: None,
         program: None,
+        page: None,
         named_by: None,
     });
     brain.say(

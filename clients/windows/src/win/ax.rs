@@ -379,17 +379,26 @@ impl Accessibility for WinAx {
         unsafe {
             let e = uia.GetFocusedElement().ok()?;
             let pid = e.CurrentProcessId().ok()? as u32;
+            let window = GetForegroundWindow();
             match target {
                 Some(t) if pid != t.pid || probe::start_time(pid) != Some(t.start_time) => return None,
                 // Never Heffy's own: its process, its brain, or a page in
                 // its panel (WebView2 elements belong to msedgewebview2.exe,
                 // but the window in front is Heffy's).
-                None if pid == 0 || probe::is_own_pid(pid) || probe::is_own_window(GetForegroundWindow()) => {
-                    return None;
-                }
+                None if pid == 0 || probe::is_own_pid(pid) || probe::is_own_window(window) => return None,
                 _ => {}
             }
-            Some(report(&uia, &e, pid, GetForegroundWindow(), target))
+            let mut focused = report(&uia, &e, pid, window, target);
+            let program = focused.program.as_deref();
+            // GetWindowTextW reads the cached caption of another process without sending a message.
+            if uia::browser_caption(program).is_some()
+                && window == GetForegroundWindow()
+                && pid != std::process::id()
+                && probe::pid_of(window) == pid
+            {
+                focused.page = uia::known_page(program, &probe::title(window.0 as isize));
+            }
+            Some(focused)
         }
     }
 
