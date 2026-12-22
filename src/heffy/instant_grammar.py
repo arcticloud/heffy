@@ -98,6 +98,10 @@ def addresses_recipient(text: str) -> bool:
     return bool(_RECIPIENT.match(folded) or _NAMED_RECIPIENT.match(text))
 
 
+def by_id(rule: str) -> dict | None:
+    return _load()[0].get(rule) if isinstance(rule, str) else None
+
+
 def _press(row: dict, os: str, app: str | None, code: str) -> instant.Intent | None:
     if not _in_target(row, app):
         return None
@@ -111,6 +115,12 @@ def _press(row: dict, os: str, app: str | None, code: str) -> instant.Intent | N
             "press", keys=tuple(keys.split("+")), count=count, lang=code, rule=row["id"], page=row.get("page")
         )
     return None
+
+
+def row_intent(row: dict, platform: str | None, app: str | None, code: str = "en") -> instant.Intent | None:
+    if not isinstance(row, dict) or not ("keys" in row or "system" in row):
+        return None
+    return _press(row, resolve_platform(platform), app, code)
 
 
 def match(text: str, platform: str | None, app: str | None, page: str | None = None) -> instant.Intent | None:
