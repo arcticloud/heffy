@@ -40,6 +40,7 @@ from ..audio.stt import make_stt
 from ..audio.utterance import is_stop
 from ..audio.wake import is_filler
 from ..decide.local import harmless_lead, imperative, risky
+from ..sites import searching
 from . import routines
 
 EARLY_START_HINT = (
@@ -106,8 +107,17 @@ def _dangerous(text: str) -> bool:
     return risky(text) and not harmless_lead(_QUOTED.sub("x", text))
 
 
+def web_search(text: str) -> bool:
+    """`text` is one search on a site Heffy knows."""
+    intent = instant.match(text)
+    return intent is not None and intent.kind == "open" and searching(intent.text)
+
+
 def _dangerous_anywhere(text: str) -> bool:
-    """The whole text or any one clause of it is dangerous: one is enough."""
+    """The whole text or any one clause of it is dangerous: one is enough. The words of a web search ("google how
+    to delete a file") are looked for, not done; what follows them is judged as usual."""
+    if web_search(text):
+        return any(_dangerous(c) for c in _clauses(text)[1:])
     return _dangerous(text) or any(_dangerous(c) for c in _clauses(text))
 
 
@@ -431,9 +441,10 @@ class EarlyActing:
             self.followup_cancel_all("a new task")
             # A spoken early start has no pointer: the one sent with input.audio.end is not used for it.
             self.request_pointer = None
-            self.talk_launch_recording = (act.talk_number, candidate)
+            short = instant.spoken_command(candidate, self.platform)
+            self.talk_launch_recording = (act.talk_number, short)
             try:
-                await self.start(candidate, user=True, voice=True, extra_hints=(EARLY_START_HINT,))
+                await self.start(short, user=True, voice=True, extra_hints=(EARLY_START_HINT,))
             finally:
                 self.talk_launch_recording = None
             if act.state == "starting":
@@ -479,6 +490,9 @@ class EarlyActing:
                 return
             self.request_pointer = None
             title = _heard_title(act.raw, act.request.word, candidate) if self.launch_direct() else None
+            short = instant.spoken_command(candidate, self.platform)
+            if title is not None and short != candidate:
+                candidate, title = short, None
             await self._start_with_title(candidate, title, origin="wake", extra_hints=(EARLY_START_HINT,))
             if act.state == "starting":
                 act.task_id = self.current
@@ -652,6 +666,9 @@ class EarlyActing:
                 await self.wake_heard_request(text, title=None, origin="wake", ask=True)
                 return True
             return False
+        if act.state == "instant" and act.kind == "talk" and rest and self.person_rest(act.started_text, text):
+            self._early_act_clear(act)
+            return True
         if act.state == "instant":
             # An instant open has no planner to amend: the words after it are a normal new task, started once that
             # open is done.

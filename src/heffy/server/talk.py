@@ -39,8 +39,8 @@ from collections import Counter, deque
 from contextlib import suppress
 from dataclasses import dataclass, field
 
-from .. import instant, instant_grammar, voice_latency
-from ..audio.early import partials_are_cloud
+from .. import instant, instant_grammar, instant_tidy, voice_latency
+from ..audio.early import local_stt, partials_are_cloud
 from ..audio.early_words import (
     _MULTIWORD_APP_CONTINUATIONS,
     has_quote,
@@ -57,8 +57,10 @@ from ..audio.vad import rms_dbfs
 from ..audio.wake import is_filler, strip_name
 from ..decide.local import imperative
 from ..instant_chain import leading
+from ..sites import known_url, searching
 from ..voice_latency import VoiceLatency
-from .early_act import _clauses, _dangerous_anywhere, _launch_key, _only_polite, _stops
+from . import routines
+from .early_act import _clauses, _dangerous_anywhere, _launch_key, _only_polite, _stops, web_search
 from .wake_listen import (
     CHIME_HOLD_S,
     JOINED_S,
@@ -148,11 +150,7 @@ def known_site(url: str) -> bool:
     """`url` is one of Heffy's own sites or a search on one of them."""
     if not instant.SCHEME.match(url):
         url = f"https://{url}"
-    try:
-        from ..sites import known_url
-    except ImportError:
-        return url.rstrip("/").lower() in {u.rstrip("/").lower() for u in instant._SITE_ALIASES.values()}
-    return bool(known_url(url))
+    return known_url(url)
 
 
 def warm_words() -> None:
@@ -185,10 +183,23 @@ def intent_key(intent) -> tuple:
     return (intent.kind, intent.text, intent.keys, intent.dx, intent.dy, intent.count, intent.pages)
 
 
+# What the program in front may be called when a browser said by name is there.
+_BROWSER_PROGRAMS = {
+    "yandex": ("browser", "yandex"),
+    "яндекс браузер": ("browser", "yandex"),
+    "хром": ("chrome",),
+    "эдж": ("edge",),
+    "файрфокс": ("firefox",),
+    "опера": ("opera",),
+    "брейв": ("brave",),
+}
+
+
 @dataclass
 class Command:
     text: str
     intent: object
+    where: str = ""  # the browser it was said for ("a new tab in Chrome"): it runs nowhere else
 
     @property
     def key(self) -> tuple:
@@ -218,6 +229,9 @@ class Work:
     voice: bool = False
     origin: str | None = None
     pointer: dict | None = None
+    granted: bool = True  # kind "user": the client's launch grant may be used by this open
+    where: str = ""  # the browser this command is for
+    dropped: bool = False  # listening was turned off before it started
 
 
 @dataclass
@@ -343,6 +357,8 @@ class Talking:
         for task in (talk.watch, talk.worker):
             if task is not None and not task.done() and task is not asyncio.current_task():
                 task.cancel()
+        if self._work_item is not None and self._work_item.kind != "user":
+            self._work_item.dropped = True
         kept = [w for w in self.work if w.kind == "user"]
         self.work.clear()
         self.work.extend(kept)
@@ -576,7 +592,15 @@ class Talking:
             if last and not self._talk_last_open(u, command, fed, paused):
                 break
             ready.append(command)
-        self._talk_queue(talk, u, ready)
+        if not any(f is not u and self._talk_owes(f) for f in talk.finals):
+            self._talk_queue(talk, u, ready)
+
+    @staticmethod
+    def _talk_owes(f: Utterance) -> bool:
+        """An earlier utterance still waits for its final transcript and may ask for more: what was said after it
+        waits too."""
+        now = f.split
+        return not now.commands or bool(now.rest) or len(f.done) < len(now.commands)
 
     @staticmethod
     def _talk_known_open(command: Command) -> bool:
@@ -591,8 +615,8 @@ class Talking:
     def _talk_last_open(self, u: Utterance, command: Command, fed: int, paused: bool) -> bool:
         """The newest words may start already: only an open of one clear thing, and only once its name stopped
         growing. Anything else that may still go on waits for the next words or the final."""
-        if command.intent.kind != "open":
-            return False
+        if command.intent.kind != "open" or searching(command.intent.text):
+            return False  # words to search for go on until the sentence is over
         first = u.last_open if u.last_open is not None and u.last_open[0] == command.key else (command.key, fed)
         u.last_open = first
         clear = instant.clear_target(command.intent, command.text)
@@ -606,7 +630,11 @@ class Talking:
     # ------------------------------------------------------------ what the words ask for
     def _talk_words(self, talk: Talk, u: Utterance, raw: str) -> str:
         """The words of a transcript: noise tags, the name, fillers and joining words before them taken off."""
-        text = strip_name(clean_transcript(raw), talk.word)
+        said = clean_transcript(raw)
+        text = strip_name(said, talk.word)
+        if text != said and instant.open_head(said) and not instant.open_head(text):
+            text = said  # "Open Chrome" is no "Owen, Chrome": the verb of a command is not the name
+        text = instant_tidy.without_please(text)
         pieces = text.split()
         while len(pieces) > 1 and (
             is_filler(pieces[0])
@@ -627,7 +655,7 @@ class Talking:
             return Split([], "")
         match = self._talk_matcher()
         if named := instant_grammar.split_target(text):  # "a new tab in Chrome": open Chrome, then the tab
-            steps = [Command(one, match(one)) for one in (f"открой {named[0]}", named[1])]
+            steps = [Command(one, match(one), at) for one, at in ((f"открой {named[0]}", ""), (named[1], named[0]))]
             if all(c.intent is not None for c in steps):
                 return Split(steps, "")
         said, rest = leading(text, match)
@@ -684,9 +712,10 @@ class Talking:
 
     def _talk_queue(self, talk: Talk, u: Utterance, commands: list[Command]) -> None:
         for c in self._talk_new(u, commands):
+            talk.question = None  # a new command: the words after it are no answer to an older question
             u.done.append(c.key)
             u.done_said.append(c.text)
-            self._talk_put(talk, u, Work(c.text, self._talk_trace(u), intent=c.intent))
+            self._talk_put(talk, u, Work(c.text, self._talk_trace(u), intent=c.intent, where=c.where))
 
     def _talk_put(self, talk: Talk, u: Utterance, item: Work) -> None:
         item.ended_at = u.ended_at or _now()
@@ -761,7 +790,13 @@ class Talking:
             text = after
         if u.joined and len(words(text)) <= JOIN_WORDS:
             talk.last_open = None
-            return  # those few words were the site or app already opened
+            pieces = text.split()  # those few words were the site or app already opened, and maybe one more command
+            for i in range(1, len(pieces)):
+                more = self._talk_split(" ".join(pieces[i:]))
+                if more.commands and not more.rest:
+                    self._talk_queue(talk, u, more.commands)
+                    break
+            return
         split = self._talk_split(text)
         rest = "" if split.rest and (_only_polite(split.rest) or is_filler(split.rest)) else split.rest
         if not split.commands and not u.done:
@@ -791,11 +826,15 @@ class Talking:
     @staticmethod
     def _talk_hint(u: Utterance, text: str, rest: str) -> str:
         """What the planner is told about the rest of a sentence. Private: it holds the person's words."""
-        if not u.done_said:
+        return Talking._parts_hint(u.done_said, text, rest)
+
+    @staticmethod
+    def _parts_hint(done: list[str], text: str, rest: str) -> str:
+        if not done:
             return ""
         return (
             f"The person's complete spoken request was {text!r}. These parts of it already ran, in this order: "
-            f"{u.done_said!r}. The remaining words are {rest!r}: do what they ask for, use what is already open, "
+            f"{done!r}. The remaining words are {rest!r}: do what they ask for, use what is already open, "
             "and do not repeat those parts."
         )
 
@@ -818,7 +857,7 @@ class Talking:
         """ "open Edge" (a pause) "and Pinterest", where the short second part alone came out as other words
         ("interesting"): hear both parts again as one sentence. Only a site or an app Heffy knows counts."""
         opened = talk.last_open
-        if opened is None or not opened[3] or not mine or partials_are_cloud(self.cfg):
+        if opened is None or not opened[3] or not mine or not local_stt(self.cfg):
             return None
         if u.began_at - opened[1] > JOIN_S or len(words(text)) > JOIN_WORDS or request_like(text) or is_stop(text):
             return None
@@ -951,15 +990,81 @@ class Talking:
     async def person_start(self, text: str, *, user: bool = True, voice: bool = False, origin: str | None = None):
         """A typed or talk-key request. While something runs, a client with `wake.talk` has it wait for its turn
         instead of being refused."""
+        if user and origin is None and (parts := self._person_parts(text)) is not None:
+            self._person_queue(parts, text, voice=voice)
+            return None
         waits = self.turn_busy() or bool(self.work) or self._work_item is not None
         if not self.talk_client() or not waits or self.stopping or not text.strip():
             more = {"voice": True} if voice else {}
             return await self.start(text, user=user, **more, **({"origin": origin} if origin else {}))
         pointer, self.request_pointer = self.request_pointer, None
         trace = voice_latency.current() or VoiceLatency(self)
-        self.work_put(Work(text, trace, kind="user", user=user, voice=voice, origin=origin, pointer=pointer))
+        # The client's one launch grant belongs to its newest request, not to the one that waited longest.
+        granted = not (user and origin is None and self._opens_ungranted())
+        self.work_put(
+            Work(text, trace, kind="user", user=user, voice=voice, origin=origin, pointer=pointer, granted=granted)
+        )
         log_wake("a request of the person's own waits for its turn")
         return None
+
+    def _opens_ungranted(self) -> bool:
+        """An open may go out as an ordinary line of this mode, without the client's launch grant."""
+        return self.mode in ("background", "drive") and not self.target_app and self.launch_direct()
+
+    def _person_parts(self, text: str) -> Split | None:
+        """A typed or talk-key request as local commands and the rest, None when it runs as it is: one plain
+        command, a task for the planner, or anything dangerous."""
+        if (
+            not self.talk_client()
+            or not self._opens_ungranted()
+            or self.live is not None
+            or self.stopping
+            or _dangerous_anywhere(text)
+            or self.act_now_request(text)
+            or routines.match(self.routines, text)
+        ):
+            return None
+        split = self._talk_split(text)
+        if not split.commands or (len(split.commands) == 1 and not split.rest and instant.spoken_command(text) == text):
+            return None
+        return split
+
+    def _person_queue(self, split: Split, text: str, *, voice: bool, done: tuple[str, ...] = ()) -> None:
+        """Every part of the person's own request in order. A talk key gives the client one launch grant: the first
+        open has it, the others go out as ordinary lines."""
+        trace = voice_latency.current() or VoiceLatency(self)
+        self.request_pointer = None
+        free = not self.work_busy()
+        said = list(done)
+        for i, c in enumerate(split.commands):
+            granted = voice and free and i == 0 and c.intent.kind == "open"
+            short = instant.spoken_command(c.text, self.platform)
+            self.work_put(Work(short, trace, kind="user", voice=voice, intent=c.intent, granted=granted, where=c.where))
+            said.append(c.text)
+            trace = VoiceLatency(self)
+        if split.rest and not (_only_polite(split.rest) or is_filler(split.rest)):
+            hint = self._parts_hint(said, text, split.rest)
+            self.work_put(Work(split.rest, trace, kind="user", voice=voice, hint=hint))
+        log_wake(f"a request of the person's own: {len(split.commands)} commands{', and a task' if split.rest else ''}")
+
+    def person_rest(self, started: str, text: str) -> bool:
+        """The final words of a talk-key request whose first open already ran (early_act.py): the other local
+        commands of the sentence follow at once. False when today's path takes the rest."""
+        first = instant.match(started, platform=self.platform)
+        split = self._person_parts(text)
+        if split is None or first is None or first.kind != "open":
+            return False
+        now = split.commands[0].intent
+        if now.kind != "open":
+            return False
+        if intent_key(now) == intent_key(first):
+            split = Split(split.commands[1:], split.rest)
+        elif not (searching(now.text) and now.text.startswith(first.text)):
+            return False  # another name than the one that opened
+        if not split.commands:
+            return False
+        self._person_queue(split, text, voice=True, done=(started,))
+        return True
 
     async def _work_run(self) -> None:
         """One request after another, until none waits."""
@@ -1012,8 +1117,17 @@ class Talking:
 
     async def _work_start(self, item: Work) -> None:
         if item.kind == "user":
+            more = {} if item.granted else {"granted": False}
+            if item.hint:
+                more["private_hints"] = (item.hint,)
+            if item.intent is not None and item.intent.kind == "open":
+                self._talk_opened = (self.front_app(), self.state_reports, _now(), self._opens_browser(item.intent))
+            elif item.intent is not None:
+                await self._work_front(item)
+                if not self._work_in_place(item):
+                    return
             self.request_pointer = item.pointer
-            await self.start(item.text, user=item.user, voice=item.voice, origin=item.origin)
+            await self.start(item.text, user=item.user, voice=item.voice, origin=item.origin, **more)
             return
         talk = self.talk
         if talk is None or self.live is not None or self.guard_tripped():
@@ -1021,6 +1135,8 @@ class Talking:
         opens = item.intent is not None and item.intent.kind == "open"
         if not opens:
             await self._work_front(item)
+            if not self._work_in_place(item):
+                return
         if self.talk is not talk:
             return  # listening was turned off meanwhile
         self.idle()
@@ -1075,12 +1191,26 @@ class Talking:
         if self._talk_opened is opened:
             self._talk_opened = None
 
+    def _work_in_place(self, item: Work) -> bool:
+        """ "Close this tab in Firefox" closes nothing in another browser when Firefox did not come forward."""
+        if not item.where:
+            return True
+        front = str(self.input_app() or "").casefold()
+        if any(name in front for name in _BROWSER_PROGRAMS.get(item.where.casefold(), (item.where.casefold(),))):
+            return True
+        log_wake("a command for one browser was not run: another program is in front")
+        return False
+
     def _front_takes(self, item: Work, front) -> bool:
         app = self.target_app or (front if isinstance(front, str) else None)
         intent = instant.match(
             item.text, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
         )
         return self.wake_nav_intent(intent, item.text, app, self.mode)
+
+    def plain_search(self, text: str) -> bool:
+        """A web search whose words only sound dangerous ("google how to delete a file")."""
+        return web_search(text) and not _dangerous_anywhere(text)
 
     def known_launch(self, text: str) -> bool:
         """An app or folder by its name, or a site Heffy knows: it opens whatever this computer is playing (rule

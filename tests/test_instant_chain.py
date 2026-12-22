@@ -32,7 +32,18 @@ match = partial(instant.match, platform="windows", app="msedge.exe")
         ("найди рецепт борща", [], "найди рецепт борща"),
         ("", [], ""),
         ("   ", [], "   "),
-        ("scroll down and SCROLL DOWN!", ["scroll down"], ""),
+        ("scroll down and SCROLL DOWN!", ["scroll down", "SCROLL DOWN"], ""),
+        ("Open Edge, thanks.", ["Open Edge"], ""),
+        ("Привет, открой хром, спасибо!", ["открой хром"], ""),
+        ("open Pinterest in Edge", ["open Edge", "open Pinterest"], ""),
+        ("open Pinterest and find cats", ["search Pinterest for cats"], ""),
+        ("open Edge and find cats", ["open Edge", "search google for cats"], ""),
+        ("open Pinterest and find it", ["open Pinterest"], "find it"),
+        ("search YouTube for jazz and then open Calculator", ["search YouTube for jazz", "open Calculator"], ""),
+        ("search YouTube for jazz and blues", ["search YouTube for jazz and blues"], ""),
+        ("загугли погоду и открой калькулятор", ["загугли погоду", "открой калькулятор"], ""),
+        ("type the text hello and then scroll down", ["type the text hello", "scroll down"], ""),
+        ("type the text tea, scroll down", ["type the text tea, scroll down"], ""),
         ("open Edge and edge", ["open Edge"], ""),
         ("open Edge, open Edge", ["open Edge, open Edge"], ""),
         ("scroll down; scroll up. scroll down", ["scroll down", "scroll up", "scroll down"], ""),
@@ -49,7 +60,12 @@ match = partial(instant.match, platform="windows", app="msedge.exe")
         ("open Edge and this very long unknown app name", ["open Edge"], "this very long unknown app name"),
         ("open Edge and scroll down and Chrome", ["open Edge", "scroll down"], "Chrome"),
         ("open Chrome!? New tab; scroll down.", ["open Chrome", "New tab", "scroll down"], ""),
-        ("open Edge, and then   Find a recipe.  Scroll up! ", ["open Edge"], "Find a recipe.  Scroll up! "),
+        (
+            "open Edge, and then   Find a recipe.  Scroll up! ",
+            ["open Edge", "search google for a recipe", "Scroll up"],
+            "",
+        ),
+        ("open Edge, and then   Plan a trip.  Scroll up! ", ["open Edge"], "Plan a trip.  Scroll up! "),
         ("find a recipe, then scroll up", [], "find a recipe, then scroll up"),
         ('type "Tea, and coffee"', ['type "Tea, and coffee"'], ""),
         ('type "Tea, and coffee"; new tab', ['type "Tea, and coffee"', "new tab"], ""),
@@ -89,5 +105,5 @@ def test_command_limit_leaves_original_tail():
 
 
 def test_duplicates_do_not_use_the_command_limit():
-    text = ", ".join(["scroll down"] * 10 + ["scroll up"])
-    assert leading(text, match) == (["scroll down", "scroll up"], "")
+    text = ", ".join(["open Edge"] * 10 + ["scroll up"])
+    assert leading(text, match) == (["open Edge", "scroll up"], "")

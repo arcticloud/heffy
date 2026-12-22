@@ -36,6 +36,11 @@ def search_url(site_name: str, query: str) -> str | None:
     return None
 
 
+def searching(url: str) -> bool:
+    """A search on one of the sites, not a site itself."""
+    return url not in _URLS and known_url(url)
+
+
 def known_url(url: str) -> bool:
     if url in _URLS:
         return True

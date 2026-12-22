@@ -140,6 +140,13 @@ def partials_enabled(config) -> bool:
         return False
 
 
+def local_stt(config) -> bool:
+    """Speech is recognised on this computer (or by the scripted test fake), whatever `stt_early` says."""
+    from ..config import split_spec
+
+    return split_spec(str(getattr(config, "stt", "") or ""))[0] == "fake" or _local_partial_stt(config)
+
+
 def partials_are_cloud(config) -> bool:
     """True when enabled partials would send approved request audio to a cloud
     vendor. "off", an empty spec and the scripted test fake are no vendor at

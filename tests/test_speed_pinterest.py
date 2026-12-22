@@ -73,6 +73,17 @@ def test_bare_names_quotes_and_appended_requests_never_alias():
         assert instant.match(said) is None, said
     for said in (
         "open not Pinterest",
+        f"{RU_OPEN} \u00ab{PINTERES}\u00bb",
+        f"{RU_OPEN} \u201c{PINTERES}\u201d",
+        f"{RU_OPEN} {PINTERES} {RU_AND}",
+        f"{RU_OPEN} {PINTERES} {RU_PLEASE} {RU_THEN}",
+    ):
+        intent = instant.match(said)
+        assert intent is None or intent.text != URL, said
+
+
+def test_marks_a_kind_word_and_please_do_not_hide_the_site():
+    for said in (
         "open Pinterest site",
         f"{RU_OPEN} {PINTERES} {RU_SITE}",
         f"{RU_OPEN} {PINTERES}?",
@@ -80,14 +91,9 @@ def test_bare_names_quotes_and_appended_requests_never_alias():
         f"{RU_OPEN} {PINTERES}..",
         f"{RU_OPEN} {PINTERES}!!",
         f"{RU_OPEN} {PINTERES}?!",
-        f"{RU_OPEN} \u00ab{PINTERES}\u00bb",
-        f"{RU_OPEN} \u201c{PINTERES}\u201d",
-        f"{RU_OPEN} {PINTERES} {RU_AND}",
         f"{RU_PLEASE} {RU_OPEN} {PINTERES}",
-        f"{RU_OPEN} {PINTERES} {RU_PLEASE} {RU_THEN}",
     ):
-        intent = instant.match(said)
-        assert intent is None or intent.text != URL, said
+        assert instant.match(said).text == URL, said
 
 
 def test_normal_domains_and_other_targets_keep_their_own_open():

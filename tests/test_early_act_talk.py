@@ -189,7 +189,9 @@ def make_rig(monkeypatch, stt=None, *, caps=(), mode="drive", early="on", stt_sp
     rig.slow_start = None
     monkeypatch.setattr(s, "start", start)
 
-    async def run_instant(t, intent, decider=None, pointer=None, saved=None, origin="model", request="", launch=False):
+    async def run_instant(
+        t, intent, decider=None, pointer=None, saved=None, origin="model", request="", launch=False, **kw
+    ):
         rig.instants.append((intent.kind, intent.text, launch))
         if rig.instant_gate is not None:
             await rig.instant_gate.wait()

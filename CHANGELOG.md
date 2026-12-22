@@ -12,6 +12,8 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 ### Changed
 
 - Apps and sites you name open while you are still speaking.
+- You can ask the way you talk: "hi, open Pinterest there, please" or "open the browser and find a soup recipe". Greetings, "please" and small words no longer send a simple request to the model.
+- A request of several steps, said with the key held or typed, runs step by step. Before, only the first step ran at once.
 - The companion now lives in the bottom right corner. It flies out only to do something and then goes home. Following the pointer is a setting.
 - Heffy asks fewer questions about ordinary clicks, typing and searches. It still asks before deleting, sending, paying, passwords, system settings, installing and terminal commands.
 
@@ -19,6 +21,7 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 
 - "Minimize the window" now works on a maximized window.
 - "Cancel" said while a task runs now stops that task.
+- The Russian name of Pinterest is no longer taken for a PIN code, and Google Translate for a money transfer.
 
 ## [0.2.6] - 2026-12-21
 

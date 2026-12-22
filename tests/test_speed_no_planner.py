@@ -66,6 +66,7 @@ def test_owner_windows_wake_opens_edge_once_without_asking_or_planner(tmp_path, 
             origin="model",
             request="",
             launch=False,
+            granted=True,
         ):
             launches.append(
                 {

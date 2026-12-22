@@ -176,7 +176,9 @@ async def make_rig(
 
     monkeypatch.setattr(s, "start", start)
 
-    async def run_instant(t, intent, decider=None, pointer=None, saved=None, origin="model", request="", launch=False):
+    async def run_instant(
+        t, intent, decider=None, pointer=None, saved=None, origin="model", request="", launch=False, **kw
+    ):
         rig.instants.append((intent.kind, intent.text, origin, launch))
         s.tasks.done(t.id)
         s.current = None

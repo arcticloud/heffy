@@ -1576,6 +1576,7 @@ class Session(Talking, EarlyActing, WakeListening):
         voice=False,
         extra_hints=(),
         private_hints=(),
+        granted=True,
     ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1584,7 +1585,8 @@ class Session(Talking, EarlyActing, WakeListening):
         command except a direct open, or (modern Windows direct client in
         Background or Drive) an exact safe scroll or browser next/previous tab,
         and never a routine. Confirmations are on.
-        voice=True is a direct request from the talk key."""
+        voice=True is a direct request from the talk key.
+        granted=False: the client gave this open no launch grant (talk.py person_start)."""
         wake = origin == "wake"
         follow_up = origin == "follow_up"
         if wake and user:
@@ -1668,6 +1670,7 @@ class Session(Talking, EarlyActing, WakeListening):
                     pointer=pointer,
                     saved=saved,
                     origin="wake" if wake else None,
+                    **({} if granted else {"granted": False}),
                 )
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
@@ -2028,7 +2031,18 @@ class Session(Talking, EarlyActing, WakeListening):
         """The app a shortcut goes to: the target, else the one in front."""
         return self.target_app or self.front_app()
 
-    def start_instant(self, text, intent, mode=None, decider=None, user=False, pointer=None, saved=None, origin=None):
+    def start_instant(
+        self,
+        text,
+        intent,
+        mode=None,
+        decider=None,
+        user=False,
+        pointer=None,
+        saved=None,
+        origin=None,
+        granted=True,
+    ):
         """Run an instant command as a task of its own (src/heffy/instant.py).
         `pointer`: where the person pointed with this request (theirs only).
         `saved`: (routine, words for its blank) when `intent` runs a local routine.
@@ -2086,6 +2100,7 @@ class Session(Talking, EarlyActing, WakeListening):
                     origin="wake" if wake else ("user" if user_shortcut else "model"),
                     request=text if wake or user_shortcut else "",
                     launch=launch,
+                    **({} if granted else {"granted": False}),
                 )
             )
         return self.describe(t)
@@ -2150,14 +2165,25 @@ class Session(Talking, EarlyActing, WakeListening):
     )
 
     async def run_instant(
-        self, t, intent, decider=None, pointer=None, saved=None, origin="model", request="", launch=False
+        self,
+        t,
+        intent,
+        decider=None,
+        pointer=None,
+        saved=None,
+        origin="model",
+        request="",
+        launch=False,
+        granted=True,
     ):
         """The matched lines go through the same safety gate, mode checks and
         client acknowledgements as a model's lines; no model is called.
         `saved`: a local routine and its words, run step by step the same way.
         launch: the launch step's real `open` (start_instant): the gate
         checks it as a line that acts (it asks, it is not just reported), and
-        the command carries `launch` for the client to open it for real."""
+        the command carries `launch` for the client to open it for real.
+        granted=False: the same open as an ordinary line of the acting mode, for a client that gave one grant to
+        a request of several opens."""
         b = None
         status = "stopped"
         expected = 0
@@ -2193,7 +2219,7 @@ class Session(Talking, EarlyActing, WakeListening):
                     # mandatory URL, executable and shell rules still run.
                     b.gate.mode = "off"
                     b.gate.confirmations = True
-                    b.executor.launch = True
+                    b.executor.launch = granted
                     b.executor.recording = self.task_recordings.get(t.id)
                 # Its clicks land where the person pointed (S12), when the
                 # person made this request with a pointer (N10).

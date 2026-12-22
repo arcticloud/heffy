@@ -85,6 +85,7 @@ class Rig:
     def __init__(self, s, ws, voice, clock):
         self.s, self.ws, self.voice, self.clock = s, ws, voice, clock
         self.ran = []  # what each instant task did, in order
+        self.grants, self.titles = [], []  # (open, may use the client's launch grant); the task titles
         self.brains, self.gate, self.gates, self.results = [], None, {}, {}
         self.hold = None  # an Event a running instant task waits for
         self.running = 0
@@ -163,7 +164,19 @@ async def make_rig(monkeypatch, *, caps=CAPS, idle=30, mode="drive", front="note
 
     monkeypatch.setattr(s, "brain", brain)
 
-    async def run_instant(t, intent, decider=None, pointer=None, saved=None, origin="model", request="", launch=False):
+    async def run_instant(
+        t,
+        intent,
+        decider=None,
+        pointer=None,
+        saved=None,
+        origin="model",
+        request="",
+        launch=False,
+        granted=True,
+    ):
+        rig.grants.append((intent.text, granted))
+        rig.titles.append(t.title)
         rig.running += 1
         assert rig.running == 1, "one request at a time"
         if origin == "wake":
@@ -279,12 +292,12 @@ def test_commands_start_during_the_sentence_and_the_final_adds_only_the_rest(mon
         await rig.name()
         await rig.say("открой Edge, открой Pinterest,")
         assert rig.opened[:1] == ["Edge"], "the first command runs while the sentence goes on"
-        await rig.say("найди фотографии красивых кошек на осенних листьях")
+        await rig.say("сравни фотографии красивых кошек на осенних листьях")
         assert rig.opened == ["Edge", "https://www.pinterest.com"] and rig.brains == []
         await rig.quiet(4.5)
         assert len(rig.ran) == 2, "nothing runs twice"
         (brain,) = rig.brains
-        assert brain.runs == ["найди фотографии красивых кошек на осенних листьях"]
+        assert brain.runs == ["сравни фотографии красивых кошек на осенних листьях"]
         (hint,) = brain.private_hints
         assert "открой Edge, открой Pinterest" in hint and "already ran" in hint
         assert rig.ws.of("confirm.request") == []
@@ -547,6 +560,92 @@ def test_typed_and_talk_key_requests_wait_for_their_turn(monkeypatch):
         assert [b.runs for b in rig.brains] == [["find a flight"], ["find a hotel"]]
         assert rig.ran == [("open", "Edge", "user")]
         assert rig.ws.of("wake.detected") == [], "the person's own requests need no announcement"
+
+    talk_test(monkeypatch, scenario)
+
+
+PINTEREST = "https://www.pinterest.com"
+
+
+@pytest.mark.parametrize("voice", [True, False], ids=["talk key", "typed"])
+@pytest.mark.parametrize(
+    ("said", "opened"),
+    [
+        ("Открой Microsoft Edge и зайди на Пинтерест.", ["Microsoft Edge", PINTEREST]),
+        ("Привет, открой, пожалуйста, Эдж, а потом открой там Пинтерест.", ["Microsoft Edge", PINTEREST]),
+        ("Open Edge and then go to Pinterest, please.", ["Edge", PINTEREST]),
+        ("Open Edge, open Pinterest and open YouTube", ["Edge", PINTEREST, "https://www.youtube.com"]),
+    ],
+)
+def test_two_steps_said_with_the_key_or_typed_both_run_without_the_planner(monkeypatch, voice, said, opened):
+    async def scenario(rig):
+        if voice:
+            await rig.s.listen(b"", transcript=said)
+        else:
+            await rig.s.receive(json.dumps({"type": "input.text.append", "data": {"text": said}}))
+        await rig.until(lambda: len(rig.ran) == len(opened))
+        await rig.settle()
+        assert rig.opened == opened and rig.brains == [] and rig.ws.of("error") == []
+        assert {o for *_, o in rig.ran} == {"user"}
+        assert [g for _, g in rig.grants] == [voice] + [False] * (len(opened) - 1), "one press is one launch grant"
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_the_rest_the_brain_cannot_do_itself_goes_to_the_planner_after_the_opens(monkeypatch):
+    async def scenario(rig):
+        await rig.s.listen(b"", transcript="Открой Edge и сравни цены на билеты в Казань")
+        await rig.until(lambda: rig.brains)
+        await rig.settle()
+        assert rig.opened == ["Edge"]
+        assert rig.brains[0].runs == ["сравни цены на билеты в Казань"]
+        assert "открой Edge".casefold() in rig.brains[0].private_hints[0].casefold()
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_a_dangerous_step_keeps_the_whole_request_together(monkeypatch):
+    async def scenario(rig):
+        await rig.s.listen(b"", transcript="Открой Edge и удали все файлы")
+        await rig.until(lambda: rig.brains and rig.brains[0].runs)
+        assert rig.ran == [] and rig.brains[0].runs == ["Открой Edge и удали все файлы"]
+
+    talk_test(monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("said", ["Можешь открыть там Пинтерест?", "А теперь открой, пожалуйста, Пинтерест."])
+def test_an_everyday_phrase_runs_under_its_plain_words(monkeypatch, said):
+    async def scenario(rig):
+        await rig.s.listen(b"", transcript=said)
+        await rig.until(lambda: rig.ran)
+        assert rig.opened == [PINTEREST] and rig.titles == ["открой Пинтерест"]
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_a_command_for_one_browser_never_runs_in_another(monkeypatch):
+    async def scenario(rig):
+        await rig.name()
+        await rig.say("закрой вкладку в Файрфоксе")
+        await rig.quiet(8)
+        await rig.settle()
+        assert rig.opened == ["Firefox"] and len(rig.ran) == 1, "Firefox did not come forward: Chrome keeps its tab"
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+def test_nothing_starts_after_listening_is_turned_off(monkeypatch):
+    async def scenario(rig):
+        async def sound(text):
+            await rig.s.receive(json.dumps({"type": "wake.stop", "data": {}}))
+            return "silent"
+
+        monkeypatch.setattr(rig.s, "_windows_open_sound", sound)
+        await rig.name()
+        await rig.say("открой Edge")
+        await rig.quiet(3)
+        await rig.settle()
+        assert rig.ran == []
 
     talk_test(monkeypatch, scenario)
 

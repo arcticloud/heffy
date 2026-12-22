@@ -43,7 +43,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from . import instant_grammar, instant_lang, sites
+from . import instant_grammar, instant_lang, instant_tidy, sites
 from .act.keys import parse_combo
 from .platforms import resolve_platform
 from .commands import MAX_TYPE_CHARS, quote
@@ -338,10 +338,41 @@ def match(
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
-    found = _match_once(text, last_scroll=last_scroll, now=now, platform=platform, app=app)
-    if found is not None:
-        return found
-    return _match_repeated_open(text, platform=platform, app=app)
+    return _read(text, last_scroll=last_scroll, now=now, platform=platform, app=app)[1]
+
+
+def _read(text: str, **where) -> tuple[str, Intent | None]:
+    """The words an intent was read from: `text`, or the plain command inside it ("а теперь открой там Пинтерест"
+    is "открой Пинтерест") when only that reads as one, or as the open of a site or an app known by name."""
+    found = _match_once(text, **where)
+    plain = instant_tidy.plain(text)
+    if plain is not None and (found is None or found.kind == "open"):
+        short = _match_once(plain, **where)
+        if short is not None and (found is None or _named(short) and short.text != found.text):
+            return plain, short
+    if found is None:
+        found = _match_repeated_open(text, platform=where.get("platform"), app=where.get("app"))
+    return text, found
+
+
+def _named(intent: Intent) -> bool:
+    """An open of a site or an app known by name."""
+    return intent.kind == "open" and (
+        sites.known_url(intent.text) or " ".join(intent.text.casefold().split()) in _KNOWN_APPS
+    )
+
+
+def spoken_command(text: str, platform: str | None = None) -> str:
+    """`text`, or the plain command inside it when only that names what to open: the client compares a launch
+    with these words, so they are the title of the task."""
+    if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
+        return text
+    said, found = _read(text, platform=platform)
+    if found is None or found.kind != "open":
+        return text
+    if found.lang == "en" and not SCHEME.match(found.text) and found.text.casefold() not in said.casefold():
+        return f"open {found.text}"  # "Open VS Code": the client knows the app by its full name
+    return said
 
 
 _EN_OPEN = re.compile(r"(?:open(?:\s+up)?|go\s+to|visit|launch|start|switch\s+to)\s+(.+)", re.I)
@@ -387,7 +418,7 @@ def _search_site(request: str, lang: str) -> str | None:
             for gap in reversed(list(re.finditer(r"\s+", body))):
                 name = body[: gap.start()]
                 if sites.site_url(name):
-                    return sites.search_url(name, body[gap.end() :])
+                    return sites.search_url(name, _sentence_name(body[gap.end() :]))
         suffix = r"(?:найди|поищи|включи)\s+(.+)\s+(?:на|в)\s+(.+)"
     if found := re.fullmatch(suffix, request, re.I):
         url = sites.search_url(_sentence_name(found[2]), found[1])
@@ -689,6 +720,7 @@ def open_head(text: str) -> str | None:
     s = " ".join((text or "").split())
     if not s or (intent := match(text)) is None or intent.kind != "open":
         return None
+    s = spoken_command(s)
     for lang, opening in (("en", _EN_OPEN), ("ru", _RU_OPEN)):
         plain = _site_request(s, lang)
         if m := opening.fullmatch(plain):

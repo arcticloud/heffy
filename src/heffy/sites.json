@@ -2,7 +2,7 @@
   "version": 1,
   "sites": [
     {"id":"youtube","url":"https://www.youtube.com","names":["youtube","ютуб","ютюб","ю туб"],"in":["ютубе","ютюбе","ю тубе"],"search":"https://www.youtube.com/results?search_query="},
-    {"id":"google","url":"https://www.google.com","names":["google","гугл","гугол"],"in":["гугле","гуголе"],"search":"https://www.google.com/search?q="},
+    {"id":"google","url":"https://www.google.com","names":["google","гугл","гугол","браузер","интернет","browser","the browser","my browser","web browser"],"in":["гугле","гуголе","браузере","интернете"],"search":"https://www.google.com/search?q="},
     {"id":"yandex","url":"https://ya.ru","names":["yandex","яндекс","я ру"],"in":["яндексе"],"search":"https://ya.ru/search/?text="},
     {"id":"gmail","url":"https://mail.google.com","names":["gmail","джимейл","джимэйл","гмейл","почта гугл"]},
     {"id":"google_maps","url":"https://maps.google.com","names":["google maps","гугл карты","карты гугл"],"in":["гугл картах","картах гугл"],"search":"https://www.google.com/maps/search/?api=1&query="},

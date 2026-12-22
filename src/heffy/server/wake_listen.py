@@ -26,7 +26,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 
-from .. import voice_latency
+from .. import instant, voice_latency
 from ..audio import wake
 from ..audio.utterance import SILENCE_DBFS
 from ..audio.vad import EnergyVAD, rms_dbfs
@@ -1683,19 +1683,23 @@ class WakeListening:
             self._wake_tail.clear()
         if self.guard_tripped():
             return
+        if origin == "wake" and self.launch_direct() and self.launch_request(text):
+            short = instant.spoken_command(text, self.platform)
+            if short != text:  # the client compares the title with the open: the plain words only
+                text, title = short, None
         self.idle()
         await self.withdraw_wake_question()
         # Older `open.launch` clients get a question before every spoken
         # direct open; clients with `open.launch.direct` start it in silence.
         # `ask`: early_act.py found a dangerous clause the whole-text check may not see.
-        safe = not ask and (not risky(text) or harmless_lead(text))
+        safe = not ask and (not risky(text) or harmless_lead(text) or self.plain_search(text))
         direct = self.launch_direct()
         if safe and (direct or not self.launch_request(text)):
             sound = None
             if direct and origin == "wake" and start_kw.get("provider") is None and self.launch_request(text):
                 sound = await self._windows_open_sound(text)
-                if self.guard_tripped():
-                    return
+                if self.guard_tripped() or getattr(getattr(self, "_work_item", None), "dropped", False):
+                    return  # stopped, or listening was turned off, before it started
             # The wait above only lets the client's launch grant arrive before the task; for an app, a folder
             # or a known site what is playing decides nothing (talk.py known_launch).
             if sound in ("unknown", "playing") and not self.known_launch(text):
@@ -1816,6 +1820,9 @@ class WakeListening:
             await self.emit("error", code="dry_run_only", message=str(exc))
             return
         await self.audio_error("Speech recognized. Task did not start.", f"{type(exc).__name__}: {exc}"[:300])
+
+    def plain_search(self, text: str) -> bool:
+        return False  # as known_launch
 
     def known_launch(self, text: str) -> bool:
         return False  # Session's talk.py decides; a host without it keeps the question
