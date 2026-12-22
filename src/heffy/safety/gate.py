@@ -3071,8 +3071,10 @@ SAFE_COMBOS = [
 ]
 # Windows and Linux use these (the session's platform; ctrl is "control",
 # alt "option", the Windows or Super key "cmd" after normalize_key).
+# Not here: Control+D deletes the selected file or message, Control+J is Return in
+# a terminal. Both are judged by what has the focus.
 WINDOWS_SAFE_COMBOS = (
-    [{"control", key} for key in "l t f c a z r tab = + - v x y s d h j n home end 0 1 2 3 4 5 6 7 8 9".split()]
+    [{"control", key} for key in "l t f c a z r tab = + - v x y s h n home end 0 1 2 3 4 5 6 7 8 9".split()]
     + [{"cmd", key} for key in ("d", "tab", "up", "down", "left", "right")]
     + [{key} for key in ("f11", "volumeup", "volumedown", "mute", "playpause", "nexttrack", "prevtrack", "mediastop")]
     + [
