@@ -79,6 +79,10 @@ const NAMED: &[(&str, u16)] = &[
     ("mute", 0xAD),
     ("volumedown", 0xAE),
     ("volumeup", 0xAF),
+    ("nexttrack", 0xB0),
+    ("prevtrack", 0xB1),
+    ("mediastop", 0xB2),
+    ("playpause", 0xB3),
 ];
 
 const EXTENDED: &[&str] = &[
@@ -99,6 +103,10 @@ const EXTENDED: &[&str] = &[
     "mute",
     "volumedown",
     "volumeup",
+    "nexttrack",
+    "prevtrack",
+    "mediastop",
+    "playpause",
 ];
 
 /// The brain's other names for a key (`act/keys.py` ALIASES, S13): a new
@@ -189,8 +197,9 @@ pub fn virtual_key(key: &str) -> Result<Vk, String> {
 }
 
 /// The virtual keys of [`EXTENDED`], for messages built from a code.
-pub const EXTENDED_VKS: [u16; 16] = [
-    0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2E, 0x5B, 0x5C, 0xA3, 0xA5, 0xAD, 0xAE, 0xAF,
+pub const EXTENDED_VKS: [u16; 20] = [
+    0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2E, 0x5B, 0x5C, 0xA3, 0xA5, 0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2,
+    0xB3,
 ];
 
 pub fn is_extended(key: &str) -> bool {
@@ -815,6 +824,15 @@ mod tests {
         assert_eq!(virtual_key(";").unwrap(), Vk::NeedsLayout(';'));
         assert!(virtual_key("f13").is_err());
         assert!(virtual_key("hyper").is_err());
+        assert_eq!(virtual_key("playpause").unwrap(), Vk::Code(0xB3));
+        assert_eq!(virtual_key("nexttrack").unwrap(), Vk::Code(0xB0));
+        assert_eq!(virtual_key("prevtrack").unwrap(), Vk::Code(0xB1));
+        assert_eq!(virtual_key("mediastop").unwrap(), Vk::Code(0xB2));
+        assert!(
+            ["playpause", "nexttrack", "prevtrack", "mediastop"]
+                .iter()
+                .all(|k| is_extended(k))
+        );
         assert!(is_extended("left") && !is_extended("a"));
         for k in EXTENDED {
             let Vk::Code(vk) = virtual_key(k).unwrap() else {

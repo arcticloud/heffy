@@ -179,6 +179,10 @@ WIRE_NAMES: dict[str, str] = {"delete": "backspace", "+": "="}
 WINDOWS_WORDS: dict[str, str] = {"delete": "forwarddelete"}
 # Keys a Windows client has no virtual key for.
 NOT_ON_WINDOWS = frozenset({"fn"})
+# Keys macOS has no virtual key code for: the media keys of Windows and
+# Linux clients. On a Mac the brain refuses them as unknown keys.
+NOT_ON_MAC = frozenset({"mediastop", "nexttrack", "playpause", "prevtrack"})
+KEY_NAMES = frozenset(KEY_CODES) | NOT_ON_MAC
 KEYS_FIXTURE = "protocol/keys.v1.json"
 
 
@@ -197,10 +201,11 @@ def key_table() -> dict:
             "src/heffy/act/keys.py; tests/test_key_names.py and clients/windows/src/keys.rs "
             "both read it."
         ),
-        "keys": {k: wire_name(k) for k in sorted(KEY_CODES)},
+        "keys": {k: wire_name(k) for k in sorted(KEY_NAMES)},
         "aliases": dict(sorted(ALIASES.items())),
         "windows_words": dict(sorted(WINDOWS_WORDS.items())),
         "not_on_windows": sorted(NOT_ON_WINDOWS),
+        "not_on_mac": sorted(NOT_ON_MAC),
     }
 
 
@@ -216,7 +221,9 @@ def normalize_key(name: str) -> str | None:
     if sys.platform == "win32" and k in WINDOWS_WORDS:
         return WINDOWS_WORDS[k]
     k = ALIASES.get(k, k)
-    return k if k in KEY_CODES else None
+    if k in NOT_ON_MAC and sys.platform == "darwin":
+        return None
+    return k if k in KEY_NAMES else None
 
 
 def parse_combo(combo: str) -> list[str] | None:

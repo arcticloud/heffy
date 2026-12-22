@@ -142,6 +142,10 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("plus", "+"),
 ];
 
+/// Canonical key names with no macOS virtual key code: the media keys of
+/// Windows and Linux clients. A Mac brain refuses them as unknown keys.
+pub const NOT_ON_MAC: &[&str] = &["mediastop", "nexttrack", "playpause", "prevtrack"];
+
 /// Modifier keys (the keys of `MODIFIER_FLAGS`).
 pub const MODIFIERS: &[&str] = &[
     "shift",
@@ -191,7 +195,7 @@ pub fn flags_for<'a>(keys: impl IntoIterator<Item = &'a str>) -> u64 {
 }
 
 pub fn is_key(k: &str) -> bool {
-    KEY_NAMES.contains(&k)
+    KEY_NAMES.contains(&k) || NOT_ON_MAC.contains(&k)
 }
 
 pub fn is_modifier(k: &str) -> bool {
@@ -215,6 +219,9 @@ pub fn normalize_key(name: &str, windows_keys: bool) -> Option<String> {
         .iter()
         .find(|(a, _)| *a == k)
         .map_or(k.clone(), |(_, v)| v.to_string());
+    if !windows_keys && NOT_ON_MAC.contains(&k.as_str()) {
+        return None;
+    }
     is_key(&k).then_some(k)
 }
 
@@ -254,5 +261,12 @@ mod tests {
         assert_eq!(parse_combo("cmd++", false).unwrap(), ["cmd", "+"]);
         assert!(parse_combo("+", false).is_none());
         assert!(parse_combo("cmd+nope", false).is_none());
+        for k in NOT_ON_MAC {
+            assert_eq!(normalize_key(k, true).as_deref(), Some(*k));
+            assert_eq!(normalize_key(k, false), None, "{k}");
+            assert_eq!(key_code(k), None, "{k}");
+        }
+        assert_eq!(parse_combo("shift+nexttrack", true).unwrap(), ["shift", "nexttrack"]);
+        assert!(parse_combo("shift+nexttrack", false).is_none());
     }
 }

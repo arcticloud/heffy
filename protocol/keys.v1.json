@@ -60,13 +60,17 @@
     "l": "l",
     "left": "left",
     "m": "m",
+    "mediastop": "mediastop",
     "mute": "mute",
     "n": "n",
+    "nexttrack": "nexttrack",
     "o": "o",
     "option": "option",
     "p": "p",
     "pagedown": "pagedown",
     "pageup": "pageup",
+    "playpause": "playpause",
+    "prevtrack": "prevtrack",
     "q": "q",
     "r": "r",
     "return": "return",
@@ -140,5 +144,11 @@
   },
   "not_on_windows": [
     "fn"
+  ],
+  "not_on_mac": [
+    "mediastop",
+    "nexttrack",
+    "playpause",
+    "prevtrack"
   ]
 }
