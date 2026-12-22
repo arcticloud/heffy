@@ -144,12 +144,13 @@ def test_volume_alone_and_the_existing_louder_phrases_are_unchanged():
         assert got is not None and got.kind == "press" and got.keys == ("volumeup",) and got.count == 5
 
 
-def test_macos_volume_steps_differently_so_the_matcher_refuses_volume_there():
+@pytest.mark.parametrize("platform", ["macos", "linux"])
+def test_volume_steps_differently_off_windows_so_the_matcher_refuses_volume_there(platform):
     for said in ("volume 50", "set the volume to 50 percent", "half volume", "громкость 50", "громкость на минимум"):
-        assert match(said, platform="macos") is None
-    # The answers do not touch the volume keys: they work on macOS too.
-    assert match("what time is it", platform="macos") == instant.Intent("clock", lang="en")
-    assert match("какое сегодня число", platform="macos") == instant.Intent("date", lang="ru")
+        assert match(said, platform=platform) is None
+    # The answers do not touch the volume keys: they work everywhere.
+    assert match("what time is it", platform=platform) == instant.Intent("clock", lang="en")
+    assert match("какое сегодня число", platform=platform) == instant.Intent("date", lang="ru")
 
 
 # ------------------------------------------------------------------ the plan
@@ -261,6 +262,7 @@ def test_the_time_heard_after_the_name_is_answered_at_once(monkeypatch):
 
 # ------------------------------------------------------------------ the session path
 def test_dry_run_volume_posts_the_presses_in_dry_run_mode_and_presses_nothing(monkeypatch):
+    as_brain_host(monkeypatch, "windows")
     NoNetwork(monkeypatch)
     expected = [DOWN] * 50 + [UP] * 25
 

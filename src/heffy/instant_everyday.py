@@ -6,7 +6,7 @@ small tables here, never from the system locale. No model and no network.
 
 Volume to a level is a Windows command: the volume keys move it 2% each, so
 the plan presses volume down 50 times, then volume up round(N / 2) times.
-The matcher returns None on macOS: its volume keys step differently.
+The matcher returns None on macOS and Linux: their volume keys step differently.
 """
 
 from __future__ import annotations
@@ -234,10 +234,10 @@ def match(text: str, *, platform: str | None = None):
     if s in _EN_DATE:
         return Intent("date", lang="en")
     if s == "half volume":
-        return Intent("volume", count=50, lang="en") if resolve_platform(platform) != "macos" else None
+        return Intent("volume", count=50, lang="en") if resolve_platform(platform) == "windows" else None
     if s == "full volume":
-        return Intent("volume", count=100, lang="en") if resolve_platform(platform) != "macos" else None
-    if resolve_platform(platform) == "macos":
+        return Intent("volume", count=100, lang="en") if resolve_platform(platform) == "windows" else None
+    if resolve_platform(platform) != "windows":
         return None
     for lang, rx, words in (
         ("ru", _RU_VOLUME, _RU_LEVELS),
