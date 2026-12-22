@@ -133,6 +133,7 @@ heffy = [
     "instant_phrases/*.json",
     "sites.json",
     "instant_grammar.json",
+    "instant_tidy.json",
     "audio/fillers.txt",
     "safety/egress_hosts.json",
     "brain/progress_phrases.txt",

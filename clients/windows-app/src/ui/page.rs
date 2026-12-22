@@ -1983,7 +1983,7 @@ mod tests {
         // The brain in words.
         assert!(
             models.contains("h('span', null, brainSays, ' It plans every step")
-                && JS.contains("return 'I think with ' + (name || ")
+                && JS.contains("return LX.f('I think with {0} ({1}).', name, who);")
         );
         // Advanced: the Live model is gone from it, each field says what it is
         // for, and where the brain runs is folded for developers.

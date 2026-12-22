@@ -149,6 +149,7 @@
   "Heffy answered this itself. No AI model was asked.": "Heffy ответил сам, без обращения к ИИ-модели.",
   "Done by a built-in command, no model used": "Выполнено встроенной командой, без модели",
   "Done from a saved routine, no model used": "Выполнено по сохранённому сценарию, без модели",
+  "Done by a built-in command, understood from your own words": "Выполнено встроенной командой, Heffy понял её по вашим словам",
   "Planned by the built-in demo planner, no model used": "План составлен встроенным планировщиком для демонстрации, без модели",
   "Planned by {0} through OpenRouter": "План составила модель {0} через OpenRouter",
   "Planned by {0} through Vercel AI Gateway": "План составила модель {0} через Vercel AI Gateway",

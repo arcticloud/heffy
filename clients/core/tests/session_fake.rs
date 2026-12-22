@@ -2416,6 +2416,27 @@ fn a_system_line_needs_the_persons_own_builtin_task_and_runs_once() {
     assert_eq!(asked(&h).len(), 1);
 }
 
+/// The planner began the task, then the decider named a command for the person's own words.
+#[test]
+fn a_task_understood_from_the_persons_own_words_gets_the_same_one_line() {
+    let (mut c, mut brain, h, _) = system_session(Mode::Background, Some(Ok(())));
+    let mut run = |c: &mut Client<MemTransport>, brain: &mut Brain, id: &str, line: &str, task: u32| {
+        command(brain, c, system_cmd(id, line, Some(task), "background"))[0]["error"].clone()
+    };
+    let refused = json!("system_refused");
+    numbered(&mut brain, &mut c, 1, "active", "user", "openai:gpt-6-luna");
+    assert_eq!(run(&mut c, &mut brain, "c1", "system lock", 1), refused);
+    numbered(&mut brain, &mut c, 1, "active", "user", "words");
+    assert_eq!(run(&mut c, &mut brain, "c2", "system brightness -10", 1), Value::Null);
+    // Its row again, with a new note for example, gives nothing more.
+    numbered(&mut brain, &mut c, 1, "active", "user", "words");
+    assert_eq!(run(&mut c, &mut brain, "c3", "system lock", 1), refused);
+    // Never for a request that is not the person's.
+    numbered(&mut brain, &mut c, 2, "active", "model", "words");
+    assert_eq!(run(&mut c, &mut brain, "c4", "system lock", 2), refused);
+    assert_eq!(asked(&h), [SystemAction::Brightness(Brightness::Relative(-10))]);
+}
+
 #[test]
 fn guide_and_a_plain_dry_run_never_touch_the_computer() {
     for mode in [Mode::Guide, Mode::DryRun] {

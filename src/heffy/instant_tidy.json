@@ -1,0 +1,37 @@
+{
+  "about": "Words people say around a command that ask for nothing, in Russian and English. Read by instant_tidy.py and by the Windows client (clients/core/src/open_words.rs), which compares every open with the person's own words: a word missing here is refused there. (a|b) is a choice, [a] may be left out, a Russian е also stands for ё and an apostrophe may be missing.",
+  "leads": [
+    "привет", "здравствуй[те]", "слушай[те]", "смотри[те]", "послушай", "давай[(те| ка)]", "теперь", "сейчас", "короче",
+    "значит", "ну", "так", "а", "и", "ой", "ага", "окей", "ок", "хорошо", "ладно", "будь добр[(а|ы)]", "будьте добры",
+    "быстренько", "быстро", "сразу", "тогда", "эй", "хеффи", "хэффи",
+    "hey", "hi", "hello", "ok", "okay", "so", "now", "well", "listen", "look", "alright", "all right", "just", "quickly",
+    "then", "and", "heffy"
+  ],
+  "asks": [
+    "[ты ](можешь|можете|сможешь|сможете|мог бы|могла бы|могли бы)[( ты| вы)]", "[мне ](нужно|надо)", "[я ](хочу|прошу)[ тебя]",
+    "(can|could|would|will) you", "i (want|need)[ you] to", "i'd like[ you] to", "let's"
+  ],
+  "please": ["пожалуйста", "пожалуйсто", "плиз", "please"],
+  "open_ru": ["открой[те][-ка]", "открывай[те]", "открыть", "запусти[те]", "запускай[те]", "запустить"],
+  "go_ru": [
+    "(зайди|зайдите|зайти|заходи|заходите|перейди|перейдите|перейти|переходи|переходите|иди|идите|пойди|сходи) (на|в|к)"
+  ],
+  "open_en": ["open[ up]", "launch", "start[ up]", "pull up", "bring up", "fire up"],
+  "go_en": ["go[( on| over)] to", "navigate to", "head[ over] to", "take me to", "visit"],
+  "around": [
+    "в (ем|нем|ней|этом браузере|моем браузере|браузере|интернете|новой вкладке|отдельной вкладке|этой вкладке)",
+    "там", "здесь", "тут", "еще", "также", "тоже", "сразу", "быстро", "быстренько", "теперь", "сейчас", "снова", "опять",
+    "мне", "нам", "для меня",
+    "in (it|there|the browser|a browser|my browser|this browser|browser|[a ]new tab|another tab)", "on the (web|internet)",
+    "there", "here", "also", "as well", "too", "now", "right now", "again", "quickly", "for me", "for us"
+  ],
+  "before": ["me", "us", "up"],
+  "site": [
+    "[на ](веб-сайт|веб- сайт|веб сайт|вебсайт|сайт|страницу|страницы|страничку|вкладку[ с]|сервис)",
+    "[(the |a )](website|web site|site|webpage|web page|page|tab)[( of| with| for)]"
+  ],
+  "app": ["приложение", "программу", "браузер", "[(the |my )](app|application|program|browser)"],
+  "after": ["website", "web site", "site", "webpage", "web page", "page", "app", "application", "browser", "сайт", "страница"],
+  "the": ["the", "my"],
+  "browser": ["[(мой|любой) ](браузер|интернет)", "[(the |my |a )][web ]browser"]
+}

@@ -13,6 +13,7 @@ These sections describe the Windows app: what the microphone sends, the wake wor
 - **Only show me** selects Dry-run.
 - The command-line `run` command defaults to Dry-run and requires `--live` to inject input.
 - Screenshots of your screen are sent to the model provider you choose, and to the decision provider for risk and verification checks.
+- When no phrase matches a short request of yours, its words, with no screenshot, also go to the decision provider, which may name one of Heffy's own commands for them.
 - Use a local server (`ollama:`, `lmstudio:`), or Keep it on this PC in the Windows app (`local:`), if that is not acceptable.
 - The Windows app reads the pointer and the focused element of the app in front only while a task or Live runs, a few seconds after a command, and once when you ask.
 - On macOS, exclude apps from capture with `--exclude-app <bundle id>` (for example a password manager).
@@ -264,6 +265,9 @@ These sections describe the Windows app: what the microphone sends, the wake wor
 
 - In eleven languages a short phrase that is a whole command (scroll, a key, a tab, zoom, click, type, open, a screenshot to the clipboard, a label) is matched on this PC and runs through the same safety gate and mode as a model's step.
 - A phrase that does not look like a whole command goes to the model.
+- For a short request in your own words the decision provider may name one of these commands. The command then runs through the same gate. Requests that delete, send, pay, close something or name a person are never asked about this way.
+- When Memory is on, such words are kept in `learned-words.json` in Heffy's data folder on this PC, at most 300 of them, and the next time no model is asked. Clearing Memory deletes the file.
+- Brightness and locking the computer are commands of Heffy's own. They run at once for a request you typed or said, and a model can never send them.
 - Typed and talk-key requests can use saved routines.
 - Wake requests can run supported commands such as opening apps and scrolling, and cannot use saved routines.
 - A language adds no way to open what English refuses: a file, a path, a shortcut or a link scheme is refused in every language.

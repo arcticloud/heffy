@@ -44,13 +44,14 @@ _INSTRUCTIONS = (
 )
 
 
-def rows(platform, app, page=None) -> list[dict]:
-    """Rows of the phrase table that may run in this app and on this page right now."""
+def rows(platform, app, page=None, system=False) -> list[dict]:
+    """Rows of the phrase table that may run in this app and on this page right now.
+    system: brightness and locking too, for a client that runs them."""
     out = []
     for rule, row in instant_grammar._load()[0].items():
         if rule in NEVER or row["id"] in NEVER or not row.get("wake"):
             continue
-        if "page" in row and row["page"] != page:
+        if "page" in row and row["page"] != page or "system" in row and not system:
             continue
         if instant_grammar.row_intent(row, platform, app) is None:
             continue
@@ -158,10 +159,10 @@ def pick(answer, options) -> str | None:
     return choice
 
 
-def intent(rule, text, platform, app, page=None) -> instant.Intent | None:
+def intent(rule, text, platform, app, page=None, system=False) -> instant.Intent | None:
     """The Intent of row `rule` for this request, in the language the person said it in."""
     lang = "ru" if isinstance(text, str) and _CYRILLIC.search(text) else "en"
-    for row in rows(platform, app, page):
+    for row in rows(platform, app, page, system):
         if row["id"] == rule:
             return instant_grammar.row_intent(row, platform, app, lang)
     return None
