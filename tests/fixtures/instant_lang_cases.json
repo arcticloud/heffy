@@ -12,11 +12,13 @@
       ["нажми ctrl+t", "press:control+t"], ["надпись Смотри сюда", "label:Смотри сюда"], ["скриншот", "screenshot"],
       ["сделай скриншот", "screenshot"], ["что я могу сказать", "help"], ["мои сценарии", "routines"],
       ["выполни сценарий поиск", "run:поиск"], ["выполни поиск с билетами", "run:поиск с билетами"],
-      ["сохрани последние 2 как поиск", "save_hint"], ["увеличь", "press:control+="], ["отмени это", "press:control+z"]
+      ["сохрани последние 2 как поиск", "save_hint"], ["увеличь", "press:control+="], ["отмени это", "press:control+z"],
+      ["открой ютуб", "open:https://www.youtube.com"], ["открой пинтерест", "open:https://www.pinterest.com"],
+      ["открой гугл карты", "open:https://maps.google.com"], ["открой озон", "open:https://www.ozon.ru"]
     ],
     "no": ["открой настройки и включи тёмную тему", "напиши привет Ане", "отмена", "прокрути вниз до раздела цен",
       "открой почту и найди письмо от Ани", "листай пока не найдёшь отзывы", "открой последнюю загрузку",
-      "что я могу сказать маме", "назад в прошлое"]
+      "что я могу сказать маме", "назад в прошлое", "открой ютуб и найди котов"]
   },
   "es": {
     "yes": [
@@ -27,10 +29,12 @@
       ["Desplázate hacia abajo", "down"], ["baja", "down"], ["sube un poco", "up"], ["otra página", "repeat"],
       ["abre descargas", "open:Downloads"], ["abre el bloc de notas", "open:Notepad"], ["nueva pestaña", "press:control+t"],
       ["atrás", "press:alt+left"], ["haz una captura de pantalla", "screenshot"], ["¿qué puedo decir?", "help"],
-      ["doble clic", "click2"], ["escribe «hola»", "type:hola"]],
+      ["doble clic", "click2"], ["escribe «hola»", "type:hola"],
+      ["abre pinterest", "open:https://www.pinterest.com"], ["abre El País", "open:https://elpais.com"],
+      ["abre Mercado Libre", "open:https://www.mercadolibre.com.mx"], ["abre RTVE", "open:https://www.rtve.es"]],
     "no": ["copia esto y mándaselo a Ana", "pega el texto en el correo", "¿cómo cerrar la pestaña?",
       "¡Deshaz eso!", "¿Puedes volver atrás?", "abre el correo y responde a Ana", "baja hasta los precios",
-      "escribe hola a Ana"]
+      "escribe hola a Ana", "abre YouTube y busca gatos"]
   },
   "pt": {
     "yes": [
@@ -40,9 +44,12 @@
       ["abaixa o volume","press:volumedown"], ["próxima faixa","press:nexttrack"], ["redefine o zoom","press:control+0"],
       ["rola para baixo", "down"], ["desce", "down"], ["sobe a página", "up"], ["abre os downloads", "open:Downloads"],
       ["nova aba", "press:control+t"], ["voltar", "press:alt+left"], ["tira um print", "screenshot"],
-      ["o que eu posso dizer", "help"], ["clique duplo", "click2"]],
+      ["o que eu posso dizer", "help"], ["clique duplo", "click2"],
+      ["abre meu Gmail", "open:https://mail.google.com"], ["abra O Globo", "open:https://oglobo.globo.com"],
+      ["abra a Folha de São Paulo", "open:https://www.folha.uol.com.br"], ["abra Mercado Livre", "open:https://www.mercadolivre.com.br"]],
     "no": ["copia isso e manda para Ana", "cola o texto no e-mail", "como fechar a aba?",
-      "abre o e-mail e responde ao João", "rola até o fim do artigo", "volta para a página de preços"]
+      "abre o e-mail e responde ao João", "rola até o fim do artigo", "volta para a página de preços",
+      "abra o YouTube e procure gatos"]
   },
   "de": {
     "yes": [
@@ -53,9 +60,12 @@
       ["Scroll nach unten bitte", "down"], ["runterscrollen", "down"], ["nach oben scrollen", "up"],
       ["öffne den Editor", "open:Notepad"], ["mach Downloads auf", "open:Downloads"], ["neuer Tab", "press:control+t"],
       ["zurück", "press:alt+left"], ["Screenshot machen", "screenshot"], ["was kann ich sagen", "help"],
-      ["Doppelklick", "click2"], ["Rechtsklick", "clickR"]],
+      ["Doppelklick", "click2"], ["Rechtsklick", "clickR"],
+      ["öffne youtube", "open:https://www.youtube.com"], ["öffne Der Spiegel", "open:https://www.spiegel.de"],
+      ["mach die ARD Mediathek auf", "open:https://www.ardmediathek.de"], ["Kleinanzeigen öffnen", "open:https://www.kleinanzeigen.de"]],
     "no": ["kopiere das für Anna", "füge das in die Mail ein", "wie schließe ich den Tab?",
-      "öffne die Einstellungen und schalte den Dunkelmodus ein", "scroll bis zu den Preisen", "schreib Anna eine Mail"]
+      "öffne die Einstellungen und schalte den Dunkelmodus ein", "scroll bis zu den Preisen", "schreib Anna eine Mail",
+      "öffne YouTube und suche nach Katzen"]
   },
   "fr": {
     "yes": [
@@ -66,9 +76,12 @@
       ["descends", "down"], ["fais défiler vers le bas", "down"], ["remonte", "up"], ["va à l'onglet suivant", "press:control+tab"],
       ["capture d'écran", "screenshot"], ["ouvre le dossier des téléchargements", "open:Downloads"],
       ["nouvel onglet", "press:control+t"], ["retour", "press:alt+left"], ["qu'est-ce que je peux dire", "help"],
-      ["double-clic", "click2"]],
+      ["double-clic", "click2"],
+      ["ouvre YouTube", "open:https://www.youtube.com"], ["ouvre Le Monde", "open:https://www.lemonde.fr"],
+      ["ouvre Le Bon Coin", "open:https://www.leboncoin.fr"], ["ouvre Géoportail", "open:https://www.geoportail.gouv.fr"]],
     "no": ["copie ça pour Anne", "colle le texte dans le mail", "comment fermer cet onglet ?",
-      "ouvre les paramètres et active le mode sombre", "descends jusqu'aux prix", "écris à Anne"]
+      "ouvre les paramètres et active le mode sombre", "descends jusqu'aux prix", "écris à Anne",
+      "ouvre YouTube et cherche des chats"]
   },
   "zh": {
     "yes": [
@@ -78,9 +91,11 @@
       ["调低音量","press:volumedown"], ["下一首歌","press:nexttrack"], ["重置缩放","press:control+0"],
       ["向下滚动", "down"], ["往下翻", "down"], ["向上滚动", "up"], ["再滚动一点", "repeat"], ["打开下载", "open:Downloads"],
       ["打开记事本", "open:Notepad"], ["新标签页", "press:control+t"], ["后退", "press:alt+left"], ["截图", "screenshot"],
-      ["我能说什么", "help"], ["双击", "click2"], ["右键", "clickR"]],
+      ["我能说什么", "help"], ["双击", "click2"], ["右键", "clickR"],
+      ["打开油管", "open:https://www.youtube.com"], ["打开百度", "open:https://www.baidu.com"],
+      ["打开哔哩哔哩", "open:https://www.bilibili.com"], ["打开JD.com", "open:https://www.jd.com"]],
     "no": ["复制给小王", "粘贴到邮件里", "怎么关闭当前标签页",
-      "打开设置然后开启深色模式", "滚动到价格那里", "取消", "下拉"]
+      "打开设置然后开启深色模式", "滚动到价格那里", "取消", "下拉", "打开油管然后搜索猫"]
   },
   "ja": {
     "yes": [
@@ -90,9 +105,11 @@
       ["音量を下げて","press:volumedown"], ["次の曲","press:nexttrack"], ["ズームをリセットして","press:control+0"],
       ["下にスクロールしてください", "down"], ["上にスクロール", "up"], ["ダウンロードを開いて", "open:Downloads"],
       ["メモ帳を開いて", "open:Notepad"], ["新しいタブ", "press:control+t"], ["戻って", "press:alt+left"],
-      ["スクリーンショット", "screenshot"], ["何て言えばいい", "help"], ["ダブルクリック", "click2"]],
+      ["スクリーンショット", "screenshot"], ["何て言えばいい", "help"], ["ダブルクリック", "click2"],
+      ["ユーチューブを開いて", "open:https://www.youtube.com"], ["ヤフージャパンを開いて", "open:https://www.yahoo.co.jp"],
+      ["楽天市場を開いて", "open:https://www.rakuten.co.jp"], ["Google Mapsを開いて", "open:https://maps.google.com"]],
     "no": ["コピーして田中さんに送って", "メールに貼り付けて", "どうやってタブを閉じるの",
-      "設定を開いてダークモードにして", "価格のところまでスクロールして", "やめて"]
+      "設定を開いてダークモードにして", "価格のところまでスクロールして", "やめて", "ユーチューブを開いて猫を探して"]
   },
   "ko": {
     "yes": [
@@ -102,9 +119,11 @@
       ["볼륨 낮춰","press:volumedown"], ["다음 곡","press:nexttrack"], ["줌 초기화","press:control+0"],
       ["아래로 스크롤해 줘", "down"], ["위로 스크롤", "up"], ["다운로드 열어 줘", "open:Downloads"],
       ["메모장 열어", "open:Notepad"], ["새 탭", "press:control+t"], ["뒤로 가기", "press:alt+left"],
-      ["스크린샷", "screenshot"], ["뭐라고 말할 수 있어", "help"], ["더블 클릭", "click2"]],
+      ["스크린샷", "screenshot"], ["뭐라고 말할 수 있어", "help"], ["더블 클릭", "click2"],
+      ["유튜브 열어 줘", "open:https://www.youtube.com"], ["네이버를 열어", "open:https://www.naver.com"],
+      ["Google Maps 열어", "open:https://maps.google.com"], ["카카오맵 열어 줘", "open:https://map.kakao.com"]],
     "no": ["복사해서 민수에게 보내", "메일에 붙여 넣어", "탭을 어떻게 닫아",
-      "설정 열고 다크 모드 켜 줘", "가격 나올 때까지 스크롤해", "취소"]
+      "설정 열고 다크 모드 켜 줘", "가격 나올 때까지 스크롤해", "취소", "유튜브 열고 고양이 찾아 줘"]
   },
   "ar": {
     "yes": [
@@ -114,9 +133,11 @@
       ["اخفض الصوت","press:volumedown"], ["الأغنية التالية","press:nexttrack"], ["أعد ضبط التكبير","press:control+0"],
       ["مرر للأسفل", "down"], ["انزل", "down"], ["مرر للأعلى", "up"], ["افتح التنزيلات", "open:Downloads"],
       ["افتح المفكرة", "open:Notepad"], ["علامة تبويب جديدة", "press:control+t"], ["ارجع", "press:alt+left"],
-      ["لقطة شاشة", "screenshot"], ["ماذا يمكنني أن أقول", "help"], ["نقرة مزدوجة", "click2"]],
+      ["لقطة شاشة", "screenshot"], ["ماذا يمكنني أن أقول", "help"], ["نقرة مزدوجة", "click2"],
+      ["افتح يوتيوب", "open:https://www.youtube.com"], ["افتح الجزيرة", "open:https://www.aljazeera.net"],
+      ["افتح العربية نت", "open:https://www.alarabiya.net"], ["افتح نون", "open:https://www.noon.com"]],
     "no": ["انسخ هذا وأرسله إلى أحمد", "الصق النص في البريد", "كيف أغلق التبويب",
-      "افتح الإعدادات وفعّل الوضع الداكن", "مرر حتى الأسعار", "توقف"]
+      "افتح الإعدادات وفعّل الوضع الداكن", "مرر حتى الأسعار", "توقف", "افتح يوتيوب وابحث عن القطط"]
   },
   "hi": {
     "yes": [
@@ -126,14 +147,19 @@
       ["वॉल्यूम घटाओ","press:volumedown"], ["अगला गाना","press:nexttrack"], ["ज़ूम रीसेट करो","press:control+0"],
       ["नीचे स्क्रॉल करो", "down"], ["ऊपर स्क्रॉल करो", "up"], ["डाउनलोड खोलो", "open:Downloads"],
       ["नोटपैड खोलो", "open:Notepad"], ["नया टैब", "press:control+t"], ["वापस जाओ", "press:alt+left"],
-      ["स्क्रीनशॉट लो", "screenshot"], ["मैं क्या बोल सकता हूँ", "help"], ["डबल क्लिक", "click2"]],
+      ["स्क्रीनशॉट लो", "screenshot"], ["मैं क्या बोल सकता हूँ", "help"], ["डबल क्लिक", "click2"],
+      ["यूट्यूब खोलो", "open:https://www.youtube.com"], ["आज तक खोलो", "open:https://www.aajtak.in"],
+      ["फ्लिपकार्ट खोलो", "open:https://www.flipkart.com"], ["Google को खोलो", "open:https://www.google.com"]],
     "no": ["कॉपी करके अन्ना को भेजो", "मेल में पेस्ट करो", "टैब कैसे बंद करें",
-      "सेटिंग्स खोलो और डार्क मोड चालू करो", "कीमत तक स्क्रॉल करो", "रुको"]
+      "सेटिंग्स खोलो और डार्क मोड चालू करो", "कीमत तक स्क्रॉल करो", "रुको", "यूट्यूब खोलो और बिल्लियाँ ढूँढो"]
   },
   "en": {
     "yes": [["what can I say", "help"], ["screenshot", "screenshot"], ["take a screenshot", "screenshot"],
       ["label Look here", "label:Look here"], ["run search with tickets", "run:search with tickets"],
-      ["my routines", "routines"], ["save the last 2 as search", "save_hint"]],
-    "no": ["label the photos in my Pictures folder by date and move them", "what can I say to my landlord"]
+      ["my routines", "routines"], ["save the last 2 as search", "save_hint"],
+      ["open YouTube", "open:https://www.youtube.com"], ["open Pinterest", "open:https://www.pinterest.com"],
+      ["open Google Maps", "open:https://maps.google.com"], ["open Wikipedia", "open:https://en.wikipedia.org"]],
+    "no": ["label the photos in my Pictures folder by date and move them", "what can I say to my landlord",
+      "open youtube and find cats"]
   }
 }

@@ -174,6 +174,10 @@ def test_open_text_limit():
         "open YouTube",
         "найди кота на ютубе",
         "найди на ютубе как приготовить настоящий украинский борщ с чесноком и пампушками",
+        "öffne youtube",
+        "유튜브 열어 줘",
+        "افتح يوتيوب",
+        "यूट्यूब खोलो",
     ],
 )
 def test_wake_request_launches_once_without_a_question(monkeypatch, said):
