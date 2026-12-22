@@ -39,7 +39,7 @@ from collections import Counter, deque
 from contextlib import suppress
 from dataclasses import dataclass, field
 
-from .. import instant, voice_latency
+from .. import instant, instant_grammar, voice_latency
 from ..audio.early import partials_are_cloud
 from ..audio.early_words import (
     _MULTIWORD_APP_CONTINUATIONS,
@@ -573,6 +573,10 @@ class Talking:
         if not text:
             return Split([], "")
         match = self._talk_matcher()
+        if named := instant_grammar.split_target(text):  # "a new tab in Chrome": open Chrome, then the tab
+            steps = [Command(one, match(one)) for one in (f"открой {named[0]}", named[1])]
+            if all(c.intent is not None for c in steps):
+                return Split(steps, "")
         said, rest = leading(text, match)
         commands = []
         for i, one in enumerate(said):

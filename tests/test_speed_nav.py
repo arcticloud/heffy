@@ -8,11 +8,13 @@ stay guarded."""
 
 import asyncio
 import json
+import time
 
 import pytest
 
 from brain_host import as_brain_host
 from heffy.decide.fake import FakeDecider
+from heffy.decide.local import LocalDecider
 from heffy.server import session as session_mod
 from test_instant import frame as page_frame
 from test_open_launch import DIRECT, LAUNCH
@@ -23,17 +25,20 @@ MODES = ["dry-run", "background", "drive", "guide"]
 WINDOWS = dict(platform="windows", capabilities=DIRECT, modes=MODES, drive_consent=True)
 
 
-async def heard(ws, s, text, *, front=None, move_after_scroll=False):
+async def heard(ws, s, text, *, front=None, focus=None, move_after_scroll=False, error="", user=False):
     """A request heard after the wake word: it starts directly on the
     session (no mic flow), with the frontmost app the client reports.
     Returns (commands, confirmations, final task.updated data)."""
     if front is not None:
-        await send(ws, "client.state", held=[], frontmost_app=front)
+        state = dict(held=[], frontmost_app=front)
+        if focus is not None:
+            state["ax_focus"] = focus
+        await send(ws, "client.state", **state)
         for _ in range(50):  # let the socket handler record the report first
             await asyncio.sleep(0)
         assert s.state.get("frontmost_app") == front
     sent, confirmations = [], []
-    await s.start(text, origin="wake")
+    await s.start(text, user=user, origin=None if user else "wake")
     async with asyncio.timeout(5):
         while True:
             event = json.loads(await ws.recv())
@@ -41,7 +46,14 @@ async def heard(ws, s, text, *, front=None, move_after_scroll=False):
             if kind == "computer.commands":
                 for cmd in data["cmds"]:
                     sent.append(cmd)
-                    await ack(ws, cmd)
+                    if error:
+                        await send(
+                            ws,
+                            "computer.command.results",
+                            results=[dict(cmd_id=cmd["cmd_id"], at=1, ok=False, error=error)],
+                        )
+                    else:
+                        await ack(ws, cmd)
                     if move_after_scroll and cmd["line"].startswith("scroll "):
                         await asyncio.sleep(0.05)
                         seq = s.ring.seq + 1
@@ -58,7 +70,17 @@ async def heard(ws, s, text, *, front=None, move_after_scroll=False):
                 return sent, confirmations, data
 
 
-def routed(monkeypatch, text, *, mode="background", capabilities=DIRECT, platform="windows", front=None, target=None):
+def routed(
+    monkeypatch,
+    text,
+    *,
+    mode="background",
+    capabilities=DIRECT,
+    platform="windows",
+    front=None,
+    target=None,
+    focus=None,
+):
     """The in-memory routing of one wake request: which path it took
     ('instant' or 'planner') and what the instant path was told."""
     as_brain_host(monkeypatch, platform)
@@ -71,6 +93,9 @@ def routed(monkeypatch, text, *, mode="background", capabilities=DIRECT, platfor
         s.platform = platform
         if front is not None:
             s.state["frontmost_app"] = front
+        if focus is not None:
+            s.state["ax_focus"] = focus
+            s.state_t = time.monotonic()
 
         async def run_instant(t, intent, *a, **kw):
             seen.update(kw, kind=intent.kind, via="instant")
@@ -193,14 +218,12 @@ def test_with_no_app_reported_a_tab_request_plans(monkeypatch):
 @pytest.mark.parametrize(
     "text",
     [
-        "reload",
         "find",
         "open the find bar",
         "forward",
-        "zoom in",
-        "undo",
         "press ctrl+t",
         "press ctrl+f",
+        "press ctrl+r",
         "press alt+left",
         "press alt+right",
         "press ctrl+shift+tab",
@@ -315,8 +338,101 @@ def test_start_instant_refuses_a_disallowed_wake_intent(monkeypatch):
         s.state["frontmost_app"] = "chrome.exe"
         from heffy import instant
 
-        intent = instant.match("reload", platform="windows", app="chrome.exe")
+        intent = instant.match("press ctrl+r", platform="windows", app="chrome.exe")
         with pytest.raises(ValueError, match="a wake request runs no instant command"):
-            await s.start_instant("reload", intent, origin="wake")
+            await s.start_instant("press ctrl+r", intent, origin="wake")
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "text, line",
+    [
+        ("перейди на вторую вкладку", "press control+2"),
+        ("zoom in", "press control+="),
+        ("reload", "press control+r"),
+        ("undo", "press control+z"),
+        ("обнови страницу", "press control+r"),
+    ],
+)
+def test_new_browser_shortcuts_work_with_yandex_in_front(monkeypatch, text, line):
+    as_brain_host(monkeypatch, "windows")
+    decider = FakeDecider({"risk": 4})
+    monkeypatch.setattr(session_mod, "get_decider", lambda *_: decider)
+
+    async def run():
+        async with client("background", **WINDOWS) as (ws, s):
+            return await heard(ws, s, text, front="browser.exe")
+
+    sent, confirmations, done = asyncio.run(run())
+    assert [c["line"] for c in sent] == [line]
+    assert confirmations == [] and decider.calls == []
+    assert done["state"] == "done" and done["origin"] == "wake"
+
+
+def test_a_request_to_close_the_tab_reaches_the_gate(monkeypatch):
+    as_brain_host(monkeypatch, "windows")
+    monkeypatch.setattr(session_mod, "get_decider", lambda *_: LocalDecider())
+
+    async def run():
+        async with client("background", **WINDOWS) as (ws, s):
+            return await heard(ws, s, "close this tab", front="browser.exe")
+
+    sent, confirmations, done = asyncio.run(run())
+    assert [c["line"] for c in sent] == ["press control+w"]
+    assert confirmations == [] and done["state"] == "done"
+
+
+@pytest.mark.parametrize("text", ["напечатай Привет", "paste", "cut", "delete one character"])
+def test_editing_shortcuts_require_a_known_nonsecret_focus(monkeypatch, text):
+    assert routed(monkeypatch, text, front="notepad.exe")["via"] == "planner"
+    password = {"role": "field", "title": "Password"}
+    assert routed(monkeypatch, text, front="notepad.exe", focus=password)["via"] == "planner"
+    editor = {"role": "field", "title": "Name"}
+    assert routed(monkeypatch, text, front="notepad.exe", focus=editor)["via"] == "instant"
+
+
+@pytest.mark.parametrize("typed", [False, True])
+@pytest.mark.parametrize("configured", [False, True])
+def test_missing_app_falls_back_to_the_planner_once_if_configured(monkeypatch, typed, configured):
+    as_brain_host(monkeypatch, "windows")
+    monkeypatch.setattr(session_mod, "scripted", lambda *_: False)
+    planned = []
+    text = "открой Почта Боба"
+
+    async def run():
+        async with client("background", **WINDOWS) as (ws, s):
+
+            def require_key(_):
+                if not configured:
+                    raise session_mod.MissingKey("openrouter", "TEST_PLANNER_KEY")
+
+            async def plan(b, t, routine=None):
+                planned.append((t.title, b.gate.request, b.gate.origin))
+                s.tasks.done(t.id)
+                s.current = None
+                await s.publish_tasks()
+
+            monkeypatch.setattr(s, "require_key", require_key)
+            monkeypatch.setattr(s, "plan", plan)
+            return await heard(ws, s, text, error="open_not_found", user=typed)
+
+    sent, questions, done = asyncio.run(run())
+    assert [c["line"] for c in sent] == ['open "Почта Боба"']
+    assert questions == []
+    assert planned == ([(text, text, "user" if typed else "wake")] if configured else [])
+    assert done["state"] == ("done" if configured else "stopped")
+
+
+def test_name_then_everyday_shortcut_uses_the_open_conversation(monkeypatch):
+    from test_talk import talk_test
+
+    async def scenario(rig):
+        await rig.name()
+        await rig.say("switch to the second tab")
+        await rig.quiet(1.5)
+        await rig.until(lambda: bool(rig.ran))
+        assert rig.ran == [("press", "control+2", "wake")]
+        assert rig.ws.of("confirm.request") == []
+
+    talk_test(monkeypatch, scenario, front="browser.exe")

@@ -749,3 +749,16 @@ def test_the_focus_report_names_the_browser_when_no_front_app_is_sent(monkeypatc
         await rig.s.close()
 
     asyncio.run(go())
+
+
+def test_a_command_for_a_named_browser_opens_it_first(monkeypatch):
+    async def scenario(rig):
+        rig.front_after_open = "chrome.exe"
+        await rig.name()
+        await rig.say("новая вкладка в хроме")
+        await rig.quiet(1.5)
+        await rig.until(lambda: len(rig.ran) == 2)
+        assert [(k, t) for k, t, _ in rig.ran] == [("open", "Google Chrome"), ("press", "control+t")]
+        assert rig.brains == [] and rig.ws.of("confirm.request") == []
+
+    talk_test(monkeypatch, scenario)
