@@ -38,6 +38,7 @@ _TARGETS = {
 _TARGET = re.compile(
     r"^(.+?) (?:in (?:the )?|в (?:браузере )?)(?:" + "|".join(f"({pattern})" for pattern in _TARGETS.values()) + r")$"
 )
+_EDITORS = {"word", "winword", "excel", "powerpoint", "powerpnt", "outlook", "notepad", "wordpad", "onenote"}
 
 
 @lru_cache(maxsize=1)
@@ -63,9 +64,25 @@ def _load():
     return {row["id"]: row for row in rows}, table, slots
 
 
+def _in_target(row: dict, app: str | None) -> bool:
+    target = row["target"]
+    if target == "any":
+        return True
+    if not app:
+        return False
+    if target == "browser":
+        return instant.is_browser(app)
+    name = app.strip().casefold().removesuffix(".exe").strip()
+    if target == "explorer":
+        return name in {"explorer", "file explorer", "проводник", "finder"}
+    if target == "editor":
+        return instant.is_browser(app) or name.removeprefix("microsoft ") in _EDITORS
+    return False
+
+
 def wake_allowed(rule: str, app: str | None) -> bool:
     row = _load()[0].get(rule)
-    return bool(row and row["wake"] and (row["target"] == "any" or instant.is_browser(app)))
+    return bool(row and row["wake"] and _in_target(row, app))
 
 
 def addresses_recipient(text: str) -> bool:
@@ -87,15 +104,16 @@ def match(text: str, platform: str | None, app: str | None) -> instant.Intent | 
         folded, where = instant_lang.fold(text, instant_lang.load(code))
         key = folded.rstrip(".!… ")
         if row := table.get((code, key)):
-            if row["target"] == "browser" and not instant.is_browser(app):
+            if not _in_target(row, app):
                 return None
             system = "windows" if os == "linux" else os
             own = row.get("firefox", {}) if (app or "").strip().lower().removesuffix(".exe").endswith("firefox") else {}
             if keys := own.get(system) or row["keys"].get(system):
                 count = 5 if row["id"] in ("volume_up", "volume_down") else 1
                 return instant.Intent("press", keys=tuple(keys.split("+")), count=count, lang=code, rule=row["id"])
+            return None
         row, rx = slots[code]
-        if hit := rx.fullmatch(folded):
+        if _in_target(row, app) and (hit := rx.fullmatch(folded)):
             start, end = hit.span(hit.lastgroup)
             arg = text[where[start] : where[end - 1] + 1]
             quoted = instant._quoted(arg)

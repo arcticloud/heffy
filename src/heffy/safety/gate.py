@@ -3083,9 +3083,12 @@ SAFE_COMBOS = [
 # Not here: Control+D deletes the selected file or message, Control+J is Return in
 # a terminal. Both are judged by what has the focus.
 WINDOWS_SAFE_COMBOS = (
-    [{"control", key} for key in "l t f c a z r tab = + - v x y s h n home end 0 1 2 3 4 5 6 7 8 9".split()]
-    + [{"cmd", key} for key in ("d", "tab", "up", "down", "left", "right")]
-    + [{key} for key in ("f11", "volumeup", "volumedown", "mute", "playpause", "nexttrack", "prevtrack", "mediastop")]
+    [{"control", key} for key in "l t f c a z r tab = + - v x y s h n home end 0 1 2 3 4 5 6 7 8 9 b i u p".split()]
+    + [{"cmd", key} for key in ("d", "tab", "up", "down", "left", "right", ".", "v", "space", "s", "n", "a")]
+    + [
+        {key}
+        for key in ("f11", "f2", "volumeup", "volumedown", "mute", "playpause", "nexttrack", "prevtrack", "mediastop")
+    ]
     + [
         {"shift", "tab"},
         {"option", "tab"},
@@ -3094,6 +3097,11 @@ WINDOWS_SAFE_COMBOS = (
         {"control", "shift", "n"},
         {"control", "shift", "r"},
         {"cmd", "shift", "s"},
+        {"control", "cmd", "right"},
+        {"control", "cmd", "left"},
+        {"control", "cmd", "d"},
+        {"cmd", "shift", "right"},
+        {"cmd", "shift", "left"},
     ]
 )
 CHECK_VERBS = {"click", "double", "drag", "type", "press", "el_press", "el_type", "open"}
@@ -4022,6 +4030,8 @@ class SafetyGate:
             return True
         if self.mode != "off" and cmd.verb == "release" and cmd.args.get("key") == "all" and self.mouse_held(held):
             return True  # `release all` lets go of the held mouse button too
+        if self._system_shortcut_asked(cmd, held):
+            return False
         if self.mode != "off" and is_focus_key(cmd):
             return True  # `hold return` presses the focused button like `press return`
         if self.mode != "off" and cmd.verb == "hold" and cmd.args.get("key") != "mouse":
@@ -4043,6 +4053,18 @@ class SafetyGate:
 
         intent = instant_grammar.match(self.request, self.platform, "firefox")
         return intent is not None and intent.rule == "private_window"
+
+    def _system_shortcut_asked(self, cmd: Command, held: Iterable[str] = ()) -> bool:
+        """The person's whole request is this very shortcut: Win+Space for "switch the keyboard layout" (it reaches
+        no focused button), Win+S for "open search". A line typed into the search afterwards still asks."""
+        if cmd.verb != "press" or self.platform != "windows" or self.origin not in ("user", "wake"):
+            return False
+        if self.held_keys(held) or set(cmd.args["keys"]) not in ({"cmd", "space"}, {"cmd", "s"}):
+            return False
+        from .. import instant_grammar  # imports modules that import the gate
+
+        intent = instant_grammar.match(self.request, self.platform, None)
+        return intent is not None and set(intent.keys) == set(cmd.args["keys"])
 
     @staticmethod
     def _elements(cmd: Command, targets: Sequence[dict]) -> list[dict]:
@@ -4273,7 +4295,8 @@ class SafetyGate:
             return Verdict("confirm", runs[1], terminal=runs[0], runs=runs[1])
         if cmd.verb == "open" and (url := url_rule(cmd.args["text"], self.request, self.origin)) is not None:
             return url
-        if v is None and (chord := self.chord_spot(cmd)) is not None and chord.key == "?start":
+        chord = self.chord_spot(cmd) if v is None else None
+        if chord is not None and chord.key == "?start" and not self._system_shortcut_asked(cmd, held):
             # Win alone, Win+S and Win+Q open Start search, where a typed line
             # and Return run a program like the Run box (Win+R asks by
             # rule_check). The line typed there asks whatever the switch.
