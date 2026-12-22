@@ -118,7 +118,6 @@ lock my computer
 brighter
 сделай ярче
 поставь лайк
-нажми подписаться
 play music
 включи музыку
 make it bigger
