@@ -631,6 +631,9 @@ class WireGate(SafetyGate):
                 return v
         if seen == "pointed" or self.sees_screen(v):
             return v
+        if self.acts_plainly([el] if el else (), seen=v.seen):
+            # A normal request's click on nothing Heffy can name (rule zero).
+            return v
         return replace(
             v,
             action="confirm",

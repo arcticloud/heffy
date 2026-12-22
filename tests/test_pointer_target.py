@@ -24,7 +24,7 @@ from heffy.config import Config
 from heffy.providers.fake import FakeProvider
 from heffy.server import Hub, session as session_mod
 from heffy.server.session import NoModel
-from heffy.server.dispatch import CUT_TABLE, UNKNOWN_UNDER_POINTER, names_control, pointer_point, reported_element
+from heffy.server.dispatch import UNKNOWN_UNDER_POINTER, names_control, pointer_point, reported_element
 from heffy.safety.gate import SafetyGate
 from brain_host import as_brain_host
 from ws_test_server import socket_dir, ws_connection
@@ -270,8 +270,9 @@ def test_a_click_outside_a_complete_table_is_queried(entries, monkeypatch):
             await asyncio.sleep(0.05)
             _, asked, queries = await act(ws, s, "click 4 60", SEND, planner=monkeypatch)
             assert asked == ['click 4 60 (button "Send")'] and len(queries) == 2, asked
-            _, asked, _ = await act(ws, s, "click 4 60", None, planner=monkeypatch)
-            assert asked == [f"click 4 60 {UNKNOWN}"], asked
+            sent, asked, queries = await act(ws, s, "click 4 60", None, planner=monkeypatch)
+            # A neutral task: nothing named under the point runs (rule zero).
+            assert asked == [] and "click 4 60" in sent and len(queries) == 1, asked
             sent, asked, _ = await act(ws, s, "click 4 60", DOCS, planner=monkeypatch)
             assert asked == [] and "click 4 60" in sent, asked
 
@@ -296,9 +297,9 @@ def test_a_click_outside_a_truncated_table_is_unknown(monkeypatch):
         async with client(capabilities=("ax.query", "ax.elements", "ax.at")) as (ws, s):
             await send(ws, "ax.elements", **payload(other), truncated=True)
             await asyncio.sleep(0.05)
-            _, asked, queries = await act(ws, s, "click 4 60", None, planner=monkeypatch)
-            assert len(queries) == 2  # before the question and after the Yes
-            assert asked == [f"click 4 60 ({UNKNOWN_UNDER_POINTER}{CUT_TABLE})"], asked
+            sent, asked, queries = await act(ws, s, "click 4 60", None, planner=monkeypatch)
+            # A neutral task: queried, then runs (rule zero).
+            assert len(queries) == 1 and asked == [] and "click 4 60" in sent, asked
             # The client still names what the table left out.
             _, asked, _ = await act(ws, s, "click 4 60", SEND, planner=monkeypatch)
             assert asked == ['click 4 60 (button "Send")'], asked
