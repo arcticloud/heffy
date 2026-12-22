@@ -1633,8 +1633,7 @@ class Session(Talking, EarlyActing, WakeListening):
         if routine is None and key is None and provider is None and not follow_up:
             # Browser shortcuts need the app input goes to: the target, else
             # the app the client reports in front (None when it does not say).
-            front = self.state.get("frontmost_app")
-            app = self.target_app or (front if isinstance(front, str) else None)
+            app = self.input_app()
             intent = instant.match(
                 text, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
             )
@@ -2009,6 +2008,20 @@ class Session(Talking, EarlyActing, WakeListening):
         }
         return re.fullmatch(phrases[action], folded) is not None
 
+    def front_app(self) -> str | None:
+        """The app in front as the client reports it. With the whole screen shared the Windows client names no
+        front app, but its focus report says which program has the keyboard."""
+        front = self.state.get("frontmost_app")
+        if isinstance(front, str):
+            return front
+        focus = self.state.get("ax_focus")
+        program = focus.get("program") if self.platform == "windows" and isinstance(focus, dict) else None
+        return program if isinstance(program, str) and program else None
+
+    def input_app(self) -> str | None:
+        """The app a shortcut goes to: the target, else the one in front."""
+        return self.target_app or self.front_app()
+
     def start_instant(self, text, intent, mode=None, decider=None, user=False, pointer=None, saved=None, origin=None):
         """Run an instant command as a task of its own (src/heffy/instant.py).
         `pointer`: where the person pointed with this request (theirs only).
@@ -2018,8 +2031,7 @@ class Session(Talking, EarlyActing, WakeListening):
         in Background or Drive (see start)."""
         wake = origin == "wake"
         if wake:
-            front = self.state.get("frontmost_app")
-            app = self.target_app or (front if isinstance(front, str) else None)
+            app = self.input_app()
             open_ok = intent.kind == "open" and self.launch_stage() and instant.launchable(intent.text)
             if user or not (open_ok or self.wake_nav_intent(intent, text, app, mode or self.mode)):
                 raise ValueError("a wake request runs no instant command but a direct open, scroll or browser tab")
@@ -2083,8 +2095,7 @@ class Session(Talking, EarlyActing, WakeListening):
         """One step of a local routine as an instant command, matched now
         against this screen's app and the last scroll; None when it is not
         one (it would need a model) or it is another routine or an answer."""
-        front = self.state.get("frontmost_app")
-        app = self.target_app or (front if isinstance(front, str) else None)
+        app = self.input_app()
         step = instant.match(
             said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
         )

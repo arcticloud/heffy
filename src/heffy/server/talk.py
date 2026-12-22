@@ -585,8 +585,7 @@ class Talking:
     def _talk_matcher(self):
         """instant.match with exactly the limits Session.start puts on a request after the name. A browser that
         opens earlier in the same sentence, or is about to, counts as the app in front."""
-        front = self.state.get("frontmost_app")
-        app = self.target_app or (front if isinstance(front, str) else None)
+        app = self.input_app()
         waiting = [w.intent for w in (*self.work, *([self._work_item] if self._work_item else [])) if w.intent]
         coming = any(map(self._opens_browser, waiting)) or (
             self._talk_opened is not None and _now() - self._talk_opened[2] < OPEN_SETTLE_S and self._talk_opened[3]
@@ -956,7 +955,7 @@ class Talking:
         elif item.hint:
             more["private_hints"] = (item.hint,)
         if opens:
-            front = self.state.get("frontmost_app")
+            front = self.front_app()
             self._talk_opened = (front, self.state_reports, _now(), self._opens_browser(item.intent))
         before = self.current
         # Judged now, not when it was heard: the words decide whether it is asked first.
@@ -985,7 +984,7 @@ class Talking:
             return
         front, reports, at, _ = opened
         while _now() - at < OPEN_SETTLE_S:
-            now = self.state.get("frontmost_app")
+            now = self.front_app()
             settled = (isinstance(now, str) and now != front) or self.state_reports >= reports + 2
             if settled and (item.intent is None or self._front_takes(item, now)):
                 break

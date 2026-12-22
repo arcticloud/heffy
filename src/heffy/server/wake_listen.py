@@ -1297,8 +1297,7 @@ class WakeListening:
         try:
             from .. import instant
 
-            front = self.state.get("frontmost_app")
-            app = self.target_app or (front if isinstance(front, str) else None)
+            app = self.input_app()
             intent = instant.match(
                 stripped,
                 last_scroll=self.instant_scroll(),

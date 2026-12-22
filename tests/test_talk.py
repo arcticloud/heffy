@@ -730,3 +730,22 @@ def test_an_open_does_not_wait_for_a_new_frame(monkeypatch, text, waits):
         assert rig.ws.of("error")[0]["message"] == "reached" and bool(waited) is waits
 
     talk_test(monkeypatch, scenario)
+
+
+def test_the_focus_report_names_the_browser_when_no_front_app_is_sent(monkeypatch):
+    # The Windows client with the whole screen shared sends no frontmost_app.
+    async def go():
+        rig = await make_rig(monkeypatch, front=None)
+        focus = {"role": "text", "program": "msedge.exe"}
+        await rig.s.receive(json.dumps({"type": "client.state", "data": {"ax_focus": focus}}))
+        assert rig.s.front_app() == rig.s.input_app() == "msedge.exe"
+        await rig.name()
+        await rig.say("следующая вкладка")
+        await rig.quiet(1.5)
+        await rig.settle()
+        assert [k for k, *_ in rig.ran] == ["press"] and rig.brains == []
+        rig.s.platform = "macos"
+        assert rig.s.front_app() is None
+        await rig.s.close()
+
+    asyncio.run(go())

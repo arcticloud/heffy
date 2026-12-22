@@ -384,8 +384,7 @@ class EarlyActing:
             return  # a longer candidate may still pass
         if self.act_now_request(candidate) or routines.match(self.routines, candidate):
             return
-        front = self.state.get("frontmost_app")
-        app = self.target_app or (front if isinstance(front, str) else None)
+        app = self.input_app()
         intent = instant.match(
             candidate, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
         )
@@ -693,16 +692,14 @@ class EarlyActing:
         return True
 
     def _instant_command(self, said: str):
-        front = self.state.get("frontmost_app")
-        app = self.target_app or (front if isinstance(front, str) else None)
+        app = self.input_app()
         return instant.match(
             said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
         )
 
     def _open_target_changed(self, act: EarlyAct, text: str, rest: str) -> bool:
         """The instant open began with some words; the final's first clause opens a different app or place."""
-        front = self.state.get("frontmost_app")
-        app = self.target_app or (front if isinstance(front, str) else None)
+        app = self.input_app()
 
         def target(said: str):
             intent = instant.match(
