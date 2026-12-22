@@ -592,7 +592,7 @@ input[type="range"]:disabled { opacity: 0.4; }
 .s-who .who-art { width: 56px; height: 44px; flex: none; position: relative; }
 .s-who .who-art .cfig-wrap { position: absolute; left: -6px; top: -6px; }
 .s-who b { display: block; font-size: 15px; font-weight: 600; }
-.s-who span { display: block; font-size: 12px; line-height: 16px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-who span { display: block; font-size: 12px; line-height: 16px; color: var(--ink-2); overflow-wrap: anywhere; }
 .nav {
   position: relative; display: flex; align-items: center; gap: 14px; height: 38px; padding: 0 12px; margin-bottom: 3px;
   border: 0; border-radius: 5px; background: transparent; text-align: left; font-size: 14px; color: var(--ink); flex: none;
