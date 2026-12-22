@@ -5,8 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 
-from i18n_helpers import APP_JS, merged, ru_files
-from test_ui_i18n_models import NAMES, render_settings
+from i18n_helpers import APP_JS, merged
 from test_ui_i18n_panel import PANEL_DRIVER
 
 
