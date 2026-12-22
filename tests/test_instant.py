@@ -88,6 +88,31 @@ def test_grammar_matches(text, kind, extra):
 
 
 @pytest.mark.parametrize(
+    ("said", "kind", "count", "lang"),
+    [
+        ("skip the ad", "skip_ad", 1, "en"),
+        ("skip ad", "skip_ad", 1, "en"),
+        ("пропусти рекламу", "skip_ad", 1, "ru"),
+        ("скип рекламу", "skip_ad", 1, "ru"),
+        ("open the first video", "nth_video", 1, "en"),
+        ("play the second video", "nth_video", 2, "en"),
+        ("click the third video", "nth_video", 3, "en"),
+        ("click on the fourth video", "nth_video", 4, "en"),
+        ("Heffy, play the fifth one.", "nth_video", 5, "en"),
+        ("открой первое видео", "nth_video", 1, "ru"),
+        ("включи первый ролик", "nth_video", 1, "ru"),
+        ("нажми на второе видео", "nth_video", 2, "ru"),
+        ("открой третье видео", "nth_video", 3, "ru"),
+        ("открой четвёртое видео", "nth_video", 4, "ru"),
+        ("включи пятый ролик", "nth_video", 5, "ru"),
+    ],
+)
+def test_video_commands_are_never_app_launches(said, kind, count, lang):
+    assert instant.match(said, platform="windows") == instant.Intent(kind, count=count, lang=lang)
+    assert instant.open_head(said) is None
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "find the cheapest flight to Lisbon",
@@ -122,6 +147,13 @@ def test_grammar_matches(text, kind, extra):
         "заходи в неизвестное приложение",
         "зайди на сайт неизвестный",
         "перейди на сайт неизвестный",
+        "open the first",
+        "открой Первое",
+        "open the first one",
+        "click the first one",
+        "play the first video and go back",
+        "open the first video in a new tab",
+        "skip the ad and close the window",
         "открой мне сайт неизвестный",
     ],
 )

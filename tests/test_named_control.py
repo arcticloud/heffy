@@ -86,7 +86,6 @@ def test_ordinary_button_labels_with_a_small_word():
         "tap the button",
         "hit the link",
         "click the tab",
-        "click the first video",
         "click second result",
         "click the fourth button",
         "press the ninth link",
@@ -214,6 +213,105 @@ def test_duplicate_names_must_represent_the_same_control():
     assert named_control.pick("Save", [first, nested]) is nested
 
 
+def test_skip_prefers_the_first_unique_name():
+    skip = control("Skip")
+    skip_ad = control("Skip Ad", x=90)
+    omit = control("Omitir anuncio", x=150)
+    assert named_control.skip_ad([omit, skip_ad, skip]) is skip
+    assert named_control.skip_ad([omit, skip, control("Skip", x=60), skip_ad]) is skip_ad
+    assert named_control.skip_ad([omit, control("Skip", enabled=False)]) is omit
+    assert named_control.skip_ad([control("Skip forward", enabled=False), control("Continue")]) is None
+
+
+def link(title, *, x=20, y=10, w=100, h=40, **kw):
+    return control(title, x=x, y=y, w=w, h=h, role="AXLink", **kw)
+
+
+def test_videos_on_a_search_page_prefer_the_title_link():
+    first = link("Funny cats 10 minutes, 5 seconds")
+    title = link("Funny cats", y=54, w=88, h=20)
+    second = link("Смешные коты 10 минут 5 секунд", y=100)
+    elements = [link("Promoted"), second, title, first, link("Смешные коты", y=144, enabled=False)]
+    assert named_control.nth_video(1, elements) is title
+    assert named_control.nth_video(2, elements) is second
+    assert named_control.nth_video(3, elements) is None
+
+
+def test_home_page_rows_are_ordered_left_to_right_and_ignore_the_shorts_shelf():
+    left = link("Left 5 minutes", x=20, y=10)
+    middle = link("Middle 20 seconds", x=140, y=25)
+    right = link("Right 1 hour", x=260, y=6)
+    short = link("A short 59 seconds", y=70, w=30, h=64)
+    long_portrait = link("Portrait video 1 minute", y=152, w=30, h=64)
+    last = link("Last 10 minutes", x=140, y=162)
+    elements = [right, last, short, middle, long_portrait, left]
+    assert [named_control.nth_video(n, elements) for n in range(1, 7)] == [
+        left,
+        middle,
+        right,
+        long_portrait,
+        last,
+        None,
+    ]
+
+
+def test_equal_titles_stay_separate_across_rows_and_columns():
+    first = link("Highlights 4 minutes")
+    second = link("Highlights 4 minutes", x=150)
+    third = link("Highlights 4 minutes", y=95)
+    first_title = link("Highlights", y=52, w=60, h=16)
+    second_title = link("Highlights", x=150, y=52, w=60, h=16)
+    third_title = link("Highlights", y=137, w=60, h=16)
+    elements = [third_title, third, second_title, first, second, first_title]
+    assert [named_control.nth_video(n, elements) for n in range(1, 5)] == [
+        first_title,
+        second_title,
+        third_title,
+        None,
+    ]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Goats 1 minute and 5 seconds",
+        "Коты 1 минута 5 секунд",
+        "Gatos 1 minuto y 5 segundos",
+        "Cães 1 minuto e 5 segundos",
+        "Katzen 1 Minute und 5 Sekunden",
+        "Chats 1 minute, 5 secondes",
+        "猫1分钟5秒",
+        "猫1分5秒",
+        "고양이 1분 5초",
+        "قطط ١ دقيقة، و٥ ثوانٍ",
+        "बिल्लियाँ 1 मिनट 5 सेकंड",
+    ],
+)
+def test_duration_words_in_each_language(title):
+    video = link(title, w=30, h=60)
+    assert named_control.nth_video(1, [video]) is video
+
+
+def test_no_video_without_a_visible_enabled_nonsecure_link_ending_in_a_duration():
+    elements = [
+        link("Search 10 minutes of highlights"),
+        link("Promoted"),
+        control("Preview 10 minutes"),
+        link("A 10 minutes", enabled=False),
+        link("B 10 minutes", offscreen=True),
+        link("C 10 minutes", secure=True),
+        link("D 10 minutes", y=100),
+    ]
+    assert named_control.nth_video(1, elements, frame=(128, 96)) is None
+
+
+def test_video_order_is_unknown_when_the_list_is_cut_at_600():
+    first = link("Highlights 4 minutes")
+    others = [link(f"Other link {n}") for n in range(named_control.CUT_AT - 1)]
+    assert named_control.nth_video(1, [first, *others[:-1]]) is first
+    assert named_control.nth_video(1, [first, *others]) is None
+
+
 class AxClient(Client):
     def __init__(self, session, elements, *, frame_size=(128, 96), answer=False):
         super().__init__()
@@ -329,12 +427,65 @@ def test_named_clicks_from_wake_run_the_real_gate_without_a_model(monkeypatch, s
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("said", ["play the first one", "открой первое видео", "skip the ad", "скип рекламу"])
+def test_video_commands_from_wake_recheck_the_control_and_click_once(monkeypatch, said):
+    offline = NoNetwork(monkeypatch)
+
+    async def run():
+        if instant.match(said).kind == "skip_ad":
+            target = control("Pular anúncio")
+            elements = [target]
+        else:
+            target = link("Highlights", y=53, w=56, h=18)
+            elements = [link("Highlights 4 minutes"), target]
+        async with client(monkeypatch, elements, names_points=True) as (rig, ws):
+            ws.under = {"role": target["role"], "title": target["title"]}
+            ws.move_on_query = 0  # the screen changes during each query, but the target stays put
+            await rig.name()
+            await rig.say(said)
+            await rig.quiet(1.5)
+            await rig.until(lambda: rig.s.job is not None)
+            await asyncio.wait_for(rig.s.job, 7)
+            x, y = named_control.center(target)
+            assert ws.clicks == [f"click {x} {y}"]
+            assert len([query for query in ws.of("ax.query") if "at" not in query]) == 2
+            assert ws.points and set(ws.points) == {(x, y)}
+            assert ws.of("confirm.request") == ws.of("error") == offline.calls == []
+            assert ws.of("task.updated")[-1]["state"] == "done"
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize(
-    "miss", ["none", "dangerous", "duplicate", "disabled", "old", "moved", "unsupported", "timeout"]
+    ("said", "message"),
+    [("skip ad", "There's no skip button yet."), ("пропусти рекламу", "Кнопки пропуска пока нет.")],
+)
+def test_missing_skip_button_gets_one_local_answer_with_no_model(monkeypatch, said, message):
+    offline = NoNetwork(monkeypatch)
+
+    def planner(*args, **kwargs):
+        pytest.fail("skip ad must never call the planner when the button is missing")
+
+    async def run():
+        async with client(monkeypatch, [control("Next")]) as (rig, ws):
+            monkeypatch.setattr("heffy.server.session.get_provider", planner)
+            await rig.s.wake_heard_request(said)
+            await asyncio.wait_for(rig.s.job, 2)
+            assert ws.of("say") == [{"text": message, "local": True}]
+            assert ws.clicks == ws.of("confirm.request") == ws.of("error") == offline.calls == []
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "miss",
+    ["none", "dangerous", "duplicate", "disabled", "old", "moved", "unsupported", "timeout", "video", "cut_video"],
 )
 def test_lookup_miss_goes_to_the_planner_once_with_original_task(monkeypatch, miss):
     calls = []
-    said = "click Delete" if miss == "dangerous" else "click Save"
+    said = {"dangerous": "click Delete", "video": "play the second one", "cut_video": "open the first video"}.get(
+        miss, "click Save"
+    )
     title = "Heffy, " + said
 
     async def run():
@@ -344,6 +495,8 @@ def test_lookup_miss_goes_to_the_planner_once_with_original_task(monkeypatch, mi
             "duplicate": [control("Save"), control("Save", x=70)],
             "disabled": [control("Save", enabled=False)],
             "timeout": None,
+            "video": [link("Highlights 4 minutes")],
+            "cut_video": [link("Highlights 4 minutes")] + [control("Other")] * (named_control.CUT_AT - 1),
         }.get(miss, [control("Save")])
         async with client(
             monkeypatch,
