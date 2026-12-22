@@ -3102,7 +3102,7 @@ fn an_older_sealed_record_defaults_to_thirty_seconds() {
 }
 
 #[test]
-fn open_conversations_clear_on_lock_disconnect_and_timeout() {
+fn open_conversations_clear_on_lock_disconnect_and_the_brains_timeout() {
     let mut h = Harness::listening_for_name(wake_on());
     h.event(talk_state(true, 30.0, "opened"));
     h.rec.borrow_mut().away = true;
@@ -3113,9 +3113,8 @@ fn open_conversations_clear_on_lock_disconnect_and_timeout() {
     h.rec.borrow_mut().away = false;
     h.ctl.tick();
     h.brain_listens("Heffy");
-    h.event(talk_state(true, 0.0, "opened"));
-    std::thread::sleep(std::time::Duration::from_millis(5050));
-    h.ctl.tick();
+    h.event(talk_state(true, 30.0, "opened"));
+    h.event(talk_state(false, 0.0, "silence"));
     assert!(!h.ctl.view().wake.talk_open);
     assert_eq!(h.ctl.view().buddy, BuddyState::Idle);
 
@@ -3125,6 +3124,22 @@ fn open_conversations_clear_on_lock_disconnect_and_timeout() {
         retry_in: None,
     });
     assert!(!h.ctl.view().wake.talk_open);
+}
+
+#[test]
+fn a_long_task_does_not_close_the_conversation_by_the_clock() {
+    let mut h = Harness::listening_for_name(wake_on());
+    h.event(talk_state(true, 0.0, "opened"));
+    h.event(task(1, "active", "open Notepad"));
+    std::thread::sleep(std::time::Duration::from_millis(5050));
+    h.ctl.tick();
+    assert!(h.ctl.view().wake.talk_open);
+    h.event(SessionEvent::WakeDetected(WakeDetected {
+        word: "Heffy".into(),
+        at: 40.0,
+        follow: true,
+    }));
+    assert!(h.ctl.view().wake.heard, "the follow-up is ours");
 }
 
 #[test]

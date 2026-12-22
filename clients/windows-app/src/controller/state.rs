@@ -3862,15 +3862,9 @@ impl Controller {
             self.wake_off(true);
             return;
         }
+        // Only the brain's talk.state closes a conversation: it keeps one open
+        // while a request runs. A brain that is gone closes it in wake_off.
         let now = Instant::now();
-        if self
-            .wake_word
-            .talk
-            .as_ref()
-            .is_some_and(|talk| now >= talk.until + Duration::from_secs(5))
-        {
-            self.close_talk(false);
-        }
         if self.wake_word.talk_closed_until.is_some_and(|until| now >= until) {
             self.wake_word.talk_closed_until = None;
             self.buddy(self.view.buddy, None);
