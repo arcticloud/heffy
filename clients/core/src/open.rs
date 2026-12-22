@@ -927,7 +927,7 @@ mod tests {
             ("search youtube for cats", format!("{google}cats")),
             ("search for youtube cats on google", format!("{youtube}cats")),
             ("search youtube for cats", format!("{youtube}cats&extra=dogs")),
-            ("search youtube for cats", format!("{youtube}")),
+            ("search youtube for cats", youtube.to_string()),
             (
                 "search youtube for cats",
                 "https://example.com/results?search_query=cats".into(),
@@ -950,7 +950,7 @@ mod tests {
             format!("{youtube}cats&extra=dogs"),
             format!("{youtube}%0A"),
             format!("{youtube}%FF"),
-            format!("{youtube}"),
+            youtube.to_string(),
             "https://www.youtube.com/extra".into(),
             "https://www.youtube.com.evil.example".into(),
         ] {

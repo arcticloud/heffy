@@ -69,8 +69,9 @@ SKIP_DIRS = ("docs/",)  # the website: generated from a template the export alre
 # path:line and the value is a SHA-256 prefix of the stripped line: a moved line
 # or changed text is reported again. Patterns are never relaxed.
 LEAK_ALLOW: dict[str, str] = {
-    "README.md:247": "37ba5369a74a23cd",
-    "clients/brain/gate/tests/fixtures/gate_cases.json:124290": "214bb2cff3aa8118",
+    "README.md:249": "37ba5369a74a23cd",
+    "clients/brain/gate/tests/fixtures/gate_cases.json:124290": "e6c24a8b76d138fd",
+    "clients/core/src/open.rs:836": "0a798f56b1b324e2",
     "clients/windows-app/src/brainhost.rs:1652": "3c4f1733b36a999e",
     "clients/windows-app/src/brainhost.rs:1824": "2768d14fd13a6d36",
     "clients/windows-app/src/brainhost.rs:2060": "6e656dd5313a63a9",
@@ -181,8 +182,11 @@ LEAK_ALLOW: dict[str, str] = {
     "clients/windows/src/datadir.rs:417": "a619ca4688f9c1ba",
     "clients/windows/src/datadir.rs:419": "b8098dd40a78ed35",
     "clients/windows/src/datadir.rs:423": "61c1c496fc27b713",
+    "clients/windows/src/open.rs:1003": "1e7828aac7b9bd51",
     "clients/windows/src/open.rs:665": "95c19b7688e87fca",
     "clients/windows/src/open.rs:670": "853fa9d6f54d4c2f",
+    "clients/windows/src/open.rs:727": "95c19b7688e87fca",
+    "clients/windows/src/open.rs:732": "853fa9d6f54d4c2f",
     "clients/windows/src/open.rs:903": "1e7828aac7b9bd51",
     "clients/windows/src/trust.rs:464": "dfad323fd787fdd4",
     "clients/windows/src/uia.rs:468": "211615043aba05eb",
@@ -212,6 +216,9 @@ LEAK_ALLOW: dict[str, str] = {
     "tests/test_stt_services.py:115": "cdb1378efb80fb0e",
     "tests/test_update_retry.py:262": "73068208b03eb4c9",
     "tests/test_update_windows.py:102": "b1689b76d83e8b7b",
+    "tests/test_voice_latency_report.py:317": "04cfa0297f7600d5",
+    "tests/test_voice_latency_report.py:347": "7ab798b8328c2d00",
+    "tests/test_voice_latency_report.py:55": "c103503e8b7fc03e",
 }
 
 

@@ -17,7 +17,13 @@ def test_every_template_expands_to_one_shortcut():
     seen = {}
     for row in rows:
         total = 0
-        app = {"any": None, "browser": "chrome.exe", "editor": "winword.exe", "office": "winword.exe", "explorer": "explorer.exe"}[row["target"]]
+        app = {
+            "any": None,
+            "browser": "chrome.exe",
+            "editor": "winword.exe",
+            "office": "winword.exe",
+            "explorer": "explorer.exe",
+        }[row["target"]]
         wrong = {
             "any": (),
             "browser": (None, "notepad.exe"),

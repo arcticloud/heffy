@@ -705,14 +705,12 @@ impl Model {
         let mut at = now;
         if self.follow
             && let Parsed::Draw(spec) = &parsed
+            && spec.shape().is_ink()
+            && let Ok(place) = draw::place(spec, rect)
         {
-            if spec.shape().is_ink() {
-                if let Ok(place) = draw::place(spec, rect) {
-                    let speed = spec.speed.unwrap_or(700) as f64;
-                    let dur = polyline::duration(&place.points, speed);
-                    at = now + self.trace(place.points, dur, now, scale);
-                }
-            }
+            let speed = spec.speed.unwrap_or(700) as f64;
+            let dur = polyline::duration(&place.points, speed);
+            at = now + self.trace(place.points, dur, now, scale);
         }
         if let Err(e) = self.board.apply(parsed, rect, at, life) {
             self.log.push(format!("draw refused: {e}"));

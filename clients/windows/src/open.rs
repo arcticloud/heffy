@@ -58,6 +58,7 @@ impl AppEntry {
         }
     }
 
+    #[cfg(any(windows, test))]
     pub(crate) fn opens_settings_page(&self) -> bool {
         matches!(&self.launch, Launch::Shell(uri) if SETTINGS_PAGES.iter().any(|(_, page)| *page == uri))
     }
@@ -232,6 +233,7 @@ const SETTINGS_PAGES: &[(&[&str], &str)] = &[
 ];
 pub(crate) const RECYCLE_BIN_URI: &str = "shell:RecycleBinFolder";
 
+#[cfg(any(windows, test))]
 pub(crate) fn builtin_open_uri(uri: &str) -> bool {
     matches!(uri, SETTINGS_HOME | RECYCLE_BIN_URI) || SETTINGS_PAGES.iter().any(|(_, page)| *page == uri)
 }

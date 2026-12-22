@@ -412,7 +412,7 @@ def test_launchable_names_and_links(text):
         "file:///C:/x",
         "ms-settings:",
         "shell:startup",
-        "mailto:a@b.co",
+        "mailto:a@example.com",
         "https://user:pass@example.com",
         "https://example.com/" + "a" * 800,
         "javascript:alert(1)",
