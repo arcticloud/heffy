@@ -7,7 +7,12 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 ### Added
 
 - Say the name once and keep talking. Heffy does each request as soon as it hears it and goes on listening until you have been silent for 30 seconds. You can change that time in Settings, and the panel shows when Heffy stops listening.
-- More than a thousand everyday phrases in English and Russian now work without the model: tabs, windows, scrolling, sound, search and about sixty popular sites.
+- More than a thousand everyday phrases in English and Russian now work without the model: tabs, windows, scrolling, sound, search and about 190 popular sites.
+- Say "click Save" or "click Sign in" and Heffy presses that button at once. It finds the button by its name, without the model. If two buttons share the name, the model looks at the screen as before.
+- Say "open Bluetooth settings" and the right page of Windows Settings opens. The same works for sound, display, Wi-Fi, mouse, updates, about twenty more pages and the Recycle Bin.
+- "Set the volume to 30", "what time is it" and "what day is it" are answered at once.
+- New shortcuts by voice: bold and italic, new folder, rename, emoji, clipboard history, virtual desktops, moving a window to another monitor, keyboard layout and Windows search.
+- "Create a Google doc" opens a new document. The same works for sheets, slides, forms and Meet.
 
 ### Changed
 
@@ -20,6 +25,7 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 ### Fixed
 
 - "Minimize the window" now works on a maximized window.
+- An app you open now comes to the front even when Windows first keeps another window there.
 - "Cancel" said while a task runs now stops that task.
 - The Russian name of Pinterest is no longer taken for a PIN code, and Google Translate for a money transfer.
 

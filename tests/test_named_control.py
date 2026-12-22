@@ -64,6 +64,14 @@ def test_existing_clicks_and_keys_win(said, kind):
     assert instant.match(said).kind == kind
 
 
+def test_ordinary_button_labels_with_a_small_word():
+    for label in ("sign in", "Log in", "Sign in with Google", "continue with email", "add to cart"):
+        for said in (f"click {label}", f"click the {label} button"):
+            assert instant.match(said, platform="windows") == instant.Intent("press_named", text=label, lang="en")
+    for said in ("click add to my report", "click sign in and write my name", "click log in with my password"):
+        assert (found := instant.match(said, platform="windows")) is None or found.kind != "press_named"
+
+
 @pytest.mark.parametrize(
     "said",
     [

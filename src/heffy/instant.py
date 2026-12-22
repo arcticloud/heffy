@@ -396,6 +396,15 @@ def _read(text: str, **where) -> tuple[str, Intent | None]:
     return text, found or _press_named(text)
 
 
+# Button labels that hold a word _TASKY reads as the start of a longer request.
+_LABEL_IDIOM = re.compile(
+    r"(?:sign|log|check|opt) in|(?:sign|log) in with (?:google|apple|facebook|microsoft|github)|"
+    r"continue with (?:google|apple|facebook|microsoft|github|email)|add to (?:cart|bag|basket|playlist|favou?rites)|"
+    r"back to top|read about|learn about|go to cart",
+    re.I,
+)
+
+
 def _press_named(text: str) -> Intent | None:
     said = text.strip().rstrip(" .…")
     match = _NAMED_EN.fullmatch(said)
@@ -410,7 +419,7 @@ def _press_named(text: str) -> Intent | None:
         not 1 <= len(label) <= 60
         or len(label.split()) > 5
         or not any(c.isalnum() for c in label)
-        or _TASKY.search(label)
+        or (_TASKY.search(label) and not _LABEL_IDIOM.fullmatch(label))
         or _CONTROL_DESCRIPTION.search(label.casefold().replace("ё", "е"))
         or (match["verb"].casefold() == "press" and "+" in label)
     ):
