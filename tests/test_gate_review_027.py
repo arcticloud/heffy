@@ -5,6 +5,7 @@ import asyncio
 import pytest
 from brain_host import as_brain_host
 
+from heffy import instant_grammar
 from heffy.commands import parse_line
 from heffy.decide.local import LocalDecider
 from heffy.safety.gate import SafetyGate
@@ -85,3 +86,16 @@ def test_an_advertised_close_phrase_runs(line, request_text):
 
 def test_a_close_phrase_allows_only_its_own_keys():
     assert plan(["press control+q"], "Dismiss this window")[0].action == "confirm"
+
+
+@pytest.mark.parametrize("request_text", ["private window", "приватное окно"])
+def test_firefox_private_window(request_text):
+    for platform, keys in (("windows", ("control", "shift", "p")), ("linux", ("control", "shift", "p"))):
+        assert instant_grammar.match(request_text, platform, "firefox.exe").keys == keys
+    assert instant_grammar.match(request_text, "macos", "Mozilla Firefox").keys == ("cmd", "shift", "p")
+    assert instant_grammar.match(request_text, "windows", "chrome.exe").keys == ("control", "shift", "n")
+    assert not SafetyGate(platform="windows", request=request_text).needs_risk_check(
+        parse_line("press control+shift+p")
+    )
+    assert plan(["press control+shift+p"], request_text, app="firefox.exe")[0].action == "allow"
+    assert SafetyGate(platform="windows", request="print it").needs_risk_check(parse_line("press control+shift+p"))

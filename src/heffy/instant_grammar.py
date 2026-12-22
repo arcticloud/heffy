@@ -89,7 +89,9 @@ def match(text: str, platform: str | None, app: str | None) -> instant.Intent | 
         if row := table.get((code, key)):
             if row["target"] == "browser" and not instant.is_browser(app):
                 return None
-            if keys := row["keys"].get("windows" if os == "linux" else os):
+            system = "windows" if os == "linux" else os
+            own = row.get("firefox", {}) if (app or "").strip().lower().removesuffix(".exe").endswith("firefox") else {}
+            if keys := own.get(system) or row["keys"].get(system):
                 count = 5 if row["id"] in ("volume_up", "volume_down") else 1
                 return instant.Intent("press", keys=tuple(keys.split("+")), count=count, lang=code, rule=row["id"])
         row, rx = slots[code]

@@ -4012,8 +4012,17 @@ class SafetyGate:
             return False
         if cmd.verb == "press":
             keys = set(cmd.args["keys"])
+            private = {"cmd" if self.platform == "macos" else "control", "shift", "p"}
+            if keys == private and self._private_window_asked():
+                return False  # Firefox's private window, which the person asked for
             return not (keys <= SAFE_KEYS or keys in self.safe_combos)
         return True
+
+    def _private_window_asked(self) -> bool:
+        from .. import instant_grammar  # imports modules that import the gate
+
+        intent = instant_grammar.match(self.request, self.platform, "firefox")
+        return intent is not None and intent.rule == "private_window"
 
     @staticmethod
     def _elements(cmd: Command, targets: Sequence[dict]) -> list[dict]:
