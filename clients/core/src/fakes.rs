@@ -95,6 +95,8 @@ pub struct FakeAccessibility {
     /// What `at` answers, every point it was asked about, and whether it
     /// can answer at all (the `ax.at` capability; off by default).
     pub under: Rc<RefCell<Option<Focused>>>,
+    /// The app whose window is in front, for a whole-screen session.
+    pub front: Rc<RefCell<Option<TargetBinding>>>,
     pub under_reads: PointReads,
     pub points: Rc<RefCell<bool>>,
 }
@@ -103,6 +105,9 @@ impl Accessibility for FakeAccessibility {
     fn tree(&mut self, target: TargetBinding, _region: [f64; 4], _frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.reads.borrow_mut().push(target);
         Ok(self.tree.borrow().clone())
+    }
+    fn front_tree(&mut self, _region: [f64; 4], _frame: [u32; 2]) -> Option<(TargetBinding, Vec<AxNode>)> {
+        Some(((*self.front.borrow())?, self.tree.borrow().clone()))
     }
     fn act(&mut self, _target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
         let name = element.title.clone().or(element.label.clone()).unwrap_or_default();
@@ -244,6 +249,7 @@ pub struct FakeHandles {
     pub focus: Rc<RefCell<Option<Focused>>>,
     pub focus_reads: Rc<RefCell<Vec<Option<TargetBinding>>>>,
     pub under: Rc<RefCell<Option<Focused>>>,
+    pub front: Rc<RefCell<Option<TargetBinding>>>,
     pub under_reads: PointReads,
     pub points: Rc<RefCell<bool>>,
     pub opener: FakeOpener,
@@ -281,6 +287,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         focus: ax.focus.clone(),
         focus_reads: ax.focus_reads.clone(),
         under: ax.under.clone(),
+        front: ax.front.clone(),
         under_reads: ax.under_reads.clone(),
         points: ax.points.clone(),
         opener: input.opener.clone(),

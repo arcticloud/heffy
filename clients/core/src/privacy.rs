@@ -258,6 +258,9 @@ pub fn dialog_text(d: &AxNode, binding: TargetBinding) -> String {
 }
 
 pub const MAX_ELEMENTS: usize = 150;
+/// The most controls of the window in front in one `ax.result`: the brain only
+/// looks one up by its name, so a long page fits.
+pub const MAX_NAMED: usize = 600;
 const CONTROLS: [&str; 13] = [
     "button", "field", "link", "tab", "menuitem", "cell", "row", "checkbox", "radio", "combobox", "slider", "document",
     "terminal",
@@ -269,6 +272,22 @@ const CONTENT: [&str; 2] = ["text", "image"];
 /// 150 (`truncated` when more). Nodes of other processes, secure fields and
 /// their subtrees, and nodes whose centre is outside the frame are dropped.
 pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> (Vec<AxElement>, bool) {
+    table_up_to(MAX_ELEMENTS, roots, binding, frame)
+}
+
+/// The controls of the window in front, for a session that shows the whole
+/// screen: roles, names and places only, never a value or a text. None when
+/// there are more than [`MAX_NAMED`]: a name could then stand for two.
+pub fn front_controls(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> Option<Vec<AxElement>> {
+    let (mut found, _) = table_up_to(usize::MAX, roots, binding, frame);
+    found.retain(|e| CONTROLS.contains(&e.role.as_str()) && !["document", "terminal"].contains(&e.role.as_str()));
+    for e in &mut found {
+        e.value = None;
+    }
+    (found.len() <= MAX_NAMED).then_some(found)
+}
+
+fn table_up_to(max: usize, roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> (Vec<AxElement>, bool) {
     type Found<'a> = Vec<(u8, &'a AxNode, Option<String>)>;
     let mut found: Found = Vec::new();
     /// `dialog`: the text of the innermost dialog `n` sits in. A dialog with
@@ -299,10 +318,10 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
         walk(r, binding, frame, None, &mut found);
     }
     found.sort_by_key(|(g, n, _)| (*g, n.rect[1], n.rect[0]));
-    let truncated = found.len() > MAX_ELEMENTS;
+    let truncated = found.len() > max;
     let table = found
         .into_iter()
-        .take(MAX_ELEMENTS)
+        .take(max)
         .enumerate()
         .map(|(i, (_, n, dialog))| AxElement {
             n: Some(i as u32 + 1),

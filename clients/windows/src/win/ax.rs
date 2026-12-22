@@ -288,6 +288,32 @@ impl Accessibility for WinAx {
         Ok(self.last.iter().map(|e| uia::to_ax(e, &start)).collect())
     }
 
+    fn front_tree(&mut self, region: [f64; 4], frame: [u32; 2]) -> Option<(TargetBinding, Vec<AxNode>)> {
+        self.store.clear();
+        self.last.clear();
+        // SAFETY: a plain read; the handle is only looked at below.
+        let front = unsafe { GetForegroundWindow() };
+        if front.0.is_null() || probe::is_own_window(front) {
+            return None;
+        }
+        let (pid, root) = probe::owner_of(front);
+        if pid == 0 || probe::is_own_pid(pid) {
+            return None;
+        }
+        let owner = TargetBinding {
+            pid,
+            start_time: probe::start_time(pid)?,
+        };
+        // SAFETY: the window in front, read once with everything cached.
+        let root = unsafe { self.uia.ElementFromHandleBuildCache(probe::hwnd(root), &self.cache) }.ok()?;
+        let mut e = self.read(&root, false, 0).ok()?;
+        map_rects(&mut e, region, frame);
+        let node = uia::to_ax(&e, &probe::memo_start_time());
+        // Nothing of it may be acted on: that needs a bound target.
+        self.store.clear();
+        Some((owner, vec![node]))
+    }
+
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
         let start = probe::memo_start_time();
         let found = uia::locate(&self.last, element, &start, target)
