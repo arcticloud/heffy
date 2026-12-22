@@ -7036,6 +7036,73 @@ fn direct_open_is_offered_in_each_mode() {
     }
 }
 
+#[test]
+fn a_normal_spoken_open_cues_the_companion_without_a_question() {
+    let mut h = Harness::listening_for_name(Settings {
+        mode: "drive".into(),
+        drive_consent: true,
+        ..wake_on()
+    });
+    h.rec.borrow_mut().sound_peak = Some(0.0);
+    assert_eq!(
+        h.hear_request(),
+        vec![Inbound::WakeSound(heffy_client_core::protocol::Sound::Silent)]
+    );
+    h.event(task(1, "active", "open Notepad"));
+    h.event(command("c1", "open Notepad"));
+    h.event(SessionEvent::CommandDone {
+        cmd_id: "c1".into(),
+        ok: true,
+        error: None,
+    });
+    h.event(task(1, "done", "open Notepad"));
+    let overlay = h.overlay();
+    let movement: Vec<_> = overlay
+        .iter()
+        .filter(|c| matches!(c, OverlayCmd::Act { .. } | OverlayCmd::Rest { .. }))
+        .collect();
+    assert_eq!(
+        movement,
+        [
+            &OverlayCmd::Act { ripple: true },
+            &OverlayCmd::Act { ripple: true },
+            &OverlayCmd::Rest { follow: false },
+        ]
+    );
+    assert!(h.ctl.view().confirm.is_none());
+    assert!(!overlay.iter().any(|cmd| matches!(cmd, OverlayCmd::Confirm { .. })));
+    assert!(h.ctl.view().task.is_none());
+}
+
+#[test]
+fn the_companion_acts_without_a_point_and_returns_on_stop_or_error() {
+    let mut h = Harness::connected(accepted());
+    h.event(task(1, "active", "Edit a note"));
+    for line in ["press tab", "hold shift", "type \"text\"", "insert", "scroll down"] {
+        h.event(command(line, line));
+        assert_eq!(h.overlay(), [OverlayCmd::Act { ripple: false }]);
+    }
+    h.event(SessionEvent::Stopped);
+    assert!(h.overlay().contains(&OverlayCmd::Rest { follow: false }));
+    h.event(task(1, "stopped", "Edit a note"));
+    h.overlay();
+    h.event(task(2, "active", "Open Mail"));
+    h.event(command("mail", "open Mail"));
+    h.overlay();
+    h.event(SessionEvent::CommandDone {
+        cmd_id: "mail".into(),
+        ok: false,
+        error: Some("not found".into()),
+    });
+    assert!(!h.overlay().iter().any(|c| matches!(c, OverlayCmd::Act { .. })));
+    h.event(SessionEvent::Error {
+        code: "open_failed".into(),
+        message: "Not found".into(),
+    });
+    h.event(task(2, "done", "Open Mail"));
+    assert!(h.overlay().contains(&OverlayCmd::Rest { follow: false }));
+}
+
 /// The owner's first run: "open Microsoft Edge" in "Do it for me" opens it,
 /// says so, offers to work inside it, and History says no model was used.
 #[test]
@@ -7061,6 +7128,15 @@ fn the_launch_step_says_what_it_opened_and_offers_to_work_inside_it() {
         "it was not a plan: nothing says nothing was clicked"
     );
     let shown = h.overlay();
+    assert_eq!(
+        shown
+            .iter()
+            .filter(|cmd| matches!(cmd, OverlayCmd::Act { ripple: true }))
+            .count(),
+        2,
+        "an open flies at both command and result"
+    );
+    assert!(shown.contains(&OverlayCmd::Rest { follow: false }));
     assert!(
         shown.contains(&OverlayCmd::State {
             state: BuddyState::Done,
@@ -9502,6 +9578,47 @@ fn the_dry_run_default_profile_is_stamped_once_and_a_restart_runs_nothing() {
     assert_eq!(again.rec.borrow().safety_writes, after_first, "a stamp is written once");
     assert_eq!(again.ctl.settings().schema_version, crate::settings_migrate::CURRENT);
     assert_eq!(again.ctl.settings(), &s, "the values stay on the restart too");
+}
+
+#[test]
+fn the_corner_default_migrates_once_and_a_later_follow_choice_survives_restart() {
+    let mut old = Settings {
+        schema_version: 3,
+        follow_cursor: true,
+        ..accepted()
+    };
+    old.installer_stamp = crate::autostart::installed_machine_transfer().map(|m| m.stamp);
+    let dir = crate::settings::temp_dir("controller-schema-companion");
+    crate::settings::save_to(&dir, &old).unwrap();
+    let rec: Shared = Rc::default();
+    rec.borrow_mut().safety = crate::seal::Stored::Found(crate::seal::Safety::of(&old).to_json());
+    let h = harness_at(dir.clone(), rec.clone());
+    assert!(!h.ctl.settings().follow_cursor);
+    assert!(!crate::settings::load_from(&dir).follow_cursor);
+    assert_eq!(sealed_safety(&rec).schema_version, crate::settings_migrate::CURRENT);
+    assert_eq!(rec.borrow().safety_writes, 1);
+
+    // A file write interrupted after the seal was stamped retries on restart.
+    crate::settings::save_to(&dir, &old).unwrap();
+    let mut h = harness_at(dir.clone(), rec.clone());
+    assert!(!h.ctl.settings().follow_cursor);
+    assert!(!crate::settings::load_from(&dir).follow_cursor);
+    assert_eq!(rec.borrow().safety_writes, 1);
+
+    h.ctl.start();
+    assert!(h.overlay().contains(&OverlayCmd::Rest { follow: false }));
+    for follow in [true, false, true] {
+        let mut settings = h.ctl.settings().clone();
+        settings.follow_cursor = follow;
+        h.act(UiAction::SaveSettings { settings });
+        assert!(h.overlay().contains(&OverlayCmd::Rest { follow }));
+    }
+    let writes = rec.borrow().safety_writes;
+    let mut restart = harness_at(dir, rec.clone());
+    assert!(restart.ctl.settings().follow_cursor);
+    assert_eq!(rec.borrow().safety_writes, writes);
+    restart.ctl.start();
+    assert!(restart.overlay().contains(&OverlayCmd::Rest { follow: true }));
 }
 
 #[test]

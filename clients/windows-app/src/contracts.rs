@@ -312,7 +312,7 @@ impl Default for Settings {
             companion: crate::companion::DEFAULT_ID.into(),
             text_size: TEXT_SIZE_DEFAULT.into(),
             font: FONT_DEFAULT.into(),
-            follow_cursor: true,
+            follow_cursor: false,
             drawing_on: true,
             see_heffy: false,
             live_provider: "gemini-live:gemini-4-live".into(),
@@ -1561,8 +1561,14 @@ pub enum OverlayCmd {
         x: f64,
         y: f64,
     },
-    /// Follow the user's pointer (idle) instead of a fixed point.
-    Follow,
+    /// Fly to the foreground window. Opening a window gets a ripple.
+    Act {
+        ripple: bool,
+    },
+    /// Return to the corner or the user's pointer.
+    Rest {
+        follow: bool,
+    },
     /// `ink.draw` event, as received.
     Ink {
         event: serde_json::Value,

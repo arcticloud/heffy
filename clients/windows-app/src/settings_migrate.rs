@@ -31,9 +31,10 @@ type Step = fn(&mut Settings);
 /// The chain, in order. Step 1 (everything before 0.2.6 → 0.2.6) is the
 /// acting default of 0.2.5: [`crate::seal::acting_default`]. Step 2
 /// (0.2.6 schema 2 → 3) adds opt-in crash reports, off for every profile
-/// that existed before them. A later schema appends its step here and bumps
-/// [`CURRENT`] with it.
-const STEPS: &[Step] = &[step_acting_default, step_crash_reports_off];
+/// that existed before them. Step 3 (schema 3 → 4) moves the companion to
+/// the corner.
+const STEPS: &[Step] = &[step_acting_default, step_crash_reports_off, step_companion_corner];
+const CORNER_SCHEMA: u32 = 4;
 
 fn step_acting_default(s: &mut Settings) {
     if let Some(moved) = crate::seal::acting_default(s) {
@@ -45,6 +46,10 @@ fn step_acting_default(s: &mut Settings) {
 /// every profile that migrates. It never turns anything on.
 fn step_crash_reports_off(s: &mut Settings) {
     s.crash_reports = false;
+}
+
+fn step_companion_corner(s: &mut Settings) {
+    s.follow_cursor = false;
 }
 
 /// The schema version of a raw document (the file's JSON or the protected
@@ -280,6 +285,11 @@ pub fn boot_with(
         };
         let safety = crate::seal::decode_copy(json).expect("a readable protected copy");
         settings = safety.apply(&file_settings);
+        if file_ver < CORNER_SCHEMA && seal_ver >= CORNER_SCHEMA {
+            // The stamp committed before the file. Reapply the cosmetic
+            // change, which has no field in the protected copy.
+            step_companion_corner(&mut settings);
+        }
     } else {
         match crate::seal::start(&file_settings, exists, stored) {
             Start::Use {
@@ -422,7 +432,7 @@ mod tests {
         let v1 = json!({"mode": "dry-run"});
         let s = Settings::default();
         let first = at_start(&s, Some(&v1), Some(&v1));
-        assert_eq!(first.ran, vec![2, CURRENT]);
+        assert_eq!(first.ran, vec![2, 3, CORNER_SCHEMA]);
         let done = first.settings.as_ref().unwrap();
         assert_eq!(done.schema_version, CURRENT);
         assert!(!done.crash_reports, "crash reports stay off after migration");
@@ -451,7 +461,7 @@ mod tests {
             ..Default::default()
         };
         let first = at_start(&s, Some(&v1), Some(&v1));
-        assert_eq!(first.ran, vec![CURRENT], "only the crash-reports step ran");
+        assert_eq!(first.ran, vec![3, CORNER_SCHEMA]);
         let after = first.settings.expect("stamped");
         assert_eq!(after.schema_version, CURRENT);
         assert_eq!(after.mode, s.mode, "no value changed");
@@ -472,7 +482,7 @@ mod tests {
         s.acting_default = true;
         let v2 = json!({"schema_version": 2, "crash_reports": true});
         let m = at_start(&s, Some(&v2), Some(&v2));
-        assert_eq!(m.ran, vec![CURRENT], "step 2 ran");
+        assert_eq!(m.ran, vec![3, CORNER_SCHEMA]);
         let after = m.settings.expect("migrated and stamped");
         assert_eq!(after.schema_version, CURRENT);
         assert!(!after.crash_reports, "off after migration");

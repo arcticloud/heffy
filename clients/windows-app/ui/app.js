@@ -2027,7 +2027,7 @@
 
   function CompanionPane() {
     const pointer = group('On your screen',
-      toggleRow('Follow my cursor when idle', null, 'follow_cursor', () => !S().show_buddy, 'cursor'),
+      toggleRow('Follow my cursor instead of resting in the corner', null, 'follow_cursor', () => !S().show_buddy, 'cursor'),
       toggleRow('Let Heffy draw on my screen', 'Boxes, arrows, numbered steps and written answers. Esc clears them.', 'drawing_on', null, 'pen'));
     return h('div', null, h('div', { class: 'group' }, CompanionPicker(false)), pointer);
   }
