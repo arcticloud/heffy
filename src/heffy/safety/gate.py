@@ -87,6 +87,7 @@ from ..decide.local import (
     LocalDecider,
     click_only,
     explicit_credential,
+    harmless_lead,
     normalize,
     readings,
     risky,
@@ -1793,6 +1794,87 @@ def windows_editor_area(el: object) -> bool:
     return program in _WINDOWS_EDITOR_PROGRAMS or program in EDITOR_PROGRAMS
 
 
+# Rule zero: ordinary typing, search and clicks of a normal request do not
+# ask. These words only ever keep a question that would otherwise be dropped.
+_SEARCH_INTENT = re.compile(
+    r"\b(?:find|search|look\s+up|look\s+for|google|open|go\s+to|play|watch|listen"
+    r"|найд\w*|найти|поищ\w*|загугл\w*|открой\w*|зайди|перейди|включи|покажи|посмотр\w*|послуша\w*)\b",
+    re.I,
+)
+# A request that names a terminal, a mail or a messenger app.
+_TALK_PLACES = re.compile(
+    r"\b(?:terminal|console|shell|powershell|pwsh|cmd|command\s+(?:prompt|line)|bash|ssh|wsl|run\s+(?:box|dialog)|"
+    r"терминал\w*|консол\w*|командн\w*\s+строк\w*|"
+    r"telegram|whatsapp|viber|signal|discord|slack|teams|ms-teams|skype|messenger|imessage|messages|wechat|snapchat|"
+    r"instagram|facebook|linkedin|vk|vkontakte|"
+    r"телег\w*|тг|ватсап\w*|вотсап\w*|вацап\w*|вайбер\w*|дискорд\w*|слак\w*|тимс\w*|скайп\w*|мессенджер\w*|"
+    r"инстаграм\w*|фейсбук\w*|вк|вконтакте|"
+    r"outlook|olk|hxoutlook|gmail|e-?mail|mail|inbox|thunderbird|аутлук\w*|почт\w*|письм\w*|входящ\w*)\b",
+    re.I,
+)
+# A request to write to someone, buy, or change settings: its Return and its
+# unnamed click keep asking as before.
+_SENDS_OR_CHANGES = re.compile(
+    r"\b(?:write|tell|say|reply|respond|answer|message|msg|text|dm|comment|send|post|chat|ping|"
+    r"order|checkout|subscribe|settings|disable|enable|turn\s+o(?:n|ff)|firewall|defender|antivirus|"
+    r"напиш\w*|отпиш\w*|пиши|ответ\w*|сообщ\w*|коммент\w*|скажи|передай\w*|отправ\w*|чат\w*|"
+    r"заказ\w*|закаж\w*|оформ\w*|подпиш\w*|настрой\w*|отключ\w*|брандмауэр\w*|антивирус\w*)\b",
+    re.I,
+)
+# A field or page where Return may send to someone.
+_COMPOSER = re.compile(r"\b(?:message|reply|chat|composer|compose|comment)\b|сообщ|ответ|коммент", re.I)
+_SEARCH_NAME = re.compile(r"(?:search|find|поиск|найти|искать)\b")
+_CLOSE_INTENT = re.compile(r"\b(?:close|quit|exit|закр\w*|выйди|заверши\w*)\b", re.I)
+_CLOSE_LOSES = re.compile(
+    r"without\s+saving|don['’]?t\s+save|do\s+not\s+save|discard|не\s+сохран|без\s+сохран|"
+    r"shut\s*down|computer|компьютер",
+    re.I,
+)
+
+
+def search_intent(request: str) -> bool:
+    """The request asks to find, open or play something."""
+    return bool(_SEARCH_INTENT.search(normalize(request)))
+
+
+def composer_field(el: dict) -> bool:
+    """Its own name reads like a message, reply or comment box."""
+    return bool(_COMPOSER.search(normalize(" ".join(element_names(el)))))
+
+
+def talk_or_command_place(el: dict) -> bool:
+    """A terminal, a launcher, a mail or messenger app, or a message composer."""
+    if terminal_of(el) or launcher_of(el):
+        return True
+    program = program_name(el)
+    if program and any(_TALK_PLACES.fullmatch(stem) for stem in program_stems(program)):
+        return True
+    around = normalize(" ".join(element_surroundings(el))).replace("_", " ")
+    return bool(_COMPOSER.search(around) or _TALK_PLACES.search(around))
+
+
+def prefixed_search_field(el: dict) -> bool:
+    """A single-line input or combobox named "Search ...", "Find ..." and
+    the like, with nothing chat-like around it."""
+    if str(el.get("role") or "") not in SINGLE_LINE_ROLES:
+        return False
+    if any(CHAT_LIKE.search(n) or TERMINAL_LIKE.search(n) for n in element_surroundings(el)):
+        return False
+    return any(_SEARCH_NAME.match(normalize(n).strip()) for n in element_names(el))
+
+
+def browser_page(el: dict) -> bool:
+    """A browser's whole page has focus, not an edit field on it."""
+    if str(el.get("role") or "") != "document" or program_stem(program_name(el)) not in BROWSERS:
+        return False
+    return not any(CHAT_LIKE.search(n) or TERMINAL_LIKE.search(n) for n in element_surroundings(el))
+
+
+def one_trailing_break(text: str) -> bool:
+    """One line break, the last character: typing, then Return."""
+    return text.endswith(("\n", "\r")) and not has_line_break(text[:-1])
+
+
 # Terminals (S1). Return, Control+M, Control+J and a typed line break there run
 # the line as a command, so they ask whatever the score, and also with
 # confirmations off, like the quit and close shortcuts: the switch was never
@@ -3345,6 +3427,89 @@ class SafetyGate:
     def typed_overflow(self, value: bool) -> None:
         self.line.overflow = value
 
+    def plain_request(self, els: Sequence[dict] = (), app: str | None = None, seen: Spot | None = None) -> bool:
+        """Windows: the person's own request is not a dangerous one, and
+        nothing the gate knows about the place (`els`, `app`, `seen`, the last
+        place keys went to, the client's front app) is a terminal, a mail or
+        messenger app or a message composer."""
+        request = normalize(self.request or "").strip()
+        if self.platform != "windows" or not request or self.origin == "model":
+            return False
+        if explicit_credential(request) or click_only(request) or typed_message_field(request):
+            return False
+        if risky(request) and (
+            not harmless_lead(request) or re.search(r"\b(?:press|click|tap|hit|нажм\w*|кликн\w*)\b", request)
+        ):
+            return False
+        if _TALK_PLACES.search(request):
+            return False
+        for spot in (seen, self.lines.spot):
+            if spot is None:
+                continue
+            program = spot.key.lstrip("?")
+            if spot.runs or _COMPOSER.search(normalize(spot.name)):
+                return False
+            if program and any(_TALK_PLACES.fullmatch(stem) for stem in program_stems(program)):
+                return False
+        state = getattr(getattr(self, "s", None), "state", None)
+        fronts = [app, state.get("frontmost_app") if isinstance(state, dict) else None]
+        for front in fronts:
+            if isinstance(front, str) and (
+                front.strip().lower() in TERMINAL_APPS
+                or program_stems(front) & TERMINAL_PROGRAMS
+                or _TALK_PLACES.search(normalize(front))
+            ):
+                return False
+        return not any(talk_or_command_place(el) for el in els)
+
+    def acts_plainly(self, els: Sequence[dict] = (), app: str | None = None, seen: Spot | None = None) -> bool:
+        """plain_request for a line that may press something (Return, a click
+        on nothing named): also no writing, ordering or settings words."""
+        return self.plain_request(els, app, seen) and not _SENDS_OR_CHANGES.search(normalize(self.request))
+
+    def search_return(
+        self,
+        cmd: Command,
+        held: Iterable[str],
+        els: Sequence[dict],
+        app: str | None,
+        seen: Spot | None,
+    ) -> bool:
+        """A plain Return (no other key, also as the one break ending typed
+        text) in a request to find, open or play something."""
+        if cmd.verb in TEXT_VERBS:
+            bare = one_trailing_break(cmd.args["text"]) and not self.held_keys(held)
+        else:
+            bare = self.keys_down(cmd, held) == {"return"}
+        return bare and search_intent(self.request) and self.acts_plainly(els, app, seen)
+
+    def unknown_focus_ok(self, cmd: Command, held: Iterable[str], app: str | None, seen: Spot | None) -> bool:
+        """A line that needs no question although no focused element is known:
+        ordinary text with spaces inside it, or a search's plain Return."""
+        if cmd.verb not in TEXT_VERBS:
+            return self.search_return(cmd, held, (), app, seen)
+        text = cmd.args["text"]
+        if self.held_keys(held) or not self.plain_request((), app, seen):
+            return False
+        if has_line_break(text):
+            if not self.search_return(cmd, held, (), app, seen):
+                return False
+            text = text[:-1]
+        if leaves_field_at(text) >= 0:
+            return False
+        return " " not in text or any(ch.isalnum() for ch in text[: text.index(" ")])
+
+    def close_asked(self, keys: set[str]) -> bool:
+        """The person's own request asks to close, and this is exactly one of
+        the Windows close shortcuts."""
+        request = normalize(self.request or "")
+        return (
+            keys in WINDOWS_CLOSE_COMBOS
+            and bool(_CLOSE_INTENT.search(request))
+            and not _CLOSE_LOSES.search(request)
+            and self.plain_request()
+        )
+
     def chords(self) -> bool:
         """Typed characters go down as chords (a held Cmd, Control or Option), not text."""
         return bool(self.held_keys() & CHORD_MODIFIERS)
@@ -3710,7 +3875,7 @@ class SafetyGate:
         combo = "+".join(sorted(keys))
         if any(c <= keys for c in self.confirm_combos):
             return Verdict("confirm", f"deletes: {combo}")
-        if any(c <= keys for c in self.close_combos):
+        if any(c <= keys for c in self.close_combos) and not self.close_asked(keys):
             return Verdict("confirm", f"{CLOSE_REASON}: {combo}")
         if any(c <= keys for c in self.send_combos):
             return Verdict("confirm", f"sends: {combo}")
@@ -3758,8 +3923,10 @@ class SafetyGate:
             v = self.text_rules(text)
             if v is not None:
                 return v
-            if has_line_break(text):
+            typed_return = one_trailing_break(text) and not self.held_keys(held) and self.plain_request()
+            if has_line_break(text) and not typed_return:
                 # Typing this presses Return mid-text in whatever app has focus.
+                # One break at the end is judged as a Return (floors) instead.
                 return Verdict("confirm", "multiline text presses Return")
             mods = self.held_keys(held) & CHORD_MODIFIERS
             if mods:
@@ -4043,7 +4210,7 @@ class SafetyGate:
         if v is None and self.mode == "off" and self.needs_risk_check(cmd, held, mode="mutating"):
             # The risk check is off (S1 review, F12): no score, but the floors
             # are rules, like the deny list, and still ask.
-            floor = self.floors(cmd, under, targets, held, enters, app)
+            floor = self.floors(cmd, under, targets, held, enters, app, seen)
             if floor:
                 v = Verdict("confirm", floor, None, 0.0, "rules")
         if v is None and self.needs_risk_check(cmd, held):
@@ -4061,7 +4228,7 @@ class SafetyGate:
                 setup = False
             if setup and _final_action_target(targets) and (risky(self.request) or click_only(self.request)):
                 setup = False
-            floor = self.floors(cmd, under, targets, held, enters, app)
+            floor = self.floors(cmd, under, targets, held, enters, app, seen)
             if (
                 setup
                 and self.request
@@ -4121,6 +4288,7 @@ class SafetyGate:
         held: Iterable[str],
         enters: bool,
         app: str | None,
+        seen: Spot | None = None,
     ) -> str:
         """Why the line asks whatever its risk score, or "": a risky target
         (floor), `open` of a shell or system tool, Space or Return with no
@@ -4169,7 +4337,8 @@ class SafetyGate:
             # Start, Quick Link and Explorer by shortcut (rev-s1, S1c).
             floor = self.launcher_floor(cmd, held)
         if not floor and (presses_focus(cmd) or enters) and not command_element(cmd) and not targets and not under:
-            floor = "the focused element is unknown"
+            if not self.unknown_focus_ok(cmd, held, app, seen):
+                floor = "the focused element is unknown"
         if not floor and enters:
             # A known text field with focus is no reason to trust the
             # score: Return in a chat composer sends, and a low score let
@@ -4181,8 +4350,11 @@ class SafetyGate:
             plain = cmd.verb in ("press", "hold") and self.keys_down(cmd, held) <= {"return", "shift"}
             editor = app if plain and self.platform == "macos" else None
             els = self._elements(cmd, targets)
+            searching = self.search_return(cmd, held, els, app, seen)
             field = None
             for el in els:
+                if searching and (prefixed_search_field(el) or browser_page(el)):
+                    continue
                 if not return_may_send(el, editor):
                     continue
                 if self.platform == "windows" and windows_search_field(el, self.request):
@@ -4409,7 +4581,7 @@ class SafetyGate:
         names the line first, and cmd+delete+q still quits."""
         keys = self.keys_down(cmd)
         if keys and (cmd.verb == "press" or not cmd.args.get("modifier") or keys - MODIFIER_KEYS):
-            if any(c <= keys for c in self.close_combos):
+            if any(c <= keys for c in self.close_combos) and not self.close_asked(keys):
                 return f"{CLOSE_REASON}: {'+'.join(sorted(keys))}"
         if cmd.verb in TEXT_VERBS:
             held = self.held_keys()
