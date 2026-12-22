@@ -171,6 +171,8 @@ During setup, choose a model and review what it can see. Select **Do it for me**
 2. **“Type hello.”** With the cursor in a blank note, hold **Ctrl+Space**, say the request and release the keys. You should see `hello`.
 3. **“Undo.”** Use the same talk shortcut. Heffy presses **Ctrl+Z** to remove the word.
 
+On Windows, you say the name once and then keep talking. Say “Heffy, open Edge,” then “new tab,” then “open Pinterest.” Heffy does each request as soon as it hears it. It stops listening after 30 seconds of silence, and you can change that time in Settings.
+
 <!-- REAL-SCREENSHOT: notepad-hello -->
 
 You can also type the requests in Heffy’s panel. The default talk shortcut for Chinese, Japanese and Korean keyboard layouts is **Ctrl+Shift+Space**.
