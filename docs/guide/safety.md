@@ -41,6 +41,6 @@ When you say a command in your own words, Heffy remembers those words on this PC
 
 Depending on the providers you choose, your voice, requests, screenshots and the names of controls can leave the PC. "Keep it on this PC" runs the vision and speech models locally after downloading them. Update checks and model downloads contact their hosts.
 
-Heffy blacks out password fields Windows identifies through UI Automation. If it cannot safely check the focused field, it holds the screenshot. Custom fields may be missed, and a new password field in an unchanged background window can show until the next scan, up to five seconds later.
+Heffy blacks out password fields Windows identifies through UI Automation. If it cannot safely check the focused field, it holds the screenshot. Custom fields may be missed, and a new password field in an unchanged background window can show until the next scan. That is usually within five seconds, and within half a minute for an app that answers slowly.
 
 Heffy sends no telemetry to its makers by default. Crash reports are off unless you turn them on. They contain version and crash details with personal data removed. "Keep it on this PC" keeps crash reports local even if you opt in.

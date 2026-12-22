@@ -301,6 +301,9 @@ impl Out {
 
 const PUMP: Duration = Duration::from_millis(20);
 const FRAME_EVERY: Duration = Duration::from_secs(1);
+/// How often the next frame is prepared while someone speaks to Heffy
+/// (`Client::prepare_frame`): a scan of the window in use is good for a second.
+const PREPARE_EVERY: Duration = Duration::from_millis(400);
 const STATE_EVERY: Duration = Duration::from_millis(500);
 /// After the last command (an MCP client's `act` runs outside a task), the
 /// state goes on this long, past the session's focus settle (S11d).
@@ -628,6 +631,13 @@ enum Talk {
     Discarded,
 }
 
+impl Talk {
+    /// The keys are down and what is said will be a request.
+    fn recording(&self) -> bool {
+        matches!(self, Talk::Pressed | Talk::Streaming | Talk::Buffered(_))
+    }
+}
+
 fn run<T, C, B, M>(
     cfg: ClientConfig,
     mut connect: C,
@@ -779,6 +789,7 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
     kept.wake_unframed = None;
     let mut wake_seen = c.wake_requests();
     let mut last_frame: Option<Instant> = None;
+    let mut last_prepared: Option<Instant> = None;
     let mut last_state = Instant::now();
     let mut last_cmd: Option<Instant> = None;
     let mut was_busy = false;
@@ -816,6 +827,14 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
         }
         if let Err(e) = check(c, pumped.map(drop), "brain", out) {
             return e;
+        }
+        // While the person still speaks, the frame their request will need
+        // gets ready, so the request does not wait for it.
+        if !(c.hearing() || kept.talk.recording()) {
+            last_prepared = None;
+        } else if last_prepared.is_none_or(|t| t.elapsed() >= PREPARE_EVERY) {
+            last_prepared = Some(Instant::now());
+            c.prepare_frame();
         }
         let busy = c.busy();
         let now = Instant::now();
