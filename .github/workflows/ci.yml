@@ -75,9 +75,14 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.12"
+          # Windows: the version the installer bundles (build-msi.ps1).
+          python-version: ${{ matrix.name == 'windows' && '3.13' || '3.12' }}
       - name: Tests with coverage (floor on macOS)
         if: runner.os != 'Windows'
+        env:
+          # macOS allows 104 characters in the path of a local socket, and its
+          # own temp folder already takes half of them.
+          TMPDIR: /tmp
         run: make ci-python
       # The Makefile uses .venv/bin; Windows runs the same install and tests.
       # Tests that cannot pass on Windows yet are skipped one by one in tests/conftest.py.

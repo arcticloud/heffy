@@ -145,7 +145,9 @@ def test_session_created_reports_speech_to_text():
 
     from heffy.server.session import Session
 
-    spec = json.loads((Path(__file__).resolve().parents[1] / "protocol" / "heffy-protocol.v1.json").read_text())
+    spec = json.loads(
+        (Path(__file__).resolve().parents[1] / "protocol" / "heffy-protocol.v1.json").read_text(encoding="utf-8")
+    )
 
     class WS:
         def __init__(self):

@@ -36,11 +36,14 @@ $script = @(
             voice_local = $true; speech_model = "parakeet:v3"; wake_on = $true; wake_word = "Heffy";
             onboarded = $true; mode = "dry-run" } },
     @{ action = @{ type = "accept_disclosure" } },
+    # Settings saved after startup (onboarded = true) do not arm wake; the
+    # onboarding voice step sends wake_setup, so the script does too.
+    @{ action = @{ type = "wake_setup" } },
     @{ wait = @{ connected = $true; timeout = 180 } },
     @{ wait = @{ event = "wake_state:true"; any_time = $true; timeout = 90 } },
     @{ feed = @{ silence = 1.0 } },
     @{ feed = @{ wav = $wav } },
-    @{ feed = @{ silence = 2.0 } },
+    @{ feed = @{ silence = 5.0 } },
     @{ wait = @{ event = "wake_detected"; any_time = $true; timeout = 10 } },
     @{ wait = @{ event = "wake_ended:true"; any_time = $true; timeout = 30 } },
     @{ wait = @{ event = "task:"; contains = "scroll"; any_time = $true; timeout = 120 } }

@@ -121,6 +121,16 @@ pub trait Accessibility {
     /// that shows `region` at `frame` size. Reads only that process.
     /// Windows: UI Automation. Linux: AT-SPI.
     fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<AxNode>, String>;
+    /// The window in front and its app, read like [`tree`], for a session that
+    /// shows the whole screen. Only that one window: another window of the
+    /// app may lie behind it. None on one of Heffy's own windows, with nothing
+    /// in front, or when the backend cannot tell (the default).
+    ///
+    /// [`tree`]: Accessibility::tree
+    fn front_tree(&mut self, region: [f64; 4], frame: [u32; 2]) -> Option<(TargetBinding, Vec<AxNode>)> {
+        let _ = (region, frame);
+        None
+    }
     /// Act on an element without the pointer (invoke, focus, set value).
     /// Returns the `observed.via` value: ax-press, ax-focus, ax-insert, ax-value.
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;

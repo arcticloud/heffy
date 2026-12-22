@@ -13,8 +13,8 @@ use heffy_client_core::open::OpenKind;
 use heffy_client_core::plan::Mapping;
 use heffy_client_core::privacy::CaptureScope;
 use heffy_client_core::protocol::{
-    CAP_LIVE, CAP_VOICE_OUT, CAP_WAKE, InkDraw, Mode, NackScope, SayKind, Sound, Speaker as Who, TaskUpdated,
-    WakeSensitivity, WakeTestState,
+    CAP_LIVE, CAP_VOICE_OUT, CAP_WAKE, InkDraw, Mode, NackScope, SayKind, Sound, Speaker as Who, TalkState,
+    TaskUpdated, WakeSensitivity, WakeTestState,
 };
 use heffy_client_core::safety::ConfirmPolicy;
 use heffy_client_core::session::{ClientConfig, SessionEvent};
@@ -421,7 +421,8 @@ pub struct Controller {
 
     tasks: HashMap<String, TaskRec>,
     active_task: Option<String>,
-    cmd_lines: HashMap<String, String>,
+    /// The command line and whether it requested a direct launch.
+    cmd_lines: HashMap<String, (String, bool)>,
     /// Commands sent to the screen and not yet done, by when they came.
     in_flight: HashMap<String, Instant>,
     /// The last command that came outside a task and outside an insert.
@@ -475,11 +476,14 @@ struct WakeWord {
     asked: Option<Instant>,
     /// The name was heard; the request after it is being said.
     heard: bool,
-    /// (name, sensitivity) wake.start was sent with; a change sends it again.
-    sent: Option<(String, String)>,
-    /// The brain (or the microphone) refused this (name, sensitivity): not
+    heard_follow: bool,
+    talk: Option<TalkOpen>,
+    talk_closed_until: Option<Instant>,
+    /// (name, sensitivity, idle seconds) sent with wake.start.
+    sent: Option<(String, String, u32)>,
+    /// The brain (or the microphone) refused these settings: not
     /// asked again until it changes, the model arrives or the brain reconnects.
-    refused: Option<(String, String)>,
+    refused: Option<(String, String, u32)>,
     /// A reply is about to play until then: no listening for the name.
     mute_until: Option<Instant>,
     /// Heffy's voice was on at the last pass: its end starts the tail (S21).
@@ -497,6 +501,13 @@ struct WakeWord {
     stops: Vec<Instant>,
     /// What refused it last, in the header's words ("detector failed").
     fail: Option<&'static str>,
+}
+
+#[derive(Clone, Debug)]
+struct TalkOpen {
+    until: Instant,
+    idle_s: u32,
+    russian: bool,
 }
 
 /// "Test the name" (Settings > Voice): the microphone opens only on the
@@ -1185,9 +1196,7 @@ impl Controller {
             text_size: self.settings.text_size.clone(),
             font: self.settings.font.clone(),
         });
-        if self.settings.follow_cursor {
-            self.overlay(OverlayCmd::Follow);
-        }
+        self.rest_companion();
         if !self.settings.onboarded || !self.settings.disclosure_accepted {
             self.effects.push(Effect::ShowOnboarding);
         }
@@ -1311,7 +1320,22 @@ impl Controller {
         self.effects.push(Effect::Overlay(cmd));
     }
 
-    fn buddy(&mut self, state: BuddyState, text: Option<String>) {
+    fn rest_companion(&mut self) {
+        self.overlay(OverlayCmd::Rest {
+            follow: self.settings.follow_cursor,
+        });
+    }
+
+    fn buddy(&mut self, mut state: BuddyState, text: Option<String>) {
+        if state == BuddyState::Idle && self.wake_word.talk.is_some() {
+            state = BuddyState::Listening;
+        }
+        if self.wake_word.talk_closed_until.is_some() {
+            if state == BuddyState::Idle && text.is_none() {
+                return;
+            }
+            self.wake_word.talk_closed_until = None;
+        }
         self.view.buddy = state;
         self.overlay(OverlayCmd::State { state, text });
     }
@@ -1402,6 +1426,15 @@ impl Controller {
         self.view.cant_think = self.cant_think();
         // "Do it for real" switches to Drive, which needs no app picked.
         self.view.wake.off = self.wake_off_reason();
+        self.view.wake.talk_open = self.wake_word.talk.is_some();
+        self.view.wake.talk_left_s = self.wake_word.talk.as_ref().map_or(0, |talk| {
+            (talk
+                .until
+                .saturating_duration_since(Instant::now())
+                .as_secs_f64()
+                .ceil() as u32)
+                .min(talk.idle_s)
+        });
         self.view.wake_test.available = self.brain_wake_test && self.conn == Conn::Connected && self.session.is_some();
         self.view.mode = self.settings.mode.clone();
         self.view.recent = self.history.recent(RECENT);
@@ -1700,7 +1733,9 @@ impl Controller {
             s.close();
         }
         // Its tasks, commands and insert ended with it.
-        self.active_task = None;
+        if self.active_task.take().is_some() {
+            self.rest_companion();
+        }
         self.open_tasks.clear();
         self.launches.clear();
         self.view.brain_unverified = false;
@@ -2012,6 +2047,7 @@ impl Controller {
                 r.buffer.clear();
                 drop(r);
                 self.send(Inbound::Stop);
+                self.rest_companion();
             }
             UiAction::ConfirmReply { id, ok, injected } => self.confirm_reply(id, ok, injected),
             UiAction::ConfirmShown { id } => {
@@ -2719,6 +2755,7 @@ impl Controller {
         // The schema stamp belongs to the controller: a caller that omits it
         // (0) or sends a stale value cannot reset the documents' version.
         new.schema_version = self.settings.schema_version;
+        new.talk_idle_s = valid_talk_idle(new.talk_idle_s);
         // The model being removed is not one to keep the voice on.
         let removing = self.models.removing.clone();
         let ready: Vec<String> = self
@@ -2839,8 +2876,10 @@ impl Controller {
         if old.see_heffy != s.see_heffy {
             self.overlay(OverlayCmd::VisibleToCapture { visible: s.see_heffy });
         }
-        if old.follow_cursor != s.follow_cursor && s.follow_cursor {
-            self.overlay(OverlayCmd::Follow);
+        if old.follow_cursor != s.follow_cursor {
+            self.overlay(OverlayCmd::Rest {
+                follow: s.follow_cursor,
+            });
         }
         if old.memory_enabled != s.memory_enabled && self.conn == Conn::Connected {
             let m = self.memory_context();
@@ -3587,7 +3626,7 @@ impl Controller {
             self.view.wake_test.error = Some(why.into());
             return;
         }
-        let Some((word, sens)) = self.wake_key() else { return };
+        let Some((word, sens, _)) = self.wake_key() else { return };
         self.wake_off(true);
         self.ports.speech.stop();
         self.send(Inbound::WakeTestStart {
@@ -3759,11 +3798,15 @@ impl Controller {
 
     // ------------------------------------------------------------ wake word
 
-    /// (name, sensitivity) as wake.start sends them; None when the name is not valid.
-    fn wake_key(&self) -> Option<(String, String)> {
+    /// Settings as wake.start sends them; None when the name is not valid.
+    fn wake_key(&self) -> Option<(String, String, u32)> {
         let word = check_wake_word(&self.settings.wake_word).ok()?;
         let sens = WakeSensitivity::parse(self.settings.wake_sensitivity.trim()).unwrap_or(WakeSensitivity::Normal);
-        Some((word, sens.as_str().to_string()))
+        Some((
+            word,
+            sens.as_str().to_string(),
+            valid_talk_idle(self.settings.talk_idle_s),
+        ))
     }
 
     /// Listen for the name now? On, agreed to, connected, the model here,
@@ -3819,6 +3862,13 @@ impl Controller {
             self.wake_off(true);
             return;
         }
+        // Only the brain's talk.state closes a conversation: it keeps one open
+        // while a request runs. A brain that is gone closes it in wake_off.
+        let now = Instant::now();
+        if self.wake_word.talk_closed_until.is_some_and(|until| now >= until) {
+            self.wake_word.talk_closed_until = None;
+            self.buddy(self.view.buddy, None);
+        }
         let Some(key) = self.wake_key() else { return };
         if self.wake_word.mic {
             if self.wake_word.heard && !within(self.wake_word.heard_at, Instant::now(), self.wake_heard_max) {
@@ -3826,6 +3876,7 @@ impl Controller {
                 // heard nothing: no sound report, no resume, the name listens again.
                 log("wake: no wake.ended for the request after the name, dropped");
                 self.wake_word.heard = false;
+                self.wake_word.heard_follow = false;
                 self.wake_word.heard_at = None;
                 self.view.wake.heard = false;
                 self.view.mic_level = 0.0;
@@ -3836,7 +3887,7 @@ impl Controller {
             }
             if self.wake_word.sent.as_ref() != Some(&key) && !self.wake_word.heard {
                 // The replacement detector needs its own acknowledgement and timeout.
-                log("wake: name or sensitivity changed");
+                log("wake: listening settings changed");
                 self.wake_off(true);
                 self.send_wake_start(&key);
                 self.wake_word.asked = Some(Instant::now());
@@ -4096,28 +4147,97 @@ impl Controller {
         self.send(Inbound::WakeSound(sound));
     }
 
-    /// S19: a detection is the app's own only while its wake stream is open
-    /// for the name it sent, not muted for Heffy's voice, and not already
-    /// hearing a request.
-    fn wake_detection_is_ours(&self, word: &str) -> bool {
-        let Some((name, _)) = self.wake_word.sent.as_ref() else {
+    fn talk_state(&mut self, t: TalkState) {
+        if !t.open {
+            self.close_talk(t.reason == "silence");
+            return;
+        }
+        if !self.wake_wanted()
+            || !self.wake_word.mic
+            || self.wake_word.sent != self.wake_key()
+            || self.ports.desk.away()
+            || self.settings.talk_idle_s == 0
+        {
+            return;
+        }
+        let idle_s = t.idle_s.min(120);
+        let left_s = if t.left_s.is_finite() {
+            t.left_s.clamp(0.0, f64::from(idle_s))
+        } else {
+            0.0
+        };
+        let was_open = self.wake_word.talk.is_some();
+        let russian = self
+            .wake_word
+            .talk
+            .as_ref()
+            .map_or_else(|| russian_request(&self.settings, ""), |talk| talk.russian);
+        self.wake_word.talk = Some(TalkOpen {
+            until: Instant::now() + Duration::from_secs_f64(left_s),
+            idle_s,
+            russian,
+        });
+        self.wake_word.talk_closed_until = None;
+        if !was_open {
+            self.overlay(OverlayCmd::Talk { open: true });
+        }
+        if self.active_task.is_none() && self.confirm.is_none() {
+            self.buddy(BuddyState::Listening, None);
+        }
+    }
+
+    fn close_talk(&mut self, silence: bool) {
+        let Some(talk) = self.wake_word.talk.take() else { return };
+        self.overlay(OverlayCmd::Talk { open: false });
+        if silence {
+            let name = self.settings.wake_word.trim();
+            let default = name.is_empty() || name.eq_ignore_ascii_case("heffy");
+            let text = if talk.russian {
+                let name = if default { "Хеффи" } else { name };
+                format!("Больше не слушаю. Скажите «{name}».")
+            } else {
+                let name = if default { "Heffy" } else { name };
+                format!("Stopped listening. Say {name}.")
+            };
+            let state = if self.active_task.is_some() {
+                self.view.buddy
+            } else {
+                BuddyState::Idle
+            };
+            self.buddy(state, Some(text));
+            self.wake_word.talk_closed_until = Some(Instant::now() + Duration::from_secs(3));
+        } else if self.view.buddy == BuddyState::Listening && !self.wake_word.heard {
+            self.buddy(BuddyState::Idle, None);
+        }
+    }
+
+    /// S19: a detection must match the open stream. Follow detections may
+    /// arrive after the recording, while the previous reply is still speaking.
+    fn wake_detection_is_ours(&mut self, word: &str, follow: bool) -> bool {
+        let Some((name, _, _)) = self.wake_word.sent.as_ref() else {
             return false;
         };
         self.wake_wanted()
             && self.wake_word.mic
             && !self.wake_word.heard
+            && !self.ports.desk.away()
             && self
                 .wake_key()
                 .is_some_and(|k| self.wake_word.sent.as_ref() == Some(&k))
-            && !lock(&self.route).muted
+            && (if follow {
+                self.wake_word.talk.is_some()
+            } else {
+                !lock(&self.route).muted
+            })
             && word.trim().to_lowercase() == name.to_lowercase()
     }
 
-    fn send_wake_start(&mut self, key: &(String, String)) {
+    fn send_wake_start(&mut self, key: &(String, String, u32)) {
         let sensitivity = WakeSensitivity::parse(&key.1).unwrap_or(WakeSensitivity::Normal);
         self.send(Inbound::WakeStart {
             words: vec![key.0.clone()],
             sensitivity,
+            talk_idle_s: Some(key.2),
         });
         self.wake_word.sent = Some(key.clone());
     }
@@ -4125,6 +4245,10 @@ impl Controller {
     /// Closes the wake word stream (talk key, Live, off, disconnected).
     /// `notify`: tell the brain (wake.stop), which drops a request being said.
     fn wake_off(&mut self, notify: bool) {
+        self.close_talk(false);
+        if self.wake_word.talk_closed_until.take().is_some() {
+            self.buddy(self.view.buddy, None);
+        }
         if !self.wake_word.mic {
             // Asked, never opened: the brain is told to stop all the same.
             if self.wake_word.asked.take().is_some() {
@@ -4143,6 +4267,7 @@ impl Controller {
         self.wake_word.mute_until = None;
         self.wake_word.was_speaking = false;
         self.wake_word.heard_at = None;
+        self.wake_word.heard_follow = false;
         self.wake_word.muted.clear();
         {
             // A tail chunk held for a reconnect would reach the brain outside
@@ -4167,7 +4292,7 @@ impl Controller {
         self.trace(format!("wake_state:{}", w.on));
         if w.on && w.error.is_none() {
             // S20: only an answer for the name the app asked for counts.
-            let ours = self.wake_word.sent.as_ref().is_some_and(|(name, _)| {
+            let ours = self.wake_word.sent.as_ref().is_some_and(|(name, _, _)| {
                 w.word
                     .as_deref()
                     .is_some_and(|word| word.trim().to_lowercase() == name.to_lowercase())
@@ -4331,7 +4456,9 @@ impl Controller {
                 // The brain's side of an asked confirmation, and its task,
                 // ended with the socket.
                 self.drop_confirm();
-                self.active_task = None;
+                if self.active_task.take().is_some() {
+                    self.rest_companion();
+                }
                 self.open_tasks.clear();
                 self.launches.clear();
                 if self.brain_owned {
@@ -4350,7 +4477,9 @@ impl Controller {
                 let mut state = BuddyState::from_label(&l.label);
                 // The brain rests in Listening; the companion says so only
                 // while the mic is open.
-                if state == BuddyState::Listening && !(self.listening || self.live_on || self.wake_word.heard) {
+                if state == BuddyState::Listening
+                    && !(self.listening || self.live_on || self.wake_word.heard || self.wake_word.talk.is_some())
+                {
                     state = BuddyState::Idle;
                 }
                 self.view.label = cap(&l.label, MAX_LABEL_CHARS);
@@ -4416,10 +4545,14 @@ impl Controller {
             SessionEvent::Task(t) => self.task_updated(t),
             SessionEvent::Command { cmd, at, .. } => {
                 self.trace(format!("command:{}", cmd.cmd_id));
+                let verb = cmd.line.split_whitespace().next().unwrap_or_default();
+                // A previewed command posts nothing: the mascot stays home.
+                let acts = cmd.launch == Some(true) || !matches!(self.session_mode.as_str(), "dry-run" | "guide");
                 if let Some([x, y]) = at {
                     self.overlay(OverlayCmd::Point { x, y });
+                } else if acts && matches!(verb, "open" | "press" | "hold" | "type" | "insert" | "scroll") {
+                    self.overlay(OverlayCmd::Act { ripple: verb == "open" });
                 }
-                let verb = cmd.line.split_whitespace().next().unwrap_or_default();
                 if verb == "clear" || cmd.line.trim() == "ink clear" {
                     self.overlay(OverlayCmd::Clear);
                 }
@@ -4433,11 +4566,11 @@ impl Controller {
                     self.open_tasks.insert(id.clone());
                 }
                 self.in_flight.insert(cmd.cmd_id.clone(), now);
-                self.cmd_lines.insert(cmd.cmd_id, cmd.line);
+                self.cmd_lines.insert(cmd.cmd_id, (cmd.line, cmd.launch == Some(true)));
             }
             SessionEvent::CommandDone { cmd_id, ok, error } => {
                 self.trace(format!("command_done:{cmd_id}:{ok}"));
-                let line = self.cmd_lines.remove(&cmd_id).unwrap_or_default();
+                let (line, launch) = self.cmd_lines.remove(&cmd_id).unwrap_or_default();
                 self.in_flight.remove(&cmd_id);
                 if book::is_type_line(&line) && self.insert_pending.is_some() {
                     self.insert_pending = None;
@@ -4452,12 +4585,18 @@ impl Controller {
                 if let Some(e) = &error {
                     log(&format!("command {cmd_id} failed: {}", applog::kind(e)));
                 }
-                let launched = line.starts_with("open ")
+                let open = line.split_whitespace().next() == Some("open");
+                let launched = open
+                    && launch
                     && self
                         .active_task
                         .as_ref()
                         .is_some_and(|id| self.launches.contains_key(id));
                 let preview = matches!(self.session_mode.as_str(), "dry-run" | "guide") && !launched;
+                // Direct launches already cue the overlay through `Opened`.
+                if open && ok && !preview && !launch {
+                    self.overlay(OverlayCmd::Act { ripple: true });
+                }
                 let russian = russian_request(
                     &self.settings,
                     self.active_task
@@ -4620,6 +4759,9 @@ impl Controller {
                     }
                 }
                 self.show_error(&message);
+                if code == "wake_stop" || self.active_task.is_none() {
+                    self.rest_companion();
+                }
                 // 026-B2: an error that is true only in one mode is tracked
                 // like a mode notice, so it goes when the mode changes and
                 // never stays on screen for a mode that is gone. Guide never
@@ -4669,11 +4811,14 @@ impl Controller {
                 // chunk is dropped and an explicit cancel discards the
                 // recording in the brain.
                 self.cancel_followup("stopped");
+                self.close_talk(false);
                 self.ports.speech.stop();
                 self.buddy(BuddyState::Paused, Some("Stopped".into()));
+                self.rest_companion();
             }
             SessionEvent::Resumed => self.stopped = false,
             SessionEvent::WakeState(w) => self.wake_state(w),
+            SessionEvent::TalkState(t) => self.talk_state(t),
             SessionEvent::WakeTestState(t) => self.wake_test_state(t),
             SessionEvent::WakeTestLevel(l) => {
                 if self.wake_test.mic {
@@ -4704,7 +4849,7 @@ impl Controller {
                 // S19: only the app's own stream counts: open, for the name it
                 // sent, and not muted (the detector heard nothing while Heffy
                 // spoke). Anything else is dropped.
-                if !self.wake_detection_is_ours(&d.word) {
+                if !self.wake_detection_is_ours(&d.word, d.follow) {
                     log("wake: a detection the app did not listen for, dropped");
                     return;
                 }
@@ -4712,14 +4857,16 @@ impl Controller {
                 // Silence Heffy and listen. A stop stays a stop: only a request
                 // that passed S17's rule clears it (a silent report, a real yes).
                 self.wake_word.heard = true;
+                self.wake_word.heard_follow = d.follow;
                 self.view.wake.heard = true;
                 self.wake_word.heard_at = Some(Instant::now());
-                self.wake_word.mute_until = None;
-                self.ports.speech.stop();
-                // The chime's span is recorded by the playback path itself
-                // (audio::own_spans), not here (issue #12).
-                if self.settings.wake_chime {
-                    self.ports.speech.chime();
+                if !d.follow {
+                    self.wake_word.mute_until = None;
+                    self.ports.speech.stop();
+                    // The chime's span is recorded by playback (audio::own_spans).
+                    if self.settings.wake_chime {
+                        self.ports.speech.chime();
+                    }
                 }
                 self.buddy(BuddyState::Listening, None);
             }
@@ -4729,12 +4876,13 @@ impl Controller {
                     return;
                 }
                 self.wake_word.heard = false;
+                let follow = std::mem::take(&mut self.wake_word.heard_follow);
                 self.view.wake.heard = false;
                 let accepted = e.heard
                     && self.wake_wanted()
                     && self.wake_word.mic
                     && self.wake_word.sent == self.wake_key()
-                    && !lock(&self.route).muted
+                    && (follow || !lock(&self.route).muted)
                     && !self.ports.desk.away()
                     && within(self.wake_word.heard_at, Instant::now(), self.wake_heard_max);
                 if accepted {
@@ -4745,7 +4893,9 @@ impl Controller {
                 self.view.mic_level = 0.0;
                 self.overlay(OverlayCmd::MicLevel { level: 0.0 });
                 self.buddy(
-                    if accepted {
+                    if self.wake_word.talk.is_some() {
+                        BuddyState::Listening
+                    } else if accepted {
                         BuddyState::Thinking
                     } else {
                         BuddyState::Idle
@@ -4756,6 +4906,7 @@ impl Controller {
             SessionEvent::Log(line) => log(&format!("session: {line}")),
             SessionEvent::Opened { kind, name, exe } => {
                 // The launch step opened it for real (the client checked it).
+                self.overlay(OverlayCmd::Act { ripple: true });
                 let Some(id) = self.active_task.clone() else {
                     return;
                 };
@@ -4823,6 +4974,9 @@ impl Controller {
         let launched = if finished { self.launches.remove(&key) } else { None };
         let opens = self.open_tasks.contains(&key) && rec.planned_by.as_deref() == Some("builtin");
         let russian = russian_request(&self.settings, &rec.title);
+        if let Some(talk) = self.wake_word.talk.as_mut() {
+            talk.russian = russian;
+        }
         let preview = t.state == "done"
             && matches!(rec.mode.as_str(), "dry-run" | "guide")
             && launched.is_none()
@@ -4855,6 +5009,9 @@ impl Controller {
                 self.work_in = None;
             }
             self.active_task = Some(key.clone());
+            if self.wake_word.talk.is_some() && self.view.buddy == BuddyState::Listening {
+                self.buddy(BuddyState::Thinking, None);
+            }
         } else if finished && self.active_task.as_deref() == Some(key.as_str()) {
             self.active_task = None;
         }
@@ -4936,7 +5093,9 @@ impl Controller {
             });
             pill = Some(cap(&format!("Opened {name}"), 40));
         }
-        if t.state == "done" && self.view.buddy != BuddyState::Error && self.followup.is_none() {
+        if finished && self.active_task.is_none() && self.wake_word.talk.is_some() && self.followup.is_none() {
+            self.buddy(BuddyState::Listening, None);
+        } else if t.state == "done" && self.view.buddy != BuddyState::Error && self.followup.is_none() {
             // 026-B5: keep Listening for the answer
             self.buddy(
                 BuddyState::Done,
@@ -4944,8 +5103,8 @@ impl Controller {
             );
         }
         if finished {
-            if self.settings.follow_cursor {
-                self.overlay(OverlayCmd::Follow);
+            if self.active_task.is_none() {
+                self.rest_companion();
             }
             self.apply_background_request();
         }

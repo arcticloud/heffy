@@ -24,7 +24,7 @@ public enum OpenTarget: Equatable, Sendable {
         guard text.range(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*:"#, options: .regularExpression) != nil else { return nil }
         let scheme = text.prefix { $0 != ":" }.lowercased()
         guard ["http", "https", "mailto"].contains(scheme) else { throw LinkError.scheme }
-        guard text.count <= 200, !text.contains("\\"),
+        guard text.count <= CommandParser.maxOpenChars, !text.contains("\\"),
               let decoded = text.removingPercentEncoding,
               decoded.rangeOfCharacter(from: .controlCharacters) == nil,
               let url = URL(string: text, encodingInvalidCharacters: false),

@@ -105,6 +105,42 @@ def test_the_persons_typed_open_launches_for_real_and_says_no_model(monkeypatch,
     assert b.gate.origin == "user" and b.gate.request == "open Microsoft Edge"
 
 
+@pytest.mark.parametrize("voice", [True, False], ids=["talk key", "typed"])
+def test_every_step_of_one_request_reaches_the_client_and_asks_nothing(monkeypatch, voice):
+    """The owner's words, the real session and gate, the Demo model: Edge, then Pinterest, and no planner."""
+    as_brain_host(monkeypatch, "windows")
+    said = "Привет, открой, пожалуйста, Microsoft Edge и зайди на Пинтерест."
+
+    async def run():
+        async with client(
+            "drive",
+            platform="windows",
+            capabilities=[*DIRECT, "wake", "wake.talk"],
+            modes=["dry-run", "background", "drive", "guide"],
+            drive_consent=True,
+        ) as (ws, s):
+            if voice:
+                await s.listen(b"", transcript=said)
+            else:
+                await send(ws, "input.text.append", text=said)
+            sent, events, done = [], [], 0
+            async with asyncio.timeout(5):
+                while done < 2:
+                    event = json.loads(await ws.recv())
+                    events.append(event["type"])
+                    if event["type"] == "computer.commands":
+                        for c in event["data"]["cmds"]:
+                            sent.append(c)
+                            await ack(ws, c)
+                    done += event["type"] == "task.updated" and event["data"]["state"] == "done"
+            return sent, events
+
+    sent, events = asyncio.run(run())
+    assert [c["line"] for c in sent] == ['open "Microsoft Edge"', 'open "https://www.pinterest.com"']
+    assert [c.get("launch", False) for c in sent] == [voice, False] and {c["mode"] for c in sent} == {"drive"}
+    assert "confirm.request" not in events and "error" not in events
+
+
 def test_a_web_link_launches_too(monkeypatch):
     sent, _, _ = run_typed(monkeypatch, "open example.com")
     assert [c["line"] for c in sent] == ['open "https://example.com"'] and sent[0]["launch"] is True
@@ -376,9 +412,9 @@ def test_launchable_names_and_links(text):
         "file:///C:/x",
         "ms-settings:",
         "shell:startup",
-        "mailto:a@b.co",
+        "mailto:a@example.com",
         "https://user:pass@example.com",
-        "https://example.com/" + "a" * 200,
+        "https://example.com/" + "a" * 800,
         "javascript:alert(1)",
         "notepad /A secret.txt",
         "-flag",

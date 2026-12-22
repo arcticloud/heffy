@@ -626,6 +626,29 @@ def test_native_spotter_gets_only_an_empty_temporary_keyword_file(monkeypatch, t
     assert not wake._spotter("en").exists()
 
 
+def test_the_ru_spotter_searches_more_paths_than_en(monkeypatch, tmp_path):
+    """ru listens to many more keyword lines than en (each spelling is
+    segmented into several piece lines), so its spotter searches 8 active
+    paths; en keeps its lean 4."""
+    fake_models(
+        monkeypatch, tmp_path, {"encoder.onnx": b"e", "decoder.onnx": b"d", "joiner.onnx": b"j", "tokens.txt": b"a 0\n"}
+    )
+    monkeypatch.setattr(wake, "_spotters", {})
+    seen = {}
+
+    def load(**kwargs):
+        seen[kwargs["encoder"]] = kwargs["max_active_paths"]
+        return object()
+
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", SimpleNamespace(KeywordSpotter=load))
+    wake._spotter("en")
+    wake._spotter("ru")
+    assert seen == {
+        str(wake.model_dir("en") / "encoder.onnx"): 4,
+        str(wake.model_dir("ru") / "encoder.onnx"): 8,
+    }
+
+
 def test_dictionary_lines_are_checked_before_the_keyword_string(monkeypatch, tmp_path):
     files = {"en.phone": b"HEFFY HH EH1 F IY0 :9 #0 @X\nNOVA N OW1 V AH0\n"}
     fake_models(monkeypatch, tmp_path, files)
@@ -832,3 +855,29 @@ def test_the_real_detector_hears_the_name(text, voice):
 def test_the_real_detector_ignores_other_speech(text, voice):
     det = detector_or_skip("normal")
     assert feed_all(det, sapi_wav(text, voice)) == []
+
+
+@pytest.mark.parametrize(
+    "said,left",
+    [
+        ("Ифи, открой Microsoft Edge.", "открой Microsoft Edge."),  # Parakeet v3, measured
+        ("Ифи открой Edge", "открой Edge"),
+        ("Эфи, открой Edge", "открой Edge"),
+        ("Хэви, открой Edge", "открой Edge"),
+        ("Happy, open Edge", "open Edge"),
+        ("Effie open Edge", "open Edge"),
+    ],
+)
+def test_a_misheard_name_is_still_the_name(said, left):
+    from heffy.audio.wake import strip_name
+
+    assert strip_name(said, "Heffy") == left
+
+
+@pytest.mark.parametrize(
+    "said", ["Heavy metal songs", "Happy new year card", "Если, открой Edge", "Или, открой", "кофе купи", "UFO videos"]
+)
+def test_ordinary_first_words_are_not_the_name(said):
+    from heffy.audio.wake import strip_name
+
+    assert strip_name(said, "Heffy") == said

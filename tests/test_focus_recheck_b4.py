@@ -145,3 +145,16 @@ def test_an_approved_click_is_checked_again_on_the_newest_frame():
             assert len(queries) == 2 and sent == [], (queries, sent)
 
     run(go())
+
+
+def test_a_paste_into_a_password_field_asks():
+    async def go():
+        async with client() as (ws, s):
+            box = {"role": "password", "title": "Password", "program": "chrome.exe"}
+            sent, asked, _ = await act(ws, s, "press control+v", before=box, answers=(False,))
+            assert len(asked) == 1 and sent == [], (asked, sent)
+        async with client() as (ws, s):
+            sent, asked, _ = await act(ws, s, "press control+v", before={**MSG, "program": "chrome.exe"})
+            assert asked == [] and sent == ["press control+v"], (asked, sent)
+
+    run(go())

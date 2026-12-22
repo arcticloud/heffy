@@ -52,12 +52,21 @@ def test_every_name_goes_to_the_client_as_its_canonical_wire_name(host, monkeypa
     as_brain_host(monkeypatch, host)
     t = table()
     words = t["windows_words"] if host == "windows" else {}
+    not_on_mac = set(t["not_on_mac"]) if host == "macos" else set()
     for name, canonical in [*t["aliases"].items(), *((k, k) for k in t["keys"])]:
         canonical = words.get(name, canonical)
         if name in ("+", "`"):
             # `press +` alone is not a line (`cmd++` is tested below); the
             # parser drops backticks as code formatting, so that key is
             # written `backtick` or `grave`.
+            continue
+        if canonical in not_on_mac:
+            rejected = parse_line(f"press {name}")
+            assert not isinstance(rejected, Command)
+            assert f"unknown key in '{name}'" in rejected.reason
+            rejected = parse_line(f"press shift+{name}")
+            assert not isinstance(rejected, Command)
+            assert "unknown key in" in rejected.reason
             continue
         if canonical in keys.MODIFIERS:
             assert wire(f"press {name}") == f"press {t['keys'][canonical]}", name
@@ -67,6 +76,22 @@ def test_every_name_goes_to_the_client_as_its_canonical_wire_name(host, monkeypa
         if canonical in keys.MODIFIERS:
             assert wire(f"hold {name}") == f"hold {t['keys'][canonical]}", name
             assert wire(f"release {name}") == f"release {t['keys'][canonical]}", name
+
+
+def test_media_keys_work_on_windows_and_mac_refuses_them(monkeypatch):
+    media = ("playpause", "nexttrack", "prevtrack", "mediastop")
+    assert table()["not_on_mac"] == sorted(media)
+    as_brain_host(monkeypatch, "windows")
+    for name in media:
+        assert wire(f"press {name}") == f"press {name}"
+        assert wire(f"hold {name}") == f"hold {name}"
+        assert wire(f"release {name}") == f"release {name}"
+    as_brain_host(monkeypatch, "macos")
+    for name in media:
+        for line in (f"press {name}", f"press shift+{name}", f"hold {name}", f"release {name}"):
+            rejected = parse_line(line)
+            assert not isinstance(rejected, Command), line
+            assert "unknown key" in rejected.reason, line
 
 
 def test_delete_means_one_key_on_each_side(monkeypatch):
@@ -123,7 +148,14 @@ def test_the_mac_client_reads_every_wire_name_as_the_same_key():
     Keys.swift, with the Mac key code the brain's table has for it."""
     codes, aliases = _swift_tables()
     assert codes, "Keys.swift tables not found"
-    for canonical, wire_name in table()["keys"].items():
+    t = table()
+    not_on_mac = set(t["not_on_mac"])
+    for canonical, wire_name in t["keys"].items():
+        if canonical in not_on_mac:
+            # macOS has no virtual key code for the media keys: the Mac
+            # client must not know them, so its parser answers unknown key.
+            assert canonical not in codes and aliases.get(wire_name, wire_name) not in codes, canonical
+            continue
         name = aliases.get(wire_name, wire_name)
         assert name in codes, wire_name
         assert codes[name] == keys.KEY_CODES[canonical], (canonical, wire_name)

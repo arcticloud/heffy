@@ -1,0 +1,147 @@
+"""Whole-utterance shortcuts for everyday Windows and macOS commands."""
+
+from __future__ import annotations
+
+import json
+import re
+from functools import lru_cache
+from importlib import resources
+
+from . import instant, instant_lang
+from .commands import MAX_TYPE_CHARS
+from .platforms import resolve_platform
+
+_LANGS = ("ru", "en")
+_RECIPIENT = re.compile(
+    r"^(?:письм\w*|сообщени\w*|ответ\w*|комментари\w*|маме|папе|бабушке|дедушке|сестре|брату|"
+    r"другу|подруге|жене|мужу|коллеге|начальнику|ему|ей|им|мне|тебе|анн[еы]|маше|саше|пете|бобу)\b"
+    r"|^@|^(?:to\s+|(?:\w+\s+)?(?:a\s+|an\s+)?(?:message|reply|email|letter)\s+to\s+)"
+    r"|^(?:mom|mum|dad|my (?:friend|wife|husband|boss))\b"
+    r"|^\w+\s+(?:a\s+|an\s+)?(?:message|reply|email|letter)\b"
+)
+_NAMED_RECIPIENT = re.compile(r"^[А-ЯЁ][а-яё]+(?:е|у|ю|и)\s+(?:привет|здравствуй|спасибо|что\b)", re.I)
+
+_TARGETS = {
+    "chrome": "(?:google )?chrome",
+    "edge": "(?:microsoft )?edge",
+    "firefox": "(?:mozilla )?firefox",
+    "opera": "opera",
+    "brave": "brave(?: browser)?",
+    "yandex": "yandex(?: browser)?",
+    "хром": "(?:(?:гугл|google) )?хром(?:е|а|у|ом)?",
+    "эдж": "(?:майкрософт )?(?:эдж|эйдж)(?:е|а|у|ем)?",
+    "файрфокс": "(?:мозилле |мозилла )?(?:файрфокс|фаерфокс|файерфокс)(?:е|а|у|ом)?",
+    "опера": "опер(?:а|е|у|ой)",
+    "брейв": "(?:брейв|браве|брэйв)(?:е|а|у|ом)?",
+    "яндекс браузер": "яндекс(?:е|а)?(?:[ -]браузер(?:е|а|у|ом)?)?",
+}
+_TARGET = re.compile(
+    r"^(.+?) (?:in (?:the )?|в (?:браузере )?)(?:" + "|".join(f"({pattern})" for pattern in _TARGETS.values()) + r")$"
+)
+_EDITORS = {"word", "winword", "excel", "powerpoint", "powerpnt", "outlook", "notepad", "wordpad", "onenote"}
+
+
+@lru_cache(maxsize=1)
+def _load():
+    resource = resources.files(__package__).joinpath("instant_grammar.json")
+    try:
+        rows = json.loads(resource.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}, {}, {}
+    table, slots = {}, {}
+    for row in rows:
+        for code in _LANGS:
+            lang = instant_lang.load(code)
+            phrases = [phrase for template in row[code] for phrase in instant_lang.expand(template)]
+            if "type" in row:
+                slots[code] = (row, instant_lang._slot_regex(phrases, lang.fold, lang.spaces))
+                continue
+            for phrase in phrases:
+                key = (code, instant_lang.fold(phrase, lang)[0])
+                if table.get(key, row) != row:
+                    raise ValueError(f"ambiguous instant command {phrase!r}")
+                table[key] = row
+    return {row["id"]: row for row in rows}, table, slots
+
+
+def _in_target(row: dict, app: str | None) -> bool:
+    target = row["target"]
+    if target == "any":
+        return True
+    if not app:
+        return False
+    if target == "browser":
+        return instant.is_browser(app)
+    name = app.strip().casefold().removesuffix(".exe").strip()
+    if target == "explorer":
+        return name in {"explorer", "file explorer", "проводник", "finder"}
+    if target in ("editor", "office"):  # office: the keys do something else in a browser
+        return name.removeprefix("microsoft ") in _EDITORS or (target == "editor" and instant.is_browser(app))
+    return False
+
+
+def wake_allowed(rule: str, app: str | None) -> bool:
+    row = _load()[0].get(rule)
+    return bool(row and row["wake"] and _in_target(row, app))
+
+
+def addresses_recipient(text: str) -> bool:
+    folded, _ = instant_lang.fold(text, how="ru")
+    return bool(_RECIPIENT.match(folded) or _NAMED_RECIPIENT.match(text))
+
+
+def match(text: str, platform: str | None, app: str | None) -> instant.Intent | None:
+    if not isinstance(text, str) or not text.strip() or len(text) > MAX_TYPE_CHARS + 20:
+        return None
+    text = text.strip()
+    if not text.isprintable():
+        return None
+    _, table, slots = _load()
+    if not slots:
+        return None
+    os = resolve_platform(platform)
+    for code in _LANGS:
+        folded, where = instant_lang.fold(text, instant_lang.load(code))
+        key = folded.rstrip(".!… ")
+        if row := table.get((code, key)):
+            if not _in_target(row, app):
+                return None
+            system = "windows" if os == "linux" else os
+            own = row.get("firefox", {}) if (app or "").strip().lower().removesuffix(".exe").endswith("firefox") else {}
+            if keys := own.get(system) or row["keys"].get(system):
+                count = 5 if row["id"] in ("volume_up", "volume_down") else 1
+                return instant.Intent("press", keys=tuple(keys.split("+")), count=count, lang=code, rule=row["id"])
+            return None
+        row, rx = slots[code]
+        if _in_target(row, app) and (hit := rx.fullmatch(folded)):
+            start, end = hit.span(hit.lastgroup)
+            arg = text[where[start] : where[end - 1] + 1]
+            quoted = instant._quoted(arg)
+            if quoted is None and (
+                addresses_recipient(arg)
+                or (
+                    code == "en"
+                    and start == len("type ")
+                    and (instant._ARTICLE.match(arg) or instant._TASKY.search(arg))
+                )
+            ):
+                return None
+            body = arg if quoted is None else quoted
+            if body and len(body) <= MAX_TYPE_CHARS:
+                return instant.Intent("type", text=row["type"].format(x=body), lang=code, rule=row["id"])
+    return None
+
+
+def split_target(text: str) -> tuple[str, str] | None:
+    """Recognize a shortcut followed by an explicit browser destination."""
+    original = text.strip().rstrip(".!… ")
+    folded, where = instant_lang.fold(original, how="ru")
+    suffix = _TARGET.fullmatch(folded)
+    if suffix is None:
+        return None
+    command = original[: where[suffix.end(1) - 1] + 1]
+    intent = match(command, "windows", "chrome")
+    if intent is None or intent.kind != "press":
+        return None
+    name = next(name for name, value in zip(_TARGETS, suffix.groups()[1:], strict=True) if value is not None)
+    return name, command

@@ -187,6 +187,7 @@ class LiveSessionState:
     interrupted_count: int = 0
     frames_sent: int = 0
     frames_dropped_rate_limit: int = 0
+    tool_frames_sent: int = 0
     audio_bytes_sent: int = 0
     cancelled_tool_ids: list[str] = field(default_factory=list)
 
@@ -197,6 +198,20 @@ class LiveSessionState:
         if (ts - self.resumption_handle_at) >= RESUMPTION_HANDLE_TTL_S:
             return None
         return self.resumption_handle
+
+
+def build_tool_response(
+    call_id: str, name: str, result: Mapping[str, Any], frame: Frame | None = None
+) -> dict[str, Any]:
+    """A Gemini Live `functionResponses[]` item, with an optional inline JPEG.
+
+    The picture rides in `parts[].inlineData`; the JSON `response` object keeps
+    only the tool's own result (never raw base64 in text).
+    """
+    item: dict[str, Any] = {"id": call_id, "name": name, "response": result}
+    if frame is not None:
+        item["parts"] = [{"inlineData": {"mimeType": "image/jpeg", "data": frame.b64()}}]
+    return item
 
 
 class GeminiLiveSession:
@@ -348,8 +363,18 @@ class GeminiLiveSession:
         self.last_send_at = self._clock()
 
     async def send_tool_response(self, responses: Sequence[Mapping[str, Any]]) -> None:
-        """Answer `toolCall.functionCalls` (each: id, name, response)."""
-        await self._send_json({"toolResponse": {"functionResponses": [dict(r) for r in responses]}})
+        """Answer `toolCall.functionCalls` (each: id, name, response).
+
+        An inline JPEG comes only from `build_tool_response` (`parts[]`); it is
+        not realtime video and does not touch the <= 1 fps video allowance
+        (`_last_frame_at`, `frames_sent`, dropped-frame counters).
+        """
+        items = [dict(r) for r in responses]
+        inline = sum(
+            1 for item in items if any(isinstance(p, Mapping) and "inlineData" in p for p in item.get("parts") or ())
+        )
+        self.state.tool_frames_sent += inline
+        await self._send_json({"toolResponse": {"functionResponses": items}})
 
     async def recv_message(self) -> dict[str, Any]:
         """Next server message for an always-on session (no turn boundaries).

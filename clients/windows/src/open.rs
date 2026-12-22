@@ -57,6 +57,11 @@ impl AppEntry {
             fresh: false,
         }
     }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn opens_settings_page(&self) -> bool {
+        matches!(&self.launch, Launch::Shell(uri) if SETTINGS_PAGES.iter().any(|(_, page)| *page == uri))
+    }
 }
 
 /// A home folder by its spoken name.
@@ -195,6 +200,62 @@ fn under(dir: &str, file: &str) -> Option<String> {
         .then(|| format!("{}\\{file}", dir.trim_end_matches('\\')))
 }
 
+const SETTINGS_HOME: &str = "ms-settings:";
+const SETTINGS_PAGES: &[(&[&str], &str)] = &[
+    (&["sound", "volume"], "ms-settings:sound"),
+    (&["display", "screen"], "ms-settings:display"),
+    (&["bluetooth"], "ms-settings:bluetooth"),
+    (&["wi-fi", "wifi"], "ms-settings:network-wifi"),
+    (&["network", "internet"], "ms-settings:network-status"),
+    (&["vpn"], "ms-settings:network-vpn"),
+    (&["notifications"], "ms-settings:notifications"),
+    (&["battery", "power"], "ms-settings:powersleep"),
+    (&["storage"], "ms-settings:storagesense"),
+    (&["apps", "installed apps"], "ms-settings:appsfeatures"),
+    (&["default apps"], "ms-settings:defaultapps"),
+    (&["startup apps"], "ms-settings:startupapps"),
+    (&["date and time", "time"], "ms-settings:dateandtime"),
+    (&["language"], "ms-settings:regionlanguage"),
+    (&["keyboard", "typing"], "ms-settings:typing"),
+    (&["mouse"], "ms-settings:mousetouchpad"),
+    (&["touchpad"], "ms-settings:devices-touchpad"),
+    (&["printers"], "ms-settings:printers"),
+    (&["camera privacy"], "ms-settings:privacy-webcam"),
+    (&["microphone privacy", "microphone"], "ms-settings:privacy-microphone"),
+    (&["wallpaper", "background"], "ms-settings:personalization-background"),
+    (&["colors", "dark mode"], "ms-settings:colors"),
+    (&["lock screen"], "ms-settings:lockscreen"),
+    (&["taskbar"], "ms-settings:taskbar"),
+    (&["windows update", "update"], "ms-settings:windowsupdate"),
+    (&["accounts"], "ms-settings:yourinfo"),
+    (&["night light"], "ms-settings:nightlight"),
+    (&["about", "system information"], "ms-settings:about"),
+];
+pub(crate) const RECYCLE_BIN_URI: &str = "shell:RecycleBinFolder";
+
+#[cfg(any(windows, test))]
+pub(crate) fn builtin_open_uri(uri: &str) -> bool {
+    matches!(uri, SETTINGS_HOME | RECYCLE_BIN_URI) || SETTINGS_PAGES.iter().any(|(_, page)| *page == uri)
+}
+
+fn settings(uri: &str) -> AppEntry {
+    AppEntry {
+        package: Some("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel".into()),
+        ..AppEntry::new("Settings", Launch::Shell(uri.into()), Some("SystemSettings.exe"))
+    }
+}
+
+fn settings_page(name: &str) -> Option<AppEntry> {
+    let page = name
+        .strip_prefix("settings ")
+        .or_else(|| name.strip_suffix(" in settings"))
+        .or_else(|| name.strip_suffix(" settings"))?;
+    SETTINGS_PAGES
+        .iter()
+        .find(|(names, _)| names.contains(&page))
+        .map(|(_, uri)| settings(uri))
+}
+
 /// Windows' own apps by their English names, whatever the system language
 /// (the Start menu shows "Проводник" for File Explorer on a Russian
 /// Windows). Never a bare file name (S2): ShellExecuteEx looks for one in
@@ -212,12 +273,13 @@ pub fn well_known(name: &str, dirs: &SystemDirs) -> Option<AppEntry> {
     let e = match normalize(name).as_str() {
         "notepad" => AppEntry::new("Notepad", sys("notepad.exe")?, Some("notepad.exe")),
         "calculator" | "calc" => store("Calculator", CALCULATOR_ID, "CalculatorApp.exe"),
-        "settings" | "windows settings" | "pc settings" => AppEntry {
-            package: Some("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel".into()),
+        "settings" | "windows settings" | "pc settings" => settings(SETTINGS_HOME),
+        "recycle bin" | "trash" => AppEntry {
+            fresh: true,
             ..AppEntry::new(
-                "Settings",
-                Launch::Shell("ms-settings:".into()),
-                Some("SystemSettings.exe"),
+                "Recycle Bin",
+                Launch::Shell(RECYCLE_BIN_URI.into()),
+                Some("explorer.exe"),
             )
         },
         "file explorer" | "explorer" | "windows explorer" | "this pc" | "my computer" => AppEntry {
@@ -239,7 +301,7 @@ pub fn well_known(name: &str, dirs: &SystemDirs) -> Option<AppEntry> {
         "terminal" | "windows terminal" => store("Terminal", TERMINAL_ID, "WindowsTerminal.exe"),
         "control panel" => AppEntry::new("Control Panel", sys("control.exe")?, Some("control.exe")),
         "snipping tool" => store("Snipping Tool", SNIPPING_ID, "SnippingTool.exe"),
-        _ => return None,
+        name => return settings_page(name),
     };
     Some(e)
 }
@@ -804,13 +866,15 @@ mod tests {
     /// S2: a bare name through ShellExecuteEx is looked for in the current
     /// folder first (a cloned repository with a planted notepad.exe). Every
     /// well-known app is a full path under Windows' own folders or a Store
-    /// app id; the only other launch is the `ms-settings:` URI.
+    /// app id, or a fixed Windows activation URI.
     #[test]
     fn well_known_apps_launch_by_full_path_or_app_id_never_a_bare_name() {
         let names = [
             "notepad",
             "calculator",
             "settings",
+            "sound settings",
+            "recycle bin",
             "file explorer",
             "paint",
             "task manager",
@@ -823,7 +887,7 @@ mod tests {
         for n in names {
             let e = well_known(n, &dirs()).unwrap_or_else(|| panic!("{n}"));
             match &e.launch {
-                Launch::Shell(f) if f == "ms-settings:" => {}
+                Launch::Shell(f) if builtin_open_uri(f) => {}
                 Launch::Shell(f) => assert!(
                     f.starts_with(r"C:\Windows\System32\") || f.starts_with(r"C:\Windows\"),
                     "{n}: {f}"
@@ -847,6 +911,9 @@ mod tests {
         );
         assert_eq!(shell("task manager"), r"C:\Windows\System32\Taskmgr.exe");
         assert_eq!(shell("control panel"), r"C:\Windows\System32\control.exe");
+        assert_eq!(shell("sound settings"), "ms-settings:sound");
+        assert_eq!(shell("recycle bin"), "shell:RecycleBinFolder");
+        assert_eq!(shell("trash"), "shell:RecycleBinFolder");
         // Calculator and Terminal by their app ids; Calculator, Paint and the
         // Snipping Tool fall back to their System32 programs (Windows 10,
         // LTSC) when the Store app cannot be activated; Terminal has none.
@@ -877,10 +944,43 @@ mod tests {
         for n in names {
             if let Some(e) = well_known(n, &none) {
                 assert!(
-                    matches!(&e.launch, Launch::AppsFolder(_)) || e.launch == Launch::Shell("ms-settings:".into()),
+                    matches!(&e.launch, Launch::AppsFolder(_))
+                        || matches!(&e.launch, Launch::Shell(uri) if builtin_open_uri(uri)),
                     "{n}: {e:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn settings_pages_use_only_explicit_names_and_share_the_settings_window() {
+        let dirs = dirs();
+        let home = well_known("Settings", &dirs).unwrap();
+        assert!(!home.opens_settings_page());
+        for (aliases, uri) in SETTINGS_PAGES {
+            for alias in *aliases {
+                assert!(well_known(alias, &dirs).is_none(), "{alias}");
+                for name in [
+                    format!("{alias} Settings"),
+                    format!("Settings {alias}"),
+                    format!("{alias} in Settings"),
+                ] {
+                    let entry = well_known(&name, &dirs).unwrap_or_else(|| panic!("{name}"));
+                    assert_eq!(entry.launch, Launch::Shell((*uri).into()), "{name}");
+                    assert_eq!(entry.exe, home.exe, "{name}");
+                    assert_eq!(entry.package, home.package, "{name}");
+                    assert!(entry.opens_settings_page(), "{name}");
+                }
+            }
+        }
+        for name in [
+            "camera",
+            "camera settings",
+            "sound",
+            "ms-settings:sound",
+            RECYCLE_BIN_URI,
+        ] {
+            assert!(well_known(name, &dirs).is_none(), "{name}");
         }
     }
 

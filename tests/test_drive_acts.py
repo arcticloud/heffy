@@ -639,7 +639,7 @@ def test_final_say_russian_filler_before_done_is_progress(offline, server, monke
         async with client("drive", platform="windows", drive_consent=True) as (ws, s):
             s.cfg.provider = "anthropic:claude-haiku-5-5"
             s.cfg.app_response_timeout_s = 0.02
-            await send(ws, "input.text.append", text="который час")
+            await send(ws, "input.text.append", text="какая погода")
             said = await until(ws, "say")
             assert said["kind"] == "progress" and said["text"] == "Сейчас посмотрю."
             assert "question_id" not in said

@@ -82,14 +82,10 @@ pub fn run() -> Result<(), String> {
     )?;
     println!("demo: overlay up (visible to capture: {visible})");
     let mons = win::monitors();
-    let primary = mons
-        .iter()
-        .find(|m| m.rect.x == 0.0 && m.rect.y == 0.0)
-        .or(mons.first())
-        .map(|m| m.rect);
-    let Some(p) = primary else {
+    let Some(primary) = mons.iter().find(|m| m.primary).or(mons.first()) else {
         return Err("no monitor".into());
     };
+    let p = primary.rect;
     let mut tour = Tour {
         h,
         replies: arx,
@@ -100,7 +96,7 @@ pub fn run() -> Result<(), String> {
     };
     if idle {
         // An idle companion for 10 s: frames only while it settles.
-        tour.at(0.0, OverlayCmd::Follow);
+        tour.at(0.0, OverlayCmd::Rest { follow: false });
         if args.iter().any(|a| a == "--wake") {
             // Listening for its name: the faint ring while idle.
             tour.send(OverlayCmd::Wake { on: true });
@@ -111,7 +107,7 @@ pub fn run() -> Result<(), String> {
         println!("demo: idle test done");
         return Ok(());
     }
-    let s = mons.first().map_or(1.0, |m| m.scale);
+    let s = primary.scale;
     // The stage: the companion parked left of centre on the primary monitor.
     let (cx, cy) = (p.x + p.w * 0.30, p.y + p.h * 0.42);
     let park = |x: f64, y: f64| OverlayCmd::Point { x, y };
@@ -259,7 +255,7 @@ pub fn run() -> Result<(), String> {
     tour.at(tc + 12.6, OverlayCmd::Draw { command: json!("answer \"## Done\\nThe report went to **Anna**.\\n- Sales grew 12%\\n- Costs held flat\\n1. Open Mail\\n2. Check Sent\"") });
     tour.at(tc + 12.7, park(cx, cy));
     tour.at(tc + 14.6, state(BuddyState::Idle));
-    tour.at(tc + 14.6, OverlayCmd::Follow);
+    tour.at(tc + 14.6, OverlayCmd::Rest { follow: false });
     tour.until(tc + 15.5);
     tour.h.quit();
     let _ = join.join();

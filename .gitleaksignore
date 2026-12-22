@@ -3,3 +3,5 @@ b3b46a22f9e9fcf918fa5e01b447cbde62a2a108:tests/test_safety_core_redact.py:generi
 01a249993f044da4f9838a1421007a59ed404ca4:tests/test_safety_core_redact.py:generic-api-key:73
 c9d08d59a20be6e30c0585a29c93568103fbb7fc:tests/test_stt_services.py:generic-api-key:30
 54f3406c5823e5fb659078e0344ca23fdc24ddfd:tests/test_connect.py:generic-api-key:15
+c1eb0282013ee31288932ee3262f2dcbdb286033:tests/test_wake_demo_error.py:generic-api-key:42
+c1eb0282013ee31288932ee3262f2dcbdb286033:tests/test_wake_demo_error.py:generic-api-key:76

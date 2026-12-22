@@ -25,11 +25,11 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "ax.at", "live", "voice.out", "draw", "draw.visible", "routines", "open", "open.launch", "open.launch.direct", "open.launch.early", "wake", "voice.mode"],
+  "x-capabilities": ["ax.query", "ax.elements", "ax.at", "live", "voice.out", "draw", "draw.visible", "routines", "open", "open.launch", "open.launch.direct", "open.launch.early", "wake", "wake.talk", "voice.mode"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "off_target_app", "open_not_found", "open_scheme_refused", "open_invalid_url", "open_failed"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay", "workspace", "shell", "ledger"],
   "x-open": {
-    "description": "open \"TEXT\" (1-200 printable characters): an app, a folder, or an http, https or mailto link (mailto opens a draft, never sends). The brain plans it for macOS app clients and for clients whose session.create capabilities include open (the Windows client). It posts no input events. Dry-run only resolves the text. Background never brings anything forward (Windows: with its bound target the app is already where keys go, so opening it does nothing, and a web link is refused with background_focus). Drive brings what it opened forward and names it in observed.opened_app, which the brain checks against client.state.frontmost_app. A session with a target app opens only that app, or a web link in it when it is a browser; a folder, a mail draft or another app is off_target_app. Other schemes (file:, javascript:, ms-settings:, shell:) are refused before any lookup.",
+    "description": "open \"TEXT\" (1-800 printable characters): an app, a folder, or an http, https or mailto link (mailto opens a draft, never sends). The brain plans it for macOS app clients and for clients whose session.create capabilities include open (the Windows client). It posts no input events. Dry-run only resolves the text. Background never brings anything forward (Windows: with its bound target the app is already where keys go, so opening it does nothing, and a web link is refused with background_focus). Drive brings what it opened forward and names it in observed.opened_app, which the brain checks against client.state.frontmost_app. A session with a target app opens only that app, or a web link in it when it is a browser; a folder, a mail draft or another app is off_target_app. Other schemes (file:, javascript:, ms-settings:, shell:) are refused before any lookup.",
     "observed": {"via": "dry-run | workspace (macOS) | shell (Windows)", "open": "app | folder | url | draft", "opened_app": "Drive only: the opened app's name (Windows: the target's name with a target, else the program's description)"},
     "errors": ["open_not_found", "off_target_app", "open_scheme_refused: ...", "open_invalid_url: ...", "open_failed: ...", "background_focus: ..."],
     "windows": "Names resolve as a path (C:\\..., ~\\..., existing plain folders only; never UNC), a home folder (Desktop, Documents, Downloads, Pictures, Music, Videos), a well-known app by its English name (Notepad, Calculator, Settings, File Explorer, Paint, Task Manager...), the Start menu's apps (shell:AppsFolder and the Start Menu shortcuts) by display name, then App Paths. A running app is switched to (File Explorer always opens a new window)."
@@ -85,7 +85,7 @@
           "local_routines.set", "wake.start", "wake.stop", "wake.sound", "wake.test.start", "wake.test.stop",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "confirm.done", "ink.draw", "say", "task.updated", "clock.report", "error",
-          "live.state", "live.transcript", "live.activity", "ax.query", "wake.state", "wake.detected", "wake.ended",
+          "live.state", "live.transcript", "live.activity", "ax.query", "wake.state", "wake.detected", "wake.ended", "talk.state",
           "wake.test.state", "wake.test.level", "wake.test.result", "voice.mode"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
@@ -139,6 +139,7 @@
         {"if": {"properties": {"type": {"const": "wake.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/WakeState"}}}},
         {"if": {"properties": {"type": {"const": "wake.detected"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/WakeDetected"}}}},
         {"if": {"properties": {"type": {"const": "wake.ended"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/WakeEnded"}}}},
+        {"if": {"properties": {"type": {"const": "talk.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/TalkState"}}}},
         {"if": {"properties": {"type": {"const": "wake.test.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/WakeTestState"}}}},
         {"if": {"properties": {"type": {"const": "wake.test.level"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/WakeTestLevel"}}}},
         {"if": {"properties": {"type": {"const": "voice.mode"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/VoiceActNow"}}}},
@@ -432,7 +433,8 @@
       "type": "object", "required": ["words"], "additionalProperties": false,
       "properties": {
         "words": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "string", "minLength": 3, "maxLength": 41}, "description": "The name: 3 to 20 Latin or Cyrillic letters, words separated by one space or hyphen, not made only of everyday words."},
-        "sensitivity": {"enum": ["low", "normal", "high"], "description": "Higher hears the name more readily and is woken by look-alike words more often. Default normal."}
+        "sensitivity": {"enum": ["low", "normal", "high"], "description": "Higher hears the name more readily and is woken by look-alike words more often. Default normal."},
+        "talk_idle_s": {"type": "integer", "minimum": 0, "maximum": 120, "description": "Continuous silence in seconds before an open conversation closes (capability wake.talk). Missing or zero means one request per name."}
       },
       "examples": [{"words": ["Heffy"]}, {"words": ["Хеффи"], "sensitivity": "high"}]
     },
@@ -444,7 +446,7 @@
     },
     "WakeSound": {
       "x-events": ["wake.sound"], "x-direction": "client-to-brain",
-      "description": "Sent after wake.ended {heard: true}: whether this computer itself was playing sound while the name and the request were heard (Windows checks the peak meters of all active output devices during wake listening, excluding intervals muted for the agent's voice. Incomplete readings and device changes cannot establish silence). silent: nothing played, the request starts hands-free. playing or unknown (the client could not tell), or no wake.sound at all (an older client): the brain does not start it but asks first (confirm.request with wake true, summary \"Heard: <request>\"). A spoken stop always stops.",
+      "description": "Sent immediately after wake.ended {heard: true}, before capturing a fresh frame: whether this computer itself was playing sound while the name and the request were heard (Windows checks the peak meters of all active output devices during wake listening, excluding intervals muted for the agent's voice). Incomplete readings and device changes cannot establish silence. With silent, playing or unknown, app names, home folders and known sites or their search templates can open directly. Other web addresses require approval unless silent. A spoken stop always stops.",
       "type": "object", "required": ["sound"], "additionalProperties": false,
       "properties": {"sound": {"enum": ["silent", "playing", "unknown"]}},
       "examples": [{"sound": "silent"}, {"sound": "playing"}, {"sound": "unknown"}]
@@ -463,10 +465,10 @@
     },
     "WakeDetected": {
       "x-events": ["wake.detected"], "x-direction": "brain-to-client",
-      "description": "The name was heard. Show Listening: what follows is the request, recorded like push to talk until the speaker pauses (at most 15 s), then wake.ended. at: session clock seconds.",
+      "description": "The name was heard or a further command is ready. Show Listening: after the name the request is recorded like push to talk until the speaker pauses (at most 15 s), then wake.ended. For a follow the two events are sent together before running the command. at: session clock seconds.",
       "type": "object", "required": ["word", "at"], "additionalProperties": false,
-      "properties": {"word": {"type": "string"}, "at": {"type": "number"}},
-      "examples": [{"word": "Heffy", "at": 12.5}]
+      "properties": {"word": {"type": "string"}, "at": {"type": "number"}, "follow": {"type": "boolean", "description": "True for a further command in an open conversation; missing means false."}},
+      "examples": [{"word": "Heffy", "at": 12.5}, {"word": "Heffy", "at": 16.5, "follow": true}]
     },
     "WakeEnded": {
       "x-events": ["wake.ended"], "x-direction": "brain-to-client",
@@ -474,6 +476,18 @@
       "type": "object", "required": ["heard"], "additionalProperties": false,
       "properties": {"heard": {"type": "boolean"}},
       "examples": [{"heard": true}, {"heard": false}]
+    },
+    "TalkState": {
+      "x-events": ["talk.state"], "x-direction": "brain-to-client",
+      "description": "Sent when a conversation opens, its silence timer restarts, or it closes.",
+      "type": "object", "required": ["open", "idle_s", "left_s", "reason"], "additionalProperties": false,
+      "properties": {
+        "open": {"type": "boolean"},
+        "idle_s": {"type": "integer", "minimum": 0, "maximum": 120},
+        "left_s": {"type": "number", "minimum": 0},
+        "reason": {"enum": ["opened", "heard", "silence", "stop", "off"]}
+      },
+      "examples": [{"open": true, "idle_s": 30, "left_s": 30, "reason": "opened"}, {"open": false, "idle_s": 30, "left_s": 0, "reason": "silence"}]
     },
     "WakeTestStart": {
       "x-events": ["wake.test.start"], "x-direction": "client-to-brain",

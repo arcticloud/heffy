@@ -91,6 +91,7 @@ pub enum Inbound {
     WakeStart {
         words: Vec<String>,
         sensitivity: WakeSensitivity,
+        talk_idle_s: Option<u32>,
     },
     WakeStop,
     WakeAudio(CapturedAudio),
@@ -780,7 +781,11 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
     let mut last_frame: Option<Instant> = None;
     let mut last_state = Instant::now();
     let mut last_cmd: Option<Instant> = None;
+    let mut was_busy = false;
+    let mut after_cmd: Option<Instant> = None;
+    let mut after_frames = 0;
     loop {
+        let ran_before = c.last_command_finished();
         loop {
             let msg = match inbound.try_recv() {
                 Ok(m) => m,
@@ -812,10 +817,29 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
         if let Err(e) = check(c, pumped.map(drop), "brain", out) {
             return e;
         }
-        if c.busy() {
-            last_cmd = Some(Instant::now());
+        let busy = c.busy();
+        let now = Instant::now();
+        if busy {
+            last_cmd = Some(now);
+        } else if was_busy || c.last_command_finished() != ran_before {
+            // A short command batch can finish inside one pump call.
+            last_cmd = Some(now);
+            after_cmd = Some(now);
+            after_frames = 0;
         }
-        if (c.task_running() || c.live_on()) && last_frame.is_none_or(|t| t.elapsed() >= FRAME_EVERY) {
+        was_busy = busy;
+        let after_due = after_cmd.is_some_and(|at| {
+            let elapsed = now.saturating_duration_since(at);
+            match after_frames {
+                0 => elapsed >= Duration::from_millis(120),
+                1 => elapsed >= Duration::from_millis(350),
+                _ => false,
+            }
+        });
+        if after_due || ((c.task_running() || c.live_on()) && last_frame.is_none_or(|t| t.elapsed() >= FRAME_EVERY)) {
+            if after_due {
+                after_frames += 1;
+            }
             let captured = c.capture_once();
             last_frame = Some(Instant::now());
             if matches!(captured, Ok(true)) {
@@ -1025,9 +1049,14 @@ fn request<T: Transport>(
             c.start_live(provider, speak)
         }
         Inbound::LiveStop => c.stop_live(),
-        Inbound::WakeStart { words, sensitivity } => c.start_wake(&WakeStart {
+        Inbound::WakeStart {
+            words,
+            sensitivity,
+            talk_idle_s,
+        } => c.start_wake(&WakeStart {
             words,
             sensitivity: Some(sensitivity),
+            talk_idle_s,
         }),
         Inbound::WakeStop => c.stop_wake(),
         Inbound::WakeAudio(audio) => c.send_wake_audio_at(&audio),
@@ -1036,30 +1065,23 @@ fn request<T: Transport>(
             sensitivity: Some(sensitivity),
         }),
         Inbound::WakeTestStop => c.stop_wake_test(),
-        Inbound::WakeSound(mut sound) => {
+        Inbound::WakeSound(sound) => {
             // Only the controller knows the microphone was open and unmuted.
             // Wait for its report before taking a frame or clearing a stop.
             if !c.take_wake_request() {
                 return Ok(());
             }
-            if sound == Sound::Silent {
-                c.resume();
-            }
-            // N1: a held frame still goes through the hold watch. Never
-            // report silence without a fresh frame for this utterance.
+            c.resume();
+            c.send_wake_sound(sound)?;
+            // Idle, nothing read the focus since the last act: the brain
+            // judges typing by the field that has it now.
+            c.report_state(ui)?;
+            // The brain waits for a current frame before planning on screen.
+            // A held frame does not prevent a request to open an app.
             if let Some(why) = try_fresh(c, kept, out, last_frame, FRESH_WAIT)? {
-                if sound == Sound::Silent {
-                    out.send(SessionEvent::Error {
-                        code: "no_frame".into(),
-                        message: format!(
-                            "Heffy has no current picture of the screen ({why}), so it asks before it starts what it heard."
-                        ),
-                    });
-                    sound = Sound::Unknown;
-                }
                 kept.wake_unframed = Some(why);
             }
-            c.send_wake_sound(sound)
+            Ok(())
         }
         // ... and a yes to it, while there is still no such frame, is a no.
         Inbound::Confirm { id, ok: true } if kept.wake_unframed.is_some() => {

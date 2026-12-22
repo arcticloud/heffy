@@ -40,6 +40,7 @@ import pytest
 from brain_host import as_brain_host
 from heffy.commands import Command, parse_line
 from heffy.decide.local import LocalDecider, click_only
+from heffy.instant import spoken_command
 from heffy.safety.gate import Lines
 from heffy.server import wake_listen
 from heffy.server.dispatch import WireGate, summary_action
@@ -66,9 +67,14 @@ class FakeWake(WakeListening):
     socket, microphone or model. `request` records every question and answers
     `approve` (None means no answer), so approval is never assumed."""
 
+    platform = "windows"
+
     def __init__(self, approve: bool | None = None) -> None:
         self.wake_question = None
         self._wake_question_key = None
+        self._wake_terminal = True
+        self._wake_sound_open = True
+        self.wake_sound = "silent"
         self.approve = approve
         self.asked: list[dict] = []
         self.starts: list[tuple[str, dict]] = []
@@ -85,6 +91,15 @@ class FakeWake(WakeListening):
 
     def launch_direct(self) -> bool:
         return True
+
+    def launch_stage(self) -> bool:
+        return True
+
+    def launch_request(self, text):
+        from heffy import instant
+
+        intent = instant.match(text, platform=self.platform) if self.launch_stage() else None
+        return intent is not None and intent.kind == "open" and instant.launchable(intent.text)
 
     async def wake_sound_report(self) -> str:
         return "silent"
@@ -132,7 +147,7 @@ def _wake_mismatches(row: dict) -> list[tuple[str, str]]:
                     f"ordinary request asked instead of starting: asked={asked!r} starts={starts!r}",
                 )
             )
-        elif asked or starts != [(text, {"origin": "wake"})]:
+        elif asked or starts != [(spoken_command(text, "windows"), {"origin": "wake"})]:
             out.append(
                 (
                     "wake_start_count",
@@ -347,8 +362,8 @@ def test_spanish_and_portuguese_payments_and_secrets_ask_and_click(text, line, t
         "actions": [{"line": line, "targets": [target], "gate": "confirm"}],
     }
     # Wake asks first; voice must fail for click-only, and the wake server
-    # still allows a spoken yes until it has a click-only hook (known gap).
-    assert [kind for kind, _ in _wake_mismatches(row)] == ["wake_spoken_yes"]
+    # allows a click for payments and secrets on the first confirmation.
+    assert _wake_mismatches(row) == []
     as_brain_host(monkeypatch, "windows")
     assert _gate_mismatches(row) == []
 
@@ -378,8 +393,8 @@ def test_arabic_hindi_chinese_japanese_korean_money_and_secrets_are_click_only(t
         "text": text,
         "actions": [{"line": line, "targets": [target], "gate": "confirm"}],
     }
-    # Same honest wake gap as the 44 click-only rows; the gate must be click-only.
-    assert [kind for kind, _ in _wake_mismatches(row)] == ["wake_spoken_yes"]
+    # The wake question itself is click-only now; the gate must be too.
+    assert _wake_mismatches(row) == []
     as_brain_host(monkeypatch, "windows")
     assert _gate_mismatches(row) == []
 

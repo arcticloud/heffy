@@ -249,7 +249,7 @@ fn finish_verifies_while_holding_then_runs_msiexec_and_opens_heffy_again() {
         local: s.local.clone(),
         system32: sys32.clone(),
         installed: Some(heffy.clone()),
-        installed_version: Some("0.2.5".into()),
+        installed_version: Some("0.2.999".into()),
         elevated: false,
         env: env(),
         reopen_env: env(),
@@ -259,7 +259,7 @@ fn finish_verifies_while_holding_then_runs_msiexec_and_opens_heffy_again() {
     assert_eq!(finish_in(&s.staged, true, &f), Ok(Some(0)));
     assert_eq!(
         asked.borrow().clone(),
-        vec![(updates_dir(&s.local), "0.2.5".to_string(), true)],
+        vec![(updates_dir(&s.local), "0.2.999".to_string(), true)],
         "verified once, against the installed version when it is newer than this app"
     );
     let rec = record(&sys32.join("msiexec.exe"), false).expect("msiexec ran");

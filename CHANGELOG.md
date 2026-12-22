@@ -4,11 +4,32 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-22
+
 ### Added
+
+- Say the name once and keep talking. Heffy does each request as soon as it hears it and goes on listening until you have been silent for 30 seconds. You can change that time in Settings, and the panel shows when Heffy stops listening.
+- More than a thousand everyday phrases in English and Russian now work without the model: tabs, windows, scrolling, sound, search and about 190 popular sites.
+- Say "click Save" or "click Sign in" and Heffy presses that button at once. It finds the button by its name, without the model. If two buttons share the name, the model looks at the screen as before.
+- Say "open Bluetooth settings" and the right page of Windows Settings opens. The same works for sound, display, Wi-Fi, mouse, updates, about twenty more pages and the Recycle Bin.
+- Heffy answers "set the volume to 30", "what time is it" and "what day is it" at once.
+- New shortcuts by voice: bold and italic, new folder, rename, emoji, clipboard history, virtual desktops, moving a window to another monitor, keyboard layout and Windows search.
+- Say "create a Google doc" and a new document opens. The same works for sheets, slides, forms and Meet.
 
 ### Changed
 
+- Apps and sites you name open while you are still speaking.
+- You can ask the way you talk: "hi, open Pinterest there, please" or "open the browser and find a soup recipe". Greetings, "please" and small words no longer send a simple request to the model.
+- A request of several steps, said with the key held or typed, runs step by step. Before, only the first step ran at once.
+- The companion now lives in the bottom right corner. It flies out only to do something and then goes home. Following the pointer is a setting.
+- Heffy asks fewer questions about ordinary clicks, typing and searches. It still asks before deleting, sending, paying, passwords, system settings, installing and terminal commands.
+
 ### Fixed
+
+- Saying "minimize the window" now works on a maximized window.
+- An app you open now comes to the front even when Windows first keeps another window there.
+- Saying "cancel" while a task runs now stops that task.
+- The Russian name of Pinterest is no longer taken for a PIN code, and Google Translate for a money transfer.
 
 ## [0.2.6] - 2026-12-21
 
@@ -133,7 +154,8 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 - It now includes an MCP server for other agents, a local WebSocket brain server for native clients, timing logs and replay, and a dry run that injects nothing until you pass --live.
 - Heffy now asks before sending, deleting or paying, stops when you press Esc twice, pauses when you touch the keyboard or mouse and hides any app you name from capture.
 
-[Unreleased]: https://github.com/arcticloud/heffy/compare/v0.2.6...HEAD
+[Unreleased]: https://github.com/arcticloud/heffy/compare/v0.2.7...HEAD
+[0.2.7]: https://github.com/arcticloud/heffy/releases/tag/v0.2.7
 [0.2.6]: https://github.com/arcticloud/heffy/releases/tag/v0.2.6
 [0.2.5]: https://github.com/arcticloud/heffy/releases/tag/v0.2.5
 [0.2.4]: https://github.com/arcticloud/heffy/releases/tag/v0.2.4

@@ -62,6 +62,8 @@ public enum EventType {
     public static let wakeState = "wake.state"
     public static let wakeDetected = "wake.detected"
     public static let wakeEnded = "wake.ended"
+    /// The open conversation (wake.talk; not used by the Mac app yet).
+    public static let talkState = "talk.state"
     public static let voiceMode = "voice.mode"
     public static let wakeTestState = "wake.test.state"
     public static let wakeTestLevel = "wake.test.level"
@@ -759,7 +761,7 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
 }
 
 public enum Heffy {
-    public static let version = "0.2.6"
+    public static let version = "0.2.7"
     public static let clientName = "Heffy.app/0.2"
     /// Value put in kCGEventSourceUserData on every event Heffy posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.

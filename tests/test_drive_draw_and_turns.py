@@ -66,12 +66,12 @@ def test_a_drawing_path_in_the_prompt_parses_and_runs_as_a_drag():
 # ---------------------------------------------------------------- turn limit
 
 
-def test_drive_gets_ten_turns_and_other_modes_keep_six():
+def test_every_mode_gets_ten_turns_by_default():
+    """0.2.7: a multi-step plan needs ten turns in every mode, not just Drive."""
     cfg = Config()
-    assert (DEFAULT_MAX_TURNS, DRIVE_MAX_TURNS) == (6, 10)
-    assert cfg.turns_for("drive") == 10
-    for mode in ("dry-run", "background", "guide"):
-        assert cfg.turns_for(mode) == 6
+    assert (DEFAULT_MAX_TURNS, DRIVE_MAX_TURNS) == (10, 10)
+    for mode in ("drive", "dry-run", "background", "guide"):
+        assert cfg.turns_for(mode) == 10
 
 
 @pytest.mark.parametrize("turns", [1, 4, 6, 25])
@@ -110,8 +110,8 @@ def _session(mode, **cfg):
     "mode, cfg, turns",
     [
         ("drive", {}, 10),
-        ("background", {}, 6),
-        ("dry-run", {}, 6),
+        ("background", {}, 10),
+        ("dry-run", {}, 10),
         ("drive", {"max_turns": 5}, 5),
         ("background", {"max_turns": 12}, 12),
     ],

@@ -7,6 +7,8 @@ Pure functions, no I/O and no logging (nothing said is ever written down here).
   rest_after(started, fin)  what the final transcript adds to a request that
                             was started from a partial one
   trim_connective(text)     "open Chrome and" -> "open Chrome"
+  opposed(text)             True when the words name an alternative or a
+                            refusal, never one more thing to open
   actionable(text)          True when text may start a task
   StableRequest             feeds on the partial transcripts of one recording
                             and answers with the request to start from
@@ -29,6 +31,77 @@ from .wake import is_filler, strip_name
 _CONNECTIVES = frozenset(
     _norm(w) for w in ("and", "then", "also", "so", "plus", "и", "а", "потом", "затем", "ещё", "еще")
 )
+# Words that make the rest of a request its own thought, never one more thing
+# to open: an alternative ("open Edge or Chrome", "открой Edge или Pinterest")
+# or a refusal ("open Edge, not Pinterest", "открой Edge, не Pinterest"). The
+# open verb is never inherited across any of them (server/early_act.py).
+_OPPOSED = frozenset(
+    _norm(w)
+    for w in (
+        "or",
+        "nor",
+        "either",
+        "neither",
+        "not",
+        "no",
+        "never",
+        "without",
+        "but",
+        "except",
+        "don't",
+        "doesn't",
+        "didn't",
+        "won't",
+        "can't",
+        "dont",
+        "doesnt",
+        "didnt",
+        "wont",
+        "cant",
+        "или",
+        "либо",
+        "не",
+        "нет",
+        "но",
+        "без",
+        "кроме",
+        "никогда",
+        "нельзя",
+    )
+)
+
+
+# Heads of multi-word app names whose first word alone is not the app the
+# person is still naming: "Open Microsoft" before "Open Microsoft Edge",
+# "Open Google" before "Open Google Chrome" (and their Russian forms).
+_MULTIWORD_APP_CONTINUATIONS = {
+    "microsoft": frozenset({"edge", "эдж"}),
+    "google": frozenset({"chrome", "хром"}),
+    _norm("майкрософт"): frozenset({"эдж", "edge"}),
+    "гугл": frozenset({"хром", "chrome"}),
+}
+
+
+def _grows_into_app_name(candidate: str, current: str) -> bool:
+    """True when `candidate` stops on the first word of a multi-word app name
+    and `current` has already gone on to the rest of it ("Open Microsoft" ->
+    "Open Microsoft Edge"). Such a partial is not a finished request."""
+    cand = words(candidate)
+    if not cand or cand[-1] not in _MULTIWORD_APP_CONTINUATIONS:
+        return False
+    cur = words(current)
+    for i in range(len(cur) - len(cand) + 1):
+        if cur[i : i + len(cand)] == cand:
+            nxt = i + len(cand)
+            return nxt < len(cur) and cur[nxt] in _MULTIWORD_APP_CONTINUATIONS[cand[-1]]
+    return False
+
+
+def opposed(text: str) -> bool:
+    """The words name an alternative or a refusal, not one more target to open."""
+    return any(w in _OPPOSED for w in words(text))
+
+
 # Punctuation around a word that is not part of how it is spelled.
 _EDGE = ',.;:!?…"“”„«»¿¡。、，！？'
 # Quote marks open and close a payload ("Thank You"): its words and marks are never trimmed.
@@ -171,6 +244,8 @@ class StableRequest:
             return None
         candidate = trim_connective(stable_prefix(previous, current))
         if not candidate or not actionable(candidate):
+            return None
+        if _grows_into_app_name(candidate, current):
             return None
         size = len(words(candidate))
         if size <= self._given:

@@ -1305,6 +1305,12 @@ impl Shell {
         /* 026-update-glow start */
         let tip = if let Some(t) = tray_update_tip(&self.view.update) {
             t
+        } else if self.view.wake.talk_open {
+            if self.view.settings.voice_language.split(['-', '_']).next() == Some("ru") {
+                "Heffy: Слушаю, говорите.".into()
+            } else {
+                "Heffy: Listening, just talk.".into()
+            }
         } else if self.view.wake.listening {
             /* 026-update-glow end */
             // Wake word on: the tray says the microphone is open for the name.

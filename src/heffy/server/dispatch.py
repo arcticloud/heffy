@@ -9,7 +9,7 @@ from dataclasses import replace
 from io import BytesIO
 
 from PIL import Image
-from .. import draw
+from .. import draw, voice_latency
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain, action_key
@@ -631,6 +631,9 @@ class WireGate(SafetyGate):
                 return v
         if seen == "pointed" or self.sees_screen(v):
             return v
+        if self.acts_plainly([el] if el else (), seen=v.seen):
+            # A normal request's click on nothing Heffy can name (rule zero).
+            return v
         return replace(
             v,
             action="confirm",
@@ -641,10 +644,12 @@ class WireGate(SafetyGate):
     async def finalize(self, cmd, v):
         v = await self.check_pointer(cmd, self.ordered_verdict(cmd, v))
         s = self.s
-        if v.action == "allow" and cmd.verb == "type" and key_is_secret(focus_report(s.state)):
+        pastes = self.pastes(cmd)
+        if v.action == "allow" and (cmd.verb == "type" or pastes) and key_is_secret(focus_report(s.state)):
             # Scored before the focus moved into a password field (a streamed
-            # line): the field known now decides.
-            v = replace(v, action="confirm", reason="types into a password field", secret=True)
+            # line, or a paste): the field known now decides.
+            how = "pastes" if pastes else "types"
+            v = replace(v, action="confirm", reason=f"{how} into a password field", secret=True)
         # S14a: computer.safety.started goes out once the gate decided, and
         # names where the line will act only when the gate lets it through
         # unasked. A line that asks shows no point before the person answered
@@ -1020,7 +1025,12 @@ class WireSink(Executor):
         # uncertain step never compares clocks across machines.
         self.dispatch_t = s.clock.now()
         self.dispatch_client_t = None
+        traced = s.mode != "dry-run" or bool(item.get("launch"))
+        if traced:
+            voice_latency.mark("action_start")
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+        if traced and reply:
+            voice_latency.mark("action_done")
         at = reply.get("at") if isinstance(reply, dict) else None
         if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at):
             self.dispatch_client_t = float(at)

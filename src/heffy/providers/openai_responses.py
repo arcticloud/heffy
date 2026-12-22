@@ -53,25 +53,55 @@ class OpenAIResponses:
         key = self.api_key or os.environ.get("OPENAI_API_KEY")
         if not key:
             raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
-        calls: dict[str, dict[str, str]] = {}
+        calls: dict[str, dict] = {}
+        sent: set[str] = set()
 
-        def call_slot(key_id: str, name: str = "") -> dict[str, str]:
+        def call_slot(key_id: str, event: dict, name: str = "") -> dict:
             slot = calls.get(key_id)
             if slot is None:
-                slot = calls[key_id] = {"name": "", "arguments": ""}
+                index = event.get("output_index")
+                slot = calls[key_id] = {
+                    "name": "",
+                    "arguments": "",
+                    "index": index if isinstance(index, int) else len(calls),
+                    "done": False,
+                }
             if name:
                 slot["name"] = name
             return slot
 
-        def tool_lines() -> list[str]:
-            out: list[str] = []
-            for slot in calls.values():
-                if slot["name"]:
-                    line = tool_call_line(slot["name"], slot["arguments"] or "{}", tools)
-                    if line.strip():
-                        out.append(line)
+        def emit(key_id: str) -> str:
+            if key_id in sent:
+                return ""
+            slot = calls.get(key_id)
+            if not slot or not slot["name"]:
+                return ""
+            line = tool_call_line(slot["name"], slot["arguments"] or "{}", tools)
+            if not line.strip():
+                return ""
+            sent.add(key_id)
+            self.timing.mark_token()
+            return f"\n{line}\n"
+
+        def in_order() -> list[str]:
+            return sorted(calls, key=lambda key_id: calls[key_id]["index"])
+
+        def ready() -> list[str]:
+            # Lines go out in output_index order: a finished call waits for
+            # every earlier one (a server may interleave parallel calls).
+            out = []
+            for key_id in in_order():
+                if key_id in sent:
+                    continue
+                if not (calls[key_id]["done"] and calls[key_id]["name"]):
+                    break
+                out.append(emit(key_id))
+            return [text for text in out if text]
+
+        def flush() -> list[str]:
+            out = [emit(key_id) for key_id in in_order()]
             calls.clear()
-            return out
+            return [text for text in out if text]
 
         async with net.async_client(self.base_url, timeout=60) as client:
             async with client.stream(
@@ -97,9 +127,8 @@ class OpenAIResponses:
                         continue
                     data = line[5:].strip()
                     if data == "[DONE]":
-                        for text in tool_lines():
-                            self.timing.mark_token()
-                            yield f"\n{text}\n"
+                        for text in flush():
+                            yield text
                         self.timing.mark_done()
                         return
                     try:
@@ -115,30 +144,35 @@ class OpenAIResponses:
                         item = event.get("item") or {}
                         if isinstance(item, dict) and item.get("type") == "function_call":
                             key_id = str(item.get("id") or event.get("output_index") or len(calls))
-                            slot = call_slot(key_id, str(item.get("name") or ""))
+                            slot = call_slot(key_id, event, str(item.get("name") or ""))
                             if isinstance(item.get("arguments"), str):
                                 slot["arguments"] = item["arguments"]
                     elif kind == "response.function_call_arguments.delta":
                         key_id = str(event.get("item_id") or event.get("output_index") or len(calls))
-                        slot = call_slot(key_id)
+                        slot = call_slot(key_id, event)
                         if isinstance(event.get("delta"), str):
                             slot["arguments"] += event["delta"]
                     elif kind == "response.function_call_arguments.done":
                         key_id = str(event.get("item_id") or event.get("output_index") or len(calls))
-                        slot = call_slot(key_id)
+                        slot = call_slot(key_id, event)
                         if isinstance(event.get("arguments"), str) and event["arguments"]:
                             slot["arguments"] = event["arguments"]
+                        slot["done"] = True
+                        for text in ready():
+                            yield text
                     elif kind == "response.output_item.done":
                         item = event.get("item") or {}
                         if isinstance(item, dict) and item.get("type") == "function_call":
                             key_id = str(item.get("id") or event.get("output_index") or len(calls))
-                            slot = call_slot(key_id, str(item.get("name") or ""))
+                            slot = call_slot(key_id, event, str(item.get("name") or ""))
                             if isinstance(item.get("arguments"), str):
                                 slot["arguments"] = item["arguments"]
+                            slot["done"] = True
+                            for text in ready():
+                                yield text
                     elif kind == "response.completed":
-                        for text in tool_lines():
-                            self.timing.mark_token()
-                            yield f"\n{text}\n"
+                        for text in flush():
+                            yield text
                         self.timing.mark_done()
                         usage = event["response"].get("usage") or {}
                         self.timing.input_tokens = usage.get("input_tokens")

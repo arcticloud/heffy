@@ -263,8 +263,16 @@ fn no_fake_secret_survives_in_the_finished_zip() {
             ("USERPROFILE".into(), tmp.join("home").to_string_lossy().into_owned()),
             ("APPDATA".into(), appdata.to_string_lossy().into_owned()),
         ],
-    )
-    .expect("the brain's export ran with the test Python and wrote the zip");
+    );
+    // GitHub's Windows runners are administrators, where the brain refuses to
+    // start: then the refusal is the right answer, and no zip may be left.
+    #[cfg(windows)]
+    if crate::update::folder::elevated() {
+        assert!(saved.unwrap_err().contains("running as administrator"));
+        assert!(!dest.exists());
+        return;
+    }
+    let saved = saved.expect("the brain's export ran with the test Python and wrote the zip");
     assert!(saved.is_file());
     let entries = read_zip_entries(&python, &saved);
     for f in all_fake_secrets() {

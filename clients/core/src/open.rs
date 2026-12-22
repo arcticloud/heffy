@@ -17,14 +17,13 @@ pub const NOT_FOUND: &str = "open_not_found";
 pub const OFF_TARGET: &str = "off_target_app";
 /// What a backend without a launcher says when asked to act.
 pub const UNSUPPORTED: &str = "bad_command: this client cannot open apps or folders yet";
-/// The longest `open` text (the line grammar allows 200 characters).
-pub const MAX_CHARS: usize = 200;
+/// The longest `open` text (the line grammar allows 800 characters).
+pub const MAX_CHARS: usize = 800;
 /// A launch the launch step does not allow (`OpenRequest::launch`).
 pub const LAUNCH_REFUSED: &str = "open_launch_refused: with no app picked, Heffy opens only an installed app by its \
      name, a home folder or a web link, and only when you ask for it yourself";
 /// The longest app or folder name the launch step looks up.
 pub const MAX_LAUNCH_NAME: usize = 60;
-
 /// What an `open` line opened, as `observed.open` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenKind {
@@ -210,28 +209,53 @@ pub fn launch_matches(request: &str, target: &str) -> bool {
             None => break,
         }
     }
-    let Some((verb, words)) = request.split_once(char::is_whitespace) else {
+    if let Some((first, second)) = request.split_once(',') {
+        if matches!(
+            target.to_ascii_lowercase().as_str(),
+            "edge" | "microsoft edge" | "chrome" | "google chrome" | "firefox" | "notepad" | "calculator" | "paint"
+        ) && !second.contains(',')
+        {
+            let normalized = |s: &str| {
+                let s = s.trim();
+                if s.contains(['"', '\'', '“', '”', '‘', '’', '„']) {
+                    return None;
+                }
+                Some(s.trim_end_matches(['.', '!', '?']).trim_end().to_lowercase())
+            };
+            if let (Some(a), Some(b)) = (normalized(first), normalized(second)) {
+                if a == b && !a.is_empty() && launch_matches_single(&a, target) && launch_matches_single(&b, target) {
+                    return true;
+                }
+            }
+        }
+    }
+    launch_matches_single(request, target)
+}
+
+fn launch_matches_single(request: &str, target: &str) -> bool {
+    let mut request = request.trim();
+    let polite = request.trim_end_matches(['.', '!']);
+    if polite.to_ascii_lowercase().ends_with(" please") {
+        request = polite[..polite.len() - " please".len()]
+            .trim_end_matches(',')
+            .trim_end();
+    }
+    if polite.to_lowercase().ends_with(" пожалуйста") {
+        request = polite[..polite.len() - " пожалуйста".len()]
+            .trim_end_matches(',')
+            .trim_end();
+    }
+    if let Ok(Some(link)) = link(target)
+        && !link.mailto
+        && sites()
+            .iter()
+            .any(|site| search_query(site, target).is_some_and(|query| search_matches(site, request, &query)))
+    {
+        return true;
+    }
+    let Some((russian, words)) = open_words(request) else {
         return false;
     };
-    let russian = matches!(
-        verb.to_lowercase().as_str(),
-        "открой" | "открыть" | "запусти" | "запустить"
-    );
-    if !verb.eq_ignore_ascii_case("open") && !russian {
-        return false;
-    }
-    let mut words = words.trim();
-    let polite = words.trim_end_matches(['.', '!']);
-    if polite.to_ascii_lowercase().ends_with(" please") {
-        words = polite[..polite.len() - " please".len()]
-            .trim_end_matches(',')
-            .trim_end();
-    }
-    if russian && polite.to_lowercase().ends_with(" пожалуйста") {
-        words = polite[..polite.len() - " пожалуйста".len()]
-            .trim_end_matches(',')
-            .trim_end();
-    }
     if let Ok(Some(link)) = link(target) {
         if link.mailto {
             return false;
@@ -240,6 +264,13 @@ pub fn launch_matches(request: &str, target: &str) -> bool {
             .iter()
             .find_map(|(a, b)| words.strip_prefix(a)?.strip_suffix(b));
         let name = quoted.unwrap_or(words);
+        if quoted.is_none()
+            && sites()
+                .iter()
+                .any(|site| site["url"].as_str() == Some(target) && site_name(site, sentence_name(name)))
+        {
+            return true;
+        }
         return target == name
             || target.strip_prefix("https://").is_some_and(|host| {
                 bare_web_name(host)
@@ -266,6 +297,166 @@ pub fn launch_matches(request: &str, target: &str) -> bool {
         }
     }
     launch_name(target) && name.replace('’', "'").eq_ignore_ascii_case(target)
+}
+
+fn open_words(request: &str) -> Option<(bool, &str)> {
+    let (first, rest) = request.split_once(char::is_whitespace)?;
+    let rest = rest.trim_start();
+    let first = first.to_lowercase();
+    if let Some((second, tail)) = rest.split_once(char::is_whitespace) {
+        let second = second.to_lowercase();
+        let tail = tail.trim_start();
+        match (first.as_str(), second.as_str()) {
+            ("open", "up") | ("go" | "switch", "to") => return Some((false, tail)),
+            ("открой", "мне") | ("зайди" | "перейди" | "заходи", "на" | "в") | ("переключись", "на") =>
+            {
+                return Some((true, without_site(tail)));
+            }
+            _ => {}
+        }
+    }
+    match first.as_str() {
+        "open" | "launch" | "start" | "visit" => Some((false, rest)),
+        "открой" | "открыть" | "запусти" | "запустить" => Some((true, without_site(rest))),
+        _ => None,
+    }
+}
+
+fn without_site(words: &str) -> &str {
+    if let Some((first, rest)) = words.split_once(char::is_whitespace)
+        && first.to_lowercase() == "сайт"
+    {
+        return rest.trim_start();
+    }
+    words
+}
+
+fn sentence_name(spoken: &str) -> &str {
+    spoken
+        .strip_suffix('.')
+        .or_else(|| spoken.strip_suffix('!'))
+        .unwrap_or(spoken)
+}
+
+fn sites() -> &'static [serde_json::Value] {
+    static SITES: std::sync::OnceLock<Vec<serde_json::Value>> = std::sync::OnceLock::new();
+    SITES.get_or_init(|| {
+        let catalog: serde_json::Value =
+            serde_json::from_str(include_str!("../../../src/heffy/sites.json")).expect("bundled spoken sites");
+        catalog["sites"].as_array().expect("site catalog").clone()
+    })
+}
+
+fn normalized(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .replace('ё', "е")
+}
+
+fn site_name(site: &serde_json::Value, name: &str) -> bool {
+    let name = normalized(name);
+    ["names", "in"].iter().any(|key| {
+        site[key]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|alias| alias.as_str() == Some(&name)))
+    })
+}
+
+fn search_query(site: &serde_json::Value, target: &str) -> Option<String> {
+    let encoded = target.strip_prefix(site["search"].as_str()?)?;
+    // The brain appends a percent-encoded query, never URL syntax.
+    let bytes = encoded.as_bytes();
+    let unreserved = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~');
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let h = bytes.get(i + 1)?;
+            let l = bytes.get(i + 2)?;
+            let b = hex(h)? << 4 | hex(l)?;
+            decoded.push(b);
+            i += 3;
+        } else if unreserved(bytes[i]) {
+            decoded.push(bytes[i]);
+            i += 1;
+        } else {
+            return None;
+        }
+    }
+    let query = String::from_utf8(decoded).ok()?;
+    (query.chars().count() <= 120 && !query.trim().is_empty() && printable(&query)).then_some(query)
+}
+
+/// The fixed front pages and search URLs in the shared spoken-site catalog.
+pub fn known_site(url: &str) -> bool {
+    sites()
+        .iter()
+        .any(|site| site["url"].as_str() == Some(url) || search_query(site, url).is_some())
+}
+
+fn query_in_words(query: &str, spoken: &str) -> bool {
+    let query = normalized(query);
+    let spoken = normalized(spoken);
+    let word_break = |c: char| !c.is_alphanumeric() && c != '_';
+    let mut words = spoken.split(word_break).filter(|w| !w.is_empty());
+    let mut query_words = query.split(word_break).filter(|w| !w.is_empty()).peekable();
+    if query_words.peek().is_none() {
+        return spoken.contains(&query);
+    }
+    query_words.all(|word| words.any(|w| w == word))
+}
+
+fn search_matches(site: &serde_json::Value, request: &str, query: &str) -> bool {
+    let request = normalized(request);
+    let id = site["id"].as_str().unwrap_or_default();
+    if id == "google"
+        && let Some(spoken) = request
+            .strip_prefix("google ")
+            .or_else(|| request.strip_prefix("загугли "))
+    {
+        return query_in_words(query, spoken);
+    }
+    if let Some(rest) = request.strip_prefix("search ")
+        && let Some((name, spoken)) = rest.split_once(" for ")
+        && site_name(site, name)
+    {
+        return query_in_words(query, spoken);
+    }
+    if let Some(rest) = request
+        .strip_prefix("найди на ")
+        .or_else(|| request.strip_prefix("найди в "))
+    {
+        // The longest site name wins when one includes another.
+        for (index, _) in rest.match_indices(' ').rev() {
+            let name = &rest[..index];
+            if let Some(named) = sites().iter().find(|s| site_name(s, name)) {
+                return named["id"] == site["id"] && query_in_words(query, &rest[index + 1..]);
+            }
+        }
+    }
+    for (prefix, separators) in [
+        ("search for ", &[" on ", " in "][..]),
+        ("find ", &[" on ", " in "][..]),
+        ("найди ", &[" на ", " в "][..]),
+        ("поищи ", &[" на ", " в "][..]),
+        ("включи ", &[" на ", " в "][..]),
+    ] {
+        if prefix == "включи " && id != "youtube" {
+            continue;
+        }
+        if let Some(rest) = request.strip_prefix(prefix) {
+            for sep in separators {
+                if let Some((spoken, name)) = rest.rsplit_once(*sep)
+                    && site_name(site, sentence_name(name))
+                {
+                    return query_in_words(query, spoken);
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Use the Russian aliases the instant parser uses. An alias authorizes
@@ -521,7 +712,10 @@ mod tests {
         ] {
             assert_eq!(link(bad), Err(why), "{bad}");
         }
-        let long = format!("https://example.org/{}", "a".repeat(200));
+        let prefix = "https://example.org/";
+        let max = format!("{prefix}{}", "a".repeat(800 - prefix.len()));
+        assert!(link(&max).unwrap().is_some());
+        let long = format!("{max}a");
         assert_eq!(link(&long), Err(INVALID));
     }
 
@@ -581,6 +775,11 @@ mod tests {
             ("Please open the Downloads folder!", "Downloads"),
             ("open example.com.", "https://example.com"),
             ("open \"https://example.com/A?a=B\"", "https://example.com/A?a=B"),
+            ("Открой Эдж, открой Эдж.", "Microsoft Edge"),
+            ("open Edge, open Edge.", "Edge"),
+            ("open edge", "edge"),
+            ("open Edge, please", "Edge"),
+            ("open Chrome, open Chrome?", "Chrome"),
         ] {
             assert!(launch_matches(request, target), "{request} {target}");
         }
@@ -592,8 +791,170 @@ mod tests {
             ("open https://example.com/A", "https://example.com/a"),
             ("open Edge", "Notepad"),
             ("search for example.com", "https://example.com"),
+            ("open Terminal, open Terminal.", "Terminal"),
+            ("open Terminal, open Terminal?", "Terminal"),
+            ("open Edge, open Notepad.", "Edge"),
+            ("open Edge, open Edge.", "Notepad"),
+            (
+                "open https://example.com, open https://example.com.",
+                "https://example.com",
+            ),
+            ("open Edge, open Edge, open Edge.", "Edge"),
+            ("open \"Edge\", open \"Edge\".", "Edge"),
         ] {
             assert!(!launch_matches(request, target), "{request} {target}");
+        }
+    }
+
+    #[test]
+    fn spoken_pinterest_names_open_only_the_fixed_site() {
+        for (request, target) in [
+            ("open Pinterest", "https://www.pinterest.com"),
+            ("Open pinterest.", "https://www.pinterest.com"),
+            ("OPEN PINTEREST!", "https://www.pinterest.com"),
+            ("Открой Пинтерес", "https://www.pinterest.com"),
+            ("открой Пинтерес.", "https://www.pinterest.com"),
+            ("Открыть ПИНТЕРЕСТ!", "https://www.pinterest.com"),
+            ("Запусти Пинтерест", "https://www.pinterest.com"),
+            ("Please open Pinterest, please.", "https://www.pinterest.com"),
+            ("Хеффи, открой Пинтерес", "https://www.pinterest.com"),
+            ("Пожалуйста, открой пинтерес", "https://www.pinterest.com"),
+            ("Открой Пинтерес, пожалуйста", "https://www.pinterest.com"),
+            ("Открой сайт Пинтерес", "https://www.pinterest.com"),
+            ("open www.pinterest.com", "https://www.pinterest.com"),
+        ] {
+            assert!(launch_matches(request, target), "{request} {target}");
+        }
+        for (request, target) in [
+            ("open Pinterest", "http://www.pinterest.com"),
+            ("Открой Пинтерес", "http://www.pinterest.com"),
+            ("open Pinterest", "https://pinterest.com"),
+            ("open Pinterest", "https://www.pinterest.com/"),
+            ("open Pinterest", "https://www.pinterest.com/pin/123"),
+            ("open Pinterest", "https://www.pinterest.com?x=1"),
+            ("open Pinterest", "https://www.pinterest.com:443"),
+            ("open Pinterest", "https://pinterest@www.pinterest.com"),
+            ("open Pinterest", "https://www.pinterest.com.evil.com"),
+            ("open Pinterest", "https://example.com"),
+            ("open Пинтерес", "https://www.google.com"),
+            ("open Instagram", "https://www.pinterest.com"),
+            ("open Пинтерес", "https://example.com"),
+            ("open pinterest.com", "https://www.pinterest.com"),
+            ("open \"Pinterest\"", "https://www.pinterest.com"),
+            ("open 'Pinterest'", "https://www.pinterest.com"),
+            ("open Pinterest app", "https://www.pinterest.com"),
+            ("open the Pinterest", "https://www.pinterest.com"),
+            ("open Pinterest сайт", "https://www.pinterest.com"),
+            ("open Pinterests", "https://www.pinterest.com"),
+            ("open Пинтерес..", "https://www.pinterest.com"),
+            ("open Pinterest?", "https://www.pinterest.com"),
+            ("search Pinterest", "https://www.pinterest.com"),
+            ("Открой Пинтерес, открой Пинтерес.", "https://www.pinterest.com"),
+        ] {
+            assert!(!launch_matches(request, target), "{request} {target}");
+        }
+    }
+
+    #[test]
+    fn catalog_names_authorize_their_front_pages() {
+        for site in sites() {
+            let url = site["url"].as_str().unwrap();
+            assert!(known_site(url));
+            for name in site["names"].as_array().unwrap() {
+                let name = name.as_str().unwrap();
+                assert!(launch_matches(&format!("Open up {name}."), url), "{name}");
+                assert!(launch_matches(&format!("Открой мне {name}"), url), "{name}");
+            }
+        }
+        for (request, target) in [
+            ("open up Notepad", "Notepad"),
+            ("launch Notepad", "Notepad"),
+            ("start Notepad", "Notepad"),
+            ("switch to Notepad", "Notepad"),
+            ("go to Notepad", "Notepad"),
+            ("открой мне Хром", "Google Chrome"),
+            ("переключись на Хром", "Google Chrome"),
+            ("перейди в Хром", "Google Chrome"),
+            ("зайди на Ютуб", "https://www.youtube.com"),
+            ("заходи на YouTube", "https://www.youtube.com"),
+            ("перейди на Ютуб", "https://www.youtube.com"),
+            ("зайди в ютуб", "https://www.youtube.com"),
+            ("зайди в телеграм", "Telegram"),
+            ("зайди на сайт ютуб", "https://www.youtube.com"),
+            ("перейди на сайт ютуб", "https://www.youtube.com"),
+            ("открой мне сайт ютуб", "https://www.youtube.com"),
+            ("заходи в телеграм", "Telegram"),
+            ("открой википедию", "https://ru.wikipedia.org"),
+            ("open wikipedia", "https://en.wikipedia.org"),
+        ] {
+            assert!(launch_matches(request, target), "{request} {target}");
+        }
+    }
+
+    #[test]
+    fn site_search_launch_matches_spoken_query() {
+        let youtube = "https://www.youtube.com/results?search_query=";
+        let google = "https://www.google.com/search?q=";
+        let query = "как приготовить настоящий украинский борщ с чесноком и пампушками";
+        let encoded: String = query.bytes().map(|byte| format!("%{byte:02X}")).collect();
+        let target = format!("{youtube}{encoded}");
+        assert!(target.len() > 200 && target.len() <= MAX_CHARS);
+        assert!(known_site(&target));
+        assert!(launch_matches(&format!("найди на ютубе {query}"), &target));
+        assert!(crate::lines::parse(&format!("open \"{target}\"")).is_ok());
+        for (request, target) in [
+            ("search youtube for funny cats", format!("{youtube}funny%20cats")),
+            ("search for funny cats on Youtube", format!("{youtube}funny%20cats")),
+            ("search for funny cats in Youtube", format!("{youtube}funny%20cats")),
+            ("find funny cats on Youtube", format!("{youtube}funny%20cats")),
+            ("google funny cats", format!("{google}funny%20cats")),
+            ("загугли кота", format!("{google}%D0%BA%D0%BE%D1%82%D0%B0")),
+            ("найди на ютубе кота", format!("{youtube}%D0%BA%D0%BE%D1%82%D0%B0")),
+            ("найди кота на ютубе", format!("{youtube}%D0%BA%D0%BE%D1%82%D0%B0")),
+            ("поищи кота в ютубе", format!("{youtube}%D0%BA%D0%BE%D1%82%D0%B0")),
+            ("включи кота на ютубе", format!("{youtube}%D0%BA%D0%BE%D1%82%D0%B0")),
+            (
+                "найди статьи в википедии",
+                "https://ru.wikipedia.org/w/index.php?search=%D1%81%D1%82%D0%B0%D1%82%D1%8C%D0%B8".into(),
+            ),
+        ] {
+            assert!(known_site(&target), "{target}");
+            assert!(launch_matches(request, &target), "{request} {target}");
+        }
+        for (request, target) in [
+            ("search youtube for cats", format!("{youtube}cats%20dogs")),
+            ("search youtube for funny cats", format!("{youtube}cats%20funny")),
+            ("search youtube for cats", format!("{google}cats")),
+            ("search for youtube cats on google", format!("{youtube}cats")),
+            ("search youtube for cats", format!("{youtube}cats&extra=dogs")),
+            ("search youtube for cats", youtube.to_string()),
+            (
+                "search youtube for cats",
+                "https://example.com/results?search_query=cats".into(),
+            ),
+            ("search for cats", format!("{youtube}cats")),
+            ("do not open youtube", "https://www.youtube.com".into()),
+            ("open youtube", "https://www.youtube.com/extra".into()),
+            ("open youtube", "https://www.youtube.com.evil.example".into()),
+            ("open google maps", "https://www.google.com".into()),
+            ("search google maps for cafe", format!("{google}cafe")),
+            ("найди в гугл картах кафе", format!("{google}%D0%BA%D0%B0%D1%84%D0%B5")),
+            (
+                "найди на яндекс маркете телефон",
+                "https://ya.ru/search/?text=%D1%82%D0%B5%D0%BB%D0%B5%D1%84%D0%BE%D0%BD".into(),
+            ),
+        ] {
+            assert!(!launch_matches(request, &target), "{request} {target}");
+        }
+        for target in [
+            format!("{youtube}cats&extra=dogs"),
+            format!("{youtube}%0A"),
+            format!("{youtube}%FF"),
+            youtube.to_string(),
+            "https://www.youtube.com/extra".into(),
+            "https://www.youtube.com.evil.example".into(),
+        ] {
+            assert!(!known_site(&target), "{target}");
         }
     }
 }

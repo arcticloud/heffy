@@ -86,6 +86,11 @@ pub struct Safety {
     pub wake_word: String,
     #[serde(default = "wake_sensitivity_default")]
     pub wake_sensitivity: String,
+    #[serde(
+        default = "crate::contracts::talk_idle_default",
+        deserialize_with = "crate::contracts::talk_idle_or_default"
+    )]
+    pub talk_idle_s: u32,
     #[serde(default = "chime_default")]
     pub wake_chime: bool,
     /// Where a custom (openai-compatible) planner is: frames and its key go
@@ -155,6 +160,7 @@ impl Safety {
             wake_on: s.wake_on,
             wake_word: s.wake_word.clone(),
             wake_sensitivity: s.wake_sensitivity.clone(),
+            talk_idle_s: crate::contracts::valid_talk_idle(s.talk_idle_s),
             wake_chime: s.wake_chime,
             provider_base_url: s.provider_base_url.clone(),
             stt_base_url: s.stt_base_url.clone(),
@@ -197,6 +203,7 @@ impl Safety {
             wake_on: c.wake_on,
             wake_word: c.wake_word,
             wake_sensitivity: c.wake_sensitivity,
+            talk_idle_s: c.talk_idle_s,
             wake_chime: c.wake_chime,
             provider_base_url: c.provider_base_url,
             stt_base_url: c.stt_base_url,
@@ -579,6 +586,7 @@ fn shown(s: &Settings) -> Vec<(&'static str, String)> {
         ("Drawings", on_off(s.drawing_on)),
         ("Open Heffy when I sign in", on_off(s.launch_at_login)),
         ("Wake word", wake),
+        ("Keep listening after the last phrase", format!("{} s", s.talk_idle_s)),
         ("Wake word chime", on_off(s.wake_chime)),
         ("Crash reports", on_off(s.crash_reports)),
     ]

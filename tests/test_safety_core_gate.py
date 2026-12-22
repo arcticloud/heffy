@@ -222,7 +222,7 @@ def test_terminal_typing_keeps_the_hard_deny(monkeypatch):
     assert v.action == "deny", v
 
 
-def test_a_search_label_that_is_not_the_exact_search_field_still_asks_on_return(monkeypatch):
+def test_a_label_starting_with_search_runs_on_return_in_a_search_request(monkeypatch):
     as_brain_host(monkeypatch, "windows")
     gate = SafetyGate(LocalDecider(), platform="windows")
     request = "press enter in the search field"
@@ -234,7 +234,7 @@ def test_a_search_label_that_is_not_the_exact_search_field_still_asks_on_return(
             request=request,
         )
     )
-    assert v.action == "confirm" and "Return may send" in v.reason, v
+    assert v.action == "allow", v
 
 
 def test_request_wording_does_not_waive_space_on_an_unreadable_control(monkeypatch):
@@ -359,7 +359,7 @@ def test_verified_windows_search_field_runs_on_return(monkeypatch):
     assert v.action == "allow", v
 
 
-def test_windows_search_note_containing_search_still_asks_on_return(monkeypatch):
+def test_windows_note_merely_containing_search_still_asks_on_return(monkeypatch):
     as_brain_host(monkeypatch, "windows")
     gate = SafetyGate(LocalDecider(), platform="windows")
     request = "press enter in the search field"
@@ -367,7 +367,7 @@ def test_windows_search_note_containing_search_still_asks_on_return(monkeypatch)
         gate.assess(
             parse_line("press return"),
             context=f"Task: {request}",
-            targets=[{"role": "field", "title": "Search notes"}],
+            targets=[{"role": "field", "title": "Notes for the search"}],
             request=request,
         )
     )

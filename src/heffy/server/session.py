@@ -11,23 +11,26 @@ import uuid
 from collections import deque
 from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
+from datetime import datetime
 from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant, instant_lang
+from .. import draw, instant, instant_everyday, instant_grammar, instant_lang, named_control, voice_latency
 from ..app_notes import AppNotes
+from ..voice_latency import VoiceLatency
 from ..brand import preview_only, words
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
+from ..audio.vad import rms_dbfs
 from ..brain import BrainConfig
 from ..brain.loop import REFUSED_STUCK
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS, element_names
-from ..config import split_spec
+from ..config import ConfigError, split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
@@ -37,13 +40,14 @@ from ..providers import get_provider
 from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..safety import egress
-from ..safety.gate import SENSITIVE_FIELD, Lines
+from ..safety.gate import SENSITIVE_FIELD, Lines, secure_element
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
-from ..elements import ElementStore
+from ..elements import ElementStore, parse_table
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from .early_act import EarlyActing
+from .talk import Split, Talking
 from .wake_listen import WakeListening
 from .. import disclosure
 from ..audio.wake import is_filler, strip_name
@@ -184,6 +188,22 @@ class _Answered(Exception):
     """An instant answer ("what can I say") was sent: nothing to post."""
 
 
+def _speech_end_ts(pcm: bytes, now: float, rate: int = 24000) -> float | None:
+    """When the person stopped speaking, on the session clock: the end of the
+    last voiced 20 ms window of the recording (the same RMS walk as
+    scripts/bench_speed.py's last_voiced_s), placed against `now`, the moment
+    the recording's last sample arrived. None when nothing in it was speech:
+    an unknown speech end stays unset rather than guessed."""
+    step = rate // 50 * 2  # one 20 ms window of PCM16 mono
+    end = 0
+    for i in range(0, len(pcm), step):
+        if rms_dbfs(pcm[i : i + step]) > -40.0:
+            end = min(len(pcm), i + step)
+    if not end:
+        return None
+    return max(0.0, now - (len(pcm) - end) / 2 / rate)
+
+
 class NoModel:
     """The planner stand-in for instant commands: they never call a model."""
 
@@ -306,7 +326,7 @@ AX_AT_S = 1.0
 MAX_TALK_S = 120
 
 
-class Session(EarlyActing, WakeListening):
+class Session(Talking, EarlyActing, WakeListening):
     def __init__(self, cfg, ws=None, task_ids=None):
         self.ws = ws
         self.local = ws is None
@@ -333,6 +353,7 @@ class Session(EarlyActing, WakeListening):
         # Push to talk ran past MAX_TALK_S: the rest is dropped and input.audio.end says so.
         self.audio_overflow = False
         self.init_wake()  # wake word listening (wake_listen.py): off until wake.start
+        self.init_talk()  # the open conversation and the work queue (talk.py)
         self.init_early_act()  # push to talk acts while the keys are held (early_act.py)
         self.job = None
         # A Live `act` or `draw` batch holds the turn (live_turn). idle()
@@ -373,6 +394,10 @@ class Session(EarlyActing, WakeListening):
         self.fresh_after = None
         self.capture = None
         self.transcription = None
+        # The current request's timing marks (voice_latency.py): set where a
+        # request starts (input.audio.end, the app's fallback transcript),
+        # so it can be read in memory even when session logging is off.
+        self.voice_latency = None
         # Transcribes push to talk in the pause before the keys are released
         # (audio/early.py); one per recording, handed to listen() at the end.
         # It only transcribes: nothing is planned or run before the release.
@@ -513,6 +538,8 @@ class Session(EarlyActing, WakeListening):
             # 0.2.5 review: a push to talk that heard nothing must still end
             # with its completion event, even when the label did not change.
             self.status = ""  # send the event again though the label is the same
+        if value == "Listening" and (self.work or self._work_item is not None):
+            return  # more requests wait: "Listening" would tell the app everything is over (talk.py)
         if value != self.status:
             self.status = value
             await self.emit("computer.label.updated", label=value)
@@ -781,7 +808,10 @@ class Session(EarlyActing, WakeListening):
         """A transcript the app made on device after this brain could not
         transcribe the recording: the same path as this brain's own (noise
         tags dropped, a stop word stops, anything else is the user's task)."""
-        await self.listen(b"", transcript=text, recording=self.early_act_fallback())
+        trace = VoiceLatency(self)  # this recording's own marks; a fresh one, never an older request's
+        self.voice_latency = trace
+        with voice_latency.bind(trace):
+            await self.listen(b"", transcript=text, recording=self.early_act_fallback())
 
     async def listen(self, pcm, early=None, wake_word=None, transcript: str | None = None, recording=None):
         # recording: the number of the push to talk recording this is (early_act.py matches the final by it).
@@ -808,11 +838,16 @@ class Session(EarlyActing, WakeListening):
                     # clients that advertise `open.launch.direct`; an older client
                     # needs the stripped request as the exact title for a launch.
                     text = strip_name(text, wake_word)
-                if not wake_word and text and not is_stop(text):
-                    # Push to talk may have started this request while the keys were held (early_act.py): the
-                    # rest of the sentence then joins that task, and no second task starts.
-                    failure = "Speech recognized. Task did not start."
-                    if await self.early_act_final(text, recording=recording):
+                if not wake_word or (text and not is_filler(text)):
+                    # The words are final — except a wake round that was only
+                    # the name or fillers: that round ends in wake_again, and
+                    # the retry's real transcript marks this moment instead.
+                    voice_latency.mark("transcript")
+                if (text or wake_word) and not is_stop(text):
+                    # Push to talk or the request after the name may have started while it was still said
+                    # (early_act.py): the rest of the sentence then joins that task, and no second task starts.
+                    failure = "Speech recognized. Task did not start." if text else failure
+                    if await self.early_act_final(text, wake_word=wake_word or "", recording=recording):
                         return
                 if not wake_word and not text and self.early_act is not None and self.early_act.recording == recording:
                     self.early_act_drop("empty final")
@@ -885,9 +920,15 @@ class Session(EarlyActing, WakeListening):
                         await self.withdraw_wake_question()
                         self.wake_question = asyncio.create_task(self.wake_ask(text, "talk key", user=True))
                     else:
-                        await self.start(text, user=True, voice=True)
+                        await self.person_start(text, voice=True)
                 return
-        except MissingSTTKey as exc:
+        except Exception as exc:
+            await self.listen_failed(exc, failure=failure, recording=recording)
+
+    async def listen_failed(self, exc: Exception, *, failure=None, recording=None, fallback: bool = True) -> None:
+        """Say why speech did not become a request. `failure`: the words were recognized, the start failed.
+        `fallback`: the app may transcribe its own copy of this recording."""
+        if isinstance(exc, MissingSTTKey):
             await self.audio_error(
                 _fit(
                     f"No key for {exc.vendor_label} speech. See Settings.",
@@ -896,40 +937,48 @@ class Session(EarlyActing, WakeListening):
                 ),
                 f"No key for {exc.vendor_label} speech to text. Add it in Settings > Models, or pick "
                 "a speech model on this computer in Settings > Voice. You can still type.",
-                fallback=True,
+                fallback=fallback,
                 recording=recording,
             )
-        except SpeechOff:
+        elif isinstance(exc, SpeechOff):
             # public #1220: a local planner sends no voice to a hosted service.
             await self.audio_error(
                 _fit("Pick a speech model in Settings > Voice.", "Voice is off. See Settings."),
                 "Your model runs on this computer, so push to talk does not send your voice to a hosted "
                 "speech service. Pick a speech model on this computer in Settings > Voice, or set stt to "
                 "choose one. Nothing was sent. You can still type.",
-                fallback=True,
+                fallback=fallback,
                 recording=recording,
             )
-        except AudioTooLong as exc:
+        elif isinstance(exc, AudioTooLong):
             # DeepSeek takes 120 s at most: say so instead of failing silently.
             await self.audio_error(
                 f"Too long ({math.ceil(exc.seconds)} s). Say it in parts.",
                 f"That was {math.ceil(exc.seconds)} s of speech; {exc.vendor_label} transcribes at most "
                 f"{exc.limit_s:.0f} s at a time. Nothing was sent. Say it in shorter parts, or type it.",
             )
-        except LocalSpeechError as exc:
+        elif isinstance(exc, LocalSpeechError):
             await self.audio_error(
-                _fit(str(exc), "Speech model not ready. See Settings."), exc.detail, fallback=True, recording=recording
+                _fit(str(exc), "Speech model not ready. See Settings."),
+                exc.detail,
+                fallback=fallback,
+                recording=recording,
             )
-        except MissingKey as exc:
+        elif isinstance(exc, MissingKey):
             # Speech was recognized; the model has no key. Same code and words
             # as a typed request, so the app can send the user to Settings.
             self.last_error = str(exc)
             await self.emit("error", code="missing_key", message=str(exc))
-        except Exception as exc:
+        elif isinstance(exc, DryRunOnly):
+            # The Demo model refuses to act outside Dry-run: same code and words
+            # as a typed request, not the generic audio error.
+            self.last_error = str(exc)
+            await self.emit("error", code="dry_run_only", message=str(exc))
+        else:
             await self.audio_error(
                 failure or _transcription_error(self.cfg.stt, exc),
                 f"{type(exc).__name__}: {exc}"[:300],
-                fallback=failure is None,  # only when transcription itself failed
+                fallback=fallback and failure is None,  # only when transcription itself failed
                 recording=recording,
             )
 
@@ -1055,9 +1104,21 @@ class Session(EarlyActing, WakeListening):
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
                 early, self.early = self.early, None
-                self.transcription = asyncio.create_task(
-                    self.listen(bytes(self.audio), early, recording=self.early_act_recording())
-                )
+                # This request's timing marks (voice_latency.py): created and
+                # bound here, so the transcription task and every task it
+                # starts (start, the job) mark into this one request's
+                # collector; another request running at the same time has its
+                # own.
+                trace = VoiceLatency(self)
+                trace.mark("endpoint")
+                speech_end = _speech_end_ts(bytes(self.audio), self.clock.now())
+                if speech_end is not None:
+                    trace.mark("speech_end", speech_end)  # trailing quiet: when speech itself ended
+                self.voice_latency = trace
+                with voice_latency.bind(trace):
+                    self.transcription = asyncio.create_task(
+                        self.listen(bytes(self.audio), early, recording=self.early_act_recording())
+                    )
                 self.audio.clear()
             case "input.followup.start" | "input.followup.end" | "input.followup.cancel":
                 # 026-B5 review round 2: the follow-up answer has its own
@@ -1118,7 +1179,7 @@ class Session(EarlyActing, WakeListening):
                     self.request_pointer = _point(d.get("pointer"))
                     # Typed by the user, unless it is a History replay: a replayed
                     # title may be model text, so it never becomes a user task.
-                    await self.start(d["text"], user=not replay, origin="wake" if wake else None)
+                    await self.person_start(d["text"], user=not replay, origin="wake" if wake else None)
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
@@ -1134,6 +1195,7 @@ class Session(EarlyActing, WakeListening):
                 self.state.pop("frontmost_bundle", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
+                self.state_reports += 1
                 if self.focus_log is not None:
                     self.focus_log.append(d.get("ax_focus"))
                 if "drive_consent" in d:
@@ -1432,6 +1494,8 @@ class Session(EarlyActing, WakeListening):
             ),
         )
         b.origin = origin
+        if origin in ("wake", "follow_up"):
+            b.mark_spoken()  # heard, not typed: the session log keeps none of its words
         if planning and origin == "wake":
             b.hints.append(WAKE_HINT)
         if planning and origin == "follow_up":
@@ -1513,13 +1577,17 @@ class Session(EarlyActing, WakeListening):
         voice=False,
         extra_hints=(),
         private_hints=(),
+        granted=True,
     ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not.
         origin="wake": heard after the wake word (S17): never an instant
-        command except a direct open, and never a routine. Confirmations are on.
-        voice=True is a direct request from the talk key."""
+        command except a direct open, or (modern Windows direct client in
+        Background or Drive) an exact safe scroll or browser next/previous tab,
+        and never a routine. Confirmations are on.
+        voice=True is a direct request from the talk key.
+        granted=False: the client gave this open no launch grant (talk.py person_start)."""
         wake = origin == "wake"
         follow_up = origin == "follow_up"
         if wake and user:
@@ -1562,21 +1630,37 @@ class Session(EarlyActing, WakeListening):
         # always planned by the model.
         # Only a direct open can take the wake launch path. It still has
         # the sound check, a current frame and the gate's mandatory rules.
+        # A modern Windows direct client in Background or Drive may also run
+        # an exact safe scroll or browser next/previous tab without a model.
         wake_launch = wake and self.launch_request(text)
-        if routine is None and key is None and provider is None and not follow_up and (not wake or wake_launch):
+        if routine is None and key is None and provider is None and not follow_up:
             # Browser shortcuts need the app input goes to: the target, else
             # the app the client reports in front (None when it does not say).
-            front = self.state.get("frontmost_app")
-            app = self.target_app or (front if isinstance(front, str) else None)
+            app = self.input_app()
             intent = instant.match(
                 text, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
             )
-            if intent is not None and wake and not (intent.kind == "open" and instant.launchable(intent.text)):
+            if (
+                wake
+                and intent is not None
+                and not (
+                    (wake_launch and intent.kind == "open" and instant.launchable(intent.text))
+                    or self.wake_nav_intent(intent, text, app, mode or self.mode)
+                )
+            ):
                 intent = None
-            if intent is not None and not user and (intent.kind in instant.SPOKEN or intent.kind == "run"):
+            if (
+                intent is not None
+                and not user
+                and (
+                    intent.kind == "run"
+                    or (intent.kind in instant.SPOKEN and not (wake and intent.kind in instant_everyday.ANSWERED))
+                )
+            ):
                 # A person's routines and Heffy's own answers are for the
                 # person's own request only: an MCP client, a Live model or
                 # a History replay asking "run search with ..." gets the model.
+                # The time and the date are also answered when heard after the name.
                 intent = None
             saved = None
             if intent is not None and intent.kind == "run":
@@ -1595,6 +1679,7 @@ class Session(EarlyActing, WakeListening):
                     pointer=pointer,
                     saved=saved,
                     origin="wake" if wake else None,
+                    **({} if granted else {"granted": False}),
                 )
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
@@ -1771,7 +1856,7 @@ class Session(EarlyActing, WakeListening):
             await self.label("Listening")
             await self.publish_tasks()
 
-    async def plan(self, b, t, routine=None):
+    async def plan(self, b, t, routine=None, *, request=None):
         candidate = None
         # A question back in an acting mode keeps the task active while the
         # person answers: it must NOT reach done before the answer (026-B5
@@ -1786,7 +1871,7 @@ class Session(EarlyActing, WakeListening):
                     self.planning = b
                     self.early_act_bind(t, b)
                     if routine is None:
-                        result = await b.run(t.title)
+                        result = await b.run(t.title if request is None else request)
                         b, result = await self.early_act_finish(b, t, result)
                     else:
                         result = await routines.replay(b, routine)
@@ -1889,14 +1974,129 @@ class Session(EarlyActing, WakeListening):
         "unchecked": "scroll sent, but no new screen frame came to check that anything moved.",
     }
 
-    def start_instant(self, text, intent, mode=None, decider=None, user=False, pointer=None, saved=None, origin=None):
+    def wake_nav_intent(self, intent, text, app, mode, *, brain=None):
+        """Allow exact voice shortcuts on a direct Windows client in an acting mode,
+        and Heffy's own answers (the time, the date) anywhere."""
+        if intent is None:
+            return False
+        if intent.kind in instant_everyday.ANSWERED:
+            return True  # answered by Heffy itself: nothing is posted
+        if intent.kind not in ("scroll", "press", "type", "press_named", "volume"):
+            return False
+        if not (
+            self.launch_direct() and resolve_platform(self.platform) == "windows" and mode in ("background", "drive")
+        ):
+            return False
+        if intent.kind == "volume":
+            return True
+        if intent.kind == "scroll":
+            return intent.dx == 0 and (intent.dy != 0 or intent.pages != 0)
+        if intent.kind == "press_named":
+            return not self.typing_secret(brain if brain is not None else self.brain(decider="local", model=NoModel()))
+        rule = intent.rule
+        if not rule and (grammar := instant_grammar.match(text, self.platform, app)) is not None:
+            # Existing matches keep their intent, even when their exact phrase is also a wake shortcut.
+            if (intent.kind, intent.text, intent.count) == (grammar.kind, grammar.text, grammar.count) and (
+                intent.keys == grammar.keys
+                or instant.parse_combo("+".join(intent.keys)) == instant.parse_combo("+".join(grammar.keys))
+            ):
+                rule = grammar.rule
+        if instant_grammar.wake_allowed(rule, app):
+            if rule in {"delete_char", "cut", "paste", "type_text"}:
+                return not self.typing_secret(brain if brain is not None else self.brain(model=NoModel()))
+            return True
+        action = {
+            ("control", "tab"): "next_tab",
+            ("control", "shift", "tab"): "prev_tab",
+            ("control", "t"): "new_tab",
+            ("alt", "left"): "back",
+            ("alt", "right"): "forward",
+            ("control", "f"): "find",
+        }.get(intent.keys)
+        if action is None or not instant.is_browser(app):
+            return False
+        if any(hit.lang == "ru" and hit.command == action for hit in instant_lang.matches(text)):
+            return True
+        request = instant._POLITE.sub("", text.strip())
+        if please := instant._PLEASE_SUFFIX.search(request):
+            request = request[: please.start()].rstrip().removesuffix(",")
+        low = request.rstrip(" .!").strip().lower()
+        if action in ("next_tab", "prev_tab"):
+            m = instant._TAB.match(low)
+            return m is not None and (m.group(1) == "next") == (action == "next_tab")
+        import re
+
+        folded = unicodedata.normalize("NFC", low).lstrip("¡¿").strip()
+        phrases = {
+            "new_tab": r"(?:open\s+)?(?:a\s+)?new\s+tab",
+            "back": r"(?:go\s+)?back|go\s+back\s+a\s+page",
+            "forward": r"go\s+forward",
+            "find": r"find\s+(?:on|in)\s+(?:this\s+|the\s+)?page|search\s+(?:on\s+)?(?:this|the)\s+page",
+        }
+        return re.fullmatch(phrases[action], folded) is not None
+
+    def _talk_split(self, text):
+        split = super()._talk_split(text)
+        if any(c.intent.kind == "press_named" for c in split.commands) and (
+            len(split.commands) != 1 or split.commands[0].text != text
+        ):
+            return Split([], text)
+        return split
+
+    async def wake_heard_request(self, text, *, title=None, origin="wake", ask=False, **start_kw):
+        if origin == "wake" and start_kw.get("provider") is None and instant._press_named(text) is not None:
+            app = self.input_app()
+            intent = instant.match(text, platform=self.platform, app=app)
+            if (
+                intent is not None
+                and intent.kind == "press_named"
+                and self.wake_nav_intent(intent, text, app, start_kw.get("mode") or self.mode)
+            ):
+                # The gate asks about the actual control, once its name and context are known.
+                self._wake_relisten = None
+                self._wake_tail.clear()
+                self._wake_sound_open = False
+                if not self.guard_tripped():
+                    await self._start_with_title(text, title, origin=origin, **start_kw)
+                return
+        await super().wake_heard_request(text, title=title, origin=origin, ask=ask, **start_kw)
+
+    def front_app(self) -> str | None:
+        """The app in front as the client reports it. With the whole screen shared the Windows client names no
+        front app, but its focus report says which program has the keyboard."""
+        front = self.state.get("frontmost_app")
+        if isinstance(front, str):
+            return front
+        focus = self.state.get("ax_focus")
+        program = focus.get("program") if self.platform == "windows" and isinstance(focus, dict) else None
+        return program if isinstance(program, str) and program else None
+
+    def input_app(self) -> str | None:
+        """The app a shortcut goes to: the target, else the one in front."""
+        return self.target_app or self.front_app()
+
+    def start_instant(
+        self,
+        text,
+        intent,
+        mode=None,
+        decider=None,
+        user=False,
+        pointer=None,
+        saved=None,
+        origin=None,
+        granted=True,
+    ):
         """Run an instant command as a task of its own (src/heffy/instant.py).
         `pointer`: where the person pointed with this request (theirs only).
         `saved`: (routine, words for its blank) when `intent` runs a local routine.
-        origin="wake": only an `open` in the launch step (see start)."""
+        origin="wake": a launch-step open or an exact shortcut allowed by wake_nav_intent."""
         wake = origin == "wake"
-        if wake and (user or intent.kind != "open"):
-            raise ValueError("a wake request runs no instant command but open in the launch step")
+        if wake:
+            app = self.input_app()
+            open_ok = intent.kind == "open" and self.launch_stage() and instant.launchable(intent.text)
+            if user or not (open_ok or self.wake_nav_intent(intent, text, app, mode or self.mode)):
+                raise ValueError("a wake request runs no instant command without a direct open or an allowed shortcut")
         self.mode = mode or self.mode
         t = self.tasks.add(self._task_title or text, activate=True)
         self.planned_by[t.id] = "routine" if intent.kind == "run" else "builtin"
@@ -1907,7 +2107,8 @@ class Session(EarlyActing, WakeListening):
         )
         if wake:
             self.wake_tasks.add(t.id)
-            log(f"task {t.id} origin wake: instant open in the launch step, confirmations on")
+            what = "open in the launch step" if intent.kind == "open" else f"{intent.kind} (no model)"
+            log(f"task {t.id} origin wake: instant {what}, confirmations on")
             heard = getattr(self, "wake_heard_t", None)
             if heard is not None and (self.fresh_after is None or heard > self.fresh_after):
                 self.fresh_after = heard
@@ -1915,6 +2116,7 @@ class Session(EarlyActing, WakeListening):
         # or after the name) opens for real; a model, an MCP client, Live or a
         # model-added task never gets it (TASK-OPEN-APP).
         launch = (user or wake) and intent.kind == "open" and self.launch_stage() and instant.launchable(intent.text)
+        user_shortcut = user and (launch or bool(intent.rule) or intent.kind == "press_named")
         # Started early from a held recording: the number the act took when it started (only for its own words, once).
         early, self.talk_launch_recording = self.talk_launch_recording, None
         if launch and user and early is not None and early[0] is not None and early[1] == text:
@@ -1924,18 +2126,27 @@ class Session(EarlyActing, WakeListening):
         self.stopped.discard(t.id)
         self.asked.discard(t.id)
         self.current = t.id
-        self.job = asyncio.create_task(
-            self.run_instant(
-                t,
-                intent,
-                decider,
-                pointer if user else None,
-                saved,
-                origin="wake" if wake else ("user" if launch else "model"),
-                request=text if wake or launch else "",
-                launch=launch,
+        # The request's marks follow the job (voice_latency.py): reuse the
+        # bound trace (talk, wake), else a fresh one per task, so concurrent
+        # requests never share marks.
+        trace = voice_latency.current()
+        if trace is None:
+            trace = VoiceLatency(self)
+            self.voice_latency = trace
+        with voice_latency.bind(trace):
+            self.job = asyncio.create_task(
+                self.run_instant(
+                    t,
+                    intent,
+                    decider,
+                    pointer if user else None,
+                    saved,
+                    origin="wake" if wake else ("user" if user_shortcut else "model"),
+                    request=text if wake or user_shortcut or intent.kind == "press_named" else "",
+                    launch=launch,
+                    **({} if granted else {"granted": False}),
+                )
             )
-        )
         return self.describe(t)
 
     def pointer_px(self, frame, p):
@@ -1948,14 +2159,12 @@ class Session(EarlyActing, WakeListening):
         """One step of a local routine as an instant command, matched now
         against this screen's app and the last scroll; None when it is not
         one (it would need a model) or it is another routine or an answer."""
-        front = self.state.get("frontmost_app")
-        app = self.target_app or (front if isinstance(front, str) else None)
+        app = self.input_app()
         step = instant.match(
             said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
         )
-        # A click lands at a pointer the person gave for one request: a saved
-        # routine never replays it, on a screen the steps before it changed.
-        if step is None or step.kind in instant.SPOKEN or step.kind in ("run", "click"):
+        # Clicks and named searches are resolved for a single request.
+        if step is None or step.kind in instant.SPOKEN or step.kind in ("run", "click", "press_named"):
             return None
         return step
 
@@ -1974,19 +2183,73 @@ class Session(EarlyActing, WakeListening):
         focus = b.client_focus()
         if not isinstance(focus, dict):
             return True
-        role = f"{focus.get('role') or ''} {focus.get('subrole') or ''}".lower()
-        if "secure" in role:
+        if secure_element(focus):
             return True
         return any(SENSITIVE_FIELD.search(n.casefold()) for n in element_names(focus))
 
+    async def named_click(self, name, frame):
+        """Resolve a control against the current frame and scope. On a screen that keeps changing (a video plays)
+        the control must stand at the same place in two readings."""
+        if self.local or "ax.query" not in self.capabilities:
+            return None
+        size, app, generation = (frame.width, frame.height), self.input_app(), self._frame_generation
+        before = None
+        try:
+            async with asyncio.timeout(0.8):
+                for _ in range(3):
+                    changes = self.ring.changes
+                    elements = await self.ax_query()
+                    if (
+                        not elements
+                        or len(elements) >= named_control.CUT_AT
+                        or self.ax_frame != list(size)
+                        or self._frame_generation != generation
+                        or self.input_app() != app
+                        or (element := named_control.pick(name, elements, frame=size)) is None
+                    ):
+                        return None
+                    place = named_control.center(element)
+                    if self.ring.changes == changes or place == before:
+                        break
+                    before = place
+                else:
+                    return None
+        except TimeoutError:
+            return None
+        newest = self.ring.newest()
+        if (
+            newest is None
+            or self.frame_hold(newest) is not None
+            or (newest.width, newest.height) != size
+            or newest.meta.get("display") != frame.meta.get("display")
+        ):
+            return None
+        try:
+            table = parse_table(
+                dict(table="named", frame_seq=newest.seq, frame=list(size), elements=[dict(element, n=1)])
+            )
+        except ValueError:
+            return None
+        if not table.elements:
+            return None
+        if "ax.at" in self.capabilities:
+            # The window may have changed since it was read: the click needs the same control there right now.
+            at = await self.ax_at(*place, newest.seq)
+            if self.input_app() != app or not named_control.same(element, at):
+                return None
+        return f"click {place[0]} {place[1]}", table
+
     def instant_answer(self, intent):
-        """What Heffy itself answers to "what can I say", "routines" and a
-        spoken "save the last two as ...", in the language it was said in."""
+        """What Heffy itself answers to "what can I say", "routines", a
+        spoken "save the last two as ...", the time and the date, in the
+        language it was said in."""
         lang = intent.lang
         if intent.kind == "help":
             return instant_lang.help_text(lang)
         if intent.kind == "save_hint":
             return instant_lang.text(lang, "save_hint")
+        if intent.kind in instant_everyday.ANSWERED:
+            return instant_everyday.answer(intent.kind, lang, datetime.fromtimestamp(self.clock.wall(self.clock.now())))
         if not self.local_routines:
             return instant_lang.text(lang, "routines_none")
         rows = [r.describe(lang) for r in self.local_routines.values()]
@@ -2000,14 +2263,25 @@ class Session(EarlyActing, WakeListening):
     )
 
     async def run_instant(
-        self, t, intent, decider=None, pointer=None, saved=None, origin="model", request="", launch=False
+        self,
+        t,
+        intent,
+        decider=None,
+        pointer=None,
+        saved=None,
+        origin="model",
+        request="",
+        launch=False,
+        granted=True,
     ):
         """The matched lines go through the same safety gate, mode checks and
         client acknowledgements as a model's lines; no model is called.
         `saved`: a local routine and its words, run step by step the same way.
         launch: the launch step's real `open` (start_instant): the gate
         checks it as a line that acts (it asks, it is not just reported), and
-        the command carries `launch` for the client to open it for real."""
+        the command carries `launch` for the client to open it for real.
+        granted=False: the same open as an ordinary line of the acting mode, for a client that gave one grant to
+        a request of several opens."""
         b = None
         status = "stopped"
         expected = 0
@@ -2026,8 +2300,16 @@ class Session(EarlyActing, WakeListening):
                     raise instant.InstantError(
                         instant_lang.text(intent.lang, "routine_needs_words", name=saved[0].name)
                     )
-                await self.fresh(allow_held=True)
-                b = self.brain(decider=decider, model=NoModel(), origin=origin, request=request)
+                if not (launch and self.talk_client()):
+                    await self.fresh(allow_held=True)  # opening an app or a site needs nothing from the screen
+                named = intent.kind == "press_named"
+                b = self.brain(decider="local" if named else decider, model=NoModel(), origin=origin, request=request)
+                if (
+                    origin == "wake"
+                    and not launch
+                    and not self.wake_nav_intent(intent, request, self.input_app(), self.mode, brain=b)
+                ):
+                    raise instant.InstantError("The focused app or field changed before the shortcut ran.")
                 if launch:
                     b.cfg.dry_run = False
                     b.cfg.guide = False
@@ -2036,14 +2318,14 @@ class Session(EarlyActing, WakeListening):
                     # mandatory URL, executable and shell rules still run.
                     b.gate.mode = "off"
                     b.gate.confirmations = True
-                    b.executor.launch = True
+                    b.executor.launch = granted
                     b.executor.recording = self.task_recordings.get(t.id)
                 # Its clicks land where the person pointed (S12), when the
                 # person made this request with a pointer (N10).
                 # A saved routine takes no pointer: its steps change the screen.
                 if saved is not None:
                     pointer = None
-                b.user_pointed = pointer is not None
+                b.user_pointed = pointer is not None and not named
                 texts = [None] if saved is None else saved[0].texts()
                 seq = None
                 cut_short = False  # a stop between two steps of a routine
@@ -2080,10 +2362,36 @@ class Session(EarlyActing, WakeListening):
                         raise instant.InstantError(self.LABEL_NEEDS_DRAW)
                     if step.kind == "type" and self.typing_secret(b):
                         self.secret_tasks.add(t.id)
-                    lines = instant.plan(step, frame.width, frame.height, self.pointer_px(frame, pointer))
                     before_scroll = self.last_scroll
                     await self.publish_tasks()
-                    if launch:
+                    if named:
+                        hit = await self.named_click(step.text, self.ring.newest() or frame)
+                        if hit is None or self.stopping or (origin == "wake" and self.typing_secret(b)):
+                            if self.stopping:
+                                raise _Answered
+                            try:
+                                if scripted(self.cfg.provider) and not self.scripted_ok(self.mode):
+                                    raise DryRunOnly()
+                                self.require_key(self.cfg.provider)
+                                planner = self.brain(decider=decider, planning=True, origin=origin, request=request)
+                            except (ConfigError, MissingKey, DryRunOnly):
+                                raise instant.InstantError(
+                                    f"Не вижу на экране кнопку «{step.text}»."
+                                    if step.lang == "ru"
+                                    else f"I can't see a button named “{step.text}” on the screen."
+                                ) from None
+                            self.planned_by[t.id] = self.cfg.provider
+                            self.local_tasks.pop(t.id, None)
+                            await self.plan(planner, t, request=request)
+                            return
+                        line, table = hit
+                        # The usual pixel dispatch reads its safety target from this frame's table.
+                        b.elements = ElementStore()
+                        b.elements.put(table)
+                        lines = [line]
+                    else:
+                        lines = instant.plan(step, frame.width, frame.height, self.pointer_px(frame, pointer))
+                    if request and saved is None:
                         await b.raw(lines, task=request)
                     else:
                         await b.raw(lines)
@@ -2105,6 +2413,8 @@ class Session(EarlyActing, WakeListening):
             moved = True
             if ran and intent.kind in ("scroll", "repeat") and not b.cfg.dry_run:
                 moved = await b.screen_moved()
+                if moved is not None:
+                    voice_latency.mark("verify")  # the screen itself answered, not a guess
             if ran and moved is not True:
                 self.stopped.add(t.id)
                 status = "no_change" if moved is False else "unchecked"
@@ -2112,7 +2422,6 @@ class Session(EarlyActing, WakeListening):
                 self.tasks.note(why, t.id)
                 await self.emit("error", code="instant", message=f"\u201c{t.title[:80]}\u201d: {why}"[:300])
             elif not ran:
-                self.stopped.add(t.id)
                 why = (
                     failed[0].extra.get("error")
                     if failed and failed[0].extra.get("error")
@@ -2124,6 +2433,26 @@ class Session(EarlyActing, WakeListening):
                         else "stopped"
                     )
                 )
+                if (
+                    launch
+                    and intent.kind == "open"
+                    and not instant.SCHEME.match(intent.text)
+                    and len(b.timings) == 1
+                    and not self.stopping
+                    and why.split(":", 1)[0] == "open_not_found"
+                    and not (scripted(self.cfg.provider) and not self.scripted_ok(self.mode))
+                ):
+                    try:
+                        self.require_key(self.cfg.provider)
+                        planner = self.brain(decider=decider, planning=True, origin=origin, request=request)
+                    except (ConfigError, MissingKey):
+                        pass
+                    else:
+                        self.planned_by[t.id] = self.cfg.provider
+                        self.local_tasks.pop(t.id, None)
+                        await self.plan(planner, replace(t, title=request))
+                        return
+                self.stopped.add(t.id)
                 why = self.INSTANT_ERRORS.get(why.split(":")[0], why)
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
             else:
@@ -2297,7 +2626,8 @@ class Session(EarlyActing, WakeListening):
         self.ax_frame = reply.get("frame")
         if self.frame_guard is not None:
             self.frame_guard.learn(self.ax_frame, self.ax_windows)
-        return [e for e in reply.get("elements", []) if isinstance(e, dict)]
+        elements = reply.get("elements", [])
+        return [e for e in elements if isinstance(e, dict)] if isinstance(elements, list) else None
 
     async def ax_at(self, x, y, frame_seq):
         """The control under point (x, y) of frame `frame_seq` (frame px) as
@@ -2416,6 +2746,7 @@ class Session(EarlyActing, WakeListening):
         return self.job
 
     async def stop(self, notify=True):
+        talk_over = self.talk_stopping()  # first: nothing that waits may start while the rest below is awaited
         await self.withdraw_wake_question()
         # 026-B5 review round 2, findings 2 and 6: Stop ends the conversation:
         # the answer window closes, the recording (its PCM and early
@@ -2477,6 +2808,8 @@ class Session(EarlyActing, WakeListening):
         if notify:
             await self.label("Paused")
             await self.publish_tasks()
+            if talk_over:
+                await self.talk_close("stop")
 
     async def close(self):
         self.early_act_stop("close")  # first: a queued early start must not run while close() awaits below

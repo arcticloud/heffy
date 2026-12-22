@@ -65,6 +65,99 @@ def early_enabled(config) -> bool:
         return False
 
 
+# Cloud partials are the only cloud calls allowed in "auto": the default
+# OpenAI transcription model on OpenAI's own HTTPS endpoint, for approved
+# wake-request audio only (the wake gate in early_act uses partials_enabled;
+# push to talk keeps early_enabled) and only within PartialTicker's own bounds.
+# Other cloud vendors stay off in "auto"; "on" opts a configured vendor in,
+# "off" turns all off, strict-offline denies all cloud audio.
+_CLOUD_PARTIAL_MODELS = ("", "gpt-4o-mini-transcribe")
+
+
+def _local_partial_stt(config) -> bool:
+    """Speech-to-text that stays on this computer (not the test fake)."""
+    from ..config import split_spec
+    from ..safety import egress
+
+    spec = str(getattr(config, "stt", "") or "").strip()
+    vendor, _ = split_spec(spec)
+    if vendor in ("", "off", "fake"):
+        return False
+    try:
+        return bool(spec) and egress.stt_is_local(spec, config)
+    except Exception:
+        return False
+
+
+def _default_openai_partial(config) -> bool:
+    """The default OpenAI speech model on OpenAI's own endpoint, allowed by egress."""
+    from ..config import DEFAULT_BASE_URLS, split_spec
+    from ..safety import egress
+
+    spec = str(getattr(config, "stt", "") or "").strip()
+    vendor, model = split_spec(spec)
+    if vendor != "openai" or model not in _CLOUD_PARTIAL_MODELS:
+        return False
+    try:
+        url = getattr(config, "base_url_unchecked", lambda _v: "")("openai")
+        if url.rstrip("/") != DEFAULT_BASE_URLS["openai"].rstrip("/"):
+            return False  # a redirected endpoint is not the approved default one
+        if egress.strict_offline(config):
+            return False  # "Keep it on this PC": no cloud audio, even partials
+    except Exception:
+        return False
+    return True
+
+
+def partials_enabled(config) -> bool:
+    """Whether bounded partial transcripts may run for this config.
+
+    Uses the same `stt_early` switch as early transcription, with the cloud
+    rule for partials: "off" never, "auto" for local speech-to-text and for
+    the default official OpenAI speech-to-text on its own endpoint (the wake
+    gate in early_act is the only caller that enables cloud partials), "on"
+    for any vendor the user configured, never against strict-offline "Keep it
+    on this PC" or a redirected endpoint. The caller feeds only approved wake
+    request audio.
+    """
+    mode = check_mode(getattr(config, "stt_early", "auto"))
+    if mode == "off":
+        return False
+    try:
+        from ..config import split_spec
+
+        spec = str(getattr(config, "stt", "") or "").strip()
+        if not spec or split_spec(spec)[0] == "off":
+            return False
+        if _local_partial_stt(config):
+            return True
+        from ..safety import egress
+
+        if egress.strict_offline(config):
+            return False
+        return mode == "on" or _default_openai_partial(config)
+    except Exception:
+        return False
+
+
+def local_stt(config) -> bool:
+    """Speech is recognised on this computer (or by the scripted test fake), whatever `stt_early` says."""
+    from ..config import split_spec
+
+    return split_spec(str(getattr(config, "stt", "") or ""))[0] == "fake" or _local_partial_stt(config)
+
+
+def partials_are_cloud(config) -> bool:
+    """True when enabled partials would send approved request audio to a cloud
+    vendor. "off", an empty spec and the scripted test fake are no vendor at
+    all: nothing is ever sent anywhere, so they never count as cloud."""
+    from ..config import split_spec
+
+    if split_spec(str(getattr(config, "stt", "") or ""))[0] in ("", "off", "fake"):
+        return False
+    return partials_enabled(config) and not _local_partial_stt(config)
+
+
 @dataclass
 class EarlyStats:
     started: int = 0  # early transcriptions begun

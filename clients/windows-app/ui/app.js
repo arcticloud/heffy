@@ -663,6 +663,8 @@
   const sizeText = (mb) => mb ? (mb >= 1000 ? (mb / 1000).toFixed(1) + ' GB' : Math.round(mb) + ' MB') : '';
   // Another model is being downloaded or removed: one at a time.
   const wakeModel = (v) => (v.wake && v.wake.model) || {};
+  const talkRussian = (s) => /^ru(?:[-_]|$)/i.test(s.voice_language || '');
+  const talkStatus = (s) => talkRussian(s) ? 'Слушаю, говорите' : 'Listening, just talk';
   const modelsBusy = (v) => (v.speech_models || []).concat([wakeModel(v)]).some((m) => m.progress != null || m.removing);
   // S22: who gets the audio after the name, and the speech model on this PC
   // to use instead when it goes to a cloud service.
@@ -1619,6 +1621,9 @@
       if (wt.on) {
         word = 'Testing the name';
         full = word + '. Microphone on: listening for \u201C' + (wt.word || name) + '\u201D, nothing is kept.';
+      } else if (wk.talk_open) {
+        word = talkStatus(v.settings || {});
+        full = word + ' (' + wk.talk_left_s + ' s)';
       } else if (wk.listening) {
         full = word + '. Microphone on: ' + (wk.heard ? 'heard the name, listening to the request.' : 'listening for “' + name + '”.');
         word = wk.heard ? 'Listening to you' : 'Listening for “' + name + '”';
@@ -2022,7 +2027,7 @@
 
   function CompanionPane() {
     const pointer = group('On your screen',
-      toggleRow('Follow my cursor when idle', null, 'follow_cursor', () => !S().show_buddy, 'cursor'),
+      toggleRow('Follow my cursor instead of resting in the corner', null, 'follow_cursor', () => !S().show_buddy, 'cursor'),
       toggleRow('Let Heffy draw on my screen', 'Boxes, arrows, numbered steps and written answers. Esc clears them.', 'drawing_on', null, 'pen'));
     return h('div', null, h('div', { class: 'group' }, CompanionPicker(false)), pointer);
   }
@@ -2537,10 +2542,19 @@
       const tag = h('span');
       const checkBtn = button('Check the key', 'small', () => send({ type: 'check_stt', spec: spec(), base_url: '' }));
       const result = h('div', { class: 'stt-check' });
+      // Partial transcripts (audio/partials.py): only with the wake word on
+      // and only while OpenAI is what hears the voice after the name, up to
+      // four extra paid calls while the person is still speaking, before the
+      // final transcript of the whole request. No measured end-to-end claim.
+      const partialNote = h('div', { class: 'faint', style: { 'font-size': '12px' } },
+        'While you are still speaking after the name, what you said so far may go to OpenAI up to four times, so Heffy can start acting sooner, before the final transcript of the whole request. Each of those extra calls is a paid one. A model on this PC keeps your voice here.');
+      const partialOn = () => !!(S().wake_on && !S().voice_local && !(V && V.speech_by_model) && sttVendor(S().stt) === svc.v);
+      if (svc.v === 'openai') on(() => show(partialNote, partialOn()));
       const more = h('div', { class: 'stt-more' }, keyEditor(svc.key, svc.t),
         h('div', { class: 'row', style: { gap: '10px', 'flex-wrap': 'wrap' } }, checkBtn, result),
         keyHelp(svc.v, { fold: true, short: !ob, open: () => !keySaved(svc.key) || !!(checkOf(spec()) && checkOf(spec()).ok === false && !checkOf(spec()).running) }),
-        h('div', { class: 'faint', style: { 'font-size': '12px' } }, 'The key is kept in Windows Credential Manager and goes only to the brain on this PC.'));
+        h('div', { class: 'faint', style: { 'font-size': '12px' } }, 'The key is kept in Windows Credential Manager and goes only to the brain on this PC.'),
+        svc.v === 'openai' ? partialNote : null);
       const row = h('div', { class: 'model-row stt-svc', onclick: (e) => { if (!e.target.closest('button, input, a')) pick(); } }, radio,
         h('div', { class: 'grow' }, h('div', { class: 'nm' }, svc.t, h('span', { class: 'mb' }, svc.model)),
           h('div', { class: 'sz' }, svc.trial, ' · ', link('Prices', () => openUrl(svc.price))), more),
@@ -2665,6 +2679,17 @@
     const wakeOff = () => !S().wake_on;
     const sensRow = row('Sensitivity', 'Normal is right for most rooms.',
       segments('Sensitivity', SENS, () => S().wake_sensitivity || 'normal', (x) => save({ wake_sensitivity: x })));
+    const talkLabel = () => talkRussian(S()) ? 'Слушать после последней фразы' : 'Keep listening after the last phrase';
+    const talkSelect = selectEl(talkLabel(), () => [
+      ['0', talkRussian(S()) ? 'Выкл. (один запрос на имя)' : 'Off (one request per name)'],
+      ...[10, 20, 30, 60, 120].map(n => [String(n), n + (talkRussian(S()) ? ' с' : ' s')]),
+    ], () => String(S().talk_idle_s ?? 30), (x) => save({ talk_idle_s: Number(x) }));
+    const talkRow = row(talkLabel(), null, talkSelect);
+    on(() => {
+      setText(talkRow.querySelector('.t'), talkLabel());
+      talkSelect.setAttribute('aria-label', talkLabel());
+      talkSelect.disabled = wakeOff();
+    });
     const chimeRow = toggleRow('Sound when it hears the name', 'A short soft sound, then say your request.', 'wake_chime', wakeOff);
     const wakeModelRow = h('div', { class: 'rows' });
     const wakeState = h('div', { class: 'r note sel' });
@@ -2693,6 +2718,7 @@
       }
       let state = '';
       if (w.error) state = w.error;
+      else if (w.talk_open) state = talkStatus(S());
       else if (w.heard) state = 'Heard the name. Listening to your request.';
       else if (w.paused) state = 'Paused while Windows is locked or shows a secure screen. The microphone is closed until you are back.';
       else if (w.listening) state = 'Listening for \u201C' + (S().wake_word || 'Heffy') + '\u201D. It pauses while you hold the talk keys, while Live is on, while Heffy speaks and while Windows is locked.';
@@ -2702,7 +2728,7 @@
       setText(wakeState, state);
       show(wakeState, !!state);
       wakeState.classList.toggle('bad', !!w.error);
-      [nameRow, sensRow].forEach((r) => r.classList.toggle('disabled', wakeOff()));
+      [nameRow, sensRow, talkRow].forEach((r) => r.classList.toggle('disabled', wakeOff()));
     });
     const wakeAudioBox = h('div');
     on((v) => {
@@ -2790,6 +2816,7 @@
       wakeState,
       nameRow,
       sensRow,
+      talkRow,
       testRow,
       chimeRow);
     wakeGroup.append(h('div', { style: { height: '10px' } }), wakeModelRow);

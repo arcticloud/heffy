@@ -98,17 +98,72 @@ def test_grammar_matches(text, kind, extra):
         "press the blue button",
         "scroll down and click buy",
         "scroll down 500",
-        "click the Send button",
         "again",  # no scroll yet
         "a little more",
         "",
         "   ",
         "type",
         "open",
+        "go to inbox",
+        "go to the top",
+        "go to line 5",
+        "start recording",
+        "start typing",
+        "start over",
+        "switch to dark mode",
+        "switch to the second tab",
+        "launch the rocket",
+        "go to settings",
+        "launch downloads",
+        "start documents",
+        "switch to desktop",
+        "перейди в настройки",
+        "зайди в комнату",
+        "заходи в неизвестное приложение",
+        "зайди на сайт неизвестный",
+        "перейди на сайт неизвестный",
+        "открой мне сайт неизвестный",
     ],
 )
 def test_everything_else_goes_to_the_model(text):
     assert instant.match(text) is None
+    assert instant.open_head(text) is None
+
+
+@pytest.mark.parametrize(
+    "said,target,head,lang",
+    [
+        ("go to Chrome", "Chrome", "go to", "en"),
+        ("launch Notepad++", "Notepad++", "launch", "en"),
+        ("start Visual Studio Code", "Visual Studio Code", "start", "en"),
+        ("switch to Epic Games Launcher", "Epic Games Launcher", "switch to", "en"),
+        ("launch Command Prompt", "Command Prompt", "launch", "en"),
+        ("start settings", "settings", "start", "en"),
+        ("launch settings", "settings", "launch", "en"),
+        ("switch to settings", "settings", "switch to", "en"),
+        ("open Rain Notes", "Rain Notes", "open", "en"),
+        ("open up Rain Notes", "Rain Notes", "open up", "en"),
+        ("переключись на Хром", "Google Chrome", "переключись на", "ru"),
+        ("перейди в Телеграм", "Telegram", "перейди в", "ru"),
+        ("открой мне Телеграм", "Telegram", "открой мне", "ru"),
+        ("открой настройки", "Settings", "открой", "ru"),
+        ("зайди в телеграм", "Telegram", "зайди в", "ru"),
+        ("заходи в телеграм", "Telegram", "заходи в", "ru"),
+    ],
+)
+def test_open_known_names(said, target, head, lang):
+    assert instant.match(said) == instant.Intent("open", text=target, lang=lang)
+    assert instant.open_head(said) == head
+
+
+@pytest.mark.parametrize("folder", ["downloads", "documents", "desktop", "pictures", "music", "videos"])
+def test_go_to_home_folder(folder):
+    assert instant.match(f"go to {folder}") == instant.Intent("open", text=folder)
+    assert instant.open_head(f"go to {folder}") == "go to"
+
+
+def test_known_multi_word_app_is_a_clear_target():
+    assert instant.clear_target(instant.match("switch to Visual Studio Code"), "Visual Studio Code")
 
 
 @pytest.mark.parametrize("gap", [" \t\u00a0", " " * 600], ids=["mixed", "padded"])
@@ -585,7 +640,7 @@ def test_unmatched_text_still_goes_to_the_model(monkeypatch):
         # stop stays an app, and a host keeps its https link.
         ("Open Notes.", 'open "Notes"', "open_not_found", "no app or folder"),
         ("Open Amazon.com.", 'open "https://Amazon.com"', "open_not_found", "no app or folder"),
-        ("open YouTube", 'open "YouTube"', "off_target_app", "only acts in its target app"),
+        ("open YouTube", 'open "https://www.youtube.com"', "off_target_app", "only acts in its target app"),
     ],
 )
 def test_open_refusals_stay_instant_and_never_call_planner(

@@ -14,6 +14,8 @@ from PIL import Image
 from heffy.config import Config
 from heffy.live import DEFAULT_LIVE, FALLBACKS, TOOLS, fallbacks, make_backend
 from heffy.live import interactions as ia
+from heffy.live.agent import BARGED_IN
+from heffy.live.base import LiveEvent
 from heffy.live.fake import FakeLiveBackend
 from heffy.providers.base import ProviderError
 from heffy.server.session import Session
@@ -451,6 +453,7 @@ def _duplex_agent(model="gemini-live-duplex-1"):
     agent = LiveAgent(s, b, None, None, speak=True)
     agent._resolve_line = AsyncMock(side_effect=lambda line: (line, None))
     s.stop = AsyncMock(side_effect=lambda *a, **k: agent.cancel_tools())
+    s.release = release
     return agent, s, sock, started, ran
 
 
@@ -518,13 +521,22 @@ def test_duplex_talking_over_a_running_tool_call_stops_it():
             act = {"lines": ['click @"Safari"', 'click @"Address bar"']}
             _push(sock, {"event_type": "function_call", "call_id": "c1", "name": "act", "arguments": act})
             await asyncio.wait_for(started.wait(), 1)
-            _push(sock, USER_TALKS)
+            _push(
+                sock,
+                USER_TALKS,
+                {"event_type": "output.transcript.delta", "transcript_id": "u2", "text": "Open Safari."},
+                {"event_type": "output.transcript.stop", "transcript_id": "u2"},
+            )
             await _settle()
-            # Stopped inside its first line: the second never ran, and the model is told why.
+            # The line already inside live_act finishes; its batch stops before the second line.
+            s.release.set()
+            await _settle()
+            await _settle()
             assert ran == [['click @"Safari"']]
             assert _results(sock)["c1"] == {"ok": False, "error": "stopped: the user started talking over you"}
             assert not agent.tasks
         finally:
+            s.release.set()
             await agent.close()
 
     asyncio.run(run())
@@ -563,6 +575,8 @@ def test_duplex_spoken_stop_stops_the_work_and_refuses_late_tool_calls():
             _push(
                 sock,
                 {"event_type": "output.transcript.start", "transcript_id": "u3", "source": "user"},
+                {"event_type": "output.transcript.delta", "transcript_id": "u3", "text": "Press tab."},
+                {"event_type": "output.transcript.stop", "transcript_id": "u3"},
                 {"event_type": "function_call", "call_id": "c2", "name": "act", "arguments": {"lines": ["press tab"]}},
             )
             await asyncio.wait_for(started.wait(), 1)
@@ -588,6 +602,243 @@ def test_duplex_a_request_that_starts_with_stop_is_not_a_stop():
             s.stop.assert_not_awaited()
             assert not agent.heard_stop
         finally:
+            await agent.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("said", ["Okay.", "Mm.", "[BLANK_AUDIO]"])
+def test_duplex_noise_or_filler_only_drops_voice_not_a_running_action(said):
+    async def run():
+        agent, s, sock, started, ran = _duplex_agent()
+        await agent.start()
+        try:
+            _push(sock, VOICE)
+            await _settle()
+            act = {"lines": ['click @"Safari"', 'click @"Address bar"']}
+            _push(sock, {"event_type": "function_call", "call_id": "c1", "name": "act", "arguments": act})
+            await asyncio.wait_for(started.wait(), 1)
+            _push(
+                sock,
+                USER_TALKS,
+                {"event_type": "output.transcript.delta", "transcript_id": "u2", "text": said},
+                {"event_type": "output.transcript.stop", "transcript_id": "u2"},
+            )
+            await _settle()
+            assert len(_interrupts(s)) == 1
+            assert ran == [['click @"Safari"']]
+            assert agent.tasks and "c1" not in _results(sock)  # still executing, not aborted
+            assert not any(t.get("stale_pending") for t in agent.trace if t.get("barge_in"))
+            s.release.set()
+            await _settle()
+            await _settle()
+            # The batch went on past its first line: nothing was aborted.
+            assert _results(sock)["c1"] == {
+                "ok": True,
+                "done": ['click @"Safari" (ok)', 'click @"Address bar" (ok)'],
+            }
+            assert not agent.tasks
+        finally:
+            s.release.set()
+            await agent.close()
+
+    asyncio.run(run())
+
+
+def test_duplex_barge_in_cancels_stale_pending_action_but_keeps_running_one():
+    async def run():
+        agent, s, sock, started, ran = _duplex_agent()
+        await agent.start()
+        try:
+            first = {"lines": ['click @"Safari"']}
+            second = {"lines": ["press tab"]}
+            _push(sock, {"event_type": "function_call", "call_id": "c1", "name": "act", "arguments": first})
+            await asyncio.wait_for(started.wait(), 1)
+            _push(sock, {"event_type": "function_call", "call_id": "c2", "name": "act", "arguments": second})
+            await _settle()
+            assert "c2" in agent._tool_tasks and not agent._tool_tasks["c2"].done()
+            _push(
+                sock,
+                USER_TALKS,
+                {"event_type": "output.transcript.delta", "transcript_id": "u2", "text": "Okay."},
+                {"event_type": "output.transcript.stop", "transcript_id": "u2"},
+            )
+            await _settle()
+            # The queued call never ran; the executing one is still waiting on its line.
+            assert ran == [['click @"Safari"']]
+            assert _results(sock)["c2"] == {"ok": False, "error": BARGED_IN}
+            assert [t["stale_pending"] for t in agent.trace if t.get("barge_in")] == [["c2"]]
+            assert "c1" not in _results(sock)
+            s.release.set()
+            await _settle()
+            await _settle()
+            assert _results(sock)["c1"] == {"ok": True, "done": ['click @"Safari" (ok)']}
+        finally:
+            s.release.set()
+            await agent.close()
+
+    asyncio.run(run())
+
+
+def test_duplex_explicit_stop_cancels_blocked_action_and_keeps_refusing_through_filler():
+    async def run():
+        agent, s, sock, started, _ = _duplex_agent()
+        await agent.start()
+        try:
+            act = {"lines": ['click @"Safari"', 'click @"Address bar"']}
+            _push(sock, {"event_type": "function_call", "call_id": "c1", "name": "act", "arguments": act})
+            await asyncio.wait_for(started.wait(), 1)
+            _push(
+                sock,
+                USER_TALKS,
+                {"event_type": "output.transcript.delta", "transcript_id": "u2", "text": "Stop."},
+                {"event_type": "output.transcript.stop", "transcript_id": "u2"},
+            )
+            await _settle()
+            s.stop.assert_awaited_once()
+            assert agent.heard_stop
+            assert _results(sock)["c1"] == {"ok": False, "error": "stopped by the user"}
+            assert not agent.tasks
+            # Filler does not lift the spoken stop: a late duplex call stays refused.
+            _push(
+                sock,
+                USER_TALKS,
+                {"event_type": "output.transcript.delta", "transcript_id": "u4", "text": "Okay."},
+                {"event_type": "output.transcript.stop", "transcript_id": "u4"},
+                {
+                    "event_type": "function_call",
+                    "call_id": "late",
+                    "name": "act",
+                    "arguments": {"lines": ["press enter"]},
+                },
+            )
+            await _settle()
+            assert s.stop.await_count == 1 and agent.heard_stop
+            assert _results(sock)["late"]["ok"] is False and "said stop" in _results(sock)["late"]["error"]
+        finally:
+            s.release.set()
+            await agent.close()
+
+    asyncio.run(run())
+
+
+def test_duplex_provider_cancel_by_id_only_cancels_that_call():
+    async def run():
+        agent, s, sock, _, _ = _duplex_agent()
+        wait1, wait2 = asyncio.Event(), asyncio.Event()
+        started_ids: set[str] = set()
+        cancelled: set[str] = set()
+
+        async def tool_act(lines=()):
+            key = lines[0]
+            started_ids.add(key)
+            try:
+                await (wait1.wait() if key == "wait 1" else wait2.wait())
+            except asyncio.CancelledError:
+                cancelled.add(key)
+                raise
+            return {"ok": True, "done": [f"{key} (ok)"]}
+
+        agent.tool_act = tool_act  # type: ignore[method-assign]
+        await agent.start()
+        try:
+            for cid, line in (("c1", "wait 1"), ("c2", "wait 2")):
+                _push(
+                    sock,
+                    {
+                        "event_type": "function_call",
+                        "call_id": cid,
+                        "name": "act",
+                        "arguments": {"lines": [line]},
+                    },
+                )
+            for _ in range(100):
+                if started_ids == {"wait 1", "wait 2"}:
+                    break
+                await asyncio.sleep(0.005)
+            assert started_ids == {"wait 1", "wait 2"}
+            await agent._on_event(LiveEvent("tool_cancel", args={"ids": ["c1", "missing"]}))
+            await _settle()
+            assert cancelled == {"wait 1"}
+            assert "c2" in agent._tool_tasks and not agent._tool_tasks["c2"].done()
+            assert "c1" not in _results(sock) and "c2" not in _results(sock)
+            traced = [(t["provider_cancel"], t["cancelled"]) for t in agent.trace if "provider_cancel" in t]
+            assert traced == [("c1", True), ("missing", False)]
+            assert agent._answered["c1"] == {"ok": False, "error": "cancelled"}
+            wait2.set()
+            await _settle()
+            await _settle()
+            assert _results(sock)["c2"] == {"ok": True, "done": ["wait 2 (ok)"]}
+        finally:
+            wait1.set()
+            wait2.set()
+            await agent.close()
+
+    asyncio.run(run())
+
+
+def test_duplex_provider_cancel_lets_inflight_live_act_finish_without_reply_or_next_line():
+    async def run():
+        agent, s, sock, started, ran = _duplex_agent()
+        finished = asyncio.Event()
+        original_live_act = s.live_act
+
+        async def live_act(lines):
+            out = await original_live_act(lines)
+            finished.set()
+            return out
+
+        s.live_act = live_act
+        await agent.start()
+        try:
+            act = {"lines": ['click @"Safari"', 'click @"Address bar"']}
+            _push(sock, {"event_type": "function_call", "call_id": "c1", "name": "act", "arguments": act})
+            await asyncio.wait_for(started.wait(), 1)
+            # Noise/filler while the line is in flight does not stop it.
+            _push(
+                sock,
+                USER_TALKS,
+                {"event_type": "output.transcript.delta", "transcript_id": "u2", "text": "Okay."},
+                {"event_type": "output.transcript.stop", "transcript_id": "u2"},
+            )
+            await _settle()
+            await agent._on_event(LiveEvent("tool_cancel", args={"ids": ["c1"]}))
+            await _settle()
+            assert not agent._tool_tasks["c1"].done() and not finished.is_set()
+            s.release.set()
+            await _settle()
+            await _settle()
+            await _settle()
+            assert finished.is_set()
+            assert ran == [['click @"Safari"']]  # no new lines after the cancelled batch
+            assert "c1" not in _results(sock)  # no late response for the cancelled provider id
+            assert agent._answered["c1"] == {"ok": False, "error": "cancelled"}
+            traced = [(t["provider_cancel"], t["cancelled"]) for t in agent.trace if "provider_cancel" in t]
+            assert traced == [("c1", True)]
+            assert not agent.tasks
+        finally:
+            s.release.set()
+            await agent.close()
+
+    asyncio.run(run())
+
+
+def test_nonduplex_final_gemini_stop_cancels_the_blocked_action():
+    async def run():
+        agent, s, sock, started, _ = _duplex_agent(model="gemini-live-1")
+        await agent.start()
+        try:
+            act = {"lines": ['click @"Safari"', 'click @"Address bar"']}
+            _push(sock, {"event_type": "function_call", "call_id": "c1", "name": "act", "arguments": act})
+            await asyncio.wait_for(started.wait(), 1)
+            await agent._on_event(LiveEvent("transcript_in", text="Stop.", final=True))
+            await _settle()
+            s.stop.assert_awaited_once()
+            assert agent.heard_stop
+            assert _results(sock)["c1"] == {"ok": False, "error": "stopped by the user"}
+            assert not agent.tasks
+        finally:
+            s.release.set()
             await agent.close()
 
     asyncio.run(run())

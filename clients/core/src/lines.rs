@@ -94,7 +94,7 @@ pub enum Line {
 
 pub const MAX_TYPE_CHARS: usize = 2_000;
 pub const MAX_WAIT_MS: u64 = 10_000;
-pub const MAX_OPEN_CHARS: usize = 200;
+pub const MAX_OPEN_CHARS: usize = 800;
 
 impl Line {
     pub fn is_element(&self) -> bool {
@@ -500,6 +500,8 @@ mod tests {
             }
         );
         assert!(open.posts_input(), "open acts, so the mode gate applies");
+        assert!(parse(&format!("open \"{}\"", "a".repeat(800))).is_ok());
+        assert!(parse(&format!("open \"{}\"", "a".repeat(801))).is_err());
     }
 
     #[test]

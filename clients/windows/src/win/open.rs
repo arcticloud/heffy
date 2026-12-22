@@ -24,6 +24,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use heffy_client_core::open::{
@@ -50,8 +51,9 @@ use windows::Win32::UI::Shell::{
     SLGP_RAWPATH, ShellExecuteExW, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SW_RESTORE,
-    SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+    AllowSetForegroundWindow, BringWindowToTop, GA_ROOTOWNER, GetAncestor, GetForegroundWindow,
+    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow,
+    ShowWindow, ShowWindowAsync,
 };
 use windows::core::{GUID, Interface, PCWSTR, PWSTR};
 
@@ -85,7 +87,7 @@ impl OpenConfig {
             start_dirs,
             apps_folder: true,
             app_paths: true,
-            window_wait: Duration::from_secs(6),
+            window_wait: Duration::from_secs(4),
         }
     }
 
@@ -99,6 +101,172 @@ impl OpenConfig {
             window_wait: Duration::from_secs(10),
         }
     }
+}
+
+struct Index {
+    entries: Arc<Vec<AppEntry>>,
+    built: Instant,
+    dirs: Vec<PathBuf>,
+    apps_folder: bool,
+    // Non-program links are excluded from matching, but their targets
+    // still matter when checking a desktop AppsFolder item.
+    excluded_links: Vec<AppEntry>,
+}
+
+static INDEX: Mutex<Option<Index>> = Mutex::new(None);
+
+#[cfg(test)]
+std::thread_local! {
+    static INDEX_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn cached_entries(index: &mut Option<Index>, cfg: &OpenConfig, age: Duration) -> Arc<Vec<AppEntry>> {
+    if let Some(i) = index
+        && i.dirs == cfg.start_dirs
+        && i.apps_folder == cfg.apps_folder
+        && i.built.elapsed() < age
+    {
+        return Arc::clone(&i.entries);
+    }
+    #[cfg(test)]
+    INDEX_BUILDS.with(|n| n.set(n.get() + 1));
+    let mut entries = Vec::new();
+    let mut excluded_links = Vec::new();
+    if cfg.apps_folder {
+        entries.extend(apps_folder_entries());
+    }
+    for dir in &cfg.start_dirs {
+        shortcut_entries(dir, 0, &mut entries, &mut excluded_links);
+    }
+    let entries = Arc::new(entries);
+    *index = Some(Index {
+        entries: Arc::clone(&entries),
+        built: Instant::now(),
+        dirs: cfg.start_dirs.clone(),
+        apps_folder: cfg.apps_folder,
+        excluded_links,
+    });
+    entries
+}
+
+fn entries(cfg: &OpenConfig) -> Arc<Vec<AppEntry>> {
+    let mut index = INDEX.lock().unwrap_or_else(|e| e.into_inner());
+    cached_entries(&mut index, cfg, Duration::from_secs(600))
+}
+
+fn cached_match(index: &mut Option<Index>, cfg: &OpenConfig, text: &str) -> Option<AppEntry> {
+    let list = cached_entries(index, cfg, Duration::from_secs(600));
+    if let Some(entry) = rules::best_match(text, &list) {
+        return Some(entry.clone());
+    }
+    let refreshed = cached_entries(index, cfg, Duration::from_secs(5));
+    if Arc::ptr_eq(&list, &refreshed) {
+        return None;
+    }
+    rules::best_match(text, &refreshed).cloned()
+}
+
+#[test]
+fn cache_hit_does_not_reenumerate() {
+    let cfg = OpenConfig::only(Vec::new());
+    let mut index = None;
+    INDEX_BUILDS.with(|n| n.set(0));
+    cached_entries(&mut index, &cfg, Duration::from_secs(600));
+    let entry = rules::apps_folder_entry("Test editor", "Test.Editor", &|_| None).unwrap();
+    Arc::make_mut(&mut index.as_mut().unwrap().entries).push(entry.clone());
+    assert_eq!(cached_match(&mut index, &cfg, "Test editor"), Some(entry));
+    INDEX_BUILDS.with(|n| assert_eq!(n.get(), 1));
+}
+
+#[test]
+fn cache_miss_rebuilds_once_after_five_seconds() {
+    let dir = std::env::temp_dir().join(format!("heffy-open-index-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let cfg = OpenConfig::only(vec![dir.clone()]);
+    let mut index = None;
+    INDEX_BUILDS.with(|n| n.set(0));
+    assert!(cached_match(&mut index, &cfg, "Test editor").is_none());
+    INDEX_BUILDS.with(|n| assert_eq!(n.get(), 1));
+    // An unresolved shortcut can still be matched by its display name.
+    let link = dir.join("Test editor.lnk");
+    std::fs::write(&link, []).unwrap();
+    assert!(cached_match(&mut index, &cfg, "Test editor").is_none());
+    index.as_mut().unwrap().built = Instant::now() - Duration::from_secs(6);
+    let matched = cached_match(&mut index, &cfg, "Test editor");
+    std::fs::remove_file(&link).unwrap();
+    std::fs::remove_dir(&dir).unwrap();
+    assert_eq!(matched.unwrap().name, "Test editor");
+    INDEX_BUILDS.with(|n| assert_eq!(n.get(), 2));
+    assert!(cached_match(&mut index, &cfg, "Zz No Such App").is_none());
+    INDEX_BUILDS.with(|n| assert_eq!(n.get(), 2));
+}
+
+#[test]
+fn cache_is_keyed_by_start_menu_dirs() {
+    let first_cfg = OpenConfig::only(Vec::new());
+    let other_cfg = OpenConfig::only(vec![std::env::temp_dir().join("heffy-nonexistent-start-menu")]);
+    let mut index = None;
+    INDEX_BUILDS.with(|n| n.set(0));
+    let first = cached_entries(&mut index, &first_cfg, Duration::from_secs(600));
+    let other = cached_entries(&mut index, &other_cfg, Duration::from_secs(600));
+    assert!(!Arc::ptr_eq(&first, &other));
+    INDEX_BUILDS.with(|n| assert_eq!(n.get(), 2));
+}
+
+#[test]
+fn a_cached_app_that_moved_is_found_again() {
+    let dir = std::env::temp_dir().join(format!("heffy-open-moved-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let exe = dir.join("editor.exe");
+    std::fs::write(&exe, []).unwrap();
+    // SAFETY: COM on this test thread; the shell link is released before the
+    // thread ends.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+        link.SetPath(PCWSTR(wide(exe.to_str().unwrap()).as_ptr())).unwrap();
+        let file = wide(dir.join("Test editor.lnk").to_str().unwrap());
+        link.cast::<IPersistFile>()
+            .unwrap()
+            .Save(PCWSTR(file.as_ptr()), true)
+            .unwrap();
+    }
+    let cfg = OpenConfig::only(vec![dir.clone()]);
+    let index = Mutex::new(None);
+    cached_entries(&mut index.lock().unwrap(), &cfg, Duration::from_secs(600));
+    // What the index held before the program moved.
+    let old = dir.join("old.exe").to_str().unwrap().to_string();
+    Arc::make_mut(&mut index.lock().unwrap().as_mut().unwrap().entries)[0] = AppEntry {
+        name: "Test editor".into(),
+        launch: Launch::Shell(old.clone()),
+        exe: Some(old),
+        package: None,
+        fresh: false,
+    };
+    INDEX_BUILDS.with(|n| n.set(0));
+    let found = resolve_launch_in(&index, &cfg, "Test editor");
+    // Gone for good: one more build, then the refusal (no loop).
+    std::fs::remove_file(&exe).unwrap();
+    let gone = resolve_launch_in(&index, &cfg, "Test editor");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(found.unwrap().exe.unwrap().ends_with("editor.exe"));
+    assert_eq!(gone, Err(NOT_FOUND.to_string()));
+    INDEX_BUILDS.with(|n| assert_eq!(n.get(), 2));
+}
+
+/// Warm the Start menu index without blocking backend creation.
+pub fn warm(cfg: OpenConfig) {
+    let _ = std::thread::Builder::new()
+        .name("heffy-open-warm".into())
+        .spawn(move || {
+            // SAFETY: COM for this thread only, undone before it ends.
+            let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
+            if com {
+                entries(&cfg);
+                // SAFETY: pairs the successful CoInitializeEx above.
+                unsafe { CoUninitialize() };
+            }
+        });
 }
 
 /// The request, owned, for the shell thread.
@@ -142,7 +310,14 @@ pub fn open(cfg: &OpenConfig, req: &OpenRequest) -> Result<OpenOutcome, String> 
 
 /// Resolve only (dry-run, any thread): what `text` would open.
 pub fn resolve_name(cfg: &OpenConfig, text: &str) -> Option<Resolved> {
-    resolve(cfg, text)
+    // SAFETY: initialize COM before a possible index build on this thread.
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
+    let resolved = resolve(cfg, text);
+    if com {
+        // SAFETY: pairs the successful CoInitializeEx above.
+        unsafe { CoUninitialize() };
+    }
+    resolved
 }
 
 fn done(kind: OpenKind, mode: Mode, opened_app: Option<String>) -> OpenOutcome {
@@ -208,6 +383,11 @@ fn the_launch_step_refuses_before_it_looks_anything_up() {
         "~",
         "notepad C:\\secret.txt",
         "cmd /c whoami",
+        "ms-settings:",
+        "ms-settings:sound",
+        "ms-settings:privacy-microphone",
+        "shell:RecycleBinFolder",
+        "shell:AppsFolder",
     ] {
         assert_eq!(
             launch_only(&cfg, &job(bad, None, None)).unwrap_err(),
@@ -219,6 +399,54 @@ fn the_launch_step_refuses_before_it_looks_anything_up() {
         launch_only(&cfg, &job("Zz No Such App", None, None)).unwrap_err(),
         NOT_FOUND
     );
+}
+
+#[test]
+fn only_fixed_builtin_names_authorize_system_uris() {
+    use heffy_client_core::open::{launch_matches, link};
+
+    let cfg = OpenConfig::only(Vec::new());
+    let index = Mutex::new(None);
+    for (name, uri) in [
+        ("Settings", "ms-settings:"),
+        ("Sound settings", "ms-settings:sound"),
+        ("settings camera privacy", "ms-settings:privacy-webcam"),
+        ("Recycle Bin", "shell:RecycleBinFolder"),
+    ] {
+        let entry = resolve_launch_in(&index, &cfg, name).unwrap();
+        assert_eq!(entry.launch, Launch::Shell(uri.into()));
+        assert!(link(uri).is_err());
+        for other in ["Unrelated app", uri] {
+            assert_eq!(
+                check_launch_entry(&index, &cfg, other, entry.clone()),
+                Err(LAUNCH_REFUSED.into()),
+            );
+        }
+        for other in [
+            "ms-settings:unknown",
+            "ms-settings:sound?other=value",
+            "shell:AppsFolder",
+        ] {
+            let forged = AppEntry {
+                launch: Launch::Shell(other.into()),
+                ..entry.clone()
+            };
+            assert_eq!(
+                check_launch_entry(&index, &cfg, name, forged),
+                Err(LAUNCH_REFUSED.into())
+            );
+        }
+    }
+    for (request, name) in [
+        ("open Sound settings", "Sound settings"),
+        ("open time in settings", "time in settings"),
+        ("открой настройки звука", "Sound settings"),
+        ("открой параметры wi-fi", "Wi-Fi settings"),
+        ("открой корзину", "Recycle Bin"),
+    ] {
+        assert!(launch_matches(request, name), "{request}");
+        assert!(resolve_launch_in(&index, &cfg, name).is_ok(), "{name}");
+    }
 }
 
 fn run(cfg: &OpenConfig, job: &Job) -> Result<OpenOutcome, String> {
@@ -253,6 +481,7 @@ fn run(cfg: &OpenConfig, job: &Job) -> Result<OpenOutcome, String> {
             }
         };
     }
+    let resolving = Instant::now();
     match resolve(cfg, &job.text).ok_or(NOT_FOUND)? {
         Resolved::Folder(path) => {
             // S14c: never Heffy's settings, history or logs.
@@ -271,18 +500,7 @@ fn run(cfg: &OpenConfig, job: &Job) -> Result<OpenOutcome, String> {
             if job.mode == Mode::DryRun {
                 return Ok(done(OpenKind::App, job.mode, None));
             }
-            let (h, pid) = match running_window(&entry) {
-                Some(w) if !entry.fresh => w,
-                _ => launch(&entry, cfg.window_wait)?,
-            };
-            // Whatever the name said, the window found is Heffy's or its
-            // brain's: it stays where it is.
-            if probe::is_own_pid(pid) || (h != 0 && probe::is_own_window(probe::hwnd(h))) {
-                return Err(rules::OWN_APP.into());
-            }
-            if h != 0 {
-                bring_forward(probe::hwnd(h));
-            }
+            let (_, pid) = open_app_window(&entry, cfg.window_wait, resolving.elapsed())?;
             let opened = (pid != 0)
                 .then(|| probe::image_path(pid))
                 .flatten()
@@ -362,17 +580,9 @@ fn launch_only(cfg: &OpenConfig, job: &Job) -> Result<OpenOutcome, String> {
         shell_execute(&path, None, true)?;
         return Ok(launched(OpenKind::Folder, None, None));
     }
+    let resolving = Instant::now();
     let entry = resolve_launch_app(cfg, &job.text)?;
-    let (h, pid) = match running_window(&entry) {
-        Some(w) if !entry.fresh => w,
-        _ => launch(&entry, cfg.window_wait)?,
-    };
-    if probe::is_own_pid(pid) || (h != 0 && probe::is_own_window(probe::hwnd(h))) {
-        return Err(rules::OWN_APP.into());
-    }
-    if h != 0 {
-        bring_forward(probe::hwnd(h));
-    }
+    let (h, pid) = open_app_window(&entry, cfg.window_wait, resolving.elapsed())?;
     let image = (pid != 0).then(|| probe::image_path(pid)).flatten();
     let opened = image
         .as_deref()
@@ -383,11 +593,48 @@ fn launch_only(cfg: &OpenConfig, job: &Job) -> Result<OpenOutcome, String> {
     Ok(launched(OpenKind::App, opened, exe))
 }
 
-/// Resolve the name before starting anything. A desktop AppsFolder entry
-/// without a known executable can still have a plain Start menu shortcut.
-/// Never hand an unresolved shortcut or a command line to ShellExecute.
+/// Resolve the name before starting anything. Desktop app IDs come only
+/// from the enumerated AppsFolder; a matching shortcut's known target is
+/// checked even when its arguments require launching the shell item.
 fn resolve_launch_app(cfg: &OpenConfig, text: &str) -> Result<AppEntry, String> {
-    let mut entry = resolve_app(cfg, text).ok_or(NOT_FOUND)?;
+    resolve_launch_in(&INDEX, cfg, text)
+}
+
+/// A cached entry whose program has moved since the index was built is not
+/// the answer: the index is built again, once.
+fn resolve_launch_in(index: &Mutex<Option<Index>>, cfg: &OpenConfig, text: &str) -> Result<AppEntry, String> {
+    let entry = resolve_app(index, cfg, text).ok_or(NOT_FOUND)?;
+    match check_launch_entry(index, cfg, text, entry.clone()) {
+        Err(_) if program_gone(&entry) => {
+            *index.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            check_launch_entry(index, cfg, text, resolve_app(index, cfg, text).ok_or(NOT_FOUND)?)
+        }
+        checked => checked,
+    }
+}
+
+/// Is the shortcut of `entry`, or the program it names, no longer there?
+/// Only drive paths are looked at, never a network one.
+fn program_gone(entry: &AppEntry) -> bool {
+    let program = match &entry.launch {
+        Launch::Shell(file) if file.to_ascii_lowercase().ends_with(".lnk") => {
+            if !Path::new(file).is_file() {
+                return true;
+            }
+            shortcut_target(file)
+        }
+        Launch::Shell(file) => Some(file.clone()),
+        Launch::AppsFolder(_) => entry.exe.clone(),
+    };
+    program.is_some_and(|p| rules::app_path_value(&p) && !Path::new(&p).is_file())
+}
+
+fn check_launch_entry(
+    index: &Mutex<Option<Index>>,
+    cfg: &OpenConfig,
+    text: &str,
+    mut entry: AppEntry,
+) -> Result<AppEntry, String> {
     let builtin = rules::well_known(text, &super::system_dirs()).as_ref() == Some(&entry);
     if rules::is_heffy(&entry, &is_own_file) {
         return Err(rules::OWN_APP.into());
@@ -403,21 +650,78 @@ fn resolve_launch_app(cfg: &OpenConfig, text: &str) -> Result<AppEntry, String> 
         {
             return Ok(entry);
         }
-        if cfg.apps_folder && entry.exe.as_deref().is_none_or(|p| !rules::app_path_value(p)) {
-            let mut without_apps_folder = cfg.clone();
-            without_apps_folder.apps_folder = false;
-            return resolve_launch_app(&without_apps_folder, text);
-        }
     }
-    // Settings, selected by its built-in name, has a fixed OS activation URI.
-    if matches!(&entry.launch, Launch::Shell(uri) if uri == "ms-settings:") && builtin {
+    if builtin && matches!(&entry.launch, Launch::Shell(uri) if rules::builtin_open_uri(uri)) {
         return Ok(entry);
     }
     let path = match &entry.launch {
-        Launch::Shell(path) if builtin => path.clone(),
-        _ => rules::launch_executable(&entry, &shortcut_details).ok_or(LAUNCH_REFUSED)?,
+        Launch::Shell(path) if builtin => Some(path.clone()),
+        _ => rules::launch_executable(&entry, &shortcut_details),
     };
-    let real = std::fs::canonicalize(&path).map_err(|_| NOT_FOUND.to_string())?;
+    if let Some(path) = path {
+        let real = checked_launch_path(&path, builtin)?;
+        entry.exe = Some(real.clone());
+        entry.launch = Launch::Shell(real);
+        return Ok(entry);
+    }
+    if cfg.apps_folder && !builtin && matches!(&entry.launch, Launch::AppsFolder(_)) {
+        let mut index = index.lock().unwrap_or_else(|e| e.into_inner());
+        let list = cached_entries(&mut index, cfg, Duration::from_secs(600));
+        let excluded = &index.as_ref().expect("index built").excluded_links;
+        return resolve_desktop_id(entry, &list, excluded, &shortcut_details);
+    }
+    Err(LAUNCH_REFUSED.into())
+}
+
+fn resolve_desktop_id(
+    mut entry: AppEntry,
+    listed: &[AppEntry],
+    excluded: &[AppEntry],
+    shortcut: &dyn Fn(&str) -> Option<(String, String)>,
+) -> Result<AppEntry, String> {
+    let Launch::AppsFolder(id) = &entry.launch else {
+        return Err(LAUNCH_REFUSED.into());
+    };
+    if id.is_empty()
+        || matches!(id.as_str(), "." | "..")
+        || id.contains(['\\', '/', ':', '!', '"', '<', '>', '*', '?', '|'])
+        || id.chars().any(char::is_control)
+        || !listed.iter().any(|e| e.launch == entry.launch && e.name == entry.name)
+    {
+        return Err(LAUNCH_REFUSED.into());
+    }
+    if let Some(path) = &entry.exe {
+        checked_launch_path(path, false)?;
+    }
+    let name = rules::normalize(&entry.name);
+    for link in listed.iter().chain(excluded) {
+        if rules::normalize(&link.name) != name {
+            continue;
+        }
+        if let Launch::Shell(file) = &link.launch
+            && file.to_ascii_lowercase().ends_with(".lnk")
+        {
+            if rules::is_heffy(link, &is_own_file) {
+                return Err(rules::OWN_APP.into());
+            }
+            if let Some((target, args)) = shortcut(file) {
+                let real = checked_launch_path(&target, false)?;
+                if args.trim().is_empty() {
+                    entry.exe = Some(real);
+                }
+            } else if let Some(target) = &link.exe {
+                checked_launch_path(target, false)?;
+            }
+        }
+    }
+    Ok(entry)
+}
+
+fn checked_launch_path(path: &str, builtin: bool) -> Result<String, String> {
+    if !rules::app_path_value(path) || (!builtin && rules::launch_script_host(path)) {
+        return Err(LAUNCH_REFUSED.into());
+    }
+    let real = std::fs::canonicalize(path).map_err(|_| NOT_FOUND.to_string())?;
     let real = real.to_str().ok_or(LAUNCH_REFUSED)?;
     let real = real.strip_prefix(r"\\?\").unwrap_or(real);
     if !rules::app_path_value(real) || !Path::new(real).is_file() || (!builtin && rules::launch_script_host(real)) {
@@ -429,9 +733,40 @@ fn resolve_launch_app(cfg: &OpenConfig, text: &str) -> Result<AppEntry, String> 
     if crate::datadir::is_data_path(real) {
         return Err(crate::datadir::REFUSED.into());
     }
-    entry.exe = Some(real.to_string());
-    entry.launch = Launch::Shell(real.to_string());
-    Ok(entry)
+    Ok(real.to_string())
+}
+
+#[test]
+fn desktop_ids_are_listed_and_check_the_shortcut_target() {
+    let entry = rules::apps_folder_entry("Test editor", "Test.Editor", &|_| None).unwrap();
+    let shortcut = AppEntry {
+        name: entry.name.clone(),
+        launch: Launch::Shell(r"C:\Menu\Test editor.lnk".into()),
+        exe: None,
+        package: None,
+        fresh: false,
+    };
+    let listed = [entry.clone(), shortcut];
+    assert_eq!(
+        resolve_desktop_id(entry.clone(), &[], &[], &|_| None),
+        Err(LAUNCH_REFUSED.into())
+    );
+    for target in [r"C:\Windows\System32\cmd.exe", r"C:\Menu\readme.txt"] {
+        assert_eq!(
+            resolve_desktop_id(entry.clone(), &listed, &[], &|_| Some((target.into(), "args".into()))),
+            Err(LAUNCH_REFUSED.into())
+        );
+    }
+    let result = resolve_desktop_id(entry.clone(), &listed, &[], &|_| None).unwrap();
+    assert_eq!(result.launch, entry.launch);
+
+    let target = rules::well_known("notepad", &super::system_dirs()).unwrap();
+    let Launch::Shell(path) = target.launch else {
+        unreachable!()
+    };
+    let result = resolve_desktop_id(entry.clone(), &listed, &[], &|_| Some((path.clone(), "args".into()))).unwrap();
+    assert_eq!(result.launch, entry.launch);
+    assert!(result.exe.is_none());
 }
 
 fn resolve(cfg: &OpenConfig, text: &str) -> Option<Resolved> {
@@ -446,24 +781,20 @@ fn resolve(cfg: &OpenConfig, text: &str) -> Option<Resolved> {
     {
         return Some(Resolved::Folder(path));
     }
-    resolve_app(cfg, text).map(Resolved::App)
+    resolve_app(&INDEX, cfg, text).map(Resolved::App)
 }
 
 /// An installed app by name: Windows' own apps, the Start menu's apps and
 /// shortcuts, App Paths. Never a path.
-fn resolve_app(cfg: &OpenConfig, text: &str) -> Option<AppEntry> {
+fn resolve_app(index: &Mutex<Option<Index>>, cfg: &OpenConfig, text: &str) -> Option<AppEntry> {
     if let Some(e) = rules::well_known(text, &super::system_dirs()) {
         return Some(e);
     }
-    let mut entries = Vec::new();
-    if cfg.apps_folder {
-        entries.extend(apps_folder_entries());
-    }
-    for dir in &cfg.start_dirs {
-        shortcut_entries(dir, 0, &mut entries);
-    }
-    if let Some(e) = rules::best_match(text, &entries) {
-        let mut e = e.clone();
+    let matched = {
+        let mut index = index.lock().unwrap_or_else(|e| e.into_inner());
+        cached_match(&mut index, cfg, text)
+    };
+    if let Some(mut e) = matched {
         if e.exe.is_none()
             && cfg.app_paths
             && let Launch::AppsFolder(id) = &e.launch
@@ -561,7 +892,7 @@ fn apps_folder_entries() -> Vec<AppEntry> {
 
 /// Start menu shortcuts under `dir` (four folders deep at most): each .lnk
 /// by its file name. A shortcut to a document or a web page is no app.
-fn shortcut_entries(dir: &Path, depth: usize, out: &mut Vec<AppEntry>) {
+fn shortcut_entries(dir: &Path, depth: usize, out: &mut Vec<AppEntry>, excluded: &mut Vec<AppEntry>) {
     if depth > 4 || out.len() > 5000 {
         return;
     }
@@ -570,7 +901,7 @@ fn shortcut_entries(dir: &Path, depth: usize, out: &mut Vec<AppEntry>) {
         let path = e.path();
         let Ok(kind) = e.file_type() else { continue };
         if kind.is_dir() {
-            shortcut_entries(&path, depth + 1, out);
+            shortcut_entries(&path, depth + 1, out, excluded);
             continue;
         }
         let is_lnk = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"));
@@ -581,16 +912,19 @@ fn shortcut_entries(dir: &Path, depth: usize, out: &mut Vec<AppEntry>) {
             continue;
         }
         let exe = shortcut_target(lnk);
-        if exe.as_deref().is_some_and(|t| !t.to_lowercase().ends_with(".exe")) {
-            continue;
-        }
-        out.push(AppEntry {
+        let is_app = exe.as_deref().is_none_or(|t| t.to_lowercase().ends_with(".exe"));
+        let entry = AppEntry {
             name: stem.to_string(),
             launch: Launch::Shell(lnk.to_string()),
             exe,
             package: None,
             fresh: false,
-        });
+        };
+        if is_app {
+            out.push(entry);
+        } else {
+            excluded.push(entry);
+        }
     }
 }
 
@@ -771,8 +1105,33 @@ fn target_window(t: TargetBinding) -> Option<HWND> {
         .map(|(h, _)| probe::hwnd(h))
 }
 
-/// Start the app, then wait for a new window of the started process or of
-/// the app's program (a launcher such as calc.exe hands over to another).
+fn open_app_window(entry: &AppEntry, wait: Duration, resolve_time: Duration) -> Result<(isize, u32), String> {
+    let start = Instant::now();
+    let (h, pid) = if !entry.fresh
+        && !entry.opens_settings_page()
+        && let Some(w) = running_window(entry)
+    {
+        w
+    } else {
+        launch(entry, wait)?
+    };
+    // A window of Heffy or its brain stays where it is.
+    if probe::is_own_pid(pid) || (h != 0 && probe::is_own_window(probe::hwnd(h))) {
+        return Err(rules::OWN_APP.into());
+    }
+    if h != 0 {
+        bring_forward(probe::hwnd(h));
+    }
+    eprintln!(
+        "open: resolve {} ms, window {} ms",
+        resolve_time.as_millis(),
+        start.elapsed().as_millis()
+    );
+    Ok((h, pid))
+}
+
+/// Start the app, then wait for its window. A Settings page can reuse the
+/// open window. Launchers like calc.exe can hand off to another process.
 fn launch(entry: &AppEntry, wait: Duration) -> Result<(isize, u32), String> {
     let before: HashSet<isize> = app_windows().into_iter().map(|(h, _)| h).collect();
     let pid = match &entry.launch {
@@ -795,14 +1154,12 @@ fn launch(entry: &AppEntry, wait: Duration) -> Result<(isize, u32), String> {
     let deadline = Instant::now() + wait;
     let mut images: HashMap<u32, Option<String>> = HashMap::new();
     loop {
-        let found = app_windows().into_iter().find(|(h, p)| {
-            !before.contains(h)
-                && (Some(*p) == pid
-                    || images
-                        .entry(*p)
-                        .or_insert_with(|| probe::image_path(*p))
-                        .as_deref()
-                        .is_some_and(|image| rules::runs_as(entry, image)))
+        let found = find_launch_window(entry, &before, pid, app_windows(), |p| {
+            images
+                .entry(p)
+                .or_insert_with(|| probe::image_path(p))
+                .as_deref()
+                .is_some_and(|image| rules::runs_as(entry, image))
         });
         if let Some(w) = found {
             return Ok(w);
@@ -811,8 +1168,54 @@ fn launch(entry: &AppEntry, wait: Duration) -> Result<(isize, u32), String> {
             // Started, but no window yet: nothing to bring forward.
             return Ok((0, pid.unwrap_or(0)));
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+fn find_launch_window(
+    entry: &AppEntry,
+    before: &HashSet<isize>,
+    launched_pid: Option<u32>,
+    windows: Vec<(isize, u32)>,
+    mut is_app: impl FnMut(u32) -> bool,
+) -> Option<(isize, u32)> {
+    let settings_page = entry.opens_settings_page();
+    windows.into_iter().find(|(h, pid)| {
+        if settings_page {
+            // The shell may report a broker PID while Settings handles the URI.
+            is_app(*pid)
+        } else {
+            !before.contains(h) && (Some(*pid) == launched_pid || is_app(*pid))
+        }
+    })
+}
+
+#[test]
+fn opening_a_settings_page_finds_an_already_open_settings_window() {
+    let dirs = super::system_dirs();
+    let sound = rules::well_known("Sound settings", &dirs).unwrap();
+    let explorer = rules::well_known("File Explorer", &dirs).unwrap();
+    let before = HashSet::from([10, 20]);
+    let windows = vec![(30, 3), (20, 2), (10, 1)];
+    let image = |pid| match pid {
+        1 => r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe",
+        2 => r"C:\Windows\explorer.exe",
+        _ => r"C:\Windows\System32\RuntimeBroker.exe",
+    };
+    assert_eq!(
+        find_launch_window(&sound, &before, Some(3), windows.clone(), |p| rules::runs_as(
+            &sound,
+            image(p)
+        )),
+        Some((10, 1)),
+    );
+    assert_eq!(
+        find_launch_window(&explorer, &before, None, windows, |p| rules::runs_as(
+            &explorer,
+            image(p)
+        )),
+        None,
+    );
 }
 
 /// A program file that is Heffy's ([`winlist::is_own_image`]).
@@ -823,36 +1226,135 @@ fn is_own_file(path: &str) -> bool {
     winlist::is_own_image(path, &exe)
 }
 
-/// Bring a window forward without any input event: restore it when
-/// minimized, then SetForegroundWindow with this thread's input attached to
-/// the foreground window's thread for the moment it takes. Never one of
-/// Heffy's own windows or its brain's (false).
-pub fn bring_forward(h: HWND) -> bool {
-    if probe::is_own_window(h) {
-        return false;
+#[derive(Debug, PartialEq, Eq)]
+enum FocusDecision {
+    Done,
+    RetryAttach,
+    RetryRestore,
+    GiveUp,
+}
+
+/// A window owned by the requested one counts too (its dialog). Another window
+/// of the same app counts only after a second try: it may be an older one.
+fn focus_decision(front: (isize, u32), target: (isize, u32), attempt: usize) -> FocusDecision {
+    let same_app = front.1 != 0 && front.1 == target.1;
+    if front.0 != 0 && (front.0 == target.0 || (attempt > 0 && same_app)) {
+        return FocusDecision::Done;
     }
+    match attempt {
+        0 => FocusDecision::RetryAttach,
+        1 => FocusDecision::RetryRestore,
+        _ => FocusDecision::GiveUp,
+    }
+}
+
+fn foreground_owner() -> (isize, u32) {
+    // SAFETY: read-only queries. A missing foreground has no owner.
+    let root = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) };
+    (root.0 as isize, probe::owner_of(root).0)
+}
+
+fn wait_for_foreground(target: (isize, u32), attempt: usize, wait: Duration, limit: Instant) -> FocusDecision {
+    let deadline = (Instant::now() + wait).min(limit);
+    let mut asked = Instant::now();
+    loop {
+        // A window that has just opened takes a moment to accept: ask again.
+        if attempt < 2 && asked.elapsed() >= Duration::from_millis(50) {
+            attach_and_activate(probe::hwnd(target.0));
+            asked = Instant::now();
+        }
+        let decision = focus_decision(foreground_owner(), target, attempt);
+        let left = deadline.saturating_duration_since(Instant::now());
+        if decision == FocusDecision::Done || left.is_zero() {
+            return decision;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(15)));
+    }
+}
+
+fn attach_and_activate(h: HWND) {
     // SAFETY: plain window calls; the input queues are detached again.
     unsafe {
+        let theirs = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let mine = GetCurrentThreadId();
+        let attached = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true).as_bool();
+        let _ = BringWindowToTop(h);
+        let _ = SetForegroundWindow(h);
+        if attached {
+            let _ = AttachThreadInput(mine, theirs, false);
+        }
+    }
+}
+
+/// Bring the requested window forward without input events. Windows may
+/// refuse activation; verify the actual foreground before reporting success.
+pub fn bring_forward(h: HWND) -> bool {
+    if h.0.is_null() || probe::is_own_window(h) {
+        return false;
+    }
+    let target = (h.0 as isize, probe::owner_of(h).0);
+    if target.1 == 0 || probe::is_own_pid(target.1) {
+        return false;
+    }
+    // Only skip activation if this very window is already in front. A
+    // different window of the same app may be there when we open a new one.
+    if foreground_owner().0 == target.0 {
+        return true;
+    }
+    let pid = probe::pid_of(h);
+    let same_window = || pid != 0 && probe::pid_of(h) == pid && probe::owner_of(h).0 == target.1;
+    let limit = Instant::now() + Duration::from_millis(550);
+    // SAFETY: restore only the requested window if it is minimized.
+    unsafe {
+        if IsHungAppWindow(h).as_bool() {
+            // It answers no window call: ask without waiting for it.
+            let _ = ShowWindowAsync(h, SW_RESTORE);
+            return false;
+        }
         if IsIconic(h).as_bool() {
             let _ = ShowWindow(h, SW_RESTORE);
         }
-        for _ in 0..10 {
-            let front = GetForegroundWindow();
-            if front == h {
-                return true;
-            }
-            let theirs = GetWindowThreadProcessId(front, None);
-            let mine = GetCurrentThreadId();
-            let attached = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true).as_bool();
-            let _ = BringWindowToTop(h);
-            let _ = SetForegroundWindow(h);
-            if attached {
-                let _ = AttachThreadInput(mine, theirs, false);
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        GetForegroundWindow() == h
     }
+    attach_and_activate(h);
+    let mut decision = wait_for_foreground(target, 0, Duration::from_millis(250), limit);
+    if decision == FocusDecision::RetryAttach && Instant::now() < limit && same_window() {
+        attach_and_activate(h);
+        decision = wait_for_foreground(target, 1, Duration::from_millis(120), limit);
+    }
+    if decision == FocusDecision::RetryRestore && Instant::now() < limit && same_window() {
+        // SAFETY: minimize and restore only the chosen app's window.
+        unsafe {
+            let _ = ShowWindow(h, SW_MINIMIZE);
+            if same_window() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
+        }
+        decision = wait_for_foreground(target, 2, Duration::from_millis(120), limit);
+    }
+    if decision != FocusDecision::Done {
+        eprintln!("open: Windows kept another window in front");
+    }
+    decision == FocusDecision::Done
+}
+
+#[test]
+fn open_focus_decides_when_to_retry_or_give_up() {
+    let target = (10, 100);
+    for attempt in 0..=2 {
+        assert_eq!(focus_decision(target, target, attempt), FocusDecision::Done);
+        let other = if attempt == 0 {
+            FocusDecision::RetryAttach
+        } else {
+            FocusDecision::Done
+        };
+        assert_eq!(focus_decision((11, 100), target, attempt), other);
+    }
+    for front in [(20, 200), (0, 0), (0, 100)] {
+        assert_eq!(focus_decision(front, target, 0), FocusDecision::RetryAttach);
+        assert_eq!(focus_decision(front, target, 1), FocusDecision::RetryRestore);
+        assert_eq!(focus_decision(front, target, 2), FocusDecision::GiveUp);
+    }
+    assert_eq!(focus_decision((20, 0), (10, 0), 2), FocusDecision::GiveUp);
 }
 
 /// A program file's description ("Google Chrome", "Notepad"), from its

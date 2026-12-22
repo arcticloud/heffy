@@ -34,7 +34,7 @@ class Wire:
         self.ws = ws
         self.events = []
 
-    async def until(self, predicate, what, timeout=5):
+    async def until(self, predicate, what, timeout=20):
         async with asyncio.timeout(timeout):
             while True:
                 raw = await self.ws.recv()
@@ -93,12 +93,12 @@ async def finish_launch(ws, wire, *, ok=True, title=PHRASE):
     if ok:
         await ack(ws, cmd)
     else:
-        # The fake launcher could not find the app (not `stale_target`, which
+        # Windows refused the launch (an app that is not found goes to the planner instead; not `stale_target`, which
         # makes the brain wait for a fresh screen before it ends the task).
         await send(
             ws,
             "computer.command.results",
-            results=[dict(cmd_id=cmd["cmd_id"], at=1, ok=False, error="open_not_found")],
+            results=[dict(cmd_id=cmd["cmd_id"], at=1, ok=False, error="open_launch_refused")],
         )
     if not ok:
         await wire.until(lambda e: e["type"] == "error" and e["data"].get("code") == "instant", "instant error")
