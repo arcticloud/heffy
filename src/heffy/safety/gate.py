@@ -3418,6 +3418,8 @@ class SafetyGate:
         self.live = live
         self.confirmations = confirmations
         self.held: set[str] = set()
+        # Lines whose Control+J opens a browser's Downloads (_shows_downloads).
+        self._downloads: dict[int, Command] = {}
         # Where keys go and what was typed there since the last Return
         # (TYPED_LINE_CAP); updated in finalize. The server gives every gate
         # of a session the session's record.
@@ -3623,7 +3625,25 @@ class SafetyGate:
         if "return" in keys:
             return True
         keys |= self.held_keys(held) & {"control"}
+        if keys == {"control", "j"} and self._downloads.get(id(cmd)) is cmd:
+            return False
         return any(c <= keys for c in RETURN_CHORDS)
+
+    def _shows_downloads(
+        self, cmd: Command, held: Iterable[str], app: str | None, targets: Sequence[dict], spot: Spot | None
+    ) -> bool:
+        """`press control+j` that opens Downloads: the person's request is
+        the instant "downloads" command, a known browser is in front and
+        keys do not go to a terminal or command box."""
+        if cmd.verb != "press" or self.keys_down(cmd, held) != {"control", "j"} or (spot is not None and spot.runs):
+            return False
+        from .. import instant, instant_grammar  # import modules that import the gate
+
+        front = self.front_name(app, targets, spot)
+        if not instant.is_browser(front):
+            return False
+        intent = instant_grammar.match(self.request, "windows", front)
+        return intent is not None and intent.rule == "downloads"
 
     def pastes(self, cmd: Command, held: Iterable[str] = ()) -> bool:
         """The line may paste: Control+V (also with Shift, as terminals
@@ -4203,6 +4223,8 @@ class SafetyGate:
         elif context.startswith("Task: "):
             self.request = context.removeprefix("Task: ").split("\nRecent: ")[0]
         seen, sure = self.evidence(cmd, targets, recent, app)
+        if self._shows_downloads(cmd, held, app, targets, self.spot_at(Verdict("allow", seen=seen, sure=sure))):
+            self._downloads[id(cmd)] = cmd
         v = await self._assess(cmd, frame, context, under, targets, held, allow_fast, app, seen)
         v.seen, v.sure = seen, sure
         v.blind_return = (

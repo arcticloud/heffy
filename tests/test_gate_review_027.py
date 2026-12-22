@@ -99,3 +99,22 @@ def test_firefox_private_window(request_text):
     )
     assert plan(["press control+shift+p"], request_text, app="firefox.exe")[0].action == "allow"
     assert SafetyGate(platform="windows", request="print it").needs_risk_check(parse_line("press control+shift+p"))
+
+
+@pytest.mark.parametrize("request_text", ["show downloads", "покажи список загрузок"])
+def test_browser_downloads_is_not_a_return(request_text):
+    for confirmations in (True, False):
+        v = plan(["press control+j"], request_text, [field("Name")], confirmations=confirmations)[0]
+        assert v.action == "allow" and not v.terminal, v.reason
+
+
+@pytest.mark.parametrize(
+    "request_text,el",
+    [
+        ("scroll down", field("Name")),
+        ("show downloads", field("Name", "notepad.exe")),
+        ("show downloads", field("Windows PowerShell", "WindowsTerminal.exe", "text")),
+    ],
+)
+def test_control_j_elsewhere_still_asks(request_text, el):
+    assert plan(["press control+j"], request_text, [el])[0].action == "confirm"
