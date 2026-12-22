@@ -68,6 +68,63 @@ _TASKY = re.compile(
 )
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
+_HOME_FOLDERS = frozenset({"downloads", "documents", "desktop", "pictures", "music", "videos"})
+_KNOWN_APPS = (
+    frozenset(name.casefold() for name in instant_lang.load("ru").names.values()) - _HOME_FOLDERS
+) | frozenset(
+    {
+        "chrome",
+        "google chrome",
+        "edge",
+        "microsoft edge",
+        "firefox",
+        "brave",
+        "opera",
+        "vivaldi",
+        "yandex browser",
+        "notepad",
+        "notepad++",
+        "calculator",
+        "paint",
+        "terminal",
+        "powershell",
+        "explorer",
+        "file explorer",
+        "settings",
+        "word",
+        "excel",
+        "powerpoint",
+        "outlook",
+        "onenote",
+        "teams",
+        "slack",
+        "zoom",
+        "discord",
+        "telegram",
+        "whatsapp",
+        "spotify",
+        "steam",
+        "vlc",
+        "obs",
+        "obs studio",
+        "photoshop",
+        "figma",
+        "notion",
+        "obsidian",
+        "cursor",
+        "visual studio code",
+        "vs code",
+        "vscode",
+        "visual studio",
+        "blender",
+        "davinci resolve",
+        "capcut",
+        "task manager",
+        "snipping tool",
+        "epic games",
+        "epic games launcher",
+    }
+)
 _POLITE = re.compile(r"^(?:please\s+|hey\s+heffy[,\s]+|heffy[,\s]+|can you\s+|could you\s+)+", re.I)
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
@@ -285,14 +342,14 @@ def match(
 
 
 _EN_OPEN = re.compile(r"(?:open(?:\s+up)?|go\s+to|visit|launch|start|switch\s+to)\s+(.+)", re.I)
+_RU_EXTRA = r"открой\s+мне|переключись\s+на|перейди\s+в|(?:зайди|заходи)\s+(?:на|в)|перейди\s+на"
 _RU_OPEN = re.compile(
-    r"(?:открой\s+(?:сайт|мне)|открой|открыть|запусти|запустить|"
-    r"(?:зайди|перейди|заходи)\s+на|переключись\s+на|перейди\s+в)\s+(.+)",
+    rf"(?:{_RU_EXTRA}|открой|открыть|запусти|запустить)(?:\s+сайт)?\s+(.+)",
     re.I,
 )
 _RU_POLITE = re.compile(r"^(?:пожалуйста\s*,\s*|(?:хеффи|хэффи|heffy)[,\s]+)+", re.I)
 _RU_PLEASE_SUFFIX = re.compile(r"\sпожалуйста[.!]?$", re.I)
-_RU_APP_OPEN = re.compile(r"(?:открой\s+мне|переключись\s+на|перейди\s+в)\s+(.+)", re.I)
+_RU_APP_OPEN = re.compile(rf"({_RU_EXTRA})(\s+сайт)?\s+(.+)", re.I)
 
 
 def _site_request(text: str, lang: str) -> str:
@@ -310,6 +367,9 @@ def _sentence_name(name: str) -> str:
 def _search_site(request: str, lang: str) -> str | None:
     if lang == "en":
         if found := re.fullmatch(r"google\s+(.+)", request, re.I):
+            name = _sentence_name(request)
+            if sites.site_url(name) or re.match(r"google\s+(?:chrome|it|this|that)\b", name, re.I):
+                return None  # "Google Chrome", "Google Maps": a name, not a search
             return sites.search_url("google", found[1])
         if found := re.fullmatch(r"search\s+(.+?)\s+for\s+(.+)", request, re.I):
             if url := sites.search_url(found[1], found[2]):
@@ -364,8 +424,15 @@ def _match_once(
     if found is not None and found.kind != "open":
         return found
     if extra := _RU_APP_OPEN.fullmatch(_site_request(text, "ru")):
-        if data := _open_intent("ru", _sentence_name(extra[1])):
-            return data
+        head = " ".join(extra[1].casefold().split())
+        data = _open_intent("ru", _sentence_name(extra[3]))
+        if data is not None:
+            if head == "перейди в" and data.text.casefold() == "settings":
+                return None  # the settings of the app on screen
+            exact = extra[2] or head in {"зайди в", "зайди на", "заходи в", "заходи на", "перейди на"}
+            if not exact or data.text.casefold() in _KNOWN_APPS:
+                return data
+        # Not an app: the phrase tables may know it ("перейди на следующую вкладку").
     # "abre os downloads": the English and Spanish rules read a name "os
     # downloads", the Portuguese table reads the Downloads folder. A folder or
     # app a table knows wins, then the first reading.
@@ -612,8 +679,12 @@ def open_head(text: str) -> str | None:
     a finished open the same verb ("open Edge and Pinterest" opens Pinterest
     the same direct way, server/early_act.py)."""
     s = " ".join((text or "").split())
-    if not s:
+    if not s or (intent := match(text)) is None or intent.kind != "open":
         return None
+    for lang, opening in (("en", _EN_OPEN), ("ru", _RU_OPEN)):
+        plain = _site_request(s, lang)
+        if m := opening.fullmatch(plain):
+            return plain[: m.start(1)].rstrip() or None
     for hit in instant_lang.matches(s):
         if hit.command != "open":
             continue
@@ -623,11 +694,6 @@ def open_head(text: str) -> str | None:
             if head:
                 return head
         return None  # the name is not the end of what was said: no safe head
-    plain = _POLITE.sub("", s)
-    if please := _PLEASE_SUFFIX.search(plain):
-        plain = plain[: please.start()].rstrip().removesuffix(",")
-    if m := _EN_OPEN.fullmatch(plain):
-        return plain[: m.start(1)].rstrip() or None
     return None
 
 
@@ -641,6 +707,8 @@ def clear_target(intent: Intent, said: str) -> bool:
     if not t or not launchable(t):
         return False
     if SCHEME.match(t) or " " not in t:
+        return True
+    if " ".join(t.casefold().split()) in _KNOWN_APPS:
         return True
     return any(
         (found := instant_lang.open_name(code, said)) is not None and found.known is not None
@@ -743,10 +811,19 @@ def _match_en(
             or not _OPEN_NAME.match(name)
             or _ARTICLE.match(name)
             or _TASKY.search(name)
-            or name.casefold().endswith((" door", " doors"))
-            or name.casefold().startswith(("next page", "previous page"))
             or name.lower() in {"tab", "window", "it", "this", "that", "up", "a new tab", "new tab"}
         ):
+            return None
+        key = " ".join(name.casefold().split())
+        if verb == "open":
+            if name.casefold().endswith((" door", " doors")) or name.casefold().startswith(
+                ("next page", "previous page")
+            ):
+                return None
+        elif key in _HOME_FOLDERS:
+            if verb != "go":
+                return None
+        elif key not in _KNOWN_APPS or (verb == "go" and key == "settings"):
             return None
         return Intent("open", text=name)
 

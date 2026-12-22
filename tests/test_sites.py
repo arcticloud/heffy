@@ -7,7 +7,7 @@ from urllib.parse import quote
 import pytest
 
 from heffy import instant, sites
-from heffy.commands import parse_line
+from heffy.commands import Rejected, parse_line, quote as quote_line
 from test_early_act_wake import LAUNCH, finish, make_rig, run
 
 CATALOG = json.loads((Path(__file__).resolve().parents[1] / "src/heffy/sites.json").read_text(encoding="utf-8"))[
@@ -39,7 +39,7 @@ def test_unique_names_and_installed_apps():
     assert sites.site_url("погода") is None
 
 
-@pytest.mark.parametrize("verb", ["open", "go to", "visit", "open up"])
+@pytest.mark.parametrize("verb", ["open", "go to", "visit", "open up", "launch", "start", "switch to"])
 def test_english_open_forms(verb):
     assert instant.match(f"Please {verb} Google Maps, please!") == instant.Intent(
         "open", text=sites.site_url("google maps")
@@ -47,7 +47,22 @@ def test_english_open_forms(verb):
 
 
 @pytest.mark.parametrize(
-    "verb", ["открой", "открыть", "запусти", "зайди на", "перейди на", "заходи на", "открой сайт", "открой мне"]
+    "verb",
+    [
+        "открой",
+        "открыть",
+        "запусти",
+        "зайди на",
+        "перейди на",
+        "заходи на",
+        "открой сайт",
+        "открой мне",
+        "зайди в",
+        "заходи в",
+        "зайди на сайт",
+        "перейди на сайт",
+        "открой мне сайт",
+    ],
 )
 def test_russian_open_forms(verb):
     assert instant.match(f"Пожалуйста, {verb} Ютуб!") == instant.Intent(
@@ -66,7 +81,14 @@ def test_russian_open_forms(verb):
         ("найди на ютубе котов", "youtube", "котов", "ru"),
         ("найди в гугл картах кафе", "google maps", "кафе", "ru"),
         ("найди котов на пинтересте", "pinterest", "котов", "ru"),
-        ("найди статьи в википедии", "wikipedia", "статьи", "ru"),
+        ("найди статьи в википедии", "википедия", "статьи", "ru"),
+        ("search Wikipedia for cats", "wikipedia", "cats", "en"),
+        (
+            "найди на ютубе как приготовить настоящий украинский борщ с чесноком и пампушками",
+            "youtube",
+            "как приготовить настоящий украинский борщ с чесноком и пампушками",
+            "ru",
+        ),
         ("поищи наушники в озоне", "ozon", "наушники", "ru"),
         ("загугли котов", "google", "котов", "ru"),
         ("включи музыку на ютубе", "youtube", "музыку", "ru"),
@@ -128,7 +150,31 @@ def test_open_up_app():
     assert instant.match("open up notepad") == instant.Intent("open", text="notepad")
 
 
-@pytest.mark.parametrize("said", ["open YouTube", "найди кота на ютубе"])
+def test_wikipedia_language():
+    assert sites.site_url("wiki") == "https://en.wikipedia.org"
+    assert sites.site_url("вики") == "https://ru.wikipedia.org"
+    assert sites.search_url("википедии", "кот") == "https://ru.wikipedia.org/w/index.php?search=" + quote("кот")
+
+
+def test_open_text_limit():
+    prefix = "https://example.com/"
+    url = prefix + "a" * (800 - len(prefix))
+    assert instant.launchable(url)
+    assert parse_line("open " + quote_line(url)).args["text"] == url
+    assert not instant.launchable(url + "a")
+    assert isinstance(parse_line("open " + quote_line(url + "a")), Rejected)
+    assert instant.launchable("a" * 60)
+    assert not instant.launchable("a" * 61)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "open YouTube",
+        "найди кота на ютубе",
+        "найди на ютубе как приготовить настоящий украинский борщ с чесноком и пампушками",
+    ],
+)
 def test_wake_request_launches_once_without_a_question(monkeypatch, said):
     async def go():
         rig = await make_rig(monkeypatch, said, static="Heffy " + said, caps=LAUNCH)
@@ -143,3 +189,13 @@ def test_wake_request_launches_once_without_a_question(monkeypatch, said):
         assert rig.asked() == []
 
     run(go())
+
+
+@pytest.mark.parametrize("said", ["перейди на следующую вкладку", "Пожалуйста, перейди на следующую вкладку"])
+def test_go_to_forms_leave_tab_phrases_to_the_tables(said):
+    assert instant.match(said) == instant.Intent("press", keys=("control", "tab"), lang="ru")
+
+
+@pytest.mark.parametrize("said", ["Google Chrome", "Google Chrome Canary", "Google Maps.", "google it"])
+def test_a_google_name_alone_is_not_a_search(said):
+    assert instant.match(said) is None

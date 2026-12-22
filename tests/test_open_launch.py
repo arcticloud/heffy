@@ -378,7 +378,7 @@ def test_launchable_names_and_links(text):
         "shell:startup",
         "mailto:a@b.co",
         "https://user:pass@example.com",
-        "https://example.com/" + "a" * 200,
+        "https://example.com/" + "a" * 800,
         "javascript:alert(1)",
         "notepad /A secret.txt",
         "-flag",

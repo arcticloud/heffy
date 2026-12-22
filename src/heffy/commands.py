@@ -112,7 +112,7 @@ MAX_WAIT_MS = 10_000
 MIN_COPY_PX = 8  # copy X Y W H: smaller than this is a slip, not a picture
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
-MAX_OPEN_CHARS = 200
+MAX_OPEN_CHARS = 800
 MAX_LABEL_CHARS = 120
 # A task the model adds goes to the task store and the panel's list, like a
 # card (draw.MAX_CARD): a million characters used to go through (B2 review, N13).

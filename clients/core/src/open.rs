@@ -17,8 +17,8 @@ pub const NOT_FOUND: &str = "open_not_found";
 pub const OFF_TARGET: &str = "off_target_app";
 /// What a backend without a launcher says when asked to act.
 pub const UNSUPPORTED: &str = "bad_command: this client cannot open apps or folders yet";
-/// The longest `open` text (the line grammar allows 200 characters).
-pub const MAX_CHARS: usize = 200;
+/// The longest `open` text (the line grammar allows 800 characters).
+pub const MAX_CHARS: usize = 800;
 /// A launch the launch step does not allow (`OpenRequest::launch`).
 pub const LAUNCH_REFUSED: &str = "open_launch_refused: with no app picked, Heffy opens only an installed app by its \
      name, a home folder or a web link, and only when you ask for it yourself";
@@ -308,18 +308,27 @@ fn open_words(request: &str) -> Option<(bool, &str)> {
         let tail = tail.trim_start();
         match (first.as_str(), second.as_str()) {
             ("open", "up") | ("go" | "switch", "to") => return Some((false, tail)),
-            ("открой", "мне" | "сайт") | ("зайди" | "перейди" | "заходи" | "переключись", "на") | ("перейди", "в") =>
+            ("открой", "мне") | ("зайди" | "перейди" | "заходи", "на" | "в") | ("переключись", "на") =>
             {
-                return Some((true, tail));
+                return Some((true, without_site(tail)));
             }
             _ => {}
         }
     }
     match first.as_str() {
         "open" | "launch" | "start" | "visit" => Some((false, rest)),
-        "открой" | "открыть" | "запусти" | "запустить" => Some((true, rest)),
+        "открой" | "открыть" | "запусти" | "запустить" => Some((true, without_site(rest))),
         _ => None,
     }
+}
+
+fn without_site(words: &str) -> &str {
+    if let Some((first, rest)) = words.split_once(char::is_whitespace)
+        && first.to_lowercase() == "сайт"
+    {
+        return rest.trim_start();
+    }
+    words
 }
 
 fn sentence_name(spoken: &str) -> &str {
@@ -703,7 +712,10 @@ mod tests {
         ] {
             assert_eq!(link(bad), Err(why), "{bad}");
         }
-        let long = format!("https://example.org/{}", "a".repeat(200));
+        let prefix = "https://example.org/";
+        let max = format!("{prefix}{}", "a".repeat(800 - prefix.len()));
+        assert!(link(&max).unwrap().is_some());
+        let long = format!("{max}a");
         assert_eq!(link(&long), Err(INVALID));
     }
 
@@ -866,6 +878,14 @@ mod tests {
             ("зайди на Ютуб", "https://www.youtube.com"),
             ("заходи на YouTube", "https://www.youtube.com"),
             ("перейди на Ютуб", "https://www.youtube.com"),
+            ("зайди в ютуб", "https://www.youtube.com"),
+            ("зайди в телеграм", "Telegram"),
+            ("зайди на сайт ютуб", "https://www.youtube.com"),
+            ("перейди на сайт ютуб", "https://www.youtube.com"),
+            ("открой мне сайт ютуб", "https://www.youtube.com"),
+            ("заходи в телеграм", "Telegram"),
+            ("открой википедию", "https://ru.wikipedia.org"),
+            ("open wikipedia", "https://en.wikipedia.org"),
         ] {
             assert!(launch_matches(request, target), "{request} {target}");
         }
@@ -875,6 +895,13 @@ mod tests {
     fn site_search_launch_matches_spoken_query() {
         let youtube = "https://www.youtube.com/results?search_query=";
         let google = "https://www.google.com/search?q=";
+        let query = "как приготовить настоящий украинский борщ с чесноком и пампушками";
+        let encoded: String = query.bytes().map(|byte| format!("%{byte:02X}")).collect();
+        let target = format!("{youtube}{encoded}");
+        assert!(target.len() > 200 && target.len() <= MAX_CHARS);
+        assert!(known_site(&target));
+        assert!(launch_matches(&format!("найди на ютубе {query}"), &target));
+        assert!(crate::lines::parse(&format!("open \"{target}\"")).is_ok());
         for (request, target) in [
             ("search youtube for funny cats", format!("{youtube}funny%20cats")),
             ("search for funny cats on Youtube", format!("{youtube}funny%20cats")),
@@ -886,6 +913,10 @@ mod tests {
             ("найди кота на ютубе", format!("{youtube}%D0%BA%D0%BE%D1%82%D0%B0")),
             ("поищи кота в ютубе", format!("{youtube}%D0%BA%D0%BE%D1%82%D0%B0")),
             ("включи кота на ютубе", format!("{youtube}%D0%BA%D0%BE%D1%82%D0%B0")),
+            (
+                "найди статьи в википедии",
+                "https://ru.wikipedia.org/w/index.php?search=%D1%81%D1%82%D0%B0%D1%82%D1%8C%D0%B8".into(),
+            ),
         ] {
             assert!(known_site(&target), "{target}");
             assert!(launch_matches(request, &target), "{request} {target}");
