@@ -76,7 +76,7 @@ fn app_config() -> ClientConfig {
     let mut cfg = ClientConfig::new("heffy-windows/0.2");
     cfg.confirm = ConfirmPolicy::Ask;
     cfg.confirm_countdown = 8.0;
-    cfg.extra_capabilities = vec![CAP_LIVE.into(), CAP_VOICE_OUT.into()];
+    cfg.extra_capabilities = vec![CAP_LIVE.into(), CAP_VOICE_OUT.into(), CAP_WAKE.into()];
     cfg
 }
 
@@ -168,7 +168,10 @@ fn session_create_carries_the_app_capabilities_and_the_owner_proof() {
     let created = c.start(Duration::from_secs(1)).unwrap();
     assert_eq!((created.voice_local, created.routines), (Some(true), Some(true)));
     let create = brain.expect("session.create");
-    assert_eq!(create["capabilities"], json!(["ax.query", "live", "voice.out"]));
+    assert_eq!(
+        create["capabilities"],
+        json!(["ax.query", "live", "voice.out", "wake", "wake.talk"])
+    );
     assert_eq!(create["confirmations"], json!(true));
     assert_eq!(create["owner_nonce"], json!("a".repeat(32)));
     assert_eq!(create["owner_proof"], json!("1".repeat(64)));
@@ -489,6 +492,7 @@ fn wake_events_count_only_while_the_client_listens_for_the_name() {
     let start = WakeStart {
         words: vec!["Heffy".into()],
         sensitivity: Some(WakeSensitivity::Normal),
+        talk_idle_s: None,
     };
     c.start_wake(&start).unwrap();
     brain.expect("wake.start");
@@ -549,6 +553,65 @@ fn wake_events_count_only_while_the_client_listens_for_the_name() {
     assert!(!c.take_wake_request());
 }
 
+/// Follows are accepted only while talk.state is open, with a separate rate.
+#[test]
+fn follows_count_only_in_an_open_conversation_and_have_their_own_rate() {
+    let (mut c, mut brain, events) = app_session(app_config());
+    let state = json!({"open":true,"idle_s":30,"left_s":30,"reason":"opened"});
+    brain.say("talk.state", state.clone());
+    c.pump(T).unwrap();
+    assert!(take(&events).is_empty());
+    c.start_wake(&WakeStart {
+        words: vec!["Heffy".into()],
+        sensitivity: None,
+        talk_idle_s: Some(30),
+    })
+    .unwrap();
+    brain.expect("wake.start");
+    brain.say("wake.state", json!({"on":true,"word":"Heffy"}));
+    c.pump(T).unwrap();
+    take(&events);
+    let follow = json!({"word":"Heffy","at":1.0,"follow":true});
+    brain.say("wake.detected", follow.clone());
+    c.pump(T).unwrap();
+    brain.say("wake.ended", json!({"heard":true}));
+    c.pump(T).unwrap();
+    assert!(wakes(&events).is_empty());
+    assert!(!c.take_wake_request());
+    brain.say("talk.state", state);
+    c.pump(T).unwrap();
+    assert!(matches!(&take(&events)[..], [SessionEvent::TalkState(t)] if t.open));
+    let started = Instant::now();
+    for _ in 0..5 {
+        brain.say("wake.detected", follow.clone());
+        c.pump(T).unwrap();
+        brain.say("wake.ended", json!({"heard":true}));
+        c.pump(T).unwrap();
+        assert!(
+            matches!(&wakes(&events)[..], [SessionEvent::WakeDetected(d), SessionEvent::WakeEnded(e)] if d.follow && e.heard)
+        );
+        assert!(c.take_wake_request());
+    }
+    assert!(started.elapsed() < Duration::from_secs(2));
+    brain.say("wake.detected", detected());
+    c.pump(T).unwrap();
+    brain.say("wake.ended", json!({"heard":false}));
+    c.pump(T).unwrap();
+    assert!(matches!(&wakes(&events)[..], [SessionEvent::WakeDetected(d), SessionEvent::WakeEnded(_)] if !d.follow));
+    brain.say(
+        "talk.state",
+        json!({"open":false,"idle_s":30,"left_s":0,"reason":"silence"}),
+    );
+    c.pump(T).unwrap();
+    assert!(matches!(&take(&events)[..], [SessionEvent::TalkState(t)] if !t.open));
+    brain.say("wake.detected", follow);
+    c.pump(T).unwrap();
+    brain.say("wake.ended", json!({"heard":true}));
+    c.pump(T).unwrap();
+    assert!(wakes(&events).is_empty());
+    assert!(!c.take_wake_request());
+}
+
 /// S20: a brain that does not say it listens for a name (an older or a
 /// hand-started one) never gets wake.start, so never a wake stream.
 #[test]
@@ -562,6 +625,7 @@ fn a_brain_without_the_wake_capability_never_gets_wake_start() {
     let start = WakeStart {
         words: vec!["Heffy".into()],
         sensitivity: Some(WakeSensitivity::Normal),
+        talk_idle_s: None,
     };
     assert!(c.start_wake(&start).unwrap_err().contains("does not listen for a name"));
     assert!(brain.idle(), "nothing sent");
@@ -967,6 +1031,7 @@ fn the_driver_runs_a_request_asks_and_reconnects() {
     let mut brain = Brain(brains.recv_timeout(T).unwrap());
     let create = brain.expect("session.create");
     assert_eq!(create["owner_nonce"], json!(format!("{:0>32}", 1)));
+    assert!(create["capabilities"].as_array().unwrap().contains(&json!("wake.talk")));
     brain.say(
         "session.created",
         json!({"session": "s_1", "brain": "heffy/0.2", "owner_proof": "2".repeat(64), "wake": true}),
@@ -984,10 +1049,11 @@ fn the_driver_runs_a_request_asks_and_reconnects() {
     h.send(Inbound::WakeStart {
         words: vec!["Heffy".into()],
         sensitivity: WakeSensitivity::High,
+        talk_idle_s: Some(30),
     });
     assert_eq!(
         brain.expect("wake.start"),
-        json!({"words": ["Heffy"], "sensitivity": "high"})
+        json!({"words": ["Heffy"], "sensitivity": "high", "talk_idle_s": 30})
     );
     brain.say(
         "wake.state",
@@ -1007,9 +1073,9 @@ fn the_driver_runs_a_request_asks_and_reconnects() {
     // Only the controller can confirm the microphone was open and unmuted.
     assert!(brain.idle());
     h.send(Inbound::WakeSound(Sound::Playing));
+    brain.expect("wake.sound");
     assert_eq!(brain.expect("media")["kind"], json!(1));
     brain.expect("media.frame.meta");
-    brain.expect("wake.sound");
     h.send(Inbound::Ask {
         text: "show me a dry run".into(),
         replay: false,
@@ -1105,6 +1171,7 @@ fn the_driver_runs_a_request_asks_and_reconnects() {
     h.send(Inbound::WakeStart {
         words: vec!["Heffy".into()],
         sensitivity: WakeSensitivity::High,
+        talk_idle_s: None,
     });
     assert_eq!(
         brain.until("wake.start"),
@@ -1612,6 +1679,7 @@ fn held_wake_driver(held: i32) -> (heffy_client_core::driver::SessionHandle, Bra
     h.send(Inbound::WakeStart {
         words: vec!["Heffy".into()],
         sensitivity: WakeSensitivity::Normal,
+        talk_idle_s: None,
     });
     brain.until("wake.start");
     brain.say("wake.state", json!({"on": true, "word": "Heffy"}));
@@ -1723,12 +1791,33 @@ fn kinds(seen: &[(String, Value)]) -> Vec<&str> {
     seen.iter().map(|(k, _)| k.as_str()).collect()
 }
 
+#[test]
+fn a_finished_command_batch_gets_two_frames_without_waiting_for_a_tick() {
+    let (h, mut brain) = held_driver(0);
+    h.send(Inbound::Ask {
+        text: "click here".into(),
+        replay: false,
+    });
+    brain.until("input.text.append");
+    brain.say(
+        "computer.commands",
+        json!({"cmds":[{"cmd_id":"c1","line":"click 640 360","frame_seq":1,"mode":"dry-run"}]}),
+    );
+    let result = brain.until("computer.command.results");
+    assert_eq!(result["results"][0]["ok"], true);
+    let start = Instant::now();
+    for _ in 0..2 {
+        let seen = sent_within(&mut brain, Duration::from_millis(800), "media.frame.meta");
+        assert_eq!(kinds(&seen), ["media", "media.frame.meta"], "{seen:?}");
+    }
+    assert!(start.elapsed() < Duration::from_secs(1));
+    h.shutdown();
+}
+
 /// N1 for a request heard after the name: the brain already has the
 /// request, so the client cannot leave it unsent; it never lets it start on
-/// an old frame instead. Without a frame taken after the name, the client's
-/// sound report goes as "unknown" (the brain asks "Heard: ..." first) and a
-/// yes goes as no, each with the reason; with the person's stop in place,
-/// the frame is taken when the app resumes for the request.
+/// an old frame instead. The sound verdict is sent before capturing, even
+/// when frames are held. A yes without a frame still goes as no.
 #[test]
 fn a_request_after_the_name_never_starts_on_an_old_frame() {
     let (h, mut brain, held) = held_wake_driver(i32::MAX);
@@ -1743,16 +1832,9 @@ fn a_request_after_the_name_never_starts_on_an_old_frame() {
     assert_eq!(kinds(&seen), ["wake.sound"], "no frame went out: {seen:?}");
     assert_eq!(
         seen[0].1,
-        json!({"sound": "unknown"}),
-        "asked first, not started hands-free"
+        json!({"sound": "silent"}),
+        "capture failure does not change the sound verdict"
     );
-    let SessionEvent::Error { message, .. } = wait_for(
-        &h.rx,
-        |e| matches!(e, SessionEvent::Error { code, .. } if code == "no_frame"),
-    ) else {
-        unreachable!()
-    };
-    assert!(message.contains("asks"), "{message}");
     // The question; a yes while there is still no frame is a no.
     brain.say(
         "confirm.request",
@@ -1784,13 +1866,11 @@ fn a_request_after_the_name_never_starts_on_an_old_frame() {
         matches!(e, SessionEvent::WakeEnded(WakeEnded { heard: true }))
     });
     h.send(Inbound::WakeSound(Sound::Silent));
-    let seen = sent_within(&mut brain, Duration::from_secs(5), "wake.sound");
-    assert_eq!(kinds(&seen), ["media", "media.frame.meta", "wake.sound"], "{seen:?}");
-    assert_eq!(seen[2].1, json!({"sound": "silent"}));
+    let seen = sent_within(&mut brain, Duration::from_secs(5), "media.frame.meta");
+    assert_eq!(kinds(&seen), ["wake.sound", "media", "media.frame.meta"], "{seen:?}");
+    assert_eq!(seen[0].1, json!({"sound": "silent"}));
 
-    // After the person's stop no frame is taken for it (a stopped client
-    // takes none); the app's resume for the request takes it, before the
-    // sound report.
+    // Any reported sound resumes the client, then gets a fresh frame.
     h.send(Inbound::Stop);
     std::thread::sleep(Duration::from_millis(1100));
     brain.say("wake.detected", json!({"word": "Heffy", "at": 17.0}));
@@ -1798,17 +1878,19 @@ fn a_request_after_the_name_never_starts_on_an_old_frame() {
     wait_for(&h.rx, |e| {
         matches!(e, SessionEvent::WakeEnded(WakeEnded { heard: true }))
     });
-    h.send(Inbound::WakeSound(Sound::Silent));
-    let seen = sent_within(&mut brain, Duration::from_secs(5), "wake.sound");
+    h.send(Inbound::WakeSound(Sound::Playing));
+    let seen = sent_within(&mut brain, Duration::from_secs(5), "media.frame.meta");
     let at = seen
         .iter()
         .position(|(k, _)| k == "wake.sound")
         .expect("the sound report");
     assert!(
-        seen[..at].iter().any(|(k, d)| k == "media" && d["kind"] == json!(1)),
+        seen[at + 1..]
+            .iter()
+            .any(|(k, d)| k == "media" && d["kind"] == json!(1)),
         "{seen:?}"
     );
-    assert_eq!(seen[at].1, json!({"sound": "silent"}));
+    assert_eq!(seen[at].1, json!({"sound": "playing"}));
     h.shutdown();
 }
 
@@ -1949,6 +2031,7 @@ fn a_wake_request_ends_with_the_connection_and_leaves_the_talk_key_free() {
     h.send(Inbound::WakeStart {
         words: vec!["Heffy".into()],
         sensitivity: WakeSensitivity::Normal,
+        talk_idle_s: None,
     });
     first.until("wake.start");
     first.say("wake.state", json!({"on": true, "word": "Heffy"}));

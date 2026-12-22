@@ -28,6 +28,10 @@ pub const MAX_LAUNCH_NAME: usize = 60;
 /// no trailing slash, path, port, query or user info.
 const PINTEREST_URL: &str = "https://www.pinterest.com";
 
+pub fn known_site(url: &str) -> bool {
+    url == PINTEREST_URL
+}
+
 /// What an `open` line opened, as `observed.open` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenKind {

@@ -72,7 +72,7 @@ fn same_events_media_header_and_modes() {
     // separate branches included (wake: S20, ax.at: S12, open).
     for cap in CAPABILITIES
         .into_iter()
-        .chain([CAP_LIVE, CAP_VOICE_OUT, CAP_OPEN, CAP_WAKE, CAP_AX_AT])
+        .chain([CAP_LIVE, CAP_VOICE_OUT, CAP_OPEN, CAP_WAKE, CAP_WAKE_TALK, CAP_AX_AT])
     {
         assert!(s["x-capabilities"].as_array().unwrap().contains(&json!(cap)), "{cap}");
     }
@@ -115,6 +115,7 @@ fn client_payloads_fit_the_spec() {
         &WakeStart {
             words: vec!["Heffy".into()],
             sensitivity: Some(WakeSensitivity::Low),
+            talk_idle_s: Some(30),
         },
     );
     keys_fit(

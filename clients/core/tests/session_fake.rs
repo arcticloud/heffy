@@ -1808,6 +1808,7 @@ fn wake_live_and_follow_up_audio_get_no_hold_authority() {
     c.start_wake(&WakeStart {
         words: vec!["Heffy".into()],
         sensitivity: None,
+        talk_idle_s: None,
     })
     .unwrap();
     brain.expect(ev::WAKE_START);
@@ -1839,12 +1840,13 @@ fn wake_live_and_follow_up_audio_get_no_hold_authority() {
 }
 
 #[test]
-fn a_wake_launch_during_playback_still_needs_a_physical_yes() {
+fn a_wake_app_launch_during_playback_is_direct() {
     use heffy_client_core::protocol::WakeStart;
     let (mut c, mut brain, h, _, _) = launch_session(true);
     c.start_wake(&WakeStart {
         words: vec!["Heffy".into()],
         sensitivity: None,
+        talk_idle_s: Some(30),
     })
     .unwrap();
     brain.expect(ev::WAKE_START);
@@ -1858,21 +1860,131 @@ fn a_wake_launch_during_playback_still_needs_a_physical_yes() {
     c.send_wake_sound(heffy_client_core::protocol::Sound::Playing).unwrap();
     brain.expect(ev::WAKE_SOUND);
     task(&mut brain, &mut c, "t1", "active", "wake", "builtin");
+    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], true);
     assert_eq!(
         command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"],
         false
     );
+    // The follow command gets its own grant, even without a new name.
+    task(&mut brain, &mut c, "t1", "done", "wake", "builtin");
     brain.say(
-        "confirm.request",
-        json!({"confirm_id":"heard", "summary":"Heard: open Microsoft Edge", "wake":true, "countdown_s":30}),
+        "talk.state",
+        json!({"open":true,"idle_s":30,"left_s":30,"reason":"opened"}),
+    );
+    c.pump(T).unwrap();
+    brain.say("wake.detected", json!({"word":"Heffy","at":1.1,"follow":true}));
+    c.pump(T).unwrap();
+    brain.say("wake.ended", json!({"heard":true}));
+    c.pump(T).unwrap();
+    assert!(c.take_wake_request());
+    c.send_wake_sound(heffy_client_core::protocol::Sound::Playing).unwrap();
+    brain.expect(ev::WAKE_SOUND);
+    task(&mut brain, &mut c, "t2", "active", "wake", "builtin");
+    assert_eq!(command(&mut brain, &mut c, launch_cmd("Notepad"))[0]["ok"], false);
+    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], true);
+    assert_eq!(h.opened.borrow().len(), 2);
+}
+
+#[test]
+fn a_wake_launch_of_an_unknown_address_during_playback_needs_approval() {
+    use heffy_client_core::protocol::{Sound, WakeStart};
+    let (mut c, mut brain, h, _, _) = launch_session(true);
+    c.start_wake(&WakeStart {
+        words: vec!["Heffy".into()],
+        sensitivity: None,
+        talk_idle_s: Some(30),
+    })
+    .unwrap();
+    brain.expect(ev::WAKE_START);
+    brain.say(ev::WAKE_STATE, json!({"on":true,"word":"Heffy"}));
+    c.pump(T).unwrap();
+    brain.say(
+        ev::TALK_STATE,
+        json!({"open":true,"idle_s":30,"left_s":30,"reason":"opened"}),
+    );
+    c.pump(T).unwrap();
+    for (i, sound) in [Sound::Playing, Sound::Unknown, Sound::Silent].into_iter().enumerate() {
+        brain.say(ev::WAKE_DETECTED, json!({"word":"Heffy","at":i,"follow":true}));
+        c.pump(T).unwrap();
+        brain.say(ev::WAKE_ENDED, json!({"heard":true}));
+        c.pump(T).unwrap();
+        assert!(c.take_wake_request());
+        c.send_wake_sound(sound).unwrap();
+        brain.expect(ev::WAKE_SOUND);
+        open_task(
+            &mut brain,
+            &mut c,
+            "t1",
+            "active",
+            "wake",
+            "builtin",
+            "open https://example.com",
+        );
+        assert_eq!(
+            command(&mut brain, &mut c, launch_cmd("https://example.com"))[0]["ok"],
+            sound == Sound::Silent
+        );
+        open_task(
+            &mut brain,
+            &mut c,
+            "t1",
+            "done",
+            "wake",
+            "builtin",
+            "open https://example.com",
+        );
+    }
+    assert_eq!(h.opened.borrow().len(), 1);
+    brain.say(ev::WAKE_DETECTED, json!({"word":"Heffy","at":4,"follow":true}));
+    c.pump(T).unwrap();
+    brain.say(ev::WAKE_ENDED, json!({"heard":true}));
+    c.pump(T).unwrap();
+    assert!(c.take_wake_request());
+    c.send_wake_sound(Sound::Playing).unwrap();
+    brain.expect(ev::WAKE_SOUND);
+    brain.say(
+        ev::CONFIRM_REQUEST,
+        json!({"confirm_id":"heard", "summary":"Heard: open https://example.com", "wake":true, "countdown_s":30}),
     );
     c.pump(T).unwrap();
     assert!(c.answer_confirm("heard", true).unwrap());
     assert_eq!(brain.expect(ev::CONFIRM_REPLY)["approved"], true);
-    task(&mut brain, &mut c, "t2", "active", "wake", "builtin");
-    assert_eq!(command(&mut brain, &mut c, launch_cmd("Notepad"))[0]["ok"], false);
-    assert_eq!(command(&mut brain, &mut c, launch_cmd("Microsoft Edge"))[0]["ok"], true);
-    assert_eq!(h.opened.borrow().len(), 1);
+    open_task(
+        &mut brain,
+        &mut c,
+        "t2",
+        "active",
+        "wake",
+        "builtin",
+        "open https://example.com",
+    );
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("https://example.com"))[0]["ok"],
+        true
+    );
+    assert_eq!(h.opened.borrow().len(), 2);
+    open_task(
+        &mut brain,
+        &mut c,
+        "t2",
+        "done",
+        "wake",
+        "builtin",
+        "open https://example.com",
+    );
+    brain.say(ev::WAKE_DETECTED, json!({"word":"Heffy","at":5,"follow":true}));
+    c.pump(T).unwrap();
+    brain.say(ev::WAKE_ENDED, json!({"heard":true}));
+    c.pump(T).unwrap();
+    assert!(c.take_wake_request());
+    c.send_wake_sound(Sound::Playing).unwrap();
+    brain.expect(ev::WAKE_SOUND);
+    open_task(&mut brain, &mut c, "t3", "active", "wake", "builtin", "open Pinterest");
+    assert_eq!(
+        command(&mut brain, &mut c, launch_cmd("https://www.pinterest.com"))[0]["ok"],
+        true
+    );
+    assert_eq!(h.opened.borrow().len(), 3);
 }
 
 #[test]
@@ -1882,6 +1994,7 @@ fn a_spoken_yes_to_a_wake_launch_grants_the_same_one_use_launch() {
     c.start_wake(&WakeStart {
         words: vec!["Хеффи".into()],
         sensitivity: None,
+        talk_idle_s: None,
     })
     .unwrap();
     brain.expect(ev::WAKE_START);
@@ -1924,6 +2037,7 @@ fn a_wake_launch_on_a_silent_pc_consumes_its_authority_once() {
     c.start_wake(&WakeStart {
         words: vec!["Heffy".into()],
         sensitivity: None,
+        talk_idle_s: None,
     })
     .unwrap();
     brain.expect(ev::WAKE_START);
