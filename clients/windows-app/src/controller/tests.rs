@@ -3132,10 +3132,11 @@ fn the_conversation_closing_message_says_the_configured_name() {
         ("open Notepad", "Stopped listening. Say Jarvis."),
         ("открой блокнот", "Больше не слушаю. Скажите «Jarvis»."),
     ] {
-        let mut h = Harness::listening_for_name(Settings {
-            wake_word: "Jarvis".into(),
-            ..wake_on()
-        });
+        let mut h = Harness::listening_for_name(wake_on());
+        let mut settings = h.ctl.settings().clone();
+        settings.wake_word = "Jarvis".into();
+        h.act(UiAction::SaveSettings { settings });
+        h.sent();
         h.brain_listens("Jarvis");
         h.event(talk_state(true, 30.0, "opened"));
         h.event(task(1, "active", request));
@@ -7115,7 +7116,11 @@ fn a_normal_spoken_open_cues_the_companion_without_a_question() {
 
 #[test]
 fn the_companion_acts_without_a_point_and_returns_on_stop_or_error() {
-    let mut h = Harness::connected(accepted());
+    let mut h = Harness::connected(Settings {
+        mode: "drive".into(),
+        drive_consent: true,
+        ..accepted()
+    });
     h.event(task(1, "active", "Edit a note"));
     for line in ["press tab", "hold shift", "type \"text\"", "insert", "scroll down"] {
         h.event(command(line, line));
