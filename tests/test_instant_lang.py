@@ -48,7 +48,12 @@ def _cases(which):
 @pytest.mark.parametrize(("code", "row"), list(_cases("yes")))
 def test_a_whole_phrase_is_the_command(code, row):
     text, expected = row
-    assert said(text) == expected, text
+    if expected.startswith("open:https://"):
+        assert instant.match(text, platform="windows", app="chrome.exe") == instant.Intent(
+            "open", text=expected.removeprefix("open:"), lang=code
+        ), text
+    else:
+        assert said(text) == expected, text
 
 
 @pytest.mark.parametrize(("code", "text"), list(_cases("no")))
