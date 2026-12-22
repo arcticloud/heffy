@@ -14,7 +14,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "bench_talk.py"
-pytestmark = pytest.mark.skipif(not SCRIPT.exists(), reason="needs scripts/bench_talk.py")
 
 
 @pytest.fixture(scope="module")
