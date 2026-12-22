@@ -65,9 +65,10 @@ task add "..." | task activate ID | task done ID
 done "summary"            (the whole task is complete)
 {draw}
 How to work:
-- Start with the single most useful command immediately; speed matters.
-- Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
-- End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
+- Start with the most useful command immediately; speed matters.
+- Put all steps you are confident about in one turn (at most 6).
+- Stop for a fresh screenshot when the next step depends on the changed screen.
+- If the task is clear enough to start, start without asking for clarification.
 {shortcuts}
 - Click the center of targets. Never guess coordinates outside the screenshot.
 {draw_in_app}
@@ -130,6 +131,11 @@ SYSTEM_PROMPT = _platform_prompt()
 _MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps."""
 _MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: system-wide shortcuts do not reach the app you are working in.
 - Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
+_OPEN_SEARCH_RULE = (
+    "\n- To search a site, open its results address directly instead of clicking the search box: "
+    'open "https://www.youtube.com/results?search_query=lofi+music", open "https://www.google.com/search?q=...". '
+    "If the request ends there, write done in the same turn. Do not wait or inspect after an open just to look."
+)
 OPEN_COMMAND_LINE = (
     'open "https://example.com" or open "mailto:user@example.com" (draft only, never sends; encode spaces as %20)\n'
     'open "Name"               (open an app or folder, or switch to an app: open "Safari")\n'
@@ -312,12 +318,14 @@ def system_prompt(
     platform = resolve_platform(platform)
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
     if app_client and not guide and platform == "macos":
-        prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
+        prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES + _OPEN_SEARCH_RULE).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
         )
     elif app_client and client_open and not guide and platform in _OPEN_LINES:
         start, lines = _OPEN_LINES[platform]
-        prompt = prompt.replace(start, lines).replace("wait MS ", CLIENT_OPEN_COMMAND_LINE + "wait MS ", 1)
+        prompt = prompt.replace(start, lines + _OPEN_SEARCH_RULE).replace(
+            "wait MS ", CLIENT_OPEN_COMMAND_LINE + "wait MS ", 1
+        )
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
     if space == "norm1000":
