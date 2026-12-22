@@ -2420,7 +2420,7 @@ fn a_system_line_needs_the_persons_own_builtin_task_and_runs_once() {
 #[test]
 fn a_task_understood_from_the_persons_own_words_gets_the_same_one_line() {
     let (mut c, mut brain, h, _) = system_session(Mode::Background, Some(Ok(())));
-    let mut run = |c: &mut Client<MemTransport>, brain: &mut Brain, id: &str, line: &str, task: u32| {
+    let run = |c: &mut Client<MemTransport>, brain: &mut Brain, id: &str, line: &str, task: u32| {
         command(brain, c, system_cmd(id, line, Some(task), "background"))[0]["error"].clone()
     };
     let refused = json!("system_refused");
