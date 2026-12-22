@@ -103,7 +103,9 @@ def test_a_remote_endpoint_set_only_in_the_brains_toml_is_disclosed(isolated):
 
     ev = asyncio.run(created())
     assert ev["data"]["recipients"] == ["the Ollama server at gpu-box.lan"]
-    spec = json.loads((Path(__file__).resolve().parents[1] / "protocol" / "heffy-protocol.v1.json").read_text())
+    spec = json.loads(
+        (Path(__file__).resolve().parents[1] / "protocol" / "heffy-protocol.v1.json").read_text(encoding="utf-8")
+    )
     from jsonschema import Draft202012Validator
 
     assert not list(Draft202012Validator(spec).iter_errors(ev)), ev

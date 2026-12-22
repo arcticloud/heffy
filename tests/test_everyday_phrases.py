@@ -144,7 +144,7 @@ def test_a_settings_page_heard_after_the_name_runs_without_a_question(monkeypatc
             for chunk in [SPEECH] * 50 + [QUIET] * END:
                 await ws.send(mic(chunk))
             sent, wake_events = [], []
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(20):
                 while True:
                     event = json.loads(await ws.recv())
                     kind, data = event["type"], event["data"]

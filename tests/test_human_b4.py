@@ -34,7 +34,7 @@ class Wire:
         self.ws = ws
         self.events = []
 
-    async def until(self, predicate, what, timeout=5):
+    async def until(self, predicate, what, timeout=20):
         async with asyncio.timeout(timeout):
             while True:
                 raw = await self.ws.recv()

@@ -8,6 +8,7 @@ and Linux: help wanted) on the public repo. Fix the cause, then delete the line.
 
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
@@ -96,6 +97,20 @@ def _acting_lock_per_test(tmp_path_factory: pytest.TempPathFactory, monkeypatch:
     monkeypatch.setattr(acting, "lock_path", lambda: path)
     monkeypatch.setattr(acting, "legacy_lock_path", lambda: legacy)
     monkeypatch.setattr(home, "migrate_legacy", lambda home=None: [])
+
+
+@pytest.fixture(autouse=True)
+def _github_runner_counts_as_a_normal_user(monkeypatch: pytest.MonkeyPatch):
+    """GitHub's Windows runners are administrators, and Heffy refuses to start
+    as one (home.require_normal_user). There, and only there, the tests answer
+    "not elevated"; the tests of the refusal itself set their own answer. On a
+    developer's PC the real check stays: an elevated run would leave
+    administrator-owned files in the profile."""
+    if sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    from heffy import _win32
+
+    monkeypatch.setattr(_win32, "process_elevated", lambda: False)
 
 
 @pytest.fixture(autouse=True)

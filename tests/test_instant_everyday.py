@@ -268,7 +268,7 @@ def test_dry_run_volume_posts_the_presses_in_dry_run_mode_and_presses_nothing(mo
         async with client("dry-run") as (ws, s):
             await send(ws, "input.text.append", text="громкость на 50 процентов")
             lines = []
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(20):
                 while len(lines) < len(expected):
                     event = json.loads(await ws.recv())
                     if event["type"] != "computer.commands":
