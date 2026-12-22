@@ -1407,7 +1407,7 @@
         row,
         draw(v, message) {
           show(row, !!(v.background_hint && v.background_hint.startsWith(kind + '/')));
-          const ru = /^ru(?:[-_]|$)/i.test(v.settings.voice_language) || /[А-Яа-яЁё]/.test(message || '');
+          const ru = LX.lang !== 'ru' && (/^ru(?:[-_]|$)/i.test(v.settings.voice_language) || /[А-Яа-яЁё]/.test(message || ''));
           setText(enable, kind === 'confirm'
             ? (ru ? 'Включить' : 'Turn it on')
             : (ru ? 'Делать по-настоящему' : 'Do it for real'));
@@ -1971,7 +1971,7 @@
       fig.set(s.companion);
       show(fig.el, s.show_buddy !== false);
       const p = providerOf(s.provider || '');
-      setText(whoLine, !s.provider ? 'No brain connected' : p.vendor === PC ? (isConnected(v) ? 'Runs on this PC' : 'On this PC, not running') : isConnected(v) ? 'Connected to ' + vendorName(p.vendor) : vendorName(p.vendor) + ', not connected');
+      setText(whoLine, !s.provider ? 'No brain connected' : p.vendor === PC ? (isConnected(v) ? 'Runs on this PC' : 'On this PC, not running') : isConnected(v) ? LX.f('Connected to {0}', LX.tr(vendorName(p.vendor))) : LX.f('{0}, not connected', LX.tr(vendorName(p.vendor))));
     });
     const side = h('nav', { class: 'side', 'aria-label': 'Settings' }, h('div', { class: 's-who' }, whoArt, h('div', { style: { 'min-width': '0' } }, h('b', null, 'Heffy'), whoLine)));
     const navs = {};
@@ -2046,7 +2046,7 @@
       sendLine);
 
     const cd = h('span');
-    on(() => setText(cd, Math.round(S().countdown) + ' s'));
+    on(() => setText(cd, LX.f('{0} s', Math.round(S().countdown))));
     const step = (d) => save({ countdown: Math.min(15, Math.max(1, Math.round(S().countdown) + d)) });
     const safety = group('Safety',
       toggleRow('Ask before sending, deleting, paying or entering a password', 'Everything else runs without asking. Off: Heffy never asks.', 'confirm_risky', null, 'shield'),
@@ -2091,7 +2091,7 @@
       const st = v.brain.state;
       const ok = isConnected(v) && !v.brain_unverified;
       provVal.replaceChildren(h('span', { class: 'dot', style: { background: ok ? 'var(--ok-dot)' : st === 'starting' ? '#e8a800' : 'var(--bad)' } }),
-        !s.provider ? 'Not connected' : vendorName(p.vendor));
+        LX.tr(!s.provider ? 'Not connected' : vendorName(p.vendor)));
       setText(brainSays, thinksWith(s, m, nm));
     });
     const brainRow = row('Brain', h('span', null, brainSays, ' It plans every step, and it must read images, because it sees your screen.'),
@@ -2240,7 +2240,8 @@
         ? 'Some of the model\u2019s files are missing or were changed, so Heffy cannot use it. Repair downloads what is missing, checks it and starts it again.'
         : o.active
         ? 'Heffy reads your screen, hears you and checks risky steps right here. Nothing leaves this computer, so Live mode and cloud speech are off.'
-        : 'Heffy downloads two models' + (o.total_mb ? ', ' + sizeText(o.total_mb) + ' in all' : '') + ': one reads the screen, the other hears you. After that nothing leaves this computer, and Heffy works with the internet off.');
+        : o.total_mb ? LX.f('Heffy downloads two models, {0} in all: one reads the screen, the other hears you. After that nothing leaves this computer, and Heffy works with the internet off.', sizeText(o.total_mb))
+        : 'Heffy downloads two models: one reads the screen, the other hears you. After that nothing leaves this computer, and Heffy works with the internet off.');
       const sig = JSON.stringify([inUse, act && act.t, act && !!act.off]);
       if (ctl.dataset.sig !== sig) {
         ctl.dataset.sig = sig;
@@ -2274,7 +2275,7 @@
     const made = {};
     function keyRow(env) {
       const p = PROVIDERS.find((x) => x.key === env);
-      const input = h('input', { class: 'field mono', type: 'password', placeholder: 'Paste the key', autocomplete: 'off', spellcheck: 'false', 'aria-label': (KEY_NAMES[env] || env) + ' key', style: { width: '220px' } });
+      const input = h('input', { class: 'field mono', type: 'password', placeholder: 'Paste the key', autocomplete: 'off', spellcheck: 'false', 'aria-label': LX.f('{0} key', LX.tr(KEY_NAMES[env] || env)), style: { width: '220px' } });
       const saveKey = () => {
         const value = input.value.trim();
         if (!value) return;
