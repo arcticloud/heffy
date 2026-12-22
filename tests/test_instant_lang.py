@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from heffy import instant, instant_lang
+from heffy import instant, instant_grammar, instant_lang
 from heffy.audio import utterance
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -109,6 +109,10 @@ def test_no_phrase_is_a_stop_word():
         lang = instant_lang.load(code)
         for phrase in lang.table:
             assert not utterance.is_stop(phrase), (code, phrase)
+        for templates in lang.everyday.values():
+            for template in templates:
+                for phrase in instant_lang.expand(template):
+                    assert not utterance.is_stop(phrase), (code, phrase)
 
 
 def test_two_languages_never_give_one_phrase_two_meanings():
@@ -119,6 +123,14 @@ def test_two_languages_never_give_one_phrase_two_meanings():
             if key in seen and seen[key][1] != command:
                 pytest.fail(f"{key!r}: {seen[key]} vs {(code, command)}")
             seen.setdefault(key, (code, command))
+    for (code, key), row in instant_grammar._load()[1].items():
+        # The English and Russian grammar keeps its existing phrases.
+        if code in ("en", "ru"):
+            continue
+        command = "find" if row["id"] == "find_on_page" else row["id"]
+        if key in seen and seen[key][1] != command:
+            pytest.fail(f"{key!r}: {seen[key]} vs {(code, command)}")
+        seen.setdefault(key, (code, command))
 
 
 def test_again_needs_a_scroll_just_before():

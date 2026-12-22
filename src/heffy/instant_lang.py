@@ -6,6 +6,7 @@ English phrases added later: help, screenshot, label, routines) lives in
 code. A file holds:
 
     commands  {name: [template, ...]}   whole utterances, e.g. "scroll_down"
+    everyday  {row id: [template, ...]}   shortcuts from instant_grammar.json
     args      {name: [template, ...]}   one slot {x}: open, label, type, press, run
     polite    {"lead": [...], "trail": [...]}   words dropped at either end
     tasky     words that make an `open` name a task for the model
@@ -32,6 +33,7 @@ import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import resources
+from itertools import groupby
 
 # Checked in this order; the first language with the phrase wins (a phrase
 # two languages share must mean the same command: test_instant_lang).
@@ -114,8 +116,10 @@ class Lang:
     help: tuple
     text: dict
     with_words: tuple  # folded: "run search with tickets" (a routine's blank)
+    everyday: dict  # shortcut row id -> tuple of templates
 
 
+@lru_cache(maxsize=2048)
 def _fold_char(ch: str, fold: str) -> str:
     t = ch.casefold()
     if fold == "ru":
@@ -190,8 +194,10 @@ def _parse(template: str) -> list:
             elif c in ")]|":
                 raise ValueError(f"stray {c} in {template!r}")
             else:
-                items.append(c)
-                pos += 1
+                start = pos
+                while pos < len(template) and template[pos] not in "([{)]|":
+                    pos += 1
+                items.append(template[start:pos])
         return items
 
     tokens = seq("")
@@ -222,8 +228,12 @@ def expand(template: str) -> list[str]:
     return go(_parse(template))
 
 
+@lru_cache(maxsize=8192)
 def _key(phrase: str, how: str, spaces: bool) -> str:
-    return fold(phrase, how=how, spaces=spaces)[0]
+    folded = "".join(_fold_char("'" if ch in "\u2019\u02bc`" else ch, how) for ch in phrase)
+    if spaces:
+        return " ".join(folded.replace("'", "' ").split())
+    return "".join(folded.split())
 
 
 def _slot_regex(phrases: list[str], how: str, spaces: bool) -> re.Pattern:
@@ -237,9 +247,13 @@ def _slot_regex(phrases: list[str], how: str, spaces: bool) -> re.Pattern:
         b, a = _key(before, how, spaces), _key(after, how, spaces)
         left = re.escape(b) + (" " if spaces and before.endswith(" ") else "") if b else ""
         right = (" " if spaces and after.startswith(" ") else "") + re.escape(a) if a else ""
-        alts.append(f"{left}(?P<x>.+?){right}")
-    # One group name per alternative is not allowed: number them.
-    numbered = [a.replace("(?P<x>", f"(?P<x{i}>") for i, a in enumerate(alts)]
+        alts.append((left, right))
+    # Consecutive alternatives with the same suffix can share a slot group.
+    # Keep their order: a longer prefix may name a different slot.
+    numbered = []
+    for i, (right, group) in enumerate(groupby(dict.fromkeys(alts), key=lambda pair: pair[1])):
+        lefts = "|".join(left for left, _ in group)
+        numbered.append(f"(?:{lefts})(?P<x{i}>.+?){right}")
     return re.compile("^(?:" + "|".join(f"(?:{a})" for a in numbered) + ")$", re.S)
 
 
@@ -294,6 +308,7 @@ def load(code: str) -> Lang:
         help=tuple(data.get("help", [])),
         text=text,
         with_words=words(data.get("with", [])),
+        everyday={key: tuple(templates) for key, templates in data.get("everyday", {}).items()},
     )
 
 
