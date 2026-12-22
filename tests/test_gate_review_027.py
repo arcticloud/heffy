@@ -58,3 +58,30 @@ def test_redo_elsewhere_runs():
     for app in (None, "notepad.exe", "WINWORD.EXE"):
         assert plan(["press control+y"], "redo that", app=app)[0].action == "allow", app
     assert plan(["press control+y"], "redo that", [field("Items View", "explorer.exe", "row")])[0].action == "confirm"
+
+
+@pytest.mark.parametrize(
+    "request_text",
+    ["Find how to close Chrome", "how do I quit this app", "найди, как закрыть Хром", "почему не закрыть окно"],
+)
+def test_asking_about_closing_does_not_close(request_text):
+    assert plan(["press option+f4"], request_text)[0].action == "confirm"
+
+
+@pytest.mark.parametrize(
+    "line,request_text",
+    [
+        ("press option+f4", "Dismiss this window"),
+        ("press control+w", "dismiss this tab"),
+        ("press control+w", "убери вкладку"),
+        ("press option+f4", "убери окно"),
+        ("press option+f4", "как только сможешь, закрой окно"),
+    ],
+)
+def test_an_advertised_close_phrase_runs(line, request_text):
+    v = plan([line], request_text)[0]
+    assert v.action == "allow", v.reason
+
+
+def test_a_close_phrase_allows_only_its_own_keys():
+    assert plan(["press control+q"], "Dismiss this window")[0].action == "confirm"

@@ -1827,6 +1827,12 @@ _SENDS_OR_CHANGES = re.compile(
 _COMPOSER = re.compile(r"\b(?:message|reply|chat|composer|compose|comment)\b|сообщ|ответ|коммент", re.I)
 _SEARCH_NAME = re.compile(r"(?:search|find|поиск|найти|искать)\b")
 _CLOSE_INTENT = re.compile(r"\b(?:close|quit|exit|закр\w*|выйди|заверши\w*)\b", re.I)
+# A question about closing is not an instruction to close.
+_CLOSE_QUESTION = re.compile(
+    r"\b(?:how\s+to|how\s+do\s+i|how\s+can\s+i|ways\s+to|why|как(?!\s+только)|почему|способ\w*)\b"
+    r"[^.!?;]*?\b(?:close|quit|exit|закр\w*|выйти|заверши\w*)\b",
+    re.I,
+)
 _CLOSE_LOSES = re.compile(
     r"without\s+saving|don['’]?t\s+save|do\s+not\s+save|discard|не\s+сохран|без\s+сохран|"
     r"shut\s*down|computer|компьютер",
@@ -3521,12 +3527,20 @@ class SafetyGate:
         """The person's own request asks to close, and this is exactly one of
         the Windows close shortcuts."""
         request = normalize(self.request or "")
+        if keys not in WINDOWS_CLOSE_COMBOS or _CLOSE_QUESTION.search(request):
+            return False
         return (
-            keys in WINDOWS_CLOSE_COMBOS
-            and bool(_CLOSE_INTENT.search(request))
+            (bool(_CLOSE_INTENT.search(request)) or self._grammar_closes(keys))
             and not _CLOSE_LOSES.search(request)
             and self.plain_request()
         )
+
+    def _grammar_closes(self, keys: set[str]) -> bool:
+        """The request is a close phrase of the instant grammar, for these keys."""
+        from .. import instant_grammar  # imports modules that import the gate
+
+        intent = instant_grammar.match(self.request, "windows", "chrome.exe")
+        return intent is not None and intent.rule in ("close_window", "close_tab") and set(intent.keys) == keys
 
     def front_name(self, app: str | None, targets: Sequence[dict], spot: Spot | None) -> str:
         """The app in front as far as the gate knows: the one the brain or
