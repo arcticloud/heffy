@@ -7,6 +7,16 @@
 (() => {
   const PAGE = document.documentElement.dataset.page;
   const WV = window.chrome && window.chrome.webview;
+  // The language layer (ui/i18n.js is inlined before this script). Without it
+  // (the Node tests load this file alone) every text stays English.
+  const LX = typeof I18N !== 'undefined' ? I18N : {
+    lang: 'en', missing: [],
+    tr: (s) => s,
+    f: (s, ...a) => String(s).replace(/\{(\d+)\}/g, (m, i) => (a[+i] === undefined ? m : a[+i])),
+    nodes: (s, slots) => String(s).split(/\{([A-Za-z][\w-]*)\}/).map((p, i) => (i % 2 ? (slots || {})[p] : p)).filter((p) => p !== '' && p != null),
+    raw: (s) => new String(s),
+  };
+  const TRANSLATED_ATTRS = new Set(['title', 'aria-label', 'placeholder', 'alt']);
   // What changes the agent's own safety (settings, keys, mode, the screen
   // sharing consent) goes only from a person's own input event: never from
   // an event a script made (isTrusted false) or from no event at all.
@@ -45,21 +55,21 @@
       for (const [k, v] of Object.entries(props)) {
         if (v == null || v === false) continue;
         if (k === 'class') el.className = v;
-        else if (k === 'text') el.textContent = v;
+        else if (k === 'text') el.textContent = LX.tr(v);
         else if (k === 'style') for (const [p, x] of Object.entries(v)) el.style.setProperty(p, x);
         else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
         else if (k === 'value') el.value = v;
-        else el.setAttribute(k, v === true ? '' : v);
+        else el.setAttribute(k, v === true ? '' : TRANSLATED_ATTRS.has(k) ? LX.tr(v) : v);
       }
     }
     for (const k of kids.flat(Infinity)) {
       if (k == null || k === false) continue;
-      el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+      el.append(k instanceof Node ? k : document.createTextNode(typeof k === 'string' ? LX.tr(k) : String(k)));
     }
     return el;
   }
   const show = (el, yes) => el.classList.toggle('hidden', !yes);
-  const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const setText = (el, t) => { const s = LX.tr(t); if (el.textContent !== s) el.textContent = s; };
 
   const I = {
     gear: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v1.6M8 12.9v1.6M14.5 8h-1.6M3.1 8H1.5M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1M12.6 12.6l-1.1-1.1M4.5 4.5L3.4 3.4" stroke-linecap="round"/><circle cx="8" cy="8" r="4.6"/></svg>',
@@ -545,7 +555,7 @@
     const more = link('Show all steps', () => { full = true; draw(); }, 'quiet kh-more');
     function draw() {
       list.replaceChildren(...k.steps.slice(0, full ? k.steps.length : 2).map((s, i) => h('li', null, h('span', { class: 'n', 'aria-hidden': 'true' }, i + 1 + '.'),
-        h('span', null, i === 0 ? [link([k.open, icon('ext')], () => openUrl(k.page)), ' ' + s] : s))));
+        h('span', null, i === 0 ? [link([k.open, icon('ext')], () => openUrl(k.page)), ' ', LX.tr(s)] : s))));
       show(more, !full);
     }
     draw();
@@ -585,17 +595,29 @@
     const mine = k.prefix && typed && typed.startsWith(k.prefix) ? k.prefix.length : 0;
     if (owner && owner !== vendor && KEY_HINTS[owner].prefix.length > mine) {
       const o = KEY_HINTS[owner];
-      return { text: 'This looks like ' + o.a + ' key, because it starts with “' + o.prefix + '”.', other: owner, then: ' or paste your ' + k.name + ' key.' };
+      return { text: LX.f('This looks like {0} key, because it starts with “{1}”.', LX.tr(o.a), o.prefix), other: owner, then: LX.f(' or paste your {0} key.', k.name) };
     }
-    if (k.prefix && typed && !typed.startsWith(k.prefix)) return { text: k.name + ' keys start with “' + k.prefix + '”, and this one does not. Copy the whole key again, or make a new one with the steps below.' };
-    return { text: k.name + ' did not accept this key. Copy the whole key again, or make a new one with the steps below.' };
+    if (k.prefix && typed && !typed.startsWith(k.prefix)) return { text: LX.f('{0} keys start with “{1}”, and this one does not. Copy the whole key again, or make a new one with the steps below.', k.name, k.prefix) };
+    return { text: LX.f('{0} did not accept this key. Copy the whole key again, or make a new one with the steps below.', k.name) };
   }
   const LANGUAGES = [
     ['auto', 'Detect automatically'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'],
     ['pt', 'Portuguese (Brazil)'], ['ar', 'Arabic'], ['hi', 'Hindi'], ['zh', 'Chinese'], ['ja', 'Japanese'], ['ko', 'Korean'], ['ru', 'Russian'],
   ];
   const CLOUD_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'];
-  const LIVE = [['gemini-live:gemini-4-live', 'Gemini Live'], ['openai-realtime:gpt-realtime', 'OpenAI Realtime']];
+  /* 027-live-picker start */
+  const LIVE = [
+    ['gemini-live:gemini-live-1', 'Gemini Live'],
+    ['gemini-duplex:gemini-live-duplex-1', 'Gemini Live, talks and listens at once'],
+    ['gemini-live:gemini-4-live', 'Gemini Live (older model)'],
+    ['openai-realtime:gpt-realtime', 'OpenAI Realtime'],
+  ];
+  // One plain sentence under the picker for the choices that need it.
+  const LIVE_NOTE = {
+    'gemini-duplex:gemini-live-duplex-1': 'It keeps listening while it talks, so you can cut in at any moment. Google bills it by the minute, not by the word.',
+    'gemini-live:gemini-4-live': 'The older Gemini Live model. Heffy uses it by itself when the newer one cannot connect.',
+  };
+  /* 027-live-picker end */
   const INSTANT = ['scroll down', 'next tab', 'zoom in', 'open Edge', 'again'];
 
   const providerOf = (spec) => {
@@ -622,16 +644,18 @@
     const name = s.wake_word || 'Heffy';
     const r = runsAs(s);
     const app = sharedApp(s);
-    const ask = s.wake_on ? 'Say \u201c' + name + ', open Notepad.\u201d ' : 'Hold ' + talk + ' and say \u201copen Notepad.\u201d ';
-    if (r.mode === 'launch') return ask + 'I open it, and Work in Notepad in the panel lets me act inside it.';
-    if (r.mode === 'dry-run') return ask + 'I can open it for you. For other tasks, I’ll show what I would do.';
-    if (r.mode === 'background') return 'In ' + app + ', ' + (s.wake_on ? 'say \u201c' + name + ', scroll down.\u201d Or hold ' + talk + ' and tell me what to do there.' : 'hold ' + talk + ' and tell me what to do there.');
-    if (r.mode === 'guide') return (s.wake_on ? 'Say \u201c' + name + ', where is the search box?\u201d' : 'Hold ' + talk + ' and ask where something is.') + ' I will point, and you click.';
-    return s.wake_on ? 'Say \u201c' + name + ', open Notepad.\u201d Or hold ' + talk + ' and talk.' : 'Hold ' + talk + ' and talk, in any app.';
+    const ask = s.wake_on ? LX.f('Say \u201c{0}, open Notepad.\u201d ', name) : LX.f('Hold {0} and say \u201copen Notepad.\u201d ', talk);
+    if (r.mode === 'launch') return ask + LX.tr('I open it, and Work in Notepad in the panel lets me act inside it.');
+    if (r.mode === 'dry-run') return ask + LX.tr('I can open it for you. For other tasks, I’ll show what I would do.');
+    if (r.mode === 'background') return s.wake_on ? LX.f('In {0}, say \u201c{1}, scroll down.\u201d Or hold {2} and tell me what to do there.', app, name, talk) : LX.f('In {0}, hold {1} and tell me what to do there.', app, talk);
+    if (r.mode === 'guide') return (s.wake_on ? LX.f('Say \u201c{0}, where is the search box?\u201d', name) : LX.f('Hold {0} and ask where something is.', talk)) + LX.tr(' I will point, and you click.');
+    return s.wake_on ? LX.f('Say \u201c{0}, open Notepad.\u201d Or hold {1} and talk.', name, talk) : LX.f('Hold {0} and talk, in any app.', talk);
   }
   const modeLine = (s) => runsAs(s).why || (MODES.find((m) => m.v === s.mode) || { note: '' }).note;
   // Live mode streams to its own model, with its own key.
-  const LIVE_KEY = { 'gemini-live': ['GEMINI_API_KEY', 'Gemini'], 'openai-realtime': ['OPENAI_API_KEY', 'OpenAI'] };
+  /* 027-live-picker start */
+  const LIVE_KEY = { 'gemini-live': ['GEMINI_API_KEY', 'Gemini'], 'gemini-duplex': ['GEMINI_API_KEY', 'Gemini'], 'openai-realtime': ['OPENAI_API_KEY', 'OpenAI'] };
+  /* 027-live-picker end */
   /* 026-B1-messages start */
   // Live talk is its own extra, never a sign that another model is needed.
   function liveState(s) {
@@ -641,8 +665,10 @@
     if (!spec) return { ready: false, name, vendor: null, text: 'Live talk needs a model.', button: null };
     if (need && !keySaved(need[0])) {
       const vendor = need[1];
-      const article = /^[AEIOU]/.test(vendor) ? 'an ' : 'a ';
-      return { ready: false, name, vendor, text: 'Live talk needs ' + article + vendor + ' key.', button: 'Add ' + vendor + ' key' };
+      /* 027-ru-panel start */
+      const template = /^[AEIOU]/.test(vendor) ? 'Live talk needs an {0} key.' : 'Live talk needs a {0} key.';
+      return { ready: false, name, vendor, text: LX.f(template, vendor), button: LX.f('Add {0} key', vendor) };
+      /* 027-ru-panel end */
     }
     return { ready: true, name, text: 'Live talk is ready.', button: null };
   }
@@ -663,8 +689,7 @@
   const sizeText = (mb) => mb ? (mb >= 1000 ? (mb / 1000).toFixed(1) + ' GB' : Math.round(mb) + ' MB') : '';
   // Another model is being downloaded or removed: one at a time.
   const wakeModel = (v) => (v.wake && v.wake.model) || {};
-  const talkRussian = (s) => /^ru(?:[-_]|$)/i.test(s.voice_language || '');
-  const talkStatus = (s) => talkRussian(s) ? 'Слушаю, говорите' : 'Listening, just talk';
+  const TALK_OPEN = 'Listening, just talk';
   const modelsBusy = (v) => (v.speech_models || []).concat([wakeModel(v)]).some((m) => m.progress != null || m.removing);
   // S22: who gets the audio after the name, and the speech model on this PC
   // to use instead when it goes to a cloud service.
@@ -673,7 +698,7 @@
     if (!w.audio_to) return null;
     const offer = w.local_offer && ((v.speech_models || []).find((m) => m.spec === w.local_offer) || { name: w.local_offer });
     return h('div', { class: 'wake-audio' + (w.cloud ? ' cloud' : '') }, h('span', null, w.audio_to),
-      offer ? button('Use ' + offer.name + ' on this PC instead', 'small', () => save({ voice_local: true, speech_model: w.local_offer })) : null);
+      offer ? button(LX.f('Use {0} on this PC instead', offer.name), 'small', () => save({ voice_local: true, speech_model: w.local_offer })) : null);
   }
   const WAKE_LINE = 'Say \u201CHeffy, open the browser\u201D. A small model on this PC listens for the name, and nothing leaves your computer until you say it.';
   // Everyday words a name may not be made of alone (S24): wake.COMMON_WORDS in the brain.
@@ -692,7 +717,7 @@
   }
   function listWords(a) {
     if (a.length <= 1) return a.join('');
-    return a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+    return LX.f('{0} and {1}', a.slice(0, -1).join(', '), a[a.length - 1]);
   }
   function recipients(s, live) {
     const out = [];
@@ -707,7 +732,7 @@
       const sv = sttVendor(s.stt);
       const svc = STT_SERVICES.find((x) => x.v === sv);
       if (svc) add(svc.v === 'gemini' ? 'Google' : svc.t);
-      else if (sv === CUSTOM_STT) add('your own speech server');
+      else if (sv === CUSTOM_STT) add(LX.tr('your own speech server'));
       else if (String(s.stt).startsWith('openai')) add('OpenAI');
     }
     if (live) add(String(s.live_provider).startsWith('gemini') ? 'Google' : 'OpenAI');
@@ -720,14 +745,15 @@
     const stays = s.voice_local ? '; your voice stays on this PC' : '';
     if (s.capture_mode === 'private') {
       const app = s.private_app;
-      if (!app) return 'Private mode: pick an app to share in Settings';
-      if (!r.length) return 'Private: only ' + app + ', and it stays on this PC';
-      return active ? 'Private: sending only ' + app + ' to ' + listWords(r) + stays
-        : 'Private: ' + app + ' only, shared with ' + listWords(r) + ' when you ask' + stays;
+      if (!app) return LX.f('Private mode: pick an app to share in Settings');
+      if (!r.length) return LX.f('Private: only {0}, and it stays on this PC', app);
+      return active ? LX.f('Private: sending only {0} to {1}', app, listWords(r)) + LX.tr(stays)
+        : LX.f('Private: {0} only, shared with {1} when you ask', app, listWords(r)) + LX.tr(stays);
     }
-    if (!r.length) return 'Your screen, voice and app text stay on this PC';
+    if (!r.length) return LX.f('Your screen, voice and app text stay on this PC');
     const what = s.voice_local ? 'your screen and app text' : 'your screen, voice and app text';
-    return active ? 'Sending ' + what + ' to ' + listWords(r) + stays : 'Shared with ' + listWords(r) + ' when you ask: ' + what + stays;
+    return active ? LX.f('Sending {0} to {1}', LX.tr(what), listWords(r)) + LX.tr(stays)
+      : LX.f('Shared with {0} when you ask: {1}', listWords(r), LX.tr(what)) + LX.tr(stays);
   }
   // The same, in a few words for the panel's foot; a click shows the sentence above.
   function goesText(v) {
@@ -735,27 +761,27 @@
     const r = recipients(s, v.live_on);
     const active = !!(v.task || v.listening || v.live_on);
     if (s.capture_mode === 'private') {
-      if (!s.private_app) return 'Private mode: pick an app in Settings';
-      if (!r.length) return 'Private: ' + s.private_app + ' only, on this PC';
-      return 'Private: ' + s.private_app + ' only, ' + (active ? 'sending' : 'goes') + ' to ' + listWords(r);
+      if (!s.private_app) return LX.f('Private mode: pick an app in Settings');
+      if (!r.length) return LX.f('Private: {0} only, on this PC', s.private_app);
+      return LX.f(active ? 'Private: {0} only, sending to {1}' : 'Private: {0} only, goes to {1}', s.private_app, listWords(r));
     }
-    if (!r.length) return 'Everything stays on this PC';
-    return (active ? 'Sending to ' : 'Goes to ') + listWords(r);
+    if (!r.length) return LX.f('Everything stays on this PC');
+    return LX.f(active ? 'Sending to {0}' : 'Goes to {0}', listWords(r));
   }
 
   const nowS = () => Date.now() / 1000;
   const pad = (n) => String(n).padStart(2, '0');
   const elapsed = (s) => Math.floor(s / 60) + ':' + pad(Math.floor(s % 60));
   function duration(s) {
-    if (s < 10) return s.toFixed(1) + ' s';
-    if (s < 60) return Math.round(s) + ' s';
-    if (s < 3600) return Math.round(s / 60) + ' min';
-    return Math.round(s / 3600) + ' h';
+    if (s < 10) return LX.f('{0} s', s.toFixed(1));
+    if (s < 60) return LX.f('{0} s', Math.round(s));
+    if (s < 3600) return LX.f('{0} min', Math.round(s / 60));
+    return LX.f('{0} h', Math.round(s / 3600));
   }
   function ago(t) {
     const s = nowS() - t;
-    if (s < 3600) return Math.max(1, Math.floor(s / 60)) + ' m';
-    if (s < 86400) return Math.floor(s / 3600) + ' h';
+    if (s < 3600) return LX.f('{0} m', Math.max(1, Math.floor(s / 60)));
+    if (s < 86400) return LX.f('{0} h', Math.floor(s / 3600));
     return new Date(t * 1000).toLocaleDateString(undefined, { weekday: 'short' });
   }
   const clock = (t) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -859,7 +885,7 @@
       btns.forEach((b, i) => {
         b.setAttribute('aria-checked', String(options[i].v === cur));
         b.disabled = !!(isDisabled && isDisabled(options[i].v));
-        b.title = b.disabled ? (options[i].off || 'Turn on Allow Drive mode in Settings first') : (options[i].note || '');
+        b.title = LX.tr(b.disabled ? (options[i].off || 'Turn on Allow Drive mode in Settings first') : (options[i].note || ''));
       });
     });
     return el;
@@ -970,6 +996,7 @@
     { "re": "^Unknown mode|^Unknown start mode", "text": "That choice is not available.", "action": null },
     { "re": "^Wait for the speech model being downloaded or removed first\\.$", "text": "Wait for the speech model to finish first.", "action": null },
     { "re": "^There is no speech model left on this PC", "text": "Heffy cannot hear you until you download a speech model.", "action": "settings:voice:models", "label": "Download a speech model" },
+    { "re": "^Speech to text did not work, and no speech model is on this PC", "text": "Speech to text did not work, and Heffy has no speech model on this PC to use instead.", "action": "settings:voice:models", "label": "Download a speech model" },
     { "re": "^I can\u2019t hear you yet: .+ is still downloading\\.$", "text": "The speech model is still downloading. Heffy will hear you when it is ready.", "action": null },
     { "re": "^I can\u2019t hear you yet: the speech model (.+) is not on this PC", "text": "Heffy cannot hear you yet because the speech model $1 is not on this PC.", "action": "settings:voice:models", "label": "Choose a speech model" },
     { "re": "^Settings were not saved", "text": "Heffy could not save the settings. Try again.", "action": null },
@@ -1128,7 +1155,7 @@
   // before the first automatic check, or a downloaded update with Restart.
   // Settings > About > Updates has the rest.
   const UP = () => (V && V.update) || {};
-  const mb = (bytes) => Math.max(1, Math.round((bytes || 0) / 1048576)) + ' MB';
+  const mb = (bytes) => LX.f('{0} MB', Math.max(1, Math.round((bytes || 0) / 1048576)));
   /* 026-update-glow start */
   // A new Heffy is available: being downloaded or ready, or found by a check
   // on a copy that only reports it. Never for an error alone, never while
@@ -1141,9 +1168,12 @@
   };
   /* 026-update-glow end */
   function lastChecked(t) {
-    if (!t) return 'Heffy has not checked for updates yet.';
+    if (!t) return LX.tr('Heffy has not checked for updates yet.');
     const d = dayOf(t);
-    return 'Last checked ' + (d === 'Today' || d === 'Yesterday' ? d.toLowerCase() + ' at ' + clock(t) : 'on ' + d.replace(/\.$/, '')) + '.';
+    /* 027-ru-panel start */
+    if (d === 'Today' || d === 'Yesterday') return LX.f('Last checked {0} at {1}.', LX.tr(d).toLowerCase(), clock(t));
+    return LX.f('Last checked on {0}.', d.replace(/\.$/, ''));
+    /* 027-ru-panel end */
   }
   function UpdateCard() {
     // "Later" folds the ready card into one line for this version.
@@ -1192,8 +1222,8 @@
       setText(pfAct, u.refusal_action || '');
       show(refusedCard, !asking && refused);
       /* 026-L4-preflight end */
-      setText(rTitle, 'Heffy ' + (u.version || '') + ' is ready to install');
-      setText(lineText, 'Heffy ' + (u.version || '') + (u.declined ? ' installs when you press Restart.' : ' installs when you quit.'));
+      setText(rTitle, LX.f('Heffy {0} is ready to install', u.version || ''));
+      setText(lineText, LX.f(u.declined ? 'Heffy {0} installs when you press Restart.' : 'Heffy {0} installs when you quit.', u.version || ''));
       setText(rText, u.declined
         ? 'Windows asked for permission last time and did not get it, so Heffy waits until you press Restart.'
         : 'It installs when you quit Heffy. If you want it now, press Restart. Windows asks for permission first, and your settings stay as they are.');
@@ -1238,7 +1268,7 @@
       onclick: () => send({ type: 'open_settings_at', tab: 'system:updates' }) }, pillB.label);
     on((v) => {
       const g = updateGlow(v.update);
-      const text = g ? 'Update ' + g.version : '';
+      const text = g ? LX.f('Update {0}', g.version) : '';
       setText(pillA.t, text);
       setText(pillB.t, text);
       const restart = !!g && g.ready && !!v.update.can_install;
@@ -1246,7 +1276,7 @@
       show(pillOpen, !!g && !restart);
     });
     /* 026-update-glow end */
-    const head = h('div', { class: 'p-head' }, headArt, h('span', { class: 'name' }, 'Heffy'),
+    const head = h('div', { class: 'p-head' }, headArt, h('span', { class: 'name' }, LX.raw('Heffy')),
       /* 026-update-glow start */ pillRestart, pillOpen, /* 026-update-glow end */ statusText,
       h('button', { class: 'iconbtn', type: 'button', title: 'Settings', 'aria-label': 'Settings', onclick: () => send({ type: 'open_settings' }) }, icon('gear')));
 
@@ -1285,7 +1315,7 @@
     const release = () => { if (holding) { holding = false; send({ type: 'talk_up' }); } };
     mic.addEventListener('pointerup', release);
     mic.addEventListener('pointercancel', release);
-    const askKeys = h('span', { class: 'kbd', title: 'Hold to talk from any app. Instant commands need no model: ' + INSTANT.join(', ') + '.' });
+    const askKeys = h('span', { class: 'kbd', title: LX.f('Hold to talk from any app. Instant commands need no model: {0}.', INSTANT.join(', ')) });
     // What Heffy heard, in the bar itself while you talk, with the level.
     const heardText = h('span', { class: 'said', 'aria-label': 'Heard' });
     const wave = h('span', { class: 'wave', 'aria-hidden': 'true' }, [0, 1, 2, 3, 4].map(() => h('i')));
@@ -1301,7 +1331,7 @@
       const ls = liveState(V.settings);
       if (!V.live_on && !ls.ready) return;
       send({ type: 'live', on: !V.live_on });
-    } }, h('span', { class: 'ldot', 'aria-hidden': 'true' }), 'Live');
+    } }, h('span', { class: 'ldot', 'aria-hidden': 'true' }), LX.raw('Live'));
     /* 026-B1-messages end */
     // UX-3a: the panel keeps the two everyday choices in front (Show me,
     // Do it) and folds Drive and Guide into More modes. The values sent to
@@ -1403,7 +1433,7 @@
       cDetail.classList.toggle('read', readToEnd());
       show(cMore, scrolls && !readToEnd());
       cYes.classList.toggle('waits', !readToEnd());
-      cYes.title = readToEnd() ? '' : 'Read the whole text first';
+      cYes.title = readToEnd() ? '' : LX.tr('Read the whole text first');
     }
     cDetail.addEventListener('scroll', drawRead);
     let cState = { id: null, total: 1, deadline: 0 };
@@ -1519,14 +1549,16 @@
       show(realBtn, !!d && !why && !v.background_hint && !s.background_hint_dismissed);
       show(workBtn, !!(o && o.button));
       setText(workBtn, (o && o.button) || '');
-      workBtn.title = o && o.button ? 'Lets me act inside ' + o.name + ' while you keep working. Settings → General changes it.' : '';
+      workBtn.title = o && o.button ? LX.f('Lets me act inside {0} while you keep working. Settings → General changes it.', o.name) : '';
       show(outNext, !!why);
       if (why) {
-        setText(outWhy, why[0] + ' ');
+        /* 027-ru-panel start */
+        setText(outWhy, LX.tr(why[0]) + ' ');
+        /* 027-ru-panel end */
         setText(outFix, why[1]);
         outFix.onclick = why[2];
       }
-      realBtn.title = 'Switches to Do it and does it on your screen';
+      realBtn.title = LX.tr('Switches to Do it and does it on your screen');
       show(outActs, !!(o ? o.button : d));
       settleOut();
     }
@@ -1591,8 +1623,8 @@
         const last = i === shown.length - 1;
         const kind = !last ? 'done' : waiting ? 'waiting' : 'active';
         let when = '';
-        if (kind === 'done') when = ((s.t1 - s.t0) || 0).toFixed(1) + ' s';
-        if (kind === 'waiting') when = 'in ' + Math.max(0, Math.ceil(v.settings.countdown - (nowS() - log.waitFrom))) + ' s';
+        if (kind === 'done') when = LX.f('{0} s', ((s.t1 - s.t0) || 0).toFixed(1));
+        if (kind === 'waiting') when = LX.f('in {0} s', Math.max(0, Math.ceil(v.settings.countdown - (nowS() - log.waitFrom))));
         return h('div', { class: 'step ' + kind }, glyph(kind), h('span', { class: 't' }, s.text), h('span', { class: 'when' }, when));
       });
       steps.replaceChildren(...rows);
@@ -1620,27 +1652,35 @@
       let full = word;
       if (wt.on) {
         word = 'Testing the name';
-        full = word + '. Microphone on: listening for \u201C' + (wt.word || name) + '\u201D, nothing is kept.';
+        /* 027-ru-panel start */
+        full = LX.f('{0}. Microphone on: listening for “{1}”, nothing is kept.', LX.tr(word), wt.word || name);
+        /* 027-ru-panel end */
       } else if (wk.talk_open) {
-        word = talkStatus(v.settings || {});
-        full = word + ' (' + wk.talk_left_s + ' s)';
+        word = TALK_OPEN;
+        full = LX.f('{0} ({1} s)', LX.tr(word), wk.talk_left_s);
       } else if (wk.listening) {
-        full = word + '. Microphone on: ' + (wk.heard ? 'heard the name, listening to the request.' : 'listening for “' + name + '”.');
-        word = wk.heard ? 'Listening to you' : 'Listening for “' + name + '”';
+        /* 027-ru-panel start */
+        full = LX.f('{0}. Microphone on: {1}', LX.tr(word), wk.heard
+          ? LX.tr('heard the name, listening to the request.')
+          : LX.f('listening for “{0}”', name));
+        word = wk.heard ? 'Listening to you' : LX.f('Listening for “{0}”', name);
+        /* 027-ru-panel end */
       } else if (v.listening) {
         word = 'Listening';
         full = 'Microphone on: listening while you hold the talk key.';
       } else if (wk.off && (!ready || word === 'Ready')) {
         // On in Settings, not listening: the short reason, never the name.
-        full = wk.off + '. ' + word;
+        /* 027-ru-panel start */
+        full = LX.tr(wk.off) + '. ' + LX.tr(word);
+        /* 027-ru-panel end */
         word = wk.off;
       }
       statusText.classList.toggle('hot', micOpen);
       // The test of the name holds the microphone too: the same red dot.
       if (wt.on) statusText.classList.add('hot');
       setText(statusWord, word);
-      statusText.title = full;
-      statusText.setAttribute('aria-label', full);
+      statusText.title = LX.tr(full);
+      statusText.setAttribute('aria-label', LX.tr(full));
 
       // S7b: a model Heffy did not start cannot prove whose it is.
       const unverified = ready && !!v.brain_unverified;
@@ -1707,9 +1747,9 @@
         setText(cSummary, c.summary);
         setText(cDetail, c.detail || '');
         show(cDetail, !!c.detail);
-        setText(cNote, c.voice && !c.detail
-          ? 'Say yes or no, or click.\nNo answer counts as No.'
-          : 'Click Allow. Voice can’t approve this.\nNo answer counts as No.');
+        setText(cNote, (c.voice && !c.detail
+          ? LX.tr('Say yes or no, or click.')
+          : LX.tr('Click Allow. Voice can’t approve this.')) + '\n' + LX.tr('No answer counts as No.'));
         drawConfirm();
       } else cState.id = null;
       // A question takes the whole panel: nothing else to read or press.
@@ -1723,7 +1763,7 @@
       const canLive = !!(ls.ready || v.live_on);
       show(live, ready && !asking && !busy && canLive);
       live.setAttribute('aria-checked', String(!!v.live_on));
-      live.title = v.live_on ? 'Live is on: talk while it watches and acts. Click to stop.' : 'Live: talk while it watches and acts';
+      live.title = v.live_on ? LX.tr('Live is on: talk while it watches and acts. Click to stop.') : LX.tr('Live: talk while it watches and acts');
       live.classList.toggle('unset', !v.live_on && !ls.ready);
       /* 026-B1-messages end */
       show(goes, ready);
@@ -1733,10 +1773,10 @@
       } else show(goesFull, false);
       if (!ready) goes.setAttribute('aria-expanded', 'false');
       const talk = (v.ui && v.ui.talk) || fmtShortcut(v.settings.talk_shortcut);
-      setText(askKeys, talk);
+      setText(askKeys, LX.raw(talk));
       mic.classList.toggle('on', !!v.listening);
       ask.classList.toggle('rec', !!v.listening);
-      mic.setAttribute('aria-label', v.listening ? 'Listening' : 'Talk: hold ' + talk);
+      mic.setAttribute('aria-label', v.listening ? LX.tr('Listening') : LX.f('Talk: hold {0}', talk));
       ring.style.transform = 'scale(' + (1 + Math.min(1, v.mic_level || 0) * 0.6).toFixed(3) + ')';
       const heard = !asking && !!v.transcript && (v.listening || v.buddy === 'thinking');
       show(heardText, heard);
@@ -1778,7 +1818,7 @@
         answerText.classList.toggle('list', !!list);
       }
       setText(answerHead, v.answer_local ? 'From Heffy' : 'Answer from the AI model');
-      answerHead.title = v.answer_local ? 'Heffy wrote this on this PC. No AI model was asked.' : 'Written by the AI model, not by Heffy';
+      answerHead.title = v.answer_local ? LX.tr('Heffy wrote this on this PC. No AI model was asked.') : LX.tr('Written by the AI model, not by Heffy');
       answerText.classList.toggle('full', !!v.answer_local);
       show(insertBtn, !v.answer_local);
 
@@ -2142,7 +2182,10 @@
     const liveKey = button('', 'small', () => window.dispatchEvent(new CustomEvent('ff-nav', { detail: 'models:' + (LIVE_KEY[providerOf(S().live_provider || '').vendor] || ['', ''])[0] })));
     /* 026-B1-messages end */
     const liveId = h('span', { class: 'mono live-id sel' });
-    const liveModelRow = row('Live model', h('span', null, 'The model I talk with while Live is on.', liveId), liveSel);
+    /* 027-live-picker start */
+    const liveNote = h('div', { class: 'd' });
+    /* 027-live-picker end */
+    const liveModelRow = row('Live model', h('span', null, 'The model I talk with while Live is on.', liveId, liveNote), liveSel);
     on(() => {
       /* 026-B1-messages start */
       const ls = liveState(S());
@@ -2155,6 +2198,10 @@
       // The model selector stays reachable even while the key of the chosen
       // Live model is missing: another Live model may already have its key.
       setText(liveId, S().live_provider || '');
+      /* 027-live-picker start */
+      setText(liveNote, LIVE_NOTE[S().live_provider] || '');
+      show(liveNote, !!LIVE_NOTE[S().live_provider]);
+      /* 027-live-picker end */
       /* 026-B1-messages end */
     });
     const live = h('div', { class: 'group live-group' }, h('h3', null, 'Live mode'), h('div', { class: 'rows' },
@@ -2294,8 +2341,18 @@
     updates.dataset.anchor = 'updates';
     const setup = group('Setup',
       row('Setup', 'Runs the first-run setup again. Your settings and consent stay.', button('Run setup again', 'small', () => send({ type: 'open_onboarding' })), { icon: 'play' }));
-    return h('div', null, Appearance(), Shortcuts(), updates, About(), setup);
+    return h('div', null, LanguageGroup(), Appearance(), Shortcuts(), updates, About(), setup);
   }
+
+  /* 027-i18n-lang start */
+  // Settings > System > App language. The names are the languages' own, so they are never translated.
+  function LanguageGroup() {
+    const choices = () => [['auto', 'Automatic (as in Windows)'], ['en', LX.raw('English')], ['ru', LX.raw('Русский')]];
+    return group('App language',
+      row('Language of Heffy’s windows', 'Automatic follows the display language of Windows. A change applies to every open window at once.',
+        selectEl('App language', choices, () => S().ui_language || 'auto', (x) => save({ ui_language: x }))));
+  }
+  /* 027-i18n-lang end */
 
   // Settings > Appearance: the text size and the font of the panel and the
   // question pill, with the panel itself as the preview. A pick saves at once.
@@ -2342,7 +2399,7 @@
     const pvPanel = h('div', { class: 'pv-panel', 'aria-label': 'Preview of the panel' },
       h('div', { class: 'p-head' }, mark(28), h('span', { class: 'name' }, 'Heffy'), h('span', { class: 'p-status' }, 'Waiting for you'), h('span', { class: 'iconbtn' }, icon('gear'))),
       h('div', { class: 'p-confirm' }, h('div', { class: 'who' }, ringEl, h('span', { class: 'c-head' }, 'Heffy asks first')),
-        h('div', { class: 'c-sum' }, SAMPLE.q), h('div', { class: 'c-detail' }, SAMPLE.detail), pvActions, h('div', { class: 'c-note' }, 'Click Allow. Voice can’t approve this.\nNo answer counts as No.')));
+        h('div', { class: 'c-sum' }, SAMPLE.q), h('div', { class: 'c-detail' }, SAMPLE.detail), pvActions, h('div', { class: 'c-note' }, LX.tr('Click Allow. Voice can’t approve this.') + '\n' + LX.tr('No answer counts as No.'))));
     const preview = h('div', { class: 'preview' }, h('span', { class: 'pv-lab' }, 'Preview'), tabs, pvPanel);
     function draw() {
       preview.classList.toggle('dark', dark);
@@ -2415,12 +2472,12 @@
     if (!c) { el.replaceChildren(); show(el, false); return; }
     show(el, true);
     el.className = 'stt-check' + (c.running ? '' : c.ok ? ' ok' : ' bad');
-    el.replaceChildren(c.running ? h('span', { class: 'spinner' }) : icon(c.ok ? 'check' : 'warn'), h('span', { class: 'sel' }, c.running ? 'Checking…' : c.message));
+    el.replaceChildren(c.running ? h('span', { class: 'spinner' }) : icon(c.ok ? 'check' : 'warn'), h('span', { class: 'sel' }, c.running ? LX.tr('Checking…') : c.message));
   }
   // A key field for `env`: paste and save, or saved with Replace and Remove.
   function keyEditor(env, name) {
     let replacing = false;
-    const input = h('input', { class: 'field mono', type: 'password', placeholder: 'Paste the ' + name + ' key', autocomplete: 'off', spellcheck: 'false', 'aria-label': name + ' key' });
+    const input = h('input', { class: 'field mono', type: 'password', placeholder: LX.f('Paste the {0} key', name), autocomplete: 'off', spellcheck: 'false', 'aria-label': LX.f('{0} key', name) });
     const saveBtn = button('Save key', 'small primary', () => {
       const value = input.value.trim();
       if (!value) return;
@@ -2453,21 +2510,21 @@
       let what;
       if (s.voice_local) {
         const m = (v.speech_models || []).find((x) => x.spec === s.speech_model);
-        what = (m ? m.name : (s.speech_model || 'a speech model')) + ' on this PC';
-      } else if (sttVendor(s.stt) === CUSTOM_STT) what = 'your own server';
-      else if (v.speech_by_model) what = 'DeepSeek, with the key of the brain you connected';
+        what = LX.f('{0} on this PC', m ? m.name : (s.speech_model || LX.tr('a speech model')));
+      } else if (sttVendor(s.stt) === CUSTOM_STT) what = LX.tr('your own server');
+      else if (v.speech_by_model) what = LX.tr('DeepSeek, with the key of the brain you connected');
       else {
         const svc = STT_SERVICES.find((x) => x.v === sttVendor(s.stt));
-        what = svc ? svc.t : (s.stt || 'nothing yet');
+        what = svc ? svc.t : (s.stt || LX.tr('nothing yet'));
       }
       const sig = JSON.stringify([what, problem]);
       if (now.dataset.sig === sig) return;
       now.dataset.sig = sig;
       now.className = 'stt-now' + (problem ? ' warn' : ' ok');
-      let text = 'Now: ' + what + '.';
-      if (problem && s.voice_local) text = 'Nothing is set up yet. Download a model below, or pick a service.';
-      else if (problem && sttVendor(s.stt) === CUSTOM_STT) text = 'Now: your own server, but it has no address yet. Type it below.';
-      else if (problem) text = 'Now: ' + what + ', but no key is saved. Save the key below, or pick another choice.';
+      let text = LX.f('Now: {0}.', what);
+      if (problem && s.voice_local) text = LX.tr('Nothing is set up yet. Download a model below, or pick a service.');
+      else if (problem && sttVendor(s.stt) === CUSTOM_STT) text = LX.tr('Now: your own server, but it has no address yet. Type it below.');
+      else if (problem) text = LX.f('Now: {0}, but no key is saved. Save the key below, or pick another choice.', what);
       now.replaceChildren(icon(problem ? 'warn' : 'check'), h('span', null, text));
     });
     return now;
@@ -2491,10 +2548,10 @@
       show(suggest, !!m && !using);
       if (!m || using) return;
       const lang = (LANGUAGES.find((l) => l[0] === s.voice_language) || [0, s.voice_language])[1];
-      const act = m.installed ? button('Use ' + m.name, 'small primary', () => save({ voice_local: true, speech_model: m.spec }))
+      const act = m.installed ? button(LX.f('Use {0}', m.name), 'small primary', () => save({ voice_local: true, speech_model: m.spec }))
         : m.progress != null ? h('span', { class: 'caption' }, 'Downloading…')
-          : button([icon('download'), 'Download ' + m.name + ' (' + sizeText(m.size_mb) + ')'], 'small primary', () => send({ type: 'install_speech_model', spec: m.spec }), { disabled: modelsBusy(v) || !!v.speech_problem });
-      suggest.replaceChildren(icon('info'), h('span', { class: 'grow' }, 'For ' + lang + ', ' + m.name + ' is the most accurate model on this PC, and your voice stays here.'), act);
+          : button([icon('download'), LX.f('Download {0} ({1})', m.name, sizeText(m.size_mb))], 'small primary', () => send({ type: 'install_speech_model', spec: m.spec }), { disabled: modelsBusy(v) || !!v.speech_problem });
+      suggest.replaceChildren(icon('info'), h('span', { class: 'grow' }, LX.f('For {0}, {1} is the most accurate model on this PC, and your voice stays here.', lang, m.name)), act);
     });
 
     // On this PC.
@@ -2508,7 +2565,7 @@
       const rows = (v.speech_models || []).map((m) => {
         const chosen = s.voice_local && s.speech_model === m.spec;
         const pick = () => { if (m.installed && !m.removing) save({ voice_local: true, speech_model: m.spec }); };
-        const radio = h('button', { class: 'radio', type: 'button', role: 'radio', 'aria-checked': String(chosen), 'aria-label': 'Use ' + m.name, disabled: !m.installed || m.removing, onclick: pick });
+        const radio = h('button', { class: 'radio', type: 'button', role: 'radio', 'aria-checked': String(chosen), 'aria-label': LX.f('Use {0}', m.name), disabled: !m.installed || m.removing, onclick: pick });
         let right;
         if (m.checking) right = [h('span', { class: 'spinner', title: 'Checking' })];
         else if (m.progress != null) {
@@ -2520,7 +2577,7 @@
           right = [chosen ? h('span', { class: 'tag ok' }, icon('check'), 'In use') : h('span', { class: 'tag' }, 'On this PC')];
           if (!ob) right.push(button('Remove', 'small', () => send({ type: 'remove_speech_model', spec: m.spec }), { disabled: busy }));
         } else right = [button([icon('download'), 'Download'], 'small', () => send({ type: 'install_speech_model', spec: m.spec }), { disabled: busy || !!v.speech_problem })];
-        const best = (m.best_for || []).length ? h('span', { class: 'tag best' }, 'Best for ' + (m.best_for || []).map((c) => (LANGUAGES.find((l) => l[0] === c) || [0, c])[1]).join(', ')) : null;
+        const best = (m.best_for || []).length ? h('span', { class: 'tag best' }, LX.f('Best for {0}', (m.best_for || []).map((c) => (LANGUAGES.find((l) => l[0] === c) || [0, c])[1]).join(', '))) : null;
         const facts = [m.languages, m.speed].filter(Boolean).join(' · ');
         return h('div', { class: 'model-row' + (m.error ? ' has-err' : '') + (chosen ? ' on' : ''), onclick: (e) => { if (!e.target.closest('button')) pick(); } }, radio,
           h('div', { class: 'grow' }, h('div', { class: 'nm' }, m.name, h('span', { class: 'mb' }, sizeText(m.size_mb)), best),
@@ -2538,7 +2595,7 @@
       const spec = () => (sttVendor(S().stt) === svc.v && sttModel(S().stt) ? S().stt : svc.v + ':' + svc.model);
       const chosen = () => !S().voice_local && sttVendor(S().stt) === svc.v;
       const pick = () => { if (!chosen()) save({ voice_local: false, stt: svc.v + ':' + svc.model }); };
-      const radio = h('button', { class: 'radio', type: 'button', role: 'radio', 'aria-label': 'Use ' + svc.t, onclick: pick });
+      const radio = h('button', { class: 'radio', type: 'button', role: 'radio', 'aria-label': LX.f('Use {0}', svc.t), onclick: pick });
       const tag = h('span');
       const checkBtn = button('Check the key', 'small', () => send({ type: 'check_stt', spec: spec(), base_url: '' }));
       const result = h('div', { class: 'stt-check' });
@@ -2679,17 +2736,13 @@
     const wakeOff = () => !S().wake_on;
     const sensRow = row('Sensitivity', 'Normal is right for most rooms.',
       segments('Sensitivity', SENS, () => S().wake_sensitivity || 'normal', (x) => save({ wake_sensitivity: x })));
-    const talkLabel = () => talkRussian(S()) ? 'Слушать после последней фразы' : 'Keep listening after the last phrase';
-    const talkSelect = selectEl(talkLabel(), () => [
-      ['0', talkRussian(S()) ? 'Выкл. (один запрос на имя)' : 'Off (one request per name)'],
-      ...[10, 20, 30, 60, 120].map(n => [String(n), n + (talkRussian(S()) ? ' с' : ' s')]),
+    const TALK_LABEL = 'Keep listening after the last phrase';
+    const talkSelect = selectEl(TALK_LABEL, () => [
+      ['0', 'Off (one request per name)'],
+      ...[10, 20, 30, 60, 120].map((n) => [String(n), LX.f('{0} s', n)]),
     ], () => String(S().talk_idle_s ?? 30), (x) => save({ talk_idle_s: Number(x) }));
-    const talkRow = row(talkLabel(), null, talkSelect);
-    on(() => {
-      setText(talkRow.querySelector('.t'), talkLabel());
-      talkSelect.setAttribute('aria-label', talkLabel());
-      talkSelect.disabled = wakeOff();
-    });
+    const talkRow = row(TALK_LABEL, null, talkSelect);
+    on(() => { talkSelect.disabled = wakeOff(); });
     const chimeRow = toggleRow('Sound when it hears the name', 'A short soft sound, then say your request.', 'wake_chime', wakeOff);
     const wakeModelRow = h('div', { class: 'rows' });
     const wakeState = h('div', { class: 'r note sel' });
@@ -2718,7 +2771,7 @@
       }
       let state = '';
       if (w.error) state = w.error;
-      else if (w.talk_open) state = talkStatus(S());
+      else if (w.talk_open) state = TALK_OPEN;
       else if (w.heard) state = 'Heard the name. Listening to your request.';
       else if (w.paused) state = 'Paused while Windows is locked or shows a secure screen. The microphone is closed until you are back.';
       else if (w.listening) state = 'Listening for \u201C' + (S().wake_word || 'Heffy') + '\u201D. It pauses while you hold the talk keys, while Live is on, while Heffy speaks and while Windows is locked.';
@@ -2951,15 +3004,15 @@
       setText(pfSent, u.refusal_sentence || '');
       setText(pfBtn, u.refusal_action || '');
       /* 026-L4-preflight end */
-      setText(title, 'Heffy ' + (v.version || ''));
+      setText(title, LX.raw('Heffy ' + (v.version || '')));
       const busy = u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'verifying' || u.phase === 'installing';
       let line;
       if (u.phase === 'checking') line = 'Checking GitHub for a new version…';
-      else if (u.phase === 'downloading') line = 'Downloading Heffy ' + u.version + ' (' + mb(u.size) + '). You can keep working.';
+      else if (u.phase === 'downloading') line = LX.f('Downloading Heffy {0} ({1}). You can keep working.', u.version, mb(u.size));
       else if (u.phase === 'verifying') line = 'Checking the downloaded update again…';
-      else if (u.phase === 'ready' && u.declined) line = 'Heffy ' + u.version + ' is downloaded and checked. It installs when you press Restart.';
-      else if (u.phase === 'ready') line = 'Heffy ' + u.version + ' is downloaded and checked. It installs when you quit Heffy.';
-      else if (u.phase === 'installing') line = 'Installing Heffy ' + u.version + '.';
+      else if (u.phase === 'ready' && u.declined) line = LX.f('Heffy {0} is downloaded and checked. It installs when you press Restart.', u.version);
+      else if (u.phase === 'ready') line = LX.f('Heffy {0} is downloaded and checked. It installs when you quit Heffy.', u.version);
+      else if (u.phase === 'installing') line = LX.f('Installing Heffy {0}.', u.version);
       else line = lastChecked(u.last_check);
       setText(state, line);
       const pct = Math.round((u.progress || 0) * 100);
@@ -3102,22 +3155,22 @@
   const targetOf = (vendor, url) => (vendor === CUSTOM ? 'custom:' + trimUrl(url) : vendor);
   const customOf = (url) => (S().custom_providers || []).find((c) => trimUrl(c.base_url) === trimUrl(url)) || null;
   function vendorName(vendor) {
-    if (vendor === 'chatgpt' || vendor === 'codex') return 'ChatGPT plan';
-    if (vendor === 'fake') return 'Demo';
-    if (vendor === CUSTOM) return 'Your own server';
-    if (vendor === PC) return 'On this PC';
+    if (vendor === 'chatgpt' || vendor === 'codex') return LX.tr('ChatGPT plan');
+    if (vendor === 'fake') return LX.tr('Demo');
+    if (vendor === CUSTOM) return LX.tr('Your own server');
+    if (vendor === PC) return LX.tr('On this PC');
     const p = PROVIDERS.find((x) => x.v === vendor);
     return p ? p.t : vendor;
   }
   // "OpenAI, gpt-6-luna": what the panel and the step show as connected.
   function modelLabel(s) {
     const p = providerOf(s.provider || '');
-    if (!s.provider) return 'No brain';
-    if (p.vendor === 'fake') return 'Demo model';
-    if (p.vendor === 'chatgpt' || p.vendor === 'codex') return 'ChatGPT plan, ' + (p.model || 'Codex\u2019s default model');
-    if (p.vendor === CUSTOM) return ((customOf(s.provider_base_url) || {}).name || 'Your own server') + ', ' + (p.model || 'no model');
-    if (p.vendor === PC) return 'On this PC, ' + (PCV().vision_name || p.model);
-    return vendorName(p.vendor) + ', ' + (p.model || 'no model');
+    if (!s.provider) return LX.tr('No brain');
+    if (p.vendor === 'fake') return LX.tr('Demo model');
+    if (p.vendor === 'chatgpt' || p.vendor === 'codex') return LX.f('ChatGPT plan, {0}', p.model || LX.tr('Codex’s default model'));
+    if (p.vendor === CUSTOM) return ((customOf(s.provider_base_url) || {}).name || LX.tr('Your own server')) + ', ' + (p.model || LX.tr('no model'));
+    if (p.vendor === PC) return LX.f('On this PC, {0}', PCV().vision_name || p.model);
+    return vendorName(p.vendor) + ', ' + (p.model || LX.tr('no model'));
   }
   // A model runs now: it passed a check in this run, or the brain started
   // with it and nothing says it cannot plan.
@@ -3181,12 +3234,12 @@
       case 'unavailable': return null;
       case 'downloaded': return { t: o.speed === 'slow' ? 'Test it and switch anyway' : 'Test it and switch', run: pcKeep };
       case 'ready': return o.active ? null : { t: 'Switch to it', run: pcKeep };
-      default: return { t: o.need_mb > 0 && o.need_mb < o.total_mb ? 'Continue, ' + left + ' left' : (o.speed === 'slow' ? 'Download anyway, ' : 'Download ') + left, run: pcKeep };
+      default: return { t: o.need_mb > 0 && o.need_mb < o.total_mb ? LX.f('Continue, {0} left', left) : LX.f(o.speed === 'slow' ? 'Download anyway, {0}' : 'Download {0}', left), run: pcKeep };
     }
   }
   // Measured: about 50 s a click on the processor of the PC Heffy was tested on.
-  const pcSlowText = (o) => (o.card ? 'The graphics in this PC (' + o.card + ') are too weak for me, so each step takes up to a minute.'
-    : 'This PC has no graphics card I can use, so each step takes about a minute on the processor.') + ' A task of a few clicks takes several minutes.';
+  const pcSlowText = (o) => (o.card ? LX.f('The graphics in this PC ({0}) are too weak for me, so each step takes up to a minute.', o.card)
+    : LX.tr('This PC has no graphics card I can use, so each step takes about a minute on the processor.')) + LX.tr(' A task of a few clicks takes several minutes.');
   // The two models, the bar while downloading, and what happened.
   function pcBox() {
     const speechSub = h('span');
@@ -3204,9 +3257,9 @@
     on(() => {
       const o = PCV();
       const sm = ((V && V.speech_models) || []).find((x) => x.spec === o.speech);
-      setText(visionNm, o.vision_name || 'Qwen3-VL 2B');
-      setText(speechNm, o.speech_name || (sm && sm.name) || 'Speech model');
-      setText(speechSub, sm && sm.languages ? 'Hears ' + sm.languages + ' and writes down what you say' : 'Writes down what you say');
+      setText(visionNm, LX.raw(o.vision_name || 'Qwen3-VL 2B'));
+      setText(speechNm, (o.speech_name || (sm && sm.name)) ? LX.raw(o.speech_name || (sm && sm.name)) : LX.tr('Speech model'));
+      setText(speechSub, sm && sm.languages ? LX.f('Hears {0} and writes down what you say', sm.languages) : LX.tr('Writes down what you say'));
       // Without a graphics card the runner would use, say so before anything downloads.
       const slow = o.speed === 'slow' && !o.active && (o.state === 'missing' || o.state === 'downloaded');
       show(slowLine, slow);
@@ -3217,7 +3270,7 @@
         const pct = o.total_mb ? Math.min(100, Math.round((o.done_mb / o.total_mb) * 100)) : 0;
         bar.style.width = pct + '%';
         progress.firstChild.setAttribute('aria-valuenow', String(pct));
-        setText(barText, sizeText(o.done_mb) + ' of ' + sizeText(o.total_mb) + (o.step === 'speech' ? ', speech model' : ''));
+        setText(barText, LX.f('{0} of {1}', sizeText(o.done_mb), sizeText(o.total_mb)) + (o.step === 'speech' ? LX.tr(', speech model') : ''));
       }
       let kind = '', kids = [];
       if (o.state === 'checking') kids = [h('span', { class: 'spinner' }), 'Checking what is already on this PC.'];
@@ -3226,7 +3279,7 @@
       else if (o.error) { kind = 'bad'; kids = [icon('warn'), h('span', { class: 'sel' }, o.error)]; }
       else if (o.state === 'ready' && o.test_ms != null) {
         kind = 'ok';
-        kids = [icon('check'), h('span', null, 'It works: Heffy found the Save button on a test picture in ' + secs(o.test_ms) + (o.device === 'cpu' ? ' on the processor.' : ' on the graphics card.'))];
+        kids = [icon('check'), h('span', null, LX.f(o.device === 'cpu' ? 'It works: Heffy found the Save button on a test picture in {0} on the processor.' : 'It works: Heffy found the Save button on a test picture in {0} on the graphics card.', secs(o.test_ms)))];
       } else if (o.state === 'ready' || o.state === 'downloaded') { kind = 'ok'; kids = [icon('check'), h('span', null, 'Both models are downloaded.')]; }
       const sig = JSON.stringify([kind, o.state, o.error, o.test_ms, o.device]);
       if (status.dataset.sig !== sig) {
@@ -3260,12 +3313,12 @@
       let kids = null, cls = '';
       if (busy) {
         kids = [h('span', { class: 'spinner' }), h('span', null, local
-          ? 'Asking ' + name() + '. The first answer can take a minute while the model loads.'
-          : 'Checking with ' + name() + '. This takes a few seconds.')];
+          ? LX.f('Asking {0}. The first answer can take a minute while the model loads.', name())
+          : LX.f('Checking with {0}. This takes a few seconds.', name()))];
       } else if (r && r.ok && r.pinged) {
         cls = 'ok';
         const m = ((models && models()) || []).find((x) => x.id === r.model);
-        kids = [icon('check'), h('span', null, 'Connected. Heffy now plans every step with ', h('b', { class: 'mono' }, r.model), '.',
+        kids = [icon('check'), h('span', null, 'Connected. Heffy now plans every step with ', h('b', { class: 'mono' }, LX.raw(r.model)), '.',
           m && m.vision === false ? ' This model cannot read images, so it will not see your screen. Pick one marked Sees images if tasks go wrong.' : '')];
       } else if (r && !r.ok) {
         cls = 'bad';
@@ -3323,14 +3376,14 @@
         if (m.id === o.suggested && m.id !== used && m.id !== cur) tags.push(h('span', { class: 'note' }, 'Recommended'));
         if (m.vision === false) tags.push(h('span', { class: 'tag warn', title: 'Takes text only, so it cannot see your screen. Heffy needs a model that reads images.' }, 'Cannot read images'));
         const price = m.price_in != null && m.price_out != null
-          ? h('span', { class: 'cn-price', title: 'US dollars per million tokens, in / out, from ' + o.name() + '\u2019s list' },
+          ? h('span', { class: 'cn-price', title: LX.f('US dollars per million tokens, in / out, from {0}’s list', o.name()) },
             m.price_in === 0 && m.price_out === 0 ? 'free' : money(m.price_in) + ' / ' + money(m.price_out)) : null;
         // "Google: Gemini 3.1 Flash Lite" reads as the name over its maker.
         const full = m.name && m.name !== m.id ? m.name : m.id;
         const cut = full.indexOf(': ');
         const label = cut > 0 ? full.slice(cut + 2) : full;
         const maker = cut > 0 ? full.slice(0, cut) : (label !== m.id ? m.id : '');
-        const row = h('button', { class: 'cn-row' + (m.id === cur ? ' on' : '') + (m.vision === false ? ' no' : ''), type: 'button', role: 'option', 'aria-selected': String(m.id === cur), title: m.id + (m.tested ? '. Passed Heffy\u2019s own test of real tasks.' : ''), onclick: () => pick(m.id) },
+        const row = h('button', { class: 'cn-row' + (m.id === cur ? ' on' : '') + (m.vision === false ? ' no' : ''), type: 'button', role: 'option', 'aria-selected': String(m.id === cur), title: LX.raw(m.id + (m.tested ? LX.tr('. Passed Heffy’s own test of real tasks.') : '')), onclick: () => pick(m.id) },
           h('span', { class: 'cn-nm' }, h('span', { class: 't' }, label), maker ? h('span', { class: 'id' }, maker) : null),
           h('span', { class: 'cn-tags' }, tags), price);
         if (asking !== m.id) return [row];
@@ -3343,19 +3396,19 @@
       const typed = search.value.trim();
       if (typed && !all.some((m) => m.id.toLowerCase() === typed.toLowerCase())) {
         rows.push(h('button', { class: 'cn-row free', type: 'button', role: 'option', onclick: () => pick(typed) },
-          icon('arrow'), h('span', { class: 'cn-nm' }, h('span', { class: 't' }, 'Use \u201C' + typed + '\u201D'), h('span', { class: 'id' }, 'A model name that is not in the list'))));
+          icon('arrow'), h('span', { class: 'cn-nm' }, h('span', { class: 't' }, LX.f('Use “{0}”', typed)), h('span', { class: 'id' }, 'A model name that is not in the list'))));
       }
       if (!rows.length) {
-        rows.push(h('div', { class: 'cn-empty' }, busy ? [h('span', { class: 'spinner' }), 'Loading ' + o.name() + '\u2019s list of models'] : o.empty()));
+        rows.push(h('div', { class: 'cn-empty' }, busy ? [h('span', { class: 'spinner' }), LX.f('Loading {0}’s list of models', o.name())] : o.empty()));
       }
       list.replaceChildren(...rows);
       const notes = [];
-      if (shown.length > 150) notes.push('Showing 150 of ' + shown.length + '. Search to find the others.');
-      else if (all.length) notes.push(all.length + (all.length === 1 ? ' model' : ' models') + ' in ' + o.name() + '\u2019s list.');
-      if (all.some((m) => m.price_in != null)) notes.push('Prices are US dollars per million tokens, in / out.');
-      if (all.length && all.every((m) => m.vision == null)) notes.push(o.name() + '\u2019s list does not say which models read images. Heffy needs one that does.');
-      else if (all.some((m) => m.vision === false)) notes.push('Models marked Cannot read images will not see your screen, so Heffy asks before it uses one.');
-      if (cur && all.length && !all.some((m) => m.id === cur)) notes.push(cur + ' is not in the list, so it may not work.');
+      if (shown.length > 150) notes.push(LX.f('Showing 150 of {0}. Search to find the others.', shown.length));
+      else if (all.length) notes.push(all.length === 1 ? LX.f('{0} model in {1}’s list.', all.length, o.name()) : LX.f('{0} models in {1}’s list.', all.length, o.name()));
+      if (all.some((m) => m.price_in != null)) notes.push(LX.tr('Prices are US dollars per million tokens, in / out.'));
+      if (all.length && all.every((m) => m.vision == null)) notes.push(LX.f('{0}’s list does not say which models read images. Heffy needs one that does.', o.name()));
+      else if (all.some((m) => m.vision === false)) notes.push(LX.tr('Models marked Cannot read images will not see your screen, so Heffy asks before it uses one.'));
+      if (cur && all.length && !all.some((m) => m.id === cur)) notes.push(LX.f('{0} is not in the list, so it may not work.', cur));
       setText(info, notes.join(' '));
       show(info, notes.length > 0);
     }
@@ -3402,7 +3455,7 @@
     const recommendedText = o.recommendedText || 'Recommended';
     const sel = h('select', { class: 'field model-select', 'aria-label': label });
     const other = h('input', { class: 'field mono model-other', type: 'text', spellcheck: 'false', autocomplete: 'off',
-      placeholder: o.placeholder || 'Type a model name', 'aria-label': label + ' name' });
+      placeholder: o.placeholder || 'Type a model name', 'aria-label': LX.f('{0} name', LX.tr(label)) });
     const hint = h('div', { class: 'model-hint' });
     const el = h('div', { class: 'model-dd' }, sel, other, hint);
     let otherMode = false;
@@ -3418,8 +3471,8 @@
     };
     const current = () => String((o.value && o.value()) || '').trim();
     const labelOf = (m) => {
-      const name = String(m.name || m.id || (o.defaultLabel || 'Default model'));
-      return name + (m.recommended ? ' — ' + recommendedText : '') + (m.vision === false ? ' (text only)' : '');
+      const name = LX.tr(String(m.name || m.id || (o.defaultLabel || 'Default model')));
+      return name + (m.recommended ? (recommendedText === 'Recommended' ? LX.tr(' — Recommended') : ' — ' + recommendedText) : '') + (m.vision === false ? LX.tr(' (text only)') : '');
     };
     function draw(focusOther) {
       const rows = list();
@@ -3440,7 +3493,7 @@
       if (otherMode && document.activeElement !== other) other.value = cur;
       if (otherMode && focusOther) setTimeout(() => other.focus(), 0);
       const busy = ((CX().busy) || []).includes('models') && !rows.length;
-      hint.textContent = busy ? 'Loading the models each provider offers.' : (o.hint ? o.hint() : '');
+      hint.textContent = LX.tr(busy ? 'Loading the models each provider offers.' : (o.hint ? o.hint() : ''));
       show(hint, !!hint.textContent);
     }
     sel.addEventListener('change', () => {
@@ -3533,7 +3586,7 @@
         h('span', { class: 'ob-label' }, 'Address'), urlIn,
         h('span', { class: 'ob-label' }, 'Key'), kb.el,
         h('span', { class: 'ob-label' }, 'Model'), h('div', { class: 'row' }, modelSel, go)),
-      checkLine(target, () => nameIn.value.trim() || 'your server', false, () => (CX().models || {})[target()]),
+      checkLine(target, () => nameIn.value.trim() || LX.tr('your server'), false, () => (CX().models || {})[target()]),
       remove);
     return { el, url: () => trimUrl(urlIn.value) };
   }
@@ -3635,19 +3688,19 @@
         lede: () => 'Tell me what you need, and I’ll click and type in your apps for you.',
         mood: () => 'idle_wake',
         pose: () => 'wave-hello',
-        foot: () => ({ primary: { t: 'Nice to meet you', run: () => go('pay', 'Nice to meet you') } }),
+        foot: () => ({ primary: { t: 'Nice to meet you', run: () => go('pay', LX.tr('Nice to meet you')) } }),
       },
       pay: (() => {
         const now = h('div', { class: 'cn-check ok' });
         const tiles = GROUPS.map((g) => tile(g.ic, g.t, g.d, () => pickGroup(g)));
-        const demo = h('div', { class: 'ob-hint' }, 'Just looking around? ', link('Try the demo model', () => save({ provider: 'fake:demo' })), ', which shows a plan and never acts.');
+        const demo = h('div', { class: 'ob-hint' }, LX.nodes('Just looking around? {demo}, which shows a plan and never acts.', { demo: link('Try the demo model', () => save({ provider: 'fake:demo' })) }));
         const err = h('div', { class: 'cn-check bad' });
         on((v) => {
           show(now, connected());
-          now.replaceChildren(icon('check'), h('span', null, 'Connected: ', h('b', null, modelLabel(S()))));
+          now.replaceChildren(icon('check'), h('span', null, LX.f('Connected: {0}', modelLabel(S()))));
           const e = (v.connect || {}).error;
           show(err, !!e);
-          err.replaceChildren(icon('warn'), h('span', { class: 'sel' }, 'Heffy could not run its model check: ' + (e || '')));
+          err.replaceChildren(icon('warn'), h('span', { class: 'sel' }, LX.f('Heffy could not run its model check: {0}', e || '')));
         });
         return {
           body: h('div', null, now, h('div', { class: 'choices', role: 'list' }, tiles), err, demo),
@@ -3770,7 +3823,7 @@
       })(),
       key: (() => {
         const boxes = {};
-        const box = (p) => boxes[p.v] || (boxes[p.v] = keyBox(p.t + ' key', () => keySet(p.key), () => submit(), 'Paste your ' + p.t + ' key'));
+        const box = (p) => boxes[p.v] || (boxes[p.v] = keyBox(LX.f('{0} key', p.t), () => keySet(p.key), () => submit(), LX.f('Paste your {0} key', p.t)));
         const slot = h('div');
         const helpSlot = h('div');
         const helps = {};
@@ -3783,7 +3836,7 @@
           const a = keyAdvice(p.v, r, box(p).value());
           if (a && a.other) {
             const o = PROVIDERS.find((x) => x.v === a.other);
-            a.act = [link('Use it as ' + KEY_HINTS[a.other].a + ' key', () => { const t = box(p).value(); st.vendor = o.v; box(o).set(t); box(p).set('');
+            a.act = [link(LX.f('Use it as {0} key', LX.tr(KEY_HINTS[a.other].a)), () => { const t = box(p).value(); st.vendor = o.v; box(o).set(t); box(p).set('');
               // The answer above becomes this provider; the talk stays on the key.
               const last = trail[trail.length - 1];
               if (last && last.turn === 'provider') last.answer = o.t;
@@ -3839,17 +3892,17 @@
           body: h('div', null, slot, h('div', { class: 'key-model' }, h('span', { class: 'ob-label' }, 'Model'), modelSel), lineSlot, warn, helpSlot),
           say: () => {
             const p = prov(); const s = state(p); const r = checkFor(p);
-            if (s === 'busy') return 'Checking with ' + p.t + '…';
+            if (s === 'busy') return LX.f('Checking with {0}…', p.t);
             if (s === 'ok') return 'That works. I’m connected.';
-            if (s === 'bad') return r.problem === 'key' ? p.t + ' didn’t accept this key.' : r.problem === 'credit' ? 'The key works, but there is no credit.' : 'That didn’t work.';
-            return 'Paste your ' + p.t + ' key.';
+            if (s === 'bad') return r.problem === 'key' ? LX.f('{0} didn’t accept this key.', p.t) : r.problem === 'credit' ? LX.tr('The key works, but there is no credit.') : LX.tr('That didn’t work.');
+            return LX.f('Paste your {0} key.', p.t);
           },
           lede: () => {
             const p = prov(); const s = state(p);
             if (s === 'busy') return 'This takes a few seconds.';
-            if (s === 'ok') return p.t + ' accepted the key. Next, the model.';
+            if (s === 'ok') return LX.f('{0} accepted the key. Next, the model.', p.t);
             if (s === 'bad') return '';
-            return 'I check it with ' + p.t + ' first, then keep it in Windows Credential Manager on this PC.';
+            return LX.f('I check it with {0} first, then keep it in Windows Credential Manager on this PC.', p.t);
           },
           mood: () => ({ busy: 'thinking', ok: 'done', bad: 'error' })[state(prov())] || 'idle',
           foot: () => {
@@ -3902,7 +3955,7 @@
               b.setAttribute('aria-checked', String(m.id === used));
               return b;
             }));
-            if (!top.length) list.replaceChildren(h('div', { class: 'cn-empty' }, h('span', { class: 'spinner' }), 'Loading ' + p.t + '’s list of models'));
+            if (!top.length) list.replaceChildren(h('div', { class: 'cn-empty' }, h('span', { class: 'spinner' }), LX.f('Loading {0}’s list of models', p.t)));
           }
           if (!lines[p.v]) lines[p.v] = checkLine(() => p.v, () => p.t, local, () => listOf(p));
           if (lineSlot.firstChild !== lines[p.v]) lineSlot.replaceChildren(lines[p.v]);
@@ -3910,7 +3963,7 @@
             const k = String(!!srv);
             if (off.dataset.k !== k + p.v) {
               off.dataset.k = k + p.v;
-              off.replaceChildren(srv ? link([icon('ext'), 'Get ' + p.t + ' for free'], () => openUrl(p.url)) : h('div', { class: 'cn-wait' }, h('span', { class: 'spinner' }), 'Looking for ' + p.t + ' on this PC.'));
+              off.replaceChildren(srv ? link([icon('ext'), LX.f('Get {0} for free', p.t)], () => openUrl(p.url)) : h('div', { class: 'cn-wait' }, h('span', { class: 'spinner' }), LX.f('Looking for {0} on this PC.', p.t)));
             }
           }
           // A saved key and no list yet: load the provider's list once.
@@ -3922,7 +3975,7 @@
         const down = () => { const p = modelVendor(); if (!LOCAL_GROUP.includes(p.v)) return false; const srv = (CX().local || {})[p.v]; return !srv || !srv.running; };
         return {
           body: h('div', null, list, h('div', { style: { 'margin-top': '12px' } }, more), off, lineSlot),
-          say: () => (down() ? modelVendor().t + ' is not running.' : 'Which model should I think with?'),
+          say: () => (down() ? LX.f('{0} is not running.', modelVendor().t) : 'Which model should I think with?'),
           lede: () => (down() ? 'Start it, then press Check again. If you do not have it yet, you can get it for free.'
             : LOCAL_GROUP.includes(modelVendor().v) ? 'Pick one that reads images, because I look at your screen.'
               : 'Pick one that reads images, because I look at your screen. Prices are US dollars per million tokens, in and out.'),
@@ -3946,7 +3999,7 @@
               current: () => st.chosen[p.v] || usedOf(p) || p.model,
               inUse: () => usedOf(p),
               suggested: p.model,
-              empty: () => (keySet(p.key) ? 'No list yet. Type a model name above.' : 'Heffy loads ' + p.t + '’s own list of models here.'),
+              empty: () => (keySet(p.key) ? 'No list yet. Type a model name above.' : LX.f('Heffy loads {0}’s own list of models here.', p.t)),
               onPick: (id) => { st.chosen[p.v] = id; send({ type: 'connect_check', vendor: p.v, model: id, key: null, ping: true }); },
             });
             lines[p.v] = checkLine(() => p.v, () => p.t, LOCAL_GROUP.includes(p.v), () => listOf(p));
@@ -3956,7 +4009,7 @@
         });
         return {
           body: h('div', null, slot, lineSlot),
-          say: () => 'Search everything ' + modelVendor().t + ' has.',
+          say: () => LX.f('Search everything {0} has.', modelVendor().t),
           lede: () => 'Models that cannot read images will not see your screen, so I ask before I use one.',
           mood: () => (busyWith(modelVendor().v) ? 'thinking' : 'idle'),
           foot: () => ({ primary: { t: solo ? 'Done' : 'Continue', off: !connected(), run: () => leaveAgent() }, skip: !connected() }),
@@ -3996,7 +4049,7 @@
           box.replaceChildren(...PROVIDERS.filter((p) => LOCAL_GROUP.includes(p.v)).map((p) => {
             const srv = loc[p.v];
             const n = srv && (srv.models || []).length;
-            const tag = !srv ? h('span', { class: 'spinner' }) : srv.running ? h('span', { class: 'tag ok' }, icon('check'), 'Running, ' + n + (n === 1 ? ' model' : ' models')) : h('span', { class: 'tag' }, 'Not running');
+            const tag = !srv ? h('span', { class: 'spinner' }) : srv.running ? h('span', { class: 'tag ok' }, icon('check'), (n === 1 ? LX.f('Running, {0} model', n) : LX.f('Running, {0} models', n))) : h('span', { class: 'tag' }, 'Not running');
             return tile(null, p.t, p.about, () => { st.local = p.v; turnFrom = 'local'; go('model', p.t); }, tag);
           }));
         });
@@ -4029,8 +4082,8 @@
             if (o.state === 'unavailable') return 'Pick another way to connect a brain.';
             if (o.state === 'downloading') return 'If you press Pause or close Heffy, the download continues later from where it stopped.';
             if (o.state === 'testing') return 'I look for the Save button on a sample picture. When I find it, you’re all set.';
-            if (o.speed === 'slow') return 'You can still go on: I download two models' + (o.need_mb ? ', ' + sizeText(o.need_mb) + ' in all' : '') + ', and after that nothing leaves your computer. If a minute per step is too slow, go back and pick another way.';
-            return 'I download two models' + (o.need_mb ? ', ' + sizeText(o.need_mb) + ' in all' : '') + ': one reads the screen, the other hears you. After that nothing leaves your computer, not even your voice.';
+            if (o.speed === 'slow') return o.need_mb ? LX.f('You can still go on: I download two models, {0} in all, and after that nothing leaves your computer. If a minute per step is too slow, go back and pick another way.', sizeText(o.need_mb)) : LX.tr('You can still go on: I download two models, and after that nothing leaves your computer. If a minute per step is too slow, go back and pick another way.');
+            return o.need_mb ? LX.f('I download two models, {0} in all: one reads the screen, the other hears you. After that nothing leaves your computer, not even your voice.', sizeText(o.need_mb)) : LX.tr('I download two models: one reads the screen, the other hears you. After that nothing leaves your computer, not even your voice.');
           },
           mood: () => (done() ? 'done' : PCV().state === 'testing' || PCV().state === 'downloading' ? 'thinking' : 'idle'),
           foot: () => (done() ? { primary: { t: solo ? 'Done' : 'Continue', run: () => leaveAgent() } }
@@ -4065,10 +4118,10 @@
           const s = S();
           const r = recipients(s, false);
           let t;
-          if (!r.length) t = 'Heffy reads your screen, your voice and the text of the app you are using on this PC only, while it is running.';
-          else if (s.voice_local) t = 'Heffy sends your screen and the text of the app you are using to ' + listWords(r) + ', while it is running. Your voice stays on this PC.';
-          else t = 'Heffy sends your screen, your voice and the text of the app you are using to ' + listWords(r) + ', while it is running.';
-          if (s.memory_enabled) t += r.length ? ' A short summary of your recent tasks goes along with each request.' : ' Your recent tasks are remembered on this PC.';
+          if (!r.length) t = LX.tr('Heffy reads your screen, your voice and the text of the app you are using on this PC only, while it is running.');
+          else if (s.voice_local) t = LX.f('Heffy sends your screen and the text of the app you are using to {0}, while it is running. Your voice stays on this PC.', listWords(r));
+          else t = LX.f('Heffy sends your screen, your voice and the text of the app you are using to {0}, while it is running.', listWords(r));
+          if (s.memory_enabled) t += LX.tr(r.length ? ' A short summary of your recent tasks goes along with each request.' : ' Your recent tasks are remembered on this PC.');
           return t;
         };
         // The permissions sit on the same step: Windows has no switch for
@@ -4174,15 +4227,15 @@
           if (live) {
             const own = S().wake_word || 'Heffy';
             const said = t.word && t.word.toLowerCase() !== own.toLowerCase() ? t.word : own;
-            setText(wtSay, t.on ? 'Say \u201C' + said + '\u201D' : 'Starting the test\u2026');
-            setText(wtSecs, t.on && t.seconds_left != null ? t.seconds_left + ' s' : '');
+            setText(wtSay, t.on ? LX.f('Say \u201C{0}\u201D', said) : LX.tr('Starting the test\u2026'));
+            setText(wtSecs, t.on && t.seconds_left != null ? LX.f('{0} s', t.seconds_left) : '');
             wtLive.classList.toggle('on', !!t.on);
             const db = t.on && t.level_db != null ? Math.max(-60, Math.min(0, t.level_db)) : -60;
             wtShown = db >= wtShown ? db : wtShown + (db - wtShown) * 0.5;
             wtFill.style.width = ((wtShown + 60) / 60 * 100).toFixed(1) + '%';
             wtMeter.setAttribute('aria-valuenow', String(Math.round(db)));
             wtMeter.classList.toggle('open', !!t.gate_open);
-            setText(wtMeterNote, t.on ? (t.gate_open ? 'Hears speech' : Math.round(db) + ' dB') : '');
+            setText(wtMeterNote, t.on ? (t.gate_open ? 'Hears speech' : LX.f('{0} dB', Math.round(db))) : '');
           } else {
             wtShown = -60;
           }
@@ -4212,10 +4265,10 @@
             status.dataset.sig = sig;
             status.className = 'wake-status ' + s.kind;
             let kids = [];
-            if (s.kind === 'before') kids = [icon('download'), h('span', { class: 'grow' }, m.installed ? 'The name detector is on this PC. Press Start listening to turn it on.' : 'Start listening downloads the name detector (' + sizeText(m.size_mb) + ') and turns it on.')];
+            if (s.kind === 'before') kids = [icon('download'), h('span', { class: 'grow' }, m.installed ? LX.tr('The name detector is on this PC. Press Start listening to turn it on.') : LX.f('Start listening downloads the name detector ({0}) and turns it on.', sizeText(m.size_mb)))];
             else if (s.kind === 'busy') {
               const pct = s.progress != null ? Math.round(s.progress * 100) : null;
-              kids = [h('span', { class: 'spinner' }), h('span', { class: 'grow' }, s.text + (pct != null ? ', ' + pct + '% of ' + sizeText(m.size_mb) : '') + '…')];
+              kids = [h('span', { class: 'spinner' }), h('span', { class: 'grow' }, s.text + (pct != null ? LX.f(', {0}% of {1}', pct, sizeText(m.size_mb)) : '') + '\u2026')];
               if (pct != null) kids.push(h('div', { class: 'progress', role: 'progressbar', 'aria-valuenow': String(pct), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('i', { style: { width: pct + '%' } })));
             } else if (s.kind === 'ok') kids = [icon('check'), h('span', { class: 'grow' }, s.text)];
             else if (s.kind === 'wait') kids = [icon('clock'), h('span', { class: 'grow' }, s.text)];
@@ -4247,9 +4300,9 @@
         on((v) => {
           const name = S().wake_word || 'Heffy';
           const talk = (v.ui && v.ui.talk) || fmtShortcut(S().talk_shortcut);
-          setText(yes.querySelector('.t'), 'Yes, listen for “' + name + '”');
-          setText(yes.querySelector('.d'), 'Say “' + name + ', …” from any app. The keys work too.');
-          setText(no.querySelector('.t'), 'No, I’ll hold ' + talk);
+          setText(yes.querySelector('.t'), LX.f('Yes, listen for \u201C{0}\u201D', name));
+          setText(yes.querySelector('.d'), LX.f('Say \u201C{0}, \u2026\u201D from any app. The keys work too.', name));
+          setText(no.querySelector('.t'), LX.f('No, I\u2019ll hold {0}', talk));
           yes.setAttribute('aria-checked', String(!!S().wake_on));
           no.setAttribute('aria-checked', String(!S().wake_on));
         });
@@ -4315,7 +4368,7 @@
           for (const { c, b } of mates) b.setAttribute('aria-checked', String(c.id === cur));
           none.setAttribute('aria-checked', String(off));
         });
-        const runBtn = button([icon('play'), 'Show me'], 'small', () => { practice.run(); runBtn.lastChild.textContent = 'Run again'; });
+        const runBtn = button([icon('play'), 'Show me'], 'small', () => { practice.run(); runBtn.lastChild.textContent = LX.tr('Run again'); });
         const ask = h('span');
         on(() => setText(ask, S().confirm_risky ? 'Finish lets me do tasks on your whole screen. I ask first before deleting, sending, paying, passwords, settings, installing or running a command.' : 'Asking first is off. Turn it on in Settings > General.'));
         const openKeys = h('span', { class: 'lead' });
@@ -4450,7 +4503,7 @@
       }
       // The pills of the old setup, as four quiet dots.
       const tab = TAB_OF[step];
-      dots.setAttribute('aria-label', tab < 0 ? 'All ' + TABS.length + ' steps done. The last word.' : 'Step ' + (tab + 1) + ' of ' + TABS.length + ': ' + TABS[tab]);
+      dots.setAttribute('aria-label', tab < 0 ? LX.f('All {0} steps done. The last word.', TABS.length) : LX.f('Step {0} of {1}: {2}', tab + 1, TABS.length, LX.tr(TABS[tab])));
       if (dots.dataset.t !== String(tab)) {
         dots.dataset.t = String(tab);
         dots.replaceChildren(...TABS.map((t, k) => h('i', { class: k === tab ? 'cur' : tab < 0 || k < tab ? 'done' : '' })));
@@ -4520,20 +4573,20 @@
     const m = wakeModel(v);
     if (!s.wake_on) return { kind: 'off' };
     if (!w.armed) return { kind: 'before' };
-    if ((v.ui && v.ui.mic_access) === 'denied') return { kind: 'bad', text: 'Windows blocks the microphone for desktop apps, so Heffy cannot listen for its name.', fix: 'mic' };
-    if (m.progress != null) return { kind: 'busy', text: 'Downloading the name detector', progress: m.progress };
-    if (m.error) return { kind: 'bad', text: 'The name detector did not download. ' + m.error, fix: 'retry' };
+    if ((v.ui && v.ui.mic_access) === 'denied') return { kind: 'bad', text: LX.tr('Windows blocks the microphone for desktop apps, so Heffy cannot listen for its name.'), fix: 'mic' };
+    if (m.progress != null) return { kind: 'busy', text: LX.tr('Downloading the name detector'), progress: m.progress };
+    if (m.error) return { kind: 'bad', text: LX.f('The name detector did not download. {0}', m.error), fix: 'retry' };
     if (w.error) return { kind: 'bad', text: w.error, fix: 'retry' };
-    if (w.listening || w.heard) return { kind: 'ok', text: 'Listening for “' + (s.wake_word || 'Heffy') + '”. The Heffy icon in the tray now has a red dot.' };
-    if (w.paused) return { kind: 'busy', text: 'Paused while Windows is locked. It listens again when you are back.' };
-    if (m.checking) return { kind: 'busy', text: 'Checking the name detector' };
-    if (!m.installed) return { kind: 'bad', text: 'The name detector is not on this PC yet.', fix: 'retry' };
+    if (w.listening || w.heard) return { kind: 'ok', text: LX.f('Listening for “{0}”. The Heffy icon in the tray now has a red dot.', s.wake_word || 'Heffy') };
+    if (w.paused) return { kind: 'busy', text: LX.tr('Paused while Windows is locked. It listens again when you are back.') };
+    if (m.checking) return { kind: 'busy', text: LX.tr('Checking the name detector') };
+    if (!m.installed) return { kind: 'bad', text: LX.tr('The name detector is not on this PC yet.'), fix: 'retry' };
     // The brain step was skipped (connect): the wake word stays on and the
     // brain starts listening once one is connected, so this is not a failure.
-    if (v.connect && v.connect.needed && v.brain.state !== 'ready') return { kind: 'wait', text: 'Ready. Heffy starts listening for “' + (s.wake_word || 'Heffy') + '” once a brain is connected.' };
-    if (v.brain.state === 'failed' || v.brain.state === 'foreign' || v.brain.state === 'stopped') return { kind: 'bad', text: 'Heffy’s brain is not running, so nothing listens yet. ' + (v.brain.detail || ''), fix: 'brain' };
-    if (v.brain.state !== 'ready') return { kind: 'busy', text: 'Starting Heffy’s brain' };
-    return { kind: 'busy', text: 'Starting to listen' };
+    if (v.connect && v.connect.needed && v.brain.state !== 'ready') return { kind: 'wait', text: LX.f('Ready. Heffy starts listening for “{0}” once a brain is connected.', s.wake_word || 'Heffy') };
+    if (v.brain.state === 'failed' || v.brain.state === 'foreign' || v.brain.state === 'stopped') return { kind: 'bad', text: LX.f('Heffy’s brain is not running, so nothing listens yet. {0}', v.brain.detail || ''), fix: 'brain' };
+    if (v.brain.state !== 'ready') return { kind: 'busy', text: LX.tr('Starting Heffy’s brain') };
+    return { kind: 'busy', text: LX.tr('Starting to listen') };
   }
 
   // The practice run: Background mode on a directory drawn in the window.
@@ -4541,9 +4594,9 @@
     const field = h('div', { class: 'sfield' }, h('span', { class: 'ph' }, 'Search people'));
     const btn = h('div', { class: 'sbtn' }, 'Search');
     const res = h('div', { class: 'res' }, h('span', { class: 'av' }), h('div', null, h('div', { style: { 'font-weight': '600' } }, 'Jev Lindqvist'), h('div', { class: 's' }, 'Product Design · Stockholm')));
-    const lbl = h('span', { class: 'lbl' }, 'Idle');
+    const lbl = h('span', { class: 'lbl', style: { left: 'auto', right: '36px' } }, 'Idle');
     const fig = heroCompanion('idle');
-    const buddy = h('div', { class: 'buddy', style: { left: '440px', top: '110px' } }, fig.el, lbl);
+    const buddy = h('div', { class: 'buddy', style: { left: '400px', top: '110px' } }, fig.el, lbl);
     const stage = h('div', { class: 'stage' }, h('div', { class: 'bar' }, h('i'), h('i'), h('i'), h('span', { style: { 'margin-left': '8px' } }, 'Team Directory')),
       h('div', { class: 'body' }, field, btn), res);
     const el = h('div', { style: { position: 'absolute', inset: '0' } }, stage, buddy);

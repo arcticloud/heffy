@@ -1045,6 +1045,7 @@ mod tests {
                 "onboarded",
                 "start_mode_chosen",
                 "text_size",
+                "ui_language",
                 "update_auto",
                 "update_daily_check",
                 "voice_language",

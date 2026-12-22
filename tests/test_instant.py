@@ -405,6 +405,12 @@ async def ack(ws, c, ok=True, error=None):
     await send(ws, "computer.command.results", results=[r])
 
 
+async def checked(s):
+    """The screen check of the last scroll ends after the job does."""
+    if s.scroll_check is not None:
+        await asyncio.wait_for(s.scroll_check, 2)
+
+
 @pytest.mark.parametrize("platform", ["win32", "darwin"])
 def test_no_network_passes_only_this_process_listeners_and_only_on_windows(monkeypatch, platform):
     monkeypatch.setattr(sys, "platform", platform)
@@ -507,11 +513,14 @@ def test_scroll_down_is_done_only_when_the_screen_moves(monkeypatch, mode):
             await scroll(ws, s, "gray")
             await until(ws, "task.updated", title="scroll down", state="done")
             await asyncio.wait_for(s.job, 2)
+            await checked(s)
+            assert not s.stopped
             # The page stayed still: the next frame is the same picture.
             await scroll(ws, s, "gray")
             err = await until(ws, "error", code="instant")
             assert "nothing on screen moved" in err["message"]
             await asyncio.wait_for(s.job, 2)
+            await checked(s)
             assert s.stopped
             # No new frame at all: it cannot say it scrolled either.
             s.stopped.clear()
@@ -519,7 +528,102 @@ def test_scroll_down_is_done_only_when_the_screen_moves(monkeypatch, mode):
             err = await until(ws, "error", code="instant")
             assert "no new screen frame" in err["message"]
             await asyncio.wait_for(s.job, 2)
+            await checked(s)
             assert s.stopped
+
+    asyncio.run(run())
+
+
+def test_an_instant_scroll_ends_before_the_screen_check(monkeypatch):
+    """A scroll the client accepted ends at once; the screen check runs after
+    the task, so the next request is not refused as busy."""
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            s.cfg.app_response_timeout_s = 5.0
+            await send(ws, "input.text.append", text="scroll down")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, c)
+            await asyncio.wait_for(s.job, 1)
+            await until(ws, "task.updated", title="scroll down", state="done")
+            assert s.scroll_check is not None and not s.scroll_check.done()
+            assert not s.stopped
+            await send(ws, "input.text.append", text="next tab")
+            events = []
+            async with asyncio.timeout(3):
+                while True:
+                    event = json.loads(await ws.recv())
+                    events.append(event)
+                    if event["type"] == "computer.commands":
+                        break
+            assert not [e for e in events if e["type"] == "error"], events
+            c = events[-1]["data"]["cmds"][0]
+            assert c["line"] == "press control+tab"
+            await ack(ws, c)
+            await until(ws, "task.updated", title="next tab", state="done")
+            await asyncio.wait_for(s.job, 1)
+            assert s.scroll_check is None
+            late = []
+            try:
+                async with asyncio.timeout(0.2):
+                    while True:
+                        late.append(json.loads(await ws.recv()))
+            except TimeoutError:
+                pass
+            assert not [
+                e
+                for e in late
+                if e["type"] == "error"
+                and (
+                    "nothing on screen moved" in e["data"].get("message", "")
+                    or "no new screen frame" in e["data"].get("message", "")
+                )
+            ], late
+
+    asyncio.run(run())
+
+
+def test_a_still_page_is_reported_after_the_task_is_done(monkeypatch):
+    """The page did not move: the task is done first, then the error says so."""
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            s.cfg.app_response_timeout_s = 0.3
+            await page_moved(ws, s, "gray")  # the picture is gray before the scroll
+            await send(ws, "input.text.append", text="scroll down")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, c)
+            await page_moved(ws, s, "gray")
+            await page_moved(ws, s, "gray")
+            await asyncio.wait_for(s.job, 1)
+            await until(ws, "task.updated", title="scroll down", state="done")
+            err = await until(ws, "error", code="instant")
+            assert "nothing on screen moved" in err["message"]
+            await checked(s)
+            assert s.stopped
+
+    asyncio.run(run())
+
+
+def test_stop_drops_the_screen_check(monkeypatch):
+    """Stop ends the pending screen check: no stale scroll error afterwards."""
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            s.cfg.app_response_timeout_s = 5.0
+            await send(ws, "input.text.append", text="scroll down")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, c)
+            await asyncio.wait_for(s.job, 1)
+            await until(ws, "task.updated", title="scroll down", state="done")
+            assert s.scroll_check is not None and not s.scroll_check.done()
+            await s.stop()
+            assert s.scroll_check is None
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(until(ws, "error", code="instant"), 0.5)
 
     asyncio.run(run())
 

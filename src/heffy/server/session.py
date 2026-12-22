@@ -356,6 +356,9 @@ class Session(Talking, EarlyActing, WakeListening):
         self.init_talk()  # the open conversation and the work queue (talk.py)
         self.init_early_act()  # push to talk acts while the keys are held (early_act.py)
         self.job = None
+        # The screen check of the last instant scroll (verify_scroll): it runs after
+        # the task is done, so the next request is not held up by it.
+        self.scroll_check = None
         # A Live `act` or `draw` batch holds the turn (live_turn). idle()
         # watches this as well as `job`: Live does not use `job`, and a second
         # turn would share one cmd_id. acting_owner is the Live tool task that
@@ -1814,6 +1817,8 @@ class Session(Talking, EarlyActing, WakeListening):
         return "held: waiting for a fresh frame after the app resumed sending the screen"
 
     async def fresh(self, *, allow_held=False):
+        # An action is about to change the screen: a pending scroll check can no longer judge it.
+        self.drop_scroll_check()
         while True:
             if self.frames_held is not None:
                 if allow_held:
@@ -1855,6 +1860,32 @@ class Session(Talking, EarlyActing, WakeListening):
         with suppress(Exception):  # a disconnected client must not mask cancellation
             await self.label("Listening")
             await self.publish_tasks()
+
+    def drop_scroll_check(self):
+        """Forget the pending screen check of the last scroll. Anything that acts
+        after it, and Stop, makes its answer meaningless: the next action would
+        change the screen too and make an unmoved page look moved."""
+        check, self.scroll_check = self.scroll_check, None
+        if check is not None and not check.done() and check is not asyncio.current_task():
+            check.cancel()
+
+    async def verify_scroll(self, t, b):
+        """After an instant scroll the client accepted: the task is already done.
+        Say so afterwards when the screen did not show the scroll."""
+        try:
+            moved = await b.screen_moved()
+            if moved is True or self.stopping:
+                return
+            status = "no_change" if moved is False else "unchecked"
+            why = self.SCROLL_NOT_SEEN[status]
+            self.stopped.add(t.id)
+            self.tasks.note(why, t.id)
+            await self.emit("error", code="instant", message=f"\u201c{t.title[:80]}\u201d: {why}"[:300])
+            await self.publish_tasks()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # a closed connection must not leave an unretrieved task error
+            log(f"scroll check ended: {type(exc).__name__}")
 
     async def plan(self, b, t, routine=None, *, request=None):
         candidate = None
@@ -2407,21 +2438,7 @@ class Session(Talking, EarlyActing, WakeListening):
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
             self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
             ran = not failed and not cut_short and len(b.timings) >= expected
-            # A scroll the client accepted can still move nothing (the
-            # point is over a part that does not scroll, or the app
-            # ignores the event): it is done only when the screen shows it.
-            moved = True
-            if ran and intent.kind in ("scroll", "repeat") and not b.cfg.dry_run:
-                moved = await b.screen_moved()
-                if moved is not None:
-                    voice_latency.mark("verify")  # the screen itself answered, not a guess
-            if ran and moved is not True:
-                self.stopped.add(t.id)
-                status = "no_change" if moved is False else "unchecked"
-                why = self.SCROLL_NOT_SEEN[status]
-                self.tasks.note(why, t.id)
-                await self.emit("error", code="instant", message=f"\u201c{t.title[:80]}\u201d: {why}"[:300])
-            elif not ran:
+            if not ran:
                 why = (
                     failed[0].extra.get("error")
                     if failed and failed[0].extra.get("error")
@@ -2457,6 +2474,10 @@ class Session(Talking, EarlyActing, WakeListening):
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
             else:
                 status = "done"
+                # A scroll the client accepted can still move nothing. Heffy says so
+                # afterwards instead of holding the task (and the next request) for it.
+                if intent.kind in ("scroll", "repeat") and not b.cfg.dry_run:
+                    self.scroll_check = asyncio.create_task(self.verify_scroll(t, b))
         except _Answered:
             pass
         except AgentActing as exc:
@@ -2755,6 +2776,7 @@ class Session(Talking, EarlyActing, WakeListening):
         followup_task = self.followup_task
         self.followup_cancel_all("stop")
         self.stopping = True
+        self.drop_scroll_check()
         try:
             cancelled = []
             tools = []

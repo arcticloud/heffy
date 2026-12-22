@@ -1653,6 +1653,28 @@ impl Controller {
         })
     }
 
+    /// The brain could not turn a push to talk into text and has no speech
+    /// model of its own to try (`speech_fallback`). The way out that stays
+    /// on this PC is a speech model from Settings > Voice: say so. Nothing is
+    /// downloaded or switched here; the person presses the button.
+    fn speech_fallback_line(&self) -> Option<String> {
+        let models = &self.view.speech_models;
+        if models.iter().any(|m| m.checking) {
+            return None; // the first status check is not done: claim nothing
+        }
+        if let Some(m) = models.iter().find(|m| m.progress.is_some()) {
+            // Same sentence as `speech_model_missing`: the panel already maps it.
+            return Some(format!("I can\u{2019}t hear you yet: {} is still downloading.", m.name));
+        }
+        if models.iter().any(|m| m.installed) {
+            return None; // the brain already tried it; offering it again helps nobody
+        }
+        Some(
+            "Speech to text did not work, and no speech model is on this PC to use instead. Download one in Settings \u{2192} Voice."
+                .into(),
+        )
+    }
+
     /// On in Settings, agreed to, but not listening now: the short reason.
     fn wake_off_reason(&self) -> Option<String> {
         let s = &self.settings;
@@ -2778,6 +2800,11 @@ impl Controller {
         }
         if crate::overlay::theme::FontChoice::parse(&new.font).is_none() {
             new.font = self.settings.font.clone();
+        }
+        // The app language: a value the app does not know keeps the current
+        // one (a page cannot save "klingon").
+        if crate::ui::lang::known_or_auto(&new.ui_language) != new.ui_language {
+            new.ui_language = self.settings.ui_language.clone();
         }
         let old = std::mem::replace(&mut self.settings, new);
         // 026-L8-crash-client: revocation takes effect immediately, before
@@ -4779,6 +4806,13 @@ impl Controller {
                     self.show_notice(message);
                 }
                 self.apply_background_request();
+            }
+            SessionEvent::SpeechFallback => {
+                self.trace("speech_fallback".into());
+                match self.speech_fallback_line() {
+                    Some(line) => self.notice(line),
+                    None => log("speech fallback: nothing to add"),
+                }
             }
             SessionEvent::Nack { scope, .. } => {
                 self.trace(format!("nack:{scope:?}"));

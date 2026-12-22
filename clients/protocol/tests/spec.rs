@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use heffy_protocol::ErrorEvent;
 use heffy_protocol::brain::*;
 use heffy_protocol::{BRAIN_TO_CLIENT, CLIENT_TO_BRAIN};
 use serde::Serialize;
@@ -212,6 +213,23 @@ fn brain_payloads_round_trip_with_every_field() {
     check::<WakeTestLevel>(&s, "WakeTestLevel");
     check::<WakeTestResult>(&s, "WakeTestResult");
     check::<ConfirmDone>(&s, "ConfirmDone");
+    check::<ErrorEvent>(&s, "Error");
+}
+
+#[test]
+fn the_error_event_carries_the_speech_fallback_flag() {
+    use heffy_protocol::BrainEvent;
+    let with = BrainEvent::parse(
+        r#"{"type":"error","id":"e1","session":"s_1","ts":1.0,"data":{"code":"audio","message":"No key for OpenAI speech. See Settings.","speech_fallback":true}}"#,
+    )
+    .unwrap();
+    assert!(matches!(&with, BrainEvent::Error(e) if e.code == "audio" && e.speech_fallback == Some(true)));
+    // An error without the flag (every other error, and an older brain) has none.
+    let without = BrainEvent::parse(
+        r#"{"type":"error","id":"e2","session":"s_1","ts":2.0,"data":{"code":"audio","message":"No speech heard"}}"#,
+    )
+    .unwrap();
+    assert!(matches!(&without, BrainEvent::Error(e) if e.speech_fallback.is_none()));
 }
 
 #[test]

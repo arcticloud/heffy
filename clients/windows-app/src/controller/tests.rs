@@ -1254,6 +1254,104 @@ fn speech_models_install_select_and_remove() {
     assert_eq!((c.progress, c.error.as_deref()), (None, Some("Download failed")));
 }
 
+/// 027-speech-fallback-app: the brain says push to talk could not be
+/// transcribed and no speech model of its own is installed. The app adds one
+/// sentence with the way out and downloads nothing by itself.
+#[test]
+fn a_speech_fallback_with_no_model_on_this_pc_offers_the_download_and_downloads_nothing() {
+    let mut h = Harness::connected(accepted());
+    let before = h.ctl.settings().clone();
+    h.internal
+        .send(Internal::Speech(SpeechMsg::Status {
+            ready: vec![],
+            problem: None,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    h.event(SessionEvent::Error {
+        code: "audio".into(),
+        message: "No key for OpenAI speech. See Settings.".into(),
+    });
+    h.event(SessionEvent::SpeechFallback);
+    let notices = h.ctl.view().notices.clone();
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.starts_with("Speech to text did not work, and no speech model is on this PC")),
+        "{notices:?}"
+    );
+    // Nothing was installed, selected or switched behind the person's back.
+    assert_eq!(h.rec.borrow().speech, vec![SpeechReq::Status]);
+    assert_eq!(h.ctl.settings().voice_local, before.voice_local);
+    assert_eq!(h.ctl.settings().speech_model, before.speech_model);
+    assert_eq!(h.ctl.settings().stt, before.stt);
+}
+
+#[test]
+fn a_speech_fallback_says_nothing_extra_when_a_model_is_installed_or_unknown() {
+    // Status not answered yet: nothing is known, so nothing is claimed.
+    let mut h = Harness::connected(accepted());
+    h.event(SessionEvent::SpeechFallback);
+    assert!(
+        !h.ctl
+            .view()
+            .notices
+            .iter()
+            .any(|n| n.starts_with("Speech to text did not work")),
+        "{:?}",
+        h.ctl.view().notices
+    );
+    // A model is on this PC: the brain already tried it, so there is nothing
+    // left to offer.
+    h.internal
+        .send(Internal::Speech(SpeechMsg::Status {
+            ready: vec!["parakeet:v3".into()],
+            problem: None,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    h.event(SessionEvent::SpeechFallback);
+    assert!(
+        !h.ctl
+            .view()
+            .notices
+            .iter()
+            .any(|n| n.starts_with("Speech to text did not work")),
+        "{:?}",
+        h.ctl.view().notices
+    );
+}
+
+#[test]
+fn a_speech_fallback_during_a_download_says_the_model_is_still_downloading() {
+    let mut h = Harness::connected(accepted());
+    h.internal
+        .send(Internal::Speech(SpeechMsg::Status {
+            ready: vec![],
+            problem: None,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    h.act(UiAction::InstallSpeechModel {
+        spec: "whisper:small".into(),
+    });
+    h.internal
+        .send(Internal::Speech(SpeechMsg::Progress {
+            spec: "whisper:small".into(),
+            progress: 0.4,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    h.event(SessionEvent::SpeechFallback);
+    let notices = h.ctl.view().notices.clone();
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.starts_with("I can\u{2019}t hear you yet: ") && n.ends_with(" is still downloading.")),
+        "{notices:?}"
+    );
+}
+
 fn offline(h: &mut Harness, m: super::offline::OfflineMsg) {
     h.internal.send(Internal::Speech(SpeechMsg::Offline(m))).unwrap();
     h.ctl.tick();
@@ -2178,7 +2276,7 @@ fn live_streams_and_escape_ends_it() {
     assert!(h.ctl.view().live_on);
     assert_eq!(h.rec.borrow().mic_starts, 1);
     assert!(
-        matches!(&h.sent()[..], [Inbound::LiveStart { provider: Some(p), speak: false }] if p == "gemini-live:gemini-4-live")
+        matches!(&h.sent()[..], [Inbound::LiveStart { provider: Some(p), speak: false }] if p == "gemini-live:gemini-live-1")
     );
     h.event(SessionEvent::Nack {
         scope: NackScope::Escape,
@@ -2323,6 +2421,30 @@ fn the_text_size_and_font_apply_at_once_and_only_known_ones() {
         !h.overlay()
             .iter()
             .any(|c| matches!(c, OverlayCmd::Appearance { text_size, .. } if text_size == "huge"))
+    );
+}
+
+/// Settings > System > App language: `ru` is saved, and a value the app
+/// does not know keeps the current one (a page cannot save "klingon").
+#[test]
+fn the_app_language_saves_and_an_unknown_one_keeps_the_current() {
+    let mut h = Harness::connected(accepted());
+    let n = h.rec.borrow().brain.len();
+    let mut s = h.ctl.settings().clone();
+    assert_eq!(s.ui_language, "auto");
+    s.ui_language = "ru".into();
+    h.act(UiAction::SaveSettings { settings: s });
+    assert_eq!(h.rec.borrow().brain.len(), n, "a language change keeps the session");
+    assert_eq!(h.ctl.settings().ui_language, "ru");
+    assert_eq!(crate::settings::load_from(&h.dir).ui_language, "ru");
+    let mut s = h.ctl.settings().clone();
+    s.ui_language = "klingon".into();
+    h.act(UiAction::SaveSettings { settings: s });
+    assert_eq!(h.ctl.settings().ui_language, "ru");
+    assert_eq!(
+        crate::settings::load_from(&h.dir).ui_language,
+        "ru",
+        "an unknown value is not saved"
     );
 }
 

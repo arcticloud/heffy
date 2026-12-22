@@ -1,0 +1,9 @@
+{
+  "App language": "Язык приложения",
+  "Language of Heffy’s windows": "Язык окон Heffy",
+  "Automatic follows the display language of Windows. A change applies to every open window at once.": "Вариант «Как в Windows» берёт язык из Windows. Новый язык сразу применяется ко всем открытым окнам.",
+  "Automatic (as in Windows)": "Как в Windows",
+  "Keep listening after the last phrase": "Слушать после последней фразы",
+  "Off (one request per name)": "Выключено (один запрос на имя)",
+  "Follow my cursor instead of resting in the corner": "Летать за курсором, а не сидеть в углу"
+}

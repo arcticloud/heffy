@@ -13,6 +13,38 @@ use serde::Serialize;
 const TEMPLATE: &str = include_str!("../../ui/index.html");
 const CSS: &str = include_str!("../../ui/style.css");
 const JS: &str = include_str!("../../ui/app.js");
+const I18N_JS: &str = include_str!("../../ui/i18n.js");
+
+/// The Russian table, one file per area (so tasks never edit the same file): a flat
+/// object, the exact English text to its Russian text.
+const RU_FILES: [&str; 8] = [
+    include_str!("../../ui/i18n/ru/common.json"),
+    include_str!("../../ui/i18n/ru/onboarding.json"),
+    include_str!("../../ui/i18n/ru/brain.json"),
+    include_str!("../../ui/i18n/ru/consent.json"),
+    include_str!("../../ui/i18n/ru/notices.json"),
+    include_str!("../../ui/i18n/ru/panel.json"),
+    include_str!("../../ui/i18n/ru/messages.json"),
+    include_str!("../../ui/i18n/ru/settings.json"),
+];
+
+/// The page languages: `en` (the text in the code) and `ru`.
+pub fn page_language(lang: &str) -> &'static str {
+    if lang == "ru" { "ru" } else { "en" }
+}
+
+/// The merged Russian table as JSON for the page's data element: `<` escaped so
+/// no text can end the element. A file that is not a JSON object adds nothing
+/// (a test pins that none is broken).
+fn ru_table_json() -> String {
+    let mut all = serde_json::Map::new();
+    for src in RU_FILES {
+        if let Ok(serde_json::Value::Object(m)) = serde_json::from_str(src) {
+            all.extend(m);
+        }
+    }
+    serde_json::Value::Object(all).to_string().replace('<', "\\u003c")
+}
 
 /// The fonts of Settings > Appearance (SIL OFL 1.1, the licence next to each
 /// family in `fonts/`), cut to the weights and letters the pages use
@@ -99,9 +131,14 @@ impl PageKind {
     }
 }
 
-/// The page for `kind`. `nonce` goes into the CSP and on the inline style
-/// and script; `backdrop` lets the window's Mica / acrylic show through.
+/// The English page for `kind` (what the tests and the first start use).
 pub fn html(kind: PageKind, nonce: &str, backdrop: bool) -> String {
+    html_for(kind, nonce, backdrop, "en")
+}
+
+/// The page for `kind` in `lang` (`en` or `ru`; anything else is `en`).
+pub fn html_for(kind: PageKind, nonce: &str, backdrop: bool, lang: &str) -> String {
+    let lang = page_language(lang);
     // Fonts come only inline, and only where a page has them.
     let fonts = if with_fonts(kind) { "data:" } else { "'none'" };
     let csp = format!(
@@ -115,6 +152,7 @@ pub fn html(kind: PageKind, nonce: &str, backdrop: bool) -> String {
         .replace("{{BACKDROP}}", if backdrop { "1" } else { "0" })
         .replace("{{TITLE}}", kind.title())
         .replace("{{NONCE}}", nonce)
+        .replace("{{LANG}}", lang)
         // The companions' drawings (Settings, onboarding) and the app mark,
         // as data the script reads; built in, `<` escaped.
         .replacen(
@@ -122,6 +160,8 @@ pub fn html(kind: PageKind, nonce: &str, backdrop: bool) -> String {
             &crate::companion::page_json(matches!(kind, PageKind::Settings | PageKind::Onboarding)),
             1,
         )
+        // The Russian table (an empty object in English); before the last three.
+        .replacen("{{I18N}}", &if lang == "ru" { ru_table_json() } else { "{}".into() }, 1)
         // Last: the fonts, stylesheet and script are inserted whole, never
         // scanned for placeholders.
         .replacen(
@@ -130,7 +170,7 @@ pub fn html(kind: PageKind, nonce: &str, backdrop: bool) -> String {
             1,
         )
         .replacen("{{CSS}}", CSS, 1)
-        .replacen("{{JS}}", JS, 1)
+        .replacen("{{JS}}", &format!("{I18N_JS}\n{JS}"), 1)
 }
 
 /// A fresh nonce: 128 random bits from the OS-seeded hasher keys, hex.
@@ -692,7 +732,10 @@ mod tests {
             1,
             "one Finish button for the ready step"
         );
-        assert!(ob.contains("' of ' + TABS.length"), "the step line counts the pills");
+        assert!(
+            ob.contains("' of ' + TABS.length") || ob.contains("LX.f('Step {0} of {1}: {2}'"),
+            "the step line counts the pills"
+        );
         assert!(!ob.contains("of 3"), "no fixed count of three");
         // The wake word is on for a new install, so the permission line says
         // it also listens for the name.
@@ -1357,7 +1400,9 @@ mod tests {
         // S20: the open microphone takes the header's words and its red dot.
         assert!(panel.contains("const micOpen = !!wk.listening || !!v.listening;"));
         assert!(panel.contains("statusText.classList.toggle('hot', micOpen);"));
-        assert!(panel.contains("word = wk.heard ? 'Listening to you' : 'Listening for \u{201C}' + name + '\u{201D}';"));
+        assert!(
+            panel.contains("word = wk.heard ? 'Listening to you' : LX.f('Listening for \u{201C}{0}\u{201D}', name);")
+        );
         assert!(CSS.contains(".p-status.hot .rec-dot { display: inline-block; }"));
         let head = &panel[..panel.find("const head").unwrap()];
         assert!(head.contains("role: 'status'"), "the header's words are read out");
@@ -1794,9 +1839,9 @@ mod tests {
         );
         // "All set" per mode.
         let ready = js_part("  function readyLine(s, talk) {", "\n  }\n");
-        assert!(ready.contains("if (r.mode === 'launch') return ask + 'I open it, and Work in Notepad in the panel lets me act inside it.';"));
-        assert!(ready.contains("if (r.mode === 'dry-run') return ask + 'I can open it for you. For other tasks, I’ll show what I would do.';"));
-        assert!(ready.contains("if (r.mode === 'background') return 'In ' + app"));
+        assert!(ready.contains("if (r.mode === 'launch') return ask + LX.tr('I open it, and Work in Notepad in the panel lets me act inside it.');"));
+        assert!(ready.contains("if (r.mode === 'dry-run') return ask + LX.tr('I can open it for you. For other tasks, I’ll show what I would do.');"));
+        assert!(ready.contains("if (r.mode === 'background') return s.wake_on ? LX.f('In {0}, say"));
         assert!(JS.contains("lede: () => readyLine(S().mode === 'drive' ? { ...S(), drive_consent: true } : S(), (V.ui && V.ui.talk) || fmtShortcut(S().talk_shortcut)),"));
         // The panel's last outcome: the controller's line, and its one button
         // only from a real click once the line has been seen, with the names
@@ -1928,11 +1973,11 @@ mod tests {
             "the id only as small text"
         );
         assert!(
-            JS.contains("text: 'Live talk needs ' + article + vendor + ' key.'")
-                && JS.contains("button: 'Add ' + vendor + ' key'")
+            JS.contains("const template = /^[AEIOU]/.test(vendor) ? 'Live talk needs an {0} key.' : 'Live talk needs a {0} key.';")
+                && JS.contains("text: LX.f(template, vendor), button: LX.f('Add {0} key', vendor)")
         );
         assert!(JS.contains("text: 'Live talk is ready.'"));
-        assert!(JS.contains("const LIVE_KEY = { 'gemini-live': ['GEMINI_API_KEY', 'Gemini'], 'openai-realtime': ['OPENAI_API_KEY', 'OpenAI'] };"));
+        assert!(JS.contains("const LIVE_KEY = { 'gemini-live': ['GEMINI_API_KEY', 'Gemini'], 'gemini-duplex': ['GEMINI_API_KEY', 'Gemini'], 'openai-realtime': ['OPENAI_API_KEY', 'OpenAI'] };"));
         // The brain in words.
         assert!(
             models.contains("h('span', null, brainSays, ' It plans every step")
@@ -1976,6 +2021,31 @@ mod tests {
             JS.contains("const el = h('div', { class: 'r key-r', 'data-anchor': env }")
                 && JS.contains("wantKey === env ||")
         );
+    }
+
+    /// 027-live-picker: the Live picker offers the faster Gemini Live model
+    /// first, the full-duplex one, the older model and OpenAI Realtime, and
+    /// every Gemini family asks for the Gemini key.
+    #[test]
+    fn the_live_picker_offers_the_faster_and_the_duplex_gemini_models() {
+        let live = js_part("  const LIVE = [", "\n  ];");
+        let ids: Vec<&str> = live
+            .split('\'')
+            .filter(|p| p.contains(':') && !p.contains(' ') && !p.contains('['))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "gemini-live:gemini-live-1",
+                "gemini-duplex:gemini-live-duplex-1",
+                "gemini-live:gemini-4-live",
+                "openai-realtime:gpt-realtime",
+            ],
+            "the first entry is the faster default"
+        );
+        assert!(JS.contains("'gemini-duplex': ['GEMINI_API_KEY', 'Gemini']"));
+        assert!(JS.contains("const LIVE_NOTE = {"));
+        assert!(JS.contains("setText(liveNote, LIVE_NOTE[S().live_provider] || '');"));
     }
 
     /// Merge 6 seam: every message a page sends has a handler with that
@@ -2175,6 +2245,31 @@ mod tests {
         assert!(JS.contains("type: 'keep_on_this_pc'") && JS.contains("type: 'remove_on_this_pc'"));
     }
 
+    /// Settings > System offers the app language: one group above
+    /// Appearance, a select of `auto` | `en` | `ru` that saves at once, the
+    /// languages' own names never translated.
+    #[test]
+    fn the_system_tab_offers_the_app_language() {
+        assert_eq!(JS.matches("function LanguageGroup(").count(), 1);
+        assert!(JS.contains("save({ ui_language: x })"), "the pick saves at once");
+        assert!(
+            JS.contains("LX.raw('Русский')"),
+            "a language's own name is never translated"
+        );
+        assert!(JS.contains("LX.raw('English')"));
+        let group = js_part("  function LanguageGroup() {", "\n  }\n");
+        assert!(group.contains("group('App language',"), "the group title");
+        assert!(
+            group.contains("S().ui_language || 'auto'"),
+            "the select reads the saved setting"
+        );
+        let system = js_part("  function SystemPane() {", "\n  }\n");
+        assert!(
+            system.find("LanguageGroup()").unwrap() < system.find("Appearance()").unwrap(),
+            "App language sits above Appearance in System"
+        );
+    }
+
     /// Task D: the Model field is a dropdown of the provider's ready models,
     /// the recommended one picked at once, with "Other…" last that opens a
     /// text field. The same control is in Settings > Models, the ChatGPT sign-in
@@ -2233,7 +2328,7 @@ mod tests {
             h ^= u64::from(*b);
             h = h.wrapping_mul(0x100000001b3);
         }
-        assert_eq!((rows.len(), h), (104, 0x5251be990c7d3873), "snapshot: 104 rows");
+        assert_eq!((rows.len(), h), (105, 0xbea4cb2f9b113364), "snapshot: 105 rows");
         // Where a button goes: the tabs and anchors the pages build. A
         // button aimed at a screen that does not exist would leave the
         // person on the page they were on.
@@ -2449,7 +2544,7 @@ mod tests {
         assert!(rule.contains("u.phase === 'idle' && u.available"));
         assert!(!rule.contains("u.error"));
         // The pill's words and its two clicks.
-        assert!(JS.contains("const text = g ? 'Update ' + g.version : '';"));
+        assert!(JS.contains("const text = g ? LX.f('Update {0}', g.version) : '';"));
         assert!(JS.contains("{ base: 'upd-pill', attrs: { title: 'Restart Heffy to install the update' } }"));
         assert!(JS.contains("(pillA.label, '', () => ({ type: 'restart_to_update' }),"));
         assert!(JS.contains("send({ type: 'open_settings_at', tab: 'system:updates' })"));
@@ -2490,5 +2585,53 @@ mod tests {
         // A bare message (no click proof) is taken as made by a program.
         let bare: crate::contracts::UiAction = serde_json::from_str(r#"{"type":"repair_installation"}"#).unwrap();
         assert_eq!(bare, crate::contracts::UiAction::RepairInstallation { injected: true });
+    }
+
+    /// 027-i18n-core: the page language and the inlined Russian table ride in
+    /// every page; English gets an empty table, an unknown language is English.
+    #[test]
+    fn the_page_language_and_the_table_ride_in_the_page() {
+        for k in PageKind::ALL {
+            let en = html(k, "n", false);
+            assert!(en.contains("<html lang=\"en\""), "{k:?}");
+            assert!(en.contains("id=\"i18n-data\">{}</script>"), "{k:?}");
+            assert!(!en.contains("{{"), "no placeholder left in {k:?}");
+            assert_eq!(en.matches("function makeI18n(").count(), 1, "{k:?}");
+
+            let ru = html_for(k, "n", false, "ru");
+            assert!(ru.contains("<html lang=\"ru\""), "{k:?}");
+            let open = "<script type=\"application/json\" id=\"i18n-data\">";
+            let start = ru.find(open).expect("the table element") + open.len();
+            let end = start + ru[start..].find("</script>").unwrap();
+            let v: serde_json::Value = serde_json::from_str(&ru[start..end]).expect("valid JSON");
+            assert!(v.is_object(), "the table of {k:?} is a JSON object");
+            assert!(!ru.contains("{{"), "no placeholder left in {k:?}");
+            assert_eq!(ru.matches("function makeI18n(").count(), 1, "{k:?}");
+
+            let xx = html_for(k, "n", false, "xx");
+            assert!(xx.contains("lang=\"en\""), "{k:?}");
+            assert!(!xx.contains("lang=\"ru\""), "{k:?}");
+            assert!(!xx.contains("{{"), "no placeholder left in {k:?}");
+            assert_eq!(xx.matches("function makeI18n(").count(), 1, "{k:?}");
+        }
+    }
+
+    /// 027-i18n-core: every Russian table file is a flat object of strings and
+    /// no key lives in two files, so the merged table loses none.
+    #[test]
+    fn the_russian_files_are_flat_objects_with_no_shared_key() {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut total = 0;
+        for src in RU_FILES {
+            let v: serde_json::Value = serde_json::from_str(src).expect("a Russian table file is valid JSON");
+            let obj = v.as_object().expect("a Russian table file is a JSON object");
+            for (k, val) in obj {
+                assert!(val.is_string(), "the value of {k:?} is a string");
+                assert!(seen.insert(k.clone()), "the key {k:?} is in two files");
+            }
+            total += obj.len();
+        }
+        let merged: serde_json::Value = serde_json::from_str(&ru_table_json()).expect("the merged table is JSON");
+        assert_eq!(total, merged.as_object().expect("the merged table is an object").len());
     }
 }

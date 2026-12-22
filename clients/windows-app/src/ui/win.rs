@@ -347,6 +347,8 @@ struct Host {
     hwnd: HWND,
     controller: Option<ICoreWebView2Controller>,
     webview: Option<ICoreWebView2>,
+    /// The language the page was built in (`en` or `ru`).
+    lang: &'static str,
     /// The page's script runs and has the view.
     ready: bool,
     /// The page has drawn its first view.
@@ -1302,24 +1304,24 @@ impl Shell {
                 }
             }
         }
+        let lang = self.page_language();
         /* 026-update-glow start */
         let tip = if let Some(t) = tray_update_tip(&self.view.update) {
-            t
+            super::lang::tr(lang, &t).into_owned()
         } else if self.view.wake.talk_open {
-            if self.view.settings.voice_language.split(['-', '_']).next() == Some("ru") {
-                "Heffy: Слушаю, говорите.".into()
-            } else {
-                "Heffy: Listening, just talk.".into()
-            }
-        } else if self.view.wake.listening {
             /* 026-update-glow end */
-            // Wake word on: the tray says the microphone is open for the name.
-            format!(
-                "Heffy: {state}. Microphone on: listening for \u{201C}{}\u{201D}, or hold {} to talk.",
-                self.view.settings.wake_word, self.extras.talk
-            )
+            super::lang::tr(lang, "Heffy: Listening, just talk.").into_owned()
         } else {
-            format!("Heffy: {state}. Hold {} to talk.", self.extras.talk)
+            // Wake word on: the tray says the microphone is open for the name.
+            super::lang::tr_tip(
+                lang,
+                &state,
+                &self.extras.talk,
+                self.view
+                    .wake
+                    .listening
+                    .then_some(self.view.settings.wake_word.as_str()),
+            )
         };
         if tip != self.tray_tip {
             self.tray_tip = tip;
@@ -1587,7 +1589,9 @@ impl Shell {
                 // Esc is handled by the page; Alt+F4 by WM_CLOSE.
                 c.SetIsVisible(self.panel_visible)?;
             }
-            let html = HSTRING::from(page::html(kind, &page::nonce(), self.backdrop));
+            let lang = self.page_language();
+            self.hosts[idx].lang = lang;
+            let html = HSTRING::from(page::html_for(kind, &page::nonce(), self.backdrop, lang));
             wv.NavigateToString(&html)?;
             self.hosts[idx].webview = Some(wv);
         }
@@ -2004,11 +2008,37 @@ impl Shell {
     }
 
     fn push_view(&mut self) {
+        self.reload_for_language();
         let json = page::view_message(&self.view, &self.extras);
         for i in 0..self.hosts.len() {
             if self.hosts[i].ready && self.hosts[i].sent != json {
                 self.post(i, &json);
                 self.hosts[i].sent = json.clone();
+            }
+        }
+    }
+
+    /// The language a page is built in: the person's choice, or the Windows
+    /// display language when it is `auto`. `resolve` is the only place that
+    /// decides; a page never does.
+    fn page_language(&self) -> &'static str {
+        super::lang::resolve(&self.view.settings.ui_language, super::lang::os_langid())
+    }
+
+    /// A window loaded in another language than the settings now say is
+    /// rebuilt the way a crashed page is. It cannot loop: the page's
+    /// `ui_ready` calls `push_view` again, and by then `host.lang == want`.
+    /// A host whose controller does not exist yet is skipped; it gets the
+    /// right language when it is built.
+    fn reload_for_language(&mut self) {
+        let want = self.page_language();
+        for i in 0..self.hosts.len() {
+            if self.hosts[i].controller.is_some() && self.hosts[i].lang != want {
+                self.drop_controller(i);
+                self.hosts[i].ready = false;
+                self.hosts[i].painted = false;
+                self.hosts[i].sent.clear();
+                self.create_controller(i);
             }
         }
     }
@@ -2253,6 +2283,7 @@ impl Shell {
     fn tray_menu(&mut self) {
         self.hide_panel();
         let items = tray_items(&self.view);
+        let lang = self.page_language();
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             for item in &items {
@@ -2260,39 +2291,79 @@ impl Shell {
                     TrayItem::Status(text) => {
                         // A normal (not greyed) line: it says what Heffy is
                         // doing today, so it stays readable.
-                        let _ = AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, &HSTRING::from(text.as_str()));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING | MF_DISABLED,
+                            0,
+                            &HSTRING::from(super::lang::tr(lang, text.as_str()).as_ref()),
+                        );
                     }
                     TrayItem::Separator => {
                         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
                     }
                     TrayItem::Fix(text) => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_FIX, &HSTRING::from(text.as_str()));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_FIX,
+                            &HSTRING::from(super::lang::tr(lang, text.as_str()).as_ref()),
+                        );
                     }
                     TrayItem::Answer => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_ANSWER, w!("Answer the question..."));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_ANSWER,
+                            &HSTRING::from(super::lang::tr(lang, "Answer the question...").as_ref()),
+                        );
                     }
                     TrayItem::Stop => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_STOP, w!("Stop"));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_STOP,
+                            &HSTRING::from(super::lang::tr(lang, "Stop").as_ref()),
+                        );
                     }
                     TrayItem::Open => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN, w!("Open Heffy"));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_OPEN,
+                            &HSTRING::from(super::lang::tr(lang, "Open Heffy").as_ref()),
+                        );
                     }
                     TrayItem::Settings => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Settings..."));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_SETTINGS,
+                            &HSTRING::from(super::lang::tr(lang, "Settings...").as_ref()),
+                        );
                     }
                     TrayItem::History => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_HISTORY, w!("History..."));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_HISTORY,
+                            &HSTRING::from(super::lang::tr(lang, "History...").as_ref()),
+                        );
                     }
                     TrayItem::Update { label, enabled } => {
                         let _ = AppendMenuW(
                             menu,
                             if *enabled { MF_STRING } else { MF_STRING | MF_GRAYED },
                             MENU_UPDATE,
-                            &HSTRING::from(label.as_str()),
+                            &HSTRING::from(super::lang::tr(lang, label.as_str()).as_ref()),
                         );
                     }
                     TrayItem::Quit => {
-                        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit Heffy"));
+                        let _ = AppendMenuW(
+                            menu,
+                            MF_STRING,
+                            MENU_QUIT,
+                            &HSTRING::from(super::lang::tr(lang, "Quit Heffy").as_ref()),
+                        );
                     }
                 }
             }
@@ -2429,6 +2500,7 @@ impl Host {
             hwnd,
             controller: None,
             webview: None,
+            lang: "en",
             ready: false,
             painted: false,
             sent: String::new(),

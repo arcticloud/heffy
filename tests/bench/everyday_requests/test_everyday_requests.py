@@ -123,6 +123,9 @@ async def run_case(
             s = next(iter(hub.sessions))
             await s.ring.wait_first()
 
+            def finished() -> bool:
+                return s.job.done() and (s.scroll_check is None or s.scroll_check.done())
+
             async def loop() -> None:
                 """Act as the Mac until the task ends: answer every command, then show the screen."""
                 nonlocal state
@@ -132,7 +135,7 @@ async def run_case(
                     try:
                         raw = await asyncio.wait_for(ws.recv(), 0.05)
                     except TimeoutError:
-                        if not s.job.done():
+                        if not finished():
                             continue
                         # The task is done, but its last task.updated can still
                         # be in flight: one more read before going home.

@@ -1138,7 +1138,7 @@ pub fn key_vendor(spec: &str) -> Option<String> {
         "openai-decisions" | "decisions" | "openai-responses" | "openai-realtime" | "realtime" => "openai",
         "jev" => "typesafe",
         "claude" => "anthropic",
-        "google" | "gemini-live" | "gemini-computer-use" => "gemini",
+        "google" | "gemini-live" | "gemini-duplex" | "gemini-computer-use" => "gemini",
         "qwen" | "qwen-omni" => "dashscope",
         other => other,
     };
@@ -1886,6 +1886,10 @@ mod tests {
             Some("gemini")
         );
         assert_eq!(key_vendor("gemini-live:gemini-4-live").as_deref(), Some("gemini"));
+        assert_eq!(
+            key_vendor("gemini-duplex:gemini-live-duplex-1").as_deref(),
+            Some("gemini")
+        );
         assert_eq!(key_vendor("claude:sonnet").as_deref(), Some("anthropic"));
         assert_eq!(key_vendor("structured:openai:gpt-5").as_deref(), Some("openai"));
         assert_eq!(key_vendor("jev:openrouter:x/y").as_deref(), Some("openrouter"));
@@ -1897,6 +1901,23 @@ mod tests {
             key_envs_for(&s),
             ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"]
         );
+    }
+
+    #[test]
+    fn a_duplex_live_model_hands_the_gemini_key_to_the_brain() {
+        // The planner is Anthropic, so Live is the only thing that needs Gemini.
+        let mut s = settings();
+        s.provider = "anthropic:claude-haiku-5-5".into();
+        s.decider = "local".into();
+        s.live_provider = "gemini-duplex:gemini-live-duplex-1".into();
+        assert!(key_envs_for(&s).contains(&"GEMINI_API_KEY"), "{:?}", key_envs_for(&s));
+        // The same Live spec on the older family keeps working.
+        s.live_provider = "gemini-live:gemini-live-1".into();
+        assert!(key_envs_for(&s).contains(&"GEMINI_API_KEY"));
+        // OpenAI Realtime still hands over the OpenAI key, not Gemini's.
+        s.live_provider = "openai-realtime:gpt-realtime".into();
+        s.stt = "off".into();
+        assert!(!key_envs_for(&s).contains(&"GEMINI_API_KEY"));
     }
 
     #[test]
