@@ -110,6 +110,19 @@ class OpenAICompatibleProvider:
                 self.timing.mark_token()
                 return f"\n{line}\n"
 
+            def _ready() -> list[str]:
+                # Lines go out in index order: a complete call waits for every
+                # earlier one (a server may interleave parallel calls).
+                out = []
+                for i, call in sorted(calls.items()):
+                    if i in sent:
+                        continue
+                    if not (call["name"] and _is_json_object(call["arguments"])):
+                        break
+                    sent.add(i)
+                    out.append(_emit(call))
+                return [chunk for chunk in out if chunk]
+
             async for ev in sse_json(
                 f"{self.base_url}/chat/completions",
                 headers=self.headers(),
@@ -131,14 +144,6 @@ class OpenAICompatibleProvider:
                         yield text
                     for tc in delta.get("tool_calls") or []:
                         idx = int(tc.get("index", len(calls)))
-                        # Any lower index not sent yet is complete now, so
-                        # the order of command lines stays by index.
-                        for i in sorted(calls):
-                            if i < idx and i not in sent:
-                                sent.add(i)
-                                chunk = _emit(calls[i])
-                                if chunk:
-                                    yield chunk
                         if idx in sent:
                             continue
                         slot = calls.setdefault(idx, {"name": "", "arguments": ""})
@@ -147,11 +152,8 @@ class OpenAICompatibleProvider:
                             slot["name"] += fn["name"]
                         if fn.get("arguments"):
                             slot["arguments"] += fn["arguments"]
-                        if slot["name"] and _is_json_object(slot["arguments"]):
-                            sent.add(idx)
-                            chunk = _emit(slot)
-                            if chunk:
-                                yield chunk
+                        for chunk in _ready():
+                            yield chunk
                     if choice.get("finish_reason") == "length":
                         self.timing.truncated = True
                 usage = ev.get("usage")

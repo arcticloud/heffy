@@ -53,13 +53,19 @@ class OpenAIResponses:
         key = self.api_key or os.environ.get("OPENAI_API_KEY")
         if not key:
             raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
-        calls: dict[str, dict[str, str]] = {}
+        calls: dict[str, dict] = {}
         sent: set[str] = set()
 
-        def call_slot(key_id: str, name: str = "") -> dict[str, str]:
+        def call_slot(key_id: str, event: dict, name: str = "") -> dict:
             slot = calls.get(key_id)
             if slot is None:
-                slot = calls[key_id] = {"name": "", "arguments": ""}
+                index = event.get("output_index")
+                slot = calls[key_id] = {
+                    "name": "",
+                    "arguments": "",
+                    "index": index if isinstance(index, int) else len(calls),
+                    "done": False,
+                }
             if name:
                 slot["name"] = name
             return slot
@@ -77,8 +83,23 @@ class OpenAIResponses:
             self.timing.mark_token()
             return f"\n{line}\n"
 
+        def in_order() -> list[str]:
+            return sorted(calls, key=lambda key_id: calls[key_id]["index"])
+
+        def ready() -> list[str]:
+            # Lines go out in output_index order: a finished call waits for
+            # every earlier one (a server may interleave parallel calls).
+            out = []
+            for key_id in in_order():
+                if key_id in sent:
+                    continue
+                if not (calls[key_id]["done"] and calls[key_id]["name"]):
+                    break
+                out.append(emit(key_id))
+            return [text for text in out if text]
+
         def flush() -> list[str]:
-            out = [emit(key_id) for key_id in list(calls)]
+            out = [emit(key_id) for key_id in in_order()]
             calls.clear()
             return [text for text in out if text]
 
@@ -123,31 +144,31 @@ class OpenAIResponses:
                         item = event.get("item") or {}
                         if isinstance(item, dict) and item.get("type") == "function_call":
                             key_id = str(item.get("id") or event.get("output_index") or len(calls))
-                            slot = call_slot(key_id, str(item.get("name") or ""))
+                            slot = call_slot(key_id, event, str(item.get("name") or ""))
                             if isinstance(item.get("arguments"), str):
                                 slot["arguments"] = item["arguments"]
                     elif kind == "response.function_call_arguments.delta":
                         key_id = str(event.get("item_id") or event.get("output_index") or len(calls))
-                        slot = call_slot(key_id)
+                        slot = call_slot(key_id, event)
                         if isinstance(event.get("delta"), str):
                             slot["arguments"] += event["delta"]
                     elif kind == "response.function_call_arguments.done":
                         key_id = str(event.get("item_id") or event.get("output_index") or len(calls))
-                        slot = call_slot(key_id)
+                        slot = call_slot(key_id, event)
                         if isinstance(event.get("arguments"), str) and event["arguments"]:
                             slot["arguments"] = event["arguments"]
-                        text = emit(key_id)
-                        if text:
+                        slot["done"] = True
+                        for text in ready():
                             yield text
                     elif kind == "response.output_item.done":
                         item = event.get("item") or {}
                         if isinstance(item, dict) and item.get("type") == "function_call":
                             key_id = str(item.get("id") or event.get("output_index") or len(calls))
-                            slot = call_slot(key_id, str(item.get("name") or ""))
+                            slot = call_slot(key_id, event, str(item.get("name") or ""))
                             if isinstance(item.get("arguments"), str):
                                 slot["arguments"] = item["arguments"]
-                            text = emit(key_id)
-                            if text:
+                            slot["done"] = True
+                            for text in ready():
                                 yield text
                     elif kind == "response.completed":
                         for text in flush():

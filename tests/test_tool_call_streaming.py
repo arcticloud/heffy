@@ -141,6 +141,33 @@ def test_deltas_after_a_sent_index_are_ignored(monkeypatch):
     assert out == ["\nclick 1 2\n"]
 
 
+def test_interleaved_calls_are_all_yielded_in_index_order(monkeypatch):
+    events = [
+        tc(0, "type", '{"te', "call_1"),
+        tc(1, "click", '{"x": 1, "y": 2}', "call_2"),
+        tc(0, None, 'xt": "hi"}'),
+        finish("tool_calls"),
+        usage(),
+    ]
+    _, out, log = run_chat(events, [CLICK, TYPE], monkeypatch)
+    assert out == ['\ntype "hi"\n', "\nclick 1 2\n"]
+    assert log.index(("chunk", "\nclick 1 2\n")) < log.index(("event", 3))
+
+
+def test_a_later_call_is_yielded_at_its_own_arguments_after_the_earlier_one(monkeypatch):
+    events = [
+        tc(0, "click", '{"x": 1, "y": 2}', "call_1"),
+        tc(1, "type", '{"te', "call_2"),
+        tc(1, None, 'xt": "hi"}'),
+        finish("tool_calls"),
+        usage(),
+    ]
+    _, out, log = run_chat(events, [CLICK, TYPE], monkeypatch)
+    assert out == ["\nclick 1 2\n", '\ntype "hi"\n']
+    assert log.index(("chunk", "\nclick 1 2\n")) < log.index(("event", 1))
+    assert log.index(("chunk", '\ntype "hi"\n')) < log.index(("event", 3))
+
+
 # --------------------------------------------------------------- Responses
 
 
@@ -262,6 +289,63 @@ def test_responses_yields_at_output_item_done_without_arguments_done(monkeypatch
     assert out == ["\nclick 1 2\n", '\ntype "a"\n']
     assert log.index(("chunk", "\nclick 1 2\n")) < log.index(("event", 3))
     assert log.index(("chunk", '\ntype "a"\n')) < log.index(("event", 5))
+
+
+def added(index, call_id, name):
+    item = {"type": "function_call", "id": call_id, "name": name, "arguments": ""}
+    return {"type": "response.output_item.added", "output_index": index, "item": item}
+
+
+def args_done(index, call_id, args):
+    return {
+        "type": "response.function_call_arguments.done",
+        "output_index": index,
+        "item_id": call_id,
+        "arguments": args,
+    }
+
+
+COMPLETED = {"type": "response.completed", "response": {"usage": {}}}
+
+
+def test_responses_interleaved_calls_are_yielded_in_index_order(monkeypatch):
+    events = [
+        added(0, "call_1", "type"),
+        {"type": "response.function_call_arguments.delta", "item_id": "call_1", "delta": '{"te'},
+        added(1, "call_2", "click"),
+        args_done(1, "call_2", '{"x": 1, "y": 2}'),
+        args_done(0, "call_1", '{"text": "hi"}'),
+        COMPLETED,
+    ]
+    _, out, log = run_responses(events, [CLICK, TYPE], monkeypatch)
+    assert out == ['\ntype "hi"\n', "\nclick 1 2\n"]
+    assert log.index(("chunk", "\nclick 1 2\n")) < log.index(("event", 5))
+
+
+def test_responses_order_follows_output_index_not_arrival(monkeypatch):
+    events = [
+        added(1, "call_2", "click"),
+        added(0, "call_1", "type"),
+        args_done(1, "call_2", '{"x": 1, "y": 2}'),
+        args_done(0, "call_1", '{"text": "hi"}'),
+        COMPLETED,
+    ]
+    _, out, _ = run_responses(events, [CLICK, TYPE], monkeypatch)
+    assert out == ['\ntype "hi"\n', "\nclick 1 2\n"]
+
+
+def test_responses_a_call_is_yielded_early_while_a_later_one_is_still_open(monkeypatch):
+    events = [
+        added(0, "call_1", "click"),
+        added(1, "call_2", "type"),
+        args_done(0, "call_1", '{"x": 1, "y": 2}'),
+        args_done(1, "call_2", '{"text": "hi"}'),
+        COMPLETED,
+    ]
+    _, out, log = run_responses(events, [CLICK, TYPE], monkeypatch)
+    assert out == ["\nclick 1 2\n", '\ntype "hi"\n']
+    assert log.index(("chunk", "\nclick 1 2\n")) < log.index(("event", 3))
+    assert log.index(("chunk", '\ntype "hi"\n')) < log.index(("event", 4))
 
 
 # -------------------------------------------------- brain: cut with no text
