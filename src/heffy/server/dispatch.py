@@ -644,10 +644,12 @@ class WireGate(SafetyGate):
     async def finalize(self, cmd, v):
         v = await self.check_pointer(cmd, self.ordered_verdict(cmd, v))
         s = self.s
-        if v.action == "allow" and cmd.verb == "type" and key_is_secret(focus_report(s.state)):
+        pastes = self.pastes(cmd)
+        if v.action == "allow" and (cmd.verb == "type" or pastes) and key_is_secret(focus_report(s.state)):
             # Scored before the focus moved into a password field (a streamed
-            # line): the field known now decides.
-            v = replace(v, action="confirm", reason="types into a password field", secret=True)
+            # line, or a paste): the field known now decides.
+            how = "pastes" if pastes else "types"
+            v = replace(v, action="confirm", reason=f"{how} into a password field", secret=True)
         # S14a: computer.safety.started goes out once the gate decided, and
         # names where the line will act only when the gate lets it through
         # unasked. A line that asks shows no point before the person answered
