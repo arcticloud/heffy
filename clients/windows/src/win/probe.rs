@@ -159,6 +159,17 @@ pub fn children(h: HWND) -> Vec<HWND> {
     children
 }
 
+/// Chromium's own windows: a browser's, an Electron app's, a web view's.
+pub fn is_chromium(h: HWND) -> bool {
+    class_name(h).starts_with("Chrome_WidgetWin")
+}
+
+/// An app's own window with a web view (WebView2) in it: WhatsApp, Teams.
+/// Not a browser, nor an app that is a web page as a whole.
+pub fn hosts_web_view(h: HWND) -> bool {
+    !is_chromium(h) && children(h).into_iter().any(is_chromium)
+}
+
 /// The app process a top-level window belongs to, and the window UI
 /// Automation starts from (a Store app's CoreWindow, else the window).
 pub fn owner_of(h: HWND) -> (u32, isize) {

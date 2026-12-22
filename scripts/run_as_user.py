@@ -14,7 +14,7 @@ import sys
 
 TOKEN_ALL_ACCESS = 0xF01FF
 LUA_TOKEN = 0x4  # CreateRestrictedToken: administrators for refusals only, ordinary privileges
-TOKEN_INTEGRITY_LEVEL = 25
+TOKEN_USER, TOKEN_OWNER, TOKEN_DEFAULT_DACL, TOKEN_INTEGRITY_LEVEL = 1, 4, 6, 25
 MEDIUM = "S-1-16-8192"
 STARTF_USESTDHANDLES = 0x100
 
@@ -55,6 +55,21 @@ def run(command: list[str]) -> int:
     label = Label(sid, 0x20)  # SE_GROUP_INTEGRITY
     size = ctypes.sizeof(label) + advapi.GetLengthSid(sid)
     ok(advapi.SetTokenInformation(user, TOKEN_INTEGRITY_LEVEL, ctypes.byref(label), size))
+
+    # Who may use what the command creates. A CI machine's token names only the administrators there, and then the
+    # command could start no program of its own: "Access is denied".
+    need, name, rules, acl = w.DWORD(), w.LPWSTR(), ctypes.c_void_p(), ctypes.c_void_p()
+    advapi.GetTokenInformation(full, TOKEN_USER, None, 0, ctypes.byref(need))
+    whose = ctypes.create_string_buffer(need.value)
+    ok(advapi.GetTokenInformation(full, TOKEN_USER, whose, need, ctypes.byref(need)))
+    person = ctypes.c_void_p.from_buffer(whose)  # TOKEN_USER begins with the pointer to the SID
+    ok(advapi.ConvertSidToStringSidW(person, ctypes.byref(name)))
+    allow = "".join(f"(A;;GA;;;{who})" for who in (name.value, "SY", "BA"))
+    to_rules = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    ok(to_rules(f"D:{allow}", 1, ctypes.byref(rules), None))
+    ok(advapi.GetSecurityDescriptorDacl(rules, ctypes.byref(w.BOOL()), ctypes.byref(acl), ctypes.byref(w.BOOL())))
+    for what, value in ((TOKEN_OWNER, person), (TOKEN_DEFAULT_DACL, acl)):
+        ok(advapi.SetTokenInformation(user, what, ctypes.byref(value), ctypes.sizeof(value)))
 
     startup = Startup(cb=ctypes.sizeof(Startup), flags=STARTF_USESTDHANDLES)
     for number, name in ((-10, "stdin"), (-11, "stdout"), (-12, "stderr")):

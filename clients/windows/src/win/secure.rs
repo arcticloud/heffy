@@ -524,17 +524,6 @@ struct Query {
     step: IUIAutomationCacheRequest,
 }
 
-/// Chromium's own windows: a browser's, an Electron app's, a web view's.
-fn is_chromium(h: HWND) -> bool {
-    probe::class_name(h).starts_with("Chrome_WidgetWin")
-}
-
-/// An app's own window with a web view (WebView2) in it: WhatsApp, Teams.
-/// Not a browser, nor an app that is a web page as a whole.
-fn hosts_web_view(h: HWND) -> bool {
-    !is_chromium(h) && probe::children(h).into_iter().any(is_chromium)
-}
-
 fn rect_of(r: RECT) -> [f64; 4] {
     [
         r.left as f64,
@@ -569,7 +558,7 @@ impl Query {
     /// Every IsPassword element in one window: bounds only.
     fn window(&self, uia: &IUIAutomation, raw: isize) -> Scan {
         let h = probe::hwnd(raw);
-        let fields = if hosts_web_view(h) {
+        let fields = if probe::hosts_web_view(h) {
             self.around_web_views(uia, h)
         } else {
             None
@@ -630,7 +619,7 @@ impl Query {
                 for i in 0..found.Length().ok()? {
                     let child = found.GetElement(i).ok()?;
                     let own = child.CachedNativeWindowHandle().ok()?;
-                    if !own.0.is_null() && is_chromium(own) {
+                    if !own.0.is_null() && probe::is_chromium(own) {
                         if !pages.contains(&own) {
                             out.extend(self.under(uia, own)?);
                             pages.push(own);
@@ -840,7 +829,7 @@ mod tests {
             };
             eprintln!("{:>8?} {:?}: {found}", at.elapsed(), probe::class_of(w.hwnd));
             let h = probe::hwnd(w.hwnd);
-            if !hosts_web_view(h) {
+            if !probe::hosts_web_view(h) {
                 continue;
             }
             let at = Instant::now();

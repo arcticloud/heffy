@@ -334,8 +334,10 @@ fn trusted_line_in(
     let log = chain[chain.len() - 1].join("heffy.log");
     let open = |create_new: bool| {
         // READ_CONTROL with the append right: the owner is read through the
-        // same held handle, never by name.
+        // same held handle, never by name. `append` says so to the standard
+        // library too: before Rust 1.99 it makes no file without it.
         OpenOptions::new()
+            .append(true)
             .create_new(create_new)
             .access_mode(FILE_APPEND_DATA.0 | READ_CONTROL.0)
             .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)
