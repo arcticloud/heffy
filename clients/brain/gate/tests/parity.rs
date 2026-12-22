@@ -144,6 +144,29 @@ fn python_rule(c: &Value) -> RuleOut {
     (v, c["r"] == 1, c["o"] == 1, off)
 }
 
+#[test]
+fn player_shortcuts_get_the_same_risk_checks() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!("fixtures/player_cases.json")).unwrap();
+    for case in cases {
+        let rules = Rules::new(Platform::parse(case["platform"].as_str().unwrap()).unwrap());
+        let keys = case["line"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("press ")
+            .unwrap()
+            .split('+')
+            .map(str::to_owned)
+            .collect();
+        let cmd = Command {
+            verb: "press".into(),
+            keys: Some(keys),
+            ..Command::default()
+        };
+        let risk = rules.needs_risk_check_for_page(&cmd, &strings(&case["held"]), case["page"].as_str());
+        assert_eq!(risk, case["risk"].as_bool().unwrap(), "{case}");
+    }
+}
+
 /// Python is the stricter side: at least as strict on every answer and
 /// stricter on one (deny > confirm > no verdict or allow; a risk check >
 /// none). Two verdicts of the same strength (rule_check's, and the one with

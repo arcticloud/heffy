@@ -680,7 +680,12 @@ class Talking:
             nonlocal coming
             for where in (app, "chrome.exe") if coming else (app,):
                 intent = instant.match(
-                    said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=where
+                    said,
+                    last_scroll=self.instant_scroll(),
+                    now=self.clock.now(),
+                    platform=self.platform,
+                    app=where,
+                    page=None if coming else self.input_page(),
                 )
                 if intent is None:
                     continue
@@ -1204,7 +1209,12 @@ class Talking:
     def _front_takes(self, item: Work, front) -> bool:
         app = self.target_app or (front if isinstance(front, str) else None)
         intent = instant.match(
-            item.text, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
+            item.text,
+            last_scroll=self.instant_scroll(),
+            now=self.clock.now(),
+            platform=self.platform,
+            app=app,
+            page=self.input_page(),
         )
         return self.wake_nav_intent(intent, item.text, app, self.mode)
 

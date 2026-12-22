@@ -283,7 +283,7 @@ class InstantError(ValueError):
 @dataclass(frozen=True)
 class Intent:
     # open | scroll | press | click | press_named | type | repeat | label | screenshot
-    # | help | routines | save_hint | run | volume | clock | date
+    # | help | routines | save_hint | run | keys | volume | clock | date
     kind: str
     text: str = ""  # open, press_named: the name; type, label: the text; run: what follows the verb
     keys: tuple[str, ...] = ()
@@ -296,6 +296,8 @@ class Intent:
     lang: str = "en"  # the language the phrase was said in (help answers in it)
     named: bool = False  # run: the phrase said "routine", so an unknown name is an error, not a task
     rule: str = ""  # the everyday shortcut row, when the phrase tables did not match
+    page: str | None = None  # the site this shortcut needs
+    combos: tuple[str, ...] = ()  # keys: the chords to press in order
 
 
 _QUOTE_PAIRS = {
@@ -367,6 +369,7 @@ def match(
     now: float | None = None,
     platform: str | None = None,
     app: str | None = None,
+    page: str | None = None,
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
 
@@ -379,7 +382,7 @@ def match(
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
-    return _read(text, last_scroll=last_scroll, now=now, platform=platform, app=app)[1]
+    return _read(text, last_scroll=last_scroll, now=now, platform=platform, app=app, page=page)[1]
 
 
 def _read(text: str, **where) -> tuple[str, Intent | None]:
@@ -528,8 +531,12 @@ def _match_once(
     now: float | None = None,
     platform: str | None = None,
     app: str | None = None,
+    page: str | None = None,
 ) -> Intent | None:
     """One request in the English grammar or the phrase tables (no repeat split)."""
+    grammar = instant_grammar.match(text, platform, app, page=page) if page else None
+    if grammar is not None and grammar.page == page:
+        return grammar
     alias = _site_intent(text)
     if alias is not None:
         # A verb at the end can turn "Google Maps ..." into a site open.
@@ -580,7 +587,8 @@ def _match_once(
             return data
         first = first or data
     found = found or first
-    grammar = instant_grammar.match(text, platform, app)
+    if not page:
+        grammar = instant_grammar.match(text, platform, app)
     if found is not None and found.kind == "open" and (grammar or instant_grammar.match(text, platform, "chrome")):
         # An exact shortcut like "open an incognito window" is not an app name.
         return grammar
@@ -1065,6 +1073,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return [f"scroll {x} {y} {_scaled(intent.dx, intent.scale)} {_scaled(intent.dy, intent.scale)}"]
     if k == "press":
         return ["press " + "+".join(intent.keys)] * intent.count
+    if k == "keys":
+        return [f"press {combo}" for combo in intent.combos]
     if k == "volume":
         # The Windows volume keys move the level 2% each: down to 0, then up to the level.
         return ["press volumedown"] * 50 + ["press volumeup"] * round(intent.count / 2)

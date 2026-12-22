@@ -16,7 +16,16 @@ from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant, instant_everyday, instant_grammar, instant_lang, named_control, voice_latency
+from .. import (
+    draw,
+    instant,
+    instant_everyday,
+    instant_grammar,
+    instant_lang,
+    instant_player,
+    named_control,
+    voice_latency,
+)
 from ..app_notes import AppNotes
 from ..voice_latency import VoiceLatency
 from ..brand import preview_only, words
@@ -1641,7 +1650,12 @@ class Session(Talking, EarlyActing, WakeListening):
             # the app the client reports in front (None when it does not say).
             app = self.input_app()
             intent = instant.match(
-                text, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
+                text,
+                last_scroll=self.instant_scroll(),
+                now=self.clock.now(),
+                platform=self.platform,
+                app=app,
+                page=self.input_page(),
             )
             if (
                 wake
@@ -2014,6 +2028,13 @@ class Session(Talking, EarlyActing, WakeListening):
             return False
         if intent.kind in instant_everyday.ANSWERED:
             return True  # answered by Heffy itself: nothing is posted
+        page = self.input_page()
+        if intent.page is not None:
+            return (
+                not self.local
+                and mode in ("background", "drive")
+                and instant_grammar.wake_allowed(intent.rule, app, page)
+            )
         if intent.kind not in ("scroll", "press", "type", "press_named", "volume"):
             return False
         if not (
@@ -2027,14 +2048,14 @@ class Session(Talking, EarlyActing, WakeListening):
         if intent.kind == "press_named":
             return not self.typing_secret(brain if brain is not None else self.brain(decider="local", model=NoModel()))
         rule = intent.rule
-        if not rule and (grammar := instant_grammar.match(text, self.platform, app)) is not None:
+        if not rule and (grammar := instant_grammar.match(text, self.platform, app, page=page)) is not None:
             # Existing matches keep their intent, even when their exact phrase is also a wake shortcut.
             if (intent.kind, intent.text, intent.count) == (grammar.kind, grammar.text, grammar.count) and (
                 intent.keys == grammar.keys
                 or instant.parse_combo("+".join(intent.keys)) == instant.parse_combo("+".join(grammar.keys))
             ):
                 rule = grammar.rule
-        if instant_grammar.wake_allowed(rule, app):
+        if instant_grammar.wake_allowed(rule, app, page):
             if rule in {"delete_char", "cut", "paste", "type_text"}:
                 return not self.typing_secret(brain if brain is not None else self.brain(model=NoModel()))
             return True
@@ -2079,7 +2100,7 @@ class Session(Talking, EarlyActing, WakeListening):
     async def wake_heard_request(self, text, *, title=None, origin="wake", ask=False, **start_kw):
         if origin == "wake" and start_kw.get("provider") is None and instant._press_named(text) is not None:
             app = self.input_app()
-            intent = instant.match(text, platform=self.platform, app=app)
+            intent = instant.match(text, platform=self.platform, app=app, page=self.input_page())
             if (
                 intent is not None
                 and intent.kind == "press_named"
@@ -2107,6 +2128,9 @@ class Session(Talking, EarlyActing, WakeListening):
     def input_app(self) -> str | None:
         """The app a shortcut goes to: the target, else the one in front."""
         return self.target_app or self.front_app()
+
+    def input_page(self) -> str | None:
+        return instant_player.input_page(self.state, self.input_app())
 
     def start_instant(
         self,
@@ -2194,7 +2218,12 @@ class Session(Talking, EarlyActing, WakeListening):
         one (it would need a model) or it is another routine or an answer."""
         app = self.input_app()
         step = instant.match(
-            said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
+            said,
+            last_scroll=self.instant_scroll(),
+            now=self.clock.now(),
+            platform=self.platform,
+            app=app,
+            page=self.input_page(),
         )
         # Clicks and named searches are resolved for a single request.
         if step is None or step.kind in instant.SPOKEN or step.kind in ("run", "click", "press_named"):
@@ -2424,10 +2453,12 @@ class Session(Talking, EarlyActing, WakeListening):
                         lines = [line]
                     else:
                         lines = instant.plan(step, frame.width, frame.height, self.pointer_px(frame, pointer))
-                    if request and saved is None:
-                        await b.raw(lines, task=request)
-                    else:
-                        await b.raw(lines)
+                    b.gate.player_page = self.input_page if step.page == "youtube" else None
+                    if lines:
+                        if request and saved is None:
+                            await b.raw(lines, task=request)
+                        else:
+                            await b.raw(lines)
                     expected += len(lines)
                     seq = frame.seq
                     if len(b.timings) < expected or any(

@@ -27,6 +27,7 @@ from heffy.safety import gate as g
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "clients/brain/gate/tests/fixtures/gate_cases.json"
+PLAYER_FIXTURE = FIXTURE.with_name("player_cases.json")
 PATTERNS = ROOT / "clients/brain/gate/src/pypatterns.rs"
 REGENERATE = (
     "regenerate the fixture (dev repo: make parity-fixtures), then make test-gate-parity and list"
@@ -95,6 +96,18 @@ def test_every_rule_case_gets_the_same_verdict(monkeypatch):
             bad.append((c, got, r, o, x))
     assert not bad, f"{len(bad)} cases changed; {REGENERATE}: {bad[:5]}"
     assert sum("x" in c for c in fixture()["cases"]) > 300, "the quit and close cases are missing"
+
+
+def test_player_shortcuts_get_the_same_risk_checks(monkeypatch):
+    from heffy.commands import parse_line
+
+    for case in json.loads(PLAYER_FIXTURE.read_text(encoding="utf-8")):
+        platform = case["platform"]
+        as_brain_host(monkeypatch, platform)
+        gate = g.SafetyGate(platform=platform)
+        page = case.get("page")
+        gate.player_page = (lambda page=page: page) if page else None
+        assert gate.needs_risk_check(parse_line(case["line"]), case.get("held", [])) == case["risk"], case
 
 
 OFF_REASON = "risk 0.90 >= 0.5"  # the generator's confirm verdict

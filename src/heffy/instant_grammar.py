@@ -7,7 +7,7 @@ import re
 from functools import lru_cache
 from importlib import resources
 
-from . import instant, instant_lang
+from . import instant, instant_lang, instant_player
 from .commands import MAX_TYPE_CHARS
 from .platforms import resolve_platform
 
@@ -63,7 +63,7 @@ def _load():
                 slots[code] = (row, instant_lang._slot_regex(phrases, lang.fold, lang.spaces))
                 continue
             for phrase in phrases:
-                key = (code, instant_lang._key(phrase, lang.fold, lang.spaces))
+                key = (row.get("page"), code, instant_lang._key(phrase, lang.fold, lang.spaces))
                 if table.get(key, row) != row:
                     raise ValueError(f"{code}: ambiguous instant command {phrase!r}")
                 table[key] = row
@@ -86,9 +86,11 @@ def _in_target(row: dict, app: str | None) -> bool:
     return False
 
 
-def wake_allowed(rule: str, app: str | None) -> bool:
+def wake_allowed(rule: str, app: str | None, page: str | None = None) -> bool:
+    if rule in instant_player.AMOUNT_RULES:
+        return page == "youtube" and instant.is_browser(app)
     row = _load()[0].get(rule)
-    return bool(row and row["wake"] and _in_target(row, app))
+    return bool(row and row["wake"] and row.get("page") in (None, page) and _in_target(row, app))
 
 
 def addresses_recipient(text: str) -> bool:
@@ -96,7 +98,19 @@ def addresses_recipient(text: str) -> bool:
     return bool(_RECIPIENT.match(folded) or _NAMED_RECIPIENT.match(text))
 
 
-def match(text: str, platform: str | None, app: str | None) -> instant.Intent | None:
+def _press(row: dict, system: str, app: str | None, code: str) -> instant.Intent | None:
+    if not _in_target(row, app):
+        return None
+    own = row.get("firefox", {}) if (app or "").strip().lower().removesuffix(".exe").endswith("firefox") else {}
+    if keys := own.get(system) or row["keys"].get(system):
+        count = 5 if row["id"] in ("volume_up", "volume_down") else 1
+        return instant.Intent(
+            "press", keys=tuple(keys.split("+")), count=count, lang=code, rule=row["id"], page=row.get("page")
+        )
+    return None
+
+
+def match(text: str, platform: str | None, app: str | None, page: str | None = None) -> instant.Intent | None:
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TYPE_CHARS + 20:
         return None
     text = text.strip()
@@ -106,18 +120,19 @@ def match(text: str, platform: str | None, app: str | None) -> instant.Intent | 
     if not table and not slots:
         return None
     os = resolve_platform(platform)
+    system = "windows" if os == "linux" else os
+    if page == "youtube" and instant.is_browser(app):
+        for code in ("en", "ru"):
+            folded, _ = instant_lang.fold(text, instant_lang.load(code))
+            if row := table.get((page, code, folded.rstrip(".!… "))):
+                return _press(row, system, app, code)
+            if intent := instant_player.match(text, code):
+                return intent
     for code in instant_lang.LANGS:
         folded, where = instant_lang.fold(text, instant_lang.load(code))
         key = folded.rstrip(".!… ")
-        if row := table.get((code, key)):
-            if not _in_target(row, app):
-                return None
-            system = "windows" if os == "linux" else os
-            own = row.get("firefox", {}) if (app or "").strip().lower().removesuffix(".exe").endswith("firefox") else {}
-            if keys := own.get(system) or row["keys"].get(system):
-                count = 5 if row["id"] in ("volume_up", "volume_down") else 1
-                return instant.Intent("press", keys=tuple(keys.split("+")), count=count, lang=code, rule=row["id"])
-            return None
+        if row := table.get((None, code, key)):
+            return _press(row, system, app, code)
         slot = slots.get(code)
         if slot is None:
             continue
