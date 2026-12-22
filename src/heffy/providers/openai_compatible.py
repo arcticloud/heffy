@@ -3,6 +3,7 @@ server that speaks /v1/chat/completions. OpenRouter subclasses this."""
 
 from __future__ import annotations
 
+import json
 from typing import AsyncIterator, Sequence
 from urllib.parse import urlsplit
 
@@ -97,6 +98,18 @@ class OpenAICompatibleProvider:
 
         async def gen():
             calls: dict[int, dict[str, str]] = {}
+            sent: set[int] = set()
+
+            def _emit(call: dict[str, str]) -> str:
+                if not call["name"]:
+                    return ""
+                line = tool_call_line(call["name"], call["arguments"], tools)
+                if not line.strip():
+                    return ""
+                self.produced = True
+                self.timing.mark_token()
+                return f"\n{line}\n"
+
             async for ev in sse_json(
                 f"{self.base_url}/chat/completions",
                 headers=self.headers(),
@@ -117,25 +130,46 @@ class OpenAICompatibleProvider:
                         self.timing.mark_token()
                         yield text
                     for tc in delta.get("tool_calls") or []:
-                        slot = calls.setdefault(int(tc.get("index", len(calls))), {"name": "", "arguments": ""})
+                        idx = int(tc.get("index", len(calls)))
+                        # Any lower index not sent yet is complete now, so
+                        # the order of command lines stays by index.
+                        for i in sorted(calls):
+                            if i < idx and i not in sent:
+                                sent.add(i)
+                                chunk = _emit(calls[i])
+                                if chunk:
+                                    yield chunk
+                        if idx in sent:
+                            continue
+                        slot = calls.setdefault(idx, {"name": "", "arguments": ""})
                         fn = tc.get("function") or {}
                         if fn.get("name"):
                             slot["name"] += fn["name"]
                         if fn.get("arguments"):
                             slot["arguments"] += fn["arguments"]
+                        if slot["name"] and _is_json_object(slot["arguments"]):
+                            sent.add(idx)
+                            chunk = _emit(slot)
+                            if chunk:
+                                yield chunk
                     if choice.get("finish_reason") == "length":
                         self.timing.truncated = True
                 usage = ev.get("usage")
                 if usage:
                     self.timing.input_tokens = usage.get("prompt_tokens")
                     self.timing.output_tokens = usage.get("completion_tokens")
-            for _, call in sorted(calls.items()):
-                if call["name"]:
-                    line = tool_call_line(call["name"], call["arguments"], tools)
-                    if line.strip():
-                        self.produced = True
-                        self.timing.mark_token()
-                        yield f"\n{line}\n"
+            truncated = self.timing.truncated
+            for i, call in sorted(calls.items()):
+                if i in sent:
+                    continue
+                # A call cut at the token limit never became valid JSON: skip
+                # it rather than run it with empty arguments.
+                if truncated and not _is_json_object(call["arguments"]):
+                    continue
+                sent.add(i)
+                chunk = _emit(call)
+                if chunk:
+                    yield chunk
 
         return gen()
 
@@ -177,6 +211,16 @@ class OpenAICompatibleProvider:
             except ProviderError:
                 raise first from None
         self.timing.mark_done()
+
+
+def _is_json_object(text: str) -> bool:
+    """True when `text` is a complete JSON object; cheap guard before parsing."""
+    if not text.rstrip().endswith("}"):
+        return False
+    try:
+        return isinstance(json.loads(text), dict)
+    except (ValueError, TypeError):
+        return False
 
 
 def _looks_like_refusal(error: str) -> bool:

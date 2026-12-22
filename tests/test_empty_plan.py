@@ -39,12 +39,34 @@ def plan(monkeypatch, body, *, stop=False):
     return result
 
 
-@pytest.mark.parametrize("body", [END, USAGE, ROLE + END, BLANK + BLANK + END, EMPTY_AT_LIMIT])
+@pytest.mark.parametrize("body", [END, USAGE, ROLE + END, BLANK + BLANK + END])
 def test_empty_plan_stops_without_sending_the_screen_again(monkeypatch, body):
     result = plan(monkeypatch, body)
     assert result.status == "error" and result.failed_model == "openai-compatible:test"
     assert result.error == "the planner returned no text"
     assert result.commands == 0
+
+
+def test_a_reply_cut_with_no_text_is_replanned_not_raised(monkeypatch):
+    brain, _, backend, _ = make("", verify_done=False)
+    brain.provider = OpenAICompatibleProvider("test", None, "https://example.invalid")
+    requests = []
+    replies = [EMPTY_AT_LIMIT, COMMAND + END]
+
+    def reply(request):
+        requests.append(request)
+        text = replies[min(len(requests) - 1, len(replies) - 1)]
+        return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            monkeypatch.setattr(_http, "client", lambda base_url: client)
+            return await brain.run("read the label")
+
+    result = asyncio.run(run())
+    assert len(requests) == 2
+    assert not backend.posted
+    assert result.status == "done" and result.commands == 1 and result.summary == "ready"
 
 
 def test_text_can_follow_a_role_and_whitespace_and_end_with_usage(monkeypatch):

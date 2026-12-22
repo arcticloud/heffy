@@ -2381,22 +2381,30 @@ class Brain:
                     self.print(f"reply incomplete: {guard.missing} chunk(s) arrived after a gap that never filled")
                     self._log("stream_gap", turn=turn, waiting=guard.missing)
                     self.feedback.append("Part of your reply was lost in transit; the lines after it did not run.")
-                elif not guard.text.strip() and not self._stopping():
-                    # A stream of role or usage events can end normally. Sending
-                    # the screen again with command feedback would waste a turn.
-                    raise ProviderError("the planner returned no text")
-                elif getattr(getattr(self.provider, "timing", None), "truncated", False) and parser.buffer.strip():
+                elif getattr(getattr(self.provider, "timing", None), "truncated", False) and (
+                    parser.buffer.strip() or (not guard.text.strip() and not self._stopping())
+                ):
                     # The reply stopped at the token limit in the middle of a
-                    # line: `click 640 300` cut to `click 640 3` is a valid
-                    # command the model never meant. The finished lines ran.
+                    # line, or before any line was written: `click 640 300` cut
+                    # to `click 640 3` is a valid command the model never meant.
+                    # The finished lines ran.
                     cut = parser.buffer.strip()
                     parser.buffer = ""
-                    self.print(f"reply cut at the token limit: {cut[:80]!r} did not run")
-                    self._log("reply_cut", turn=turn, raw=cut)
-                    self.feedback.append(
-                        f"Your reply was cut off at the token limit, so its last line {cut[:80]!r} did not run. "
-                        "Resend that command, and keep replies shorter."
-                    )
+                    if cut:
+                        self.print(f"reply cut at the token limit: {cut[:80]!r} did not run")
+                        self._log("reply_cut", turn=turn, raw=cut)
+                        self.feedback.append(
+                            f"Your reply was cut off at the token limit, so its last line {cut[:80]!r} did not run. "
+                            "Resend that command, and keep replies shorter."
+                        )
+                    else:
+                        cut = "(nothing written)"
+                        self.print("reply cut at the token limit before any line was written")
+                        self._log("reply_cut", turn=turn, raw="")
+                        self.feedback.append(
+                            "Your reply was cut off at the token limit before any command was written. "
+                            "Keep replies shorter."
+                        )
                     # A say held back as a possible answer is not lost either:
                     # nothing of this plan went out, so the re-plan below says
                     # it again (and classifies it against its own done line).
@@ -2404,6 +2412,10 @@ class Brain:
                     # — planning again could only repeat an action that ran —
                     # and the cut feedback rides the next prompt instead.
                     self._turn_cut = n_cmds == 0
+                elif not guard.text.strip() and not self._stopping():
+                    # A stream of role or usage events can end normally. Sending
+                    # the screen again with command feedback would waste a turn.
+                    raise ProviderError("the planner returned no text")
                 else:
                     handle(parser.flush(), self.clock.now(), line_start)
                     flush_pending("progress")

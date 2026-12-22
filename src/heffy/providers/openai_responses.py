@@ -54,6 +54,7 @@ class OpenAIResponses:
         if not key:
             raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
         calls: dict[str, dict[str, str]] = {}
+        sent: set[str] = set()
 
         def call_slot(key_id: str, name: str = "") -> dict[str, str]:
             slot = calls.get(key_id)
@@ -63,15 +64,23 @@ class OpenAIResponses:
                 slot["name"] = name
             return slot
 
-        def tool_lines() -> list[str]:
-            out: list[str] = []
-            for slot in calls.values():
-                if slot["name"]:
-                    line = tool_call_line(slot["name"], slot["arguments"] or "{}", tools)
-                    if line.strip():
-                        out.append(line)
+        def emit(key_id: str) -> str:
+            if key_id in sent:
+                return ""
+            slot = calls.get(key_id)
+            if not slot or not slot["name"]:
+                return ""
+            line = tool_call_line(slot["name"], slot["arguments"] or "{}", tools)
+            if not line.strip():
+                return ""
+            sent.add(key_id)
+            self.timing.mark_token()
+            return f"\n{line}\n"
+
+        def flush() -> list[str]:
+            out = [emit(key_id) for key_id in list(calls)]
             calls.clear()
-            return out
+            return [text for text in out if text]
 
         async with net.async_client(self.base_url, timeout=60) as client:
             async with client.stream(
@@ -97,9 +106,8 @@ class OpenAIResponses:
                         continue
                     data = line[5:].strip()
                     if data == "[DONE]":
-                        for text in tool_lines():
-                            self.timing.mark_token()
-                            yield f"\n{text}\n"
+                        for text in flush():
+                            yield text
                         self.timing.mark_done()
                         return
                     try:
@@ -128,6 +136,9 @@ class OpenAIResponses:
                         slot = call_slot(key_id)
                         if isinstance(event.get("arguments"), str) and event["arguments"]:
                             slot["arguments"] = event["arguments"]
+                        text = emit(key_id)
+                        if text:
+                            yield text
                     elif kind == "response.output_item.done":
                         item = event.get("item") or {}
                         if isinstance(item, dict) and item.get("type") == "function_call":
@@ -135,10 +146,12 @@ class OpenAIResponses:
                             slot = call_slot(key_id, str(item.get("name") or ""))
                             if isinstance(item.get("arguments"), str):
                                 slot["arguments"] = item["arguments"]
+                            text = emit(key_id)
+                            if text:
+                                yield text
                     elif kind == "response.completed":
-                        for text in tool_lines():
-                            self.timing.mark_token()
-                            yield f"\n{text}\n"
+                        for text in flush():
+                            yield text
                         self.timing.mark_done()
                         usage = event["response"].get("usage") or {}
                         self.timing.input_tokens = usage.get("input_tokens")
