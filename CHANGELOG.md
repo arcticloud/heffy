@@ -24,6 +24,7 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 - Opening an app or a site no longer fails when you start with a small word or say it another way: "now open Notepad", "open VS Code", "create a new Google doc". The panel used to refuse these.
 - "Open Chrome" and the like now work in every language Heffy knows. Before, only the English and Russian ones did.
 - Heffy no longer slows down when WhatsApp or a similar app is open. Checking such a window for password fields took several seconds, so Heffy waited more than a second before every step and the model saw an almost black screen.
+- Buttons in WhatsApp and other apps built around a web page can now be pressed by name. Reading them used to take about 20 seconds, and all that time Heffy neither heard you nor saw the screen. Now no window can hold it up for longer than a second or two.
 
 ## [0.2.7] - 2026-12-22
 
