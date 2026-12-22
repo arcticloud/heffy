@@ -220,6 +220,8 @@ class EarlyActing:
                 and self.mode in ("drive", "background")
                 and self.live is None
                 and not self.turn_busy()
+                and not self.work  # requests wait for their turn (talk.py): this one joins them
+                and self._work_item is None
                 and self.current is None
                 and self.followup_window is None
                 and not self.guard_tripped()

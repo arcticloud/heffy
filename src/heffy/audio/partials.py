@@ -127,6 +127,11 @@ class PartialTicker:
         except Exception:
             pass  # the callback owns its error handling; the ticker goes on
 
+    async def settle(self) -> None:
+        """Wait for the transcription that is running now, if any."""
+        if self._task is not None and not self._task.done():
+            await asyncio.wait({self._task})
+
     def close(self) -> None:
         """Cancel the running transcription and never start another."""
         self._close(cancel=True)
