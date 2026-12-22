@@ -98,7 +98,6 @@ def test_grammar_matches(text, kind, extra):
         "press the blue button",
         "scroll down and click buy",
         "scroll down 500",
-        "click the Send button",
         "again",  # no scroll yet
         "a little more",
         "",

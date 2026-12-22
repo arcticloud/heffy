@@ -15,7 +15,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant, instant_grammar, instant_lang, voice_latency
+from .. import draw, instant, instant_grammar, instant_lang, named_control, voice_latency
 from ..app_notes import AppNotes
 from ..voice_latency import VoiceLatency
 from ..brand import preview_only, words
@@ -42,11 +42,11 @@ from ..safety import egress
 from ..safety.gate import SENSITIVE_FIELD, Lines, secure_element
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
-from ..elements import ElementStore
+from ..elements import ElementStore, parse_table
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from .early_act import EarlyActing
-from .talk import Talking
+from .talk import Split, Talking
 from .wake_listen import WakeListening
 from .. import disclosure
 from ..audio.wake import is_filler, strip_name
@@ -1847,7 +1847,7 @@ class Session(Talking, EarlyActing, WakeListening):
             await self.label("Listening")
             await self.publish_tasks()
 
-    async def plan(self, b, t, routine=None):
+    async def plan(self, b, t, routine=None, *, request=None):
         candidate = None
         # A question back in an acting mode keeps the task active while the
         # person answers: it must NOT reach done before the answer (026-B5
@@ -1862,7 +1862,7 @@ class Session(Talking, EarlyActing, WakeListening):
                     self.planning = b
                     self.early_act_bind(t, b)
                     if routine is None:
-                        result = await b.run(t.title)
+                        result = await b.run(t.title if request is None else request)
                         b, result = await self.early_act_finish(b, t, result)
                     else:
                         result = await routines.replay(b, routine)
@@ -1967,7 +1967,7 @@ class Session(Talking, EarlyActing, WakeListening):
 
     def wake_nav_intent(self, intent, text, app, mode, *, brain=None):
         """Allow exact voice shortcuts on a direct Windows client in an acting mode."""
-        if intent is None or intent.kind not in ("scroll", "press", "type"):
+        if intent is None or intent.kind not in ("scroll", "press", "type", "press_named"):
             return False
         if not (
             self.launch_direct() and resolve_platform(self.platform) == "windows" and mode in ("background", "drive")
@@ -1975,6 +1975,8 @@ class Session(Talking, EarlyActing, WakeListening):
             return False
         if intent.kind == "scroll":
             return intent.dx == 0 and (intent.dy != 0 or intent.pages != 0)
+        if intent.kind == "press_named":
+            return not self.typing_secret(brain if brain is not None else self.brain(decider="local", model=NoModel()))
         rule = intent.rule
         if not rule and (grammar := instant_grammar.match(text, self.platform, app)) is not None:
             # Existing matches keep their intent, even when their exact phrase is also a wake shortcut.
@@ -2016,6 +2018,32 @@ class Session(Talking, EarlyActing, WakeListening):
             "find": r"find\s+(?:on|in)\s+(?:this\s+|the\s+)?page|search\s+(?:on\s+)?(?:this|the)\s+page",
         }
         return re.fullmatch(phrases[action], folded) is not None
+
+    def _talk_split(self, text):
+        split = super()._talk_split(text)
+        if any(c.intent.kind == "press_named" for c in split.commands) and (
+            len(split.commands) != 1 or split.commands[0].text != text
+        ):
+            return Split([], text)
+        return split
+
+    async def wake_heard_request(self, text, *, title=None, origin="wake", ask=False, **start_kw):
+        if origin == "wake" and start_kw.get("provider") is None and instant._press_named(text) is not None:
+            app = self.input_app()
+            intent = instant.match(text, platform=self.platform, app=app)
+            if (
+                intent is not None
+                and intent.kind == "press_named"
+                and self.wake_nav_intent(intent, text, app, start_kw.get("mode") or self.mode)
+            ):
+                # The gate asks about the actual control, once its name and context are known.
+                self._wake_relisten = None
+                self._wake_tail.clear()
+                self._wake_sound_open = False
+                if not self.guard_tripped():
+                    await self._start_with_title(text, title, origin=origin, **start_kw)
+                return
+        await super().wake_heard_request(text, title=title, origin=origin, ask=ask, **start_kw)
 
     def front_app(self) -> str | None:
         """The app in front as the client reports it. With the whole screen shared the Windows client names no
@@ -2072,7 +2100,7 @@ class Session(Talking, EarlyActing, WakeListening):
         # or after the name) opens for real; a model, an MCP client, Live or a
         # model-added task never gets it (TASK-OPEN-APP).
         launch = (user or wake) and intent.kind == "open" and self.launch_stage() and instant.launchable(intent.text)
-        user_shortcut = user and (launch or bool(intent.rule))
+        user_shortcut = user and (launch or bool(intent.rule) or intent.kind == "press_named")
         # Started early from a held recording: the number the act took when it started (only for its own words, once).
         early, self.talk_launch_recording = self.talk_launch_recording, None
         if launch and user and early is not None and early[0] is not None and early[1] == text:
@@ -2098,7 +2126,7 @@ class Session(Talking, EarlyActing, WakeListening):
                     pointer if user else None,
                     saved,
                     origin="wake" if wake else ("user" if user_shortcut else "model"),
-                    request=text if wake or user_shortcut else "",
+                    request=text if wake or user_shortcut or intent.kind == "press_named" else "",
                     launch=launch,
                     **({} if granted else {"granted": False}),
                 )
@@ -2119,9 +2147,8 @@ class Session(Talking, EarlyActing, WakeListening):
         step = instant.match(
             said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
         )
-        # A click lands at a pointer the person gave for one request: a saved
-        # routine never replays it, on a screen the steps before it changed.
-        if step is None or step.kind in instant.SPOKEN or step.kind in ("run", "click"):
+        # Clicks and named searches are resolved for a single request.
+        if step is None or step.kind in instant.SPOKEN or step.kind in ("run", "click", "press_named"):
             return None
         return step
 
@@ -2143,6 +2170,46 @@ class Session(Talking, EarlyActing, WakeListening):
         if secure_element(focus):
             return True
         return any(SENSITIVE_FIELD.search(n.casefold()) for n in element_names(focus))
+
+    async def named_click(self, name, frame):
+        """Resolve a control against the current frame and scope."""
+        if self.local or "ax.query" not in self.capabilities:
+            return None
+        changes, generation, app = self.ring.changes, self._frame_generation, self.input_app()
+        try:
+            async with asyncio.timeout(0.6):
+                elements = await self.ax_query()
+        except TimeoutError:
+            return None
+        size = (frame.width, frame.height)
+        if (
+            not elements
+            or self.ax_frame != list(size)
+            or self.ring.changes != changes
+            or self._frame_generation != generation
+            or self.input_app() != app
+        ):
+            return None
+        newest = self.ring.newest()
+        if (
+            newest is None
+            or self.frame_hold(newest) is not None
+            or (newest.width, newest.height) != size
+            or newest.meta.get("display") != frame.meta.get("display")
+        ):
+            return None
+        if (element := named_control.pick(name, elements, frame=size)) is None:
+            return None
+        try:
+            table = parse_table(
+                dict(table="named", frame_seq=newest.seq, frame=list(size), elements=[dict(element, n=1)])
+            )
+        except ValueError:
+            return None
+        if not table.elements:
+            return None
+        x, y = named_control.center(element)
+        return f"click {x} {y}", table
 
     def instant_answer(self, intent):
         """What Heffy itself answers to "what can I say", "routines" and a
@@ -2204,7 +2271,8 @@ class Session(Talking, EarlyActing, WakeListening):
                     )
                 if not (launch and self.talk_client()):
                     await self.fresh(allow_held=True)  # opening an app or a site needs nothing from the screen
-                b = self.brain(decider=decider, model=NoModel(), origin=origin, request=request)
+                named = intent.kind == "press_named"
+                b = self.brain(decider="local" if named else decider, model=NoModel(), origin=origin, request=request)
                 if (
                     origin == "wake"
                     and not launch
@@ -2226,7 +2294,7 @@ class Session(Talking, EarlyActing, WakeListening):
                 # A saved routine takes no pointer: its steps change the screen.
                 if saved is not None:
                     pointer = None
-                b.user_pointed = pointer is not None
+                b.user_pointed = pointer is not None and not named
                 texts = [None] if saved is None else saved[0].texts()
                 seq = None
                 cut_short = False  # a stop between two steps of a routine
@@ -2263,9 +2331,31 @@ class Session(Talking, EarlyActing, WakeListening):
                         raise instant.InstantError(self.LABEL_NEEDS_DRAW)
                     if step.kind == "type" and self.typing_secret(b):
                         self.secret_tasks.add(t.id)
-                    lines = instant.plan(step, frame.width, frame.height, self.pointer_px(frame, pointer))
                     before_scroll = self.last_scroll
                     await self.publish_tasks()
+                    if named:
+                        hit = await self.named_click(step.text, self.ring.newest() or frame)
+                        if hit is None or self.stopping or (origin == "wake" and self.typing_secret(b)):
+                            if self.stopping:
+                                raise _Answered
+                            try:
+                                if scripted(self.cfg.provider) and not self.scripted_ok(self.mode):
+                                    raise DryRunOnly()
+                                self.require_key(self.cfg.provider)
+                                planner = self.brain(decider=decider, planning=True, origin=origin, request=request)
+                            except (ConfigError, MissingKey, DryRunOnly):
+                                raise _Answered from None
+                            self.planned_by[t.id] = self.cfg.provider
+                            self.local_tasks.pop(t.id, None)
+                            await self.plan(planner, t, request=request)
+                            return
+                        line, table = hit
+                        # The usual pixel dispatch reads its safety target from this frame's table.
+                        b.elements = ElementStore()
+                        b.elements.put(table)
+                        lines = [line]
+                    else:
+                        lines = instant.plan(step, frame.width, frame.height, self.pointer_px(frame, pointer))
                     if request and saved is None:
                         await b.raw(lines, task=request)
                     else:
@@ -2501,7 +2591,8 @@ class Session(Talking, EarlyActing, WakeListening):
         self.ax_frame = reply.get("frame")
         if self.frame_guard is not None:
             self.frame_guard.learn(self.ax_frame, self.ax_windows)
-        return [e for e in reply.get("elements", []) if isinstance(e, dict)]
+        elements = reply.get("elements", [])
+        return [e for e in elements if isinstance(e, dict)] if isinstance(elements, list) else None
 
     async def ax_at(self, x, y, frame_seq):
         """The control under point (x, y) of frame `frame_seq` (frame px) as
