@@ -46,6 +46,7 @@ from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from .early_act import EarlyActing
+from .talk import Talking
 from .wake_listen import WakeListening
 from .. import disclosure
 from ..audio.wake import is_filler, strip_name
@@ -324,7 +325,7 @@ AX_AT_S = 1.0
 MAX_TALK_S = 120
 
 
-class Session(EarlyActing, WakeListening):
+class Session(Talking, EarlyActing, WakeListening):
     def __init__(self, cfg, ws=None, task_ids=None):
         self.ws = ws
         self.local = ws is None
@@ -351,6 +352,7 @@ class Session(EarlyActing, WakeListening):
         # Push to talk ran past MAX_TALK_S: the rest is dropped and input.audio.end says so.
         self.audio_overflow = False
         self.init_wake()  # wake word listening (wake_listen.py): off until wake.start
+        self.init_talk()  # the open conversation and the work queue (talk.py)
         self.init_early_act()  # push to talk acts while the keys are held (early_act.py)
         self.job = None
         # A Live `act` or `draw` batch holds the turn (live_turn). idle()
@@ -535,6 +537,8 @@ class Session(EarlyActing, WakeListening):
             # 0.2.5 review: a push to talk that heard nothing must still end
             # with its completion event, even when the label did not change.
             self.status = ""  # send the event again though the label is the same
+        if value == "Listening" and (self.work or self._work_item is not None):
+            return  # more requests wait: "Listening" would tell the app everything is over (talk.py)
         if value != self.status:
             self.status = value
             await self.emit("computer.label.updated", label=value)
@@ -915,9 +919,15 @@ class Session(EarlyActing, WakeListening):
                         await self.withdraw_wake_question()
                         self.wake_question = asyncio.create_task(self.wake_ask(text, "talk key", user=True))
                     else:
-                        await self.start(text, user=True, voice=True)
+                        await self.person_start(text, voice=True)
                 return
-        except MissingSTTKey as exc:
+        except Exception as exc:
+            await self.listen_failed(exc, failure=failure, recording=recording)
+
+    async def listen_failed(self, exc: Exception, *, failure=None, recording=None, fallback: bool = True) -> None:
+        """Say why speech did not become a request. `failure`: the words were recognized, the start failed.
+        `fallback`: the app may transcribe its own copy of this recording."""
+        if isinstance(exc, MissingSTTKey):
             await self.audio_error(
                 _fit(
                     f"No key for {exc.vendor_label} speech. See Settings.",
@@ -926,45 +936,48 @@ class Session(EarlyActing, WakeListening):
                 ),
                 f"No key for {exc.vendor_label} speech to text. Add it in Settings > Models, or pick "
                 "a speech model on this computer in Settings > Voice. You can still type.",
-                fallback=True,
+                fallback=fallback,
                 recording=recording,
             )
-        except SpeechOff:
+        elif isinstance(exc, SpeechOff):
             # public #1220: a local planner sends no voice to a hosted service.
             await self.audio_error(
                 _fit("Pick a speech model in Settings > Voice.", "Voice is off. See Settings."),
                 "Your model runs on this computer, so push to talk does not send your voice to a hosted "
                 "speech service. Pick a speech model on this computer in Settings > Voice, or set stt to "
                 "choose one. Nothing was sent. You can still type.",
-                fallback=True,
+                fallback=fallback,
                 recording=recording,
             )
-        except AudioTooLong as exc:
+        elif isinstance(exc, AudioTooLong):
             # DeepSeek takes 120 s at most: say so instead of failing silently.
             await self.audio_error(
                 f"Too long ({math.ceil(exc.seconds)} s). Say it in parts.",
                 f"That was {math.ceil(exc.seconds)} s of speech; {exc.vendor_label} transcribes at most "
                 f"{exc.limit_s:.0f} s at a time. Nothing was sent. Say it in shorter parts, or type it.",
             )
-        except LocalSpeechError as exc:
+        elif isinstance(exc, LocalSpeechError):
             await self.audio_error(
-                _fit(str(exc), "Speech model not ready. See Settings."), exc.detail, fallback=True, recording=recording
+                _fit(str(exc), "Speech model not ready. See Settings."),
+                exc.detail,
+                fallback=fallback,
+                recording=recording,
             )
-        except MissingKey as exc:
+        elif isinstance(exc, MissingKey):
             # Speech was recognized; the model has no key. Same code and words
             # as a typed request, so the app can send the user to Settings.
             self.last_error = str(exc)
             await self.emit("error", code="missing_key", message=str(exc))
-        except DryRunOnly as exc:
+        elif isinstance(exc, DryRunOnly):
             # The Demo model refuses to act outside Dry-run: same code and words
             # as a typed request, not the generic audio error.
             self.last_error = str(exc)
             await self.emit("error", code="dry_run_only", message=str(exc))
-        except Exception as exc:
+        else:
             await self.audio_error(
                 failure or _transcription_error(self.cfg.stt, exc),
                 f"{type(exc).__name__}: {exc}"[:300],
-                fallback=failure is None,  # only when transcription itself failed
+                fallback=fallback and failure is None,  # only when transcription itself failed
                 recording=recording,
             )
 
@@ -1165,7 +1178,7 @@ class Session(EarlyActing, WakeListening):
                     self.request_pointer = _point(d.get("pointer"))
                     # Typed by the user, unless it is a History replay: a replayed
                     # title may be model text, so it never becomes a user task.
-                    await self.start(d["text"], user=not replay, origin="wake" if wake else None)
+                    await self.person_start(d["text"], user=not replay, origin="wake" if wake else None)
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
@@ -1181,6 +1194,7 @@ class Session(EarlyActing, WakeListening):
                 self.state.pop("frontmost_bundle", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
+                self.state_reports += 1
                 if self.focus_log is not None:
                     self.focus_log.append(d.get("ax_focus"))
                 if "drive_consent" in d:
@@ -2147,7 +2161,8 @@ class Session(EarlyActing, WakeListening):
                     raise instant.InstantError(
                         instant_lang.text(intent.lang, "routine_needs_words", name=saved[0].name)
                     )
-                await self.fresh(allow_held=True)
+                if not (launch and self.talk_client()):
+                    await self.fresh(allow_held=True)  # opening an app or a site needs nothing from the screen
                 b = self.brain(decider=decider, model=NoModel(), origin=origin, request=request)
                 if launch:
                     b.cfg.dry_run = False
@@ -2539,6 +2554,7 @@ class Session(EarlyActing, WakeListening):
         return self.job
 
     async def stop(self, notify=True):
+        talk_over = self.talk_stopping()  # first: nothing that waits may start while the rest below is awaited
         await self.withdraw_wake_question()
         # 026-B5 review round 2, findings 2 and 6: Stop ends the conversation:
         # the answer window closes, the recording (its PCM and early
@@ -2600,6 +2616,8 @@ class Session(EarlyActing, WakeListening):
         if notify:
             await self.label("Paused")
             await self.publish_tasks()
+            if talk_over:
+                await self.talk_close("stop")
 
     async def close(self):
         self.early_act_stop("close")  # first: a queued early start must not run while close() awaits below

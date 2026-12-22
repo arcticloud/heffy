@@ -279,6 +279,9 @@ class WakeListening:
     followup_answer: dict | None = None
     followup_task: asyncio.Task | None = None
     followup_until: float = 0.0
+    # The open conversation (talk.py); None: one name is one request.
+    talk = None
+    talk_idle_s = 0
 
     # ------------------------------------------------- answer to a question back
     # 026-B5 review round 2: after the model asks the person a question in an
@@ -298,6 +301,8 @@ class WakeListening:
             return None
         # A new question replaces any unfinished follow-up from before.
         self.followup_cancel_all("a new question")
+        if self.talk is not None and self.talk_question(task_id, question, earlier):
+            return None  # the microphone is open already: the next words are the answer (talk.py)
         token = uuid.uuid4().hex
         self.followup_window = {
             "question_id": token,
@@ -643,7 +648,13 @@ class WakeListening:
             raise ValueError("invalid wake words")
         if sensitivity not in wake.SENSITIVITIES:
             raise ValueError("invalid wake sensitivity")
+        idle = d.get("talk_idle_s", 0)
+        if type(idle) is not int or not 0 <= idle <= 120:
+            raise ValueError("invalid conversation silence")
         self.wake_asked = True
+        if self.talk is not None:
+            await self.talk_close("off")
+        self.talk_idle_s = idle
         self._wake_gen += 1
         gen = self._wake_gen
         if self.wake_request is not None or self._wake_active:
@@ -677,6 +688,8 @@ class WakeListening:
     async def wake_stop(self) -> None:
         self.wake_asked = False
         self._wake_gen += 1
+        if self.talk is not None:
+            await self.talk_close("off")
         pending = self.wake_request is not None or self._wake_active
         if pending:
             self.wake_drop()
@@ -802,6 +815,8 @@ class WakeListening:
     def wake_drop(self) -> None:
         """Forget the detector and any unfinished request: nothing of it is kept."""
         self.voice_answer_cancel()
+        if self.talk is not None:
+            self.talk_drop()
         # 026-B5 review round 2: turning the wake stream off (also the
         # handoff when follow-up listening opens the microphone) must not
         # touch the answer window, its recording or its continuation. Media
@@ -843,6 +858,12 @@ class WakeListening:
         session."""
         if self.wake_test is not None and self.wake_request is None:
             await self.wake_test_audio(payload)
+            return
+        if self.talk is not None:
+            try:
+                await self.talk_audio(payload, ts)
+            except Exception as exc:
+                await self.wake_broke(exc)
             return
         if self.wake_request is None and self.voice_answer_audio(payload, ts):
             return
@@ -1122,6 +1143,8 @@ class WakeListening:
             q.answer_from = q.answer_to = None
             if text:
                 log_wake("answer: heard, but not a yes or no")
+                if self.talk is not None:
+                    self.talk_overheard(text)
             return
         # B2 re-review: a stale silent from before this audio ended is not
         # enough. Wait for a silent report whose measured interval covers the
@@ -1192,6 +1215,8 @@ class WakeListening:
 
     async def wake_broke(self, exc: Exception) -> None:
         log_wake(f"wake: detector failed: {type(exc).__name__}")
+        if self.talk is not None:
+            await self.talk_close("off")
         self.wake_drop()
         await self.emit(
             "wake.state",
@@ -1400,6 +1425,9 @@ class WakeListening:
         return None
 
     def wake_heard(self, hit) -> None:
+        if self.talk_idle_s and self.talk_client():
+            self.talk_open(hit)
+            return
         req = WakeRequest(hit.word, bytes(hit.prefix))
         self._wake_new_trace(req)
         self.wake_request = req
@@ -1667,7 +1695,9 @@ class WakeListening:
                 sound = await self._windows_open_sound(text)
                 if self.guard_tripped():
                     return
-            if sound in ("unknown", "playing"):
+            # The wait above only lets the client's launch grant arrive before the task; for an app, a folder
+            # or a known site what is playing decides nothing (talk.py known_launch).
+            if sound in ("unknown", "playing") and not self.known_launch(text):
                 self._wake_sound_open = False
                 self.wake_sound = None
                 seen = getattr(self, "_wake_sound_seen", None)
@@ -1675,7 +1705,9 @@ class WakeListening:
                     seen.clear()
                 log_wake(f"request heard; sound {sound}: asked first (origin {origin}, {len(text)} characters)")
                 self.wake_question = asyncio.create_task(
-                    self.wake_ask(text, sound, title=title, origin=origin, physical_only=(sound == "playing"))
+                    self.wake_ask(
+                        text, sound, title=title, origin=origin, physical_only=(sound == "playing"), start_kw=start_kw
+                    )
                 )
                 return
             self._wake_sound_open = False
@@ -1695,7 +1727,9 @@ class WakeListening:
         if self.guard_tripped():
             return
         log_wake(f"request heard; sound pending (unknown): asked first (origin {origin}, {len(text)} characters)")
-        self.wake_question = asyncio.create_task(self.wake_ask(text, "unknown", title=title, origin=origin))
+        self.wake_question = asyncio.create_task(
+            self.wake_ask(text, "unknown", title=title, origin=origin, start_kw=start_kw)
+        )
 
     async def wake_ask(
         self,
@@ -1706,6 +1740,7 @@ class WakeListening:
         title: str | None = None,
         origin: str = "wake",
         physical_only: bool = False,
+        start_kw: dict | None = None,
     ) -> None:
         """Show "Heard: <request>" with Yes / No; only a yes starts it.
         `sound` decides whether a spoken yes is allowed (not while playing) and
@@ -1749,7 +1784,7 @@ class WakeListening:
                 if user:
                     await self._start_with_title(text, title, user=True)
                 else:
-                    await self._start_with_title(text, title, origin=origin)
+                    await self._start_with_title(text, title, origin=origin, **(start_kw or {}))
             else:
                 log_wake("heard request not started: " + ("no" if approved is False else "no answer"))
         except asyncio.CancelledError:
@@ -1780,6 +1815,9 @@ class WakeListening:
             await self.emit("error", code="dry_run_only", message=str(exc))
             return
         await self.audio_error("Speech recognized. Task did not start.", f"{type(exc).__name__}: {exc}"[:300])
+
+    def known_launch(self, text: str) -> bool:
+        return False  # Session's talk.py decides; a host without it keeps the question
 
     async def withdraw_wake_question(self) -> bool:
         """The person made a request of their own, or stopped: a waiting
