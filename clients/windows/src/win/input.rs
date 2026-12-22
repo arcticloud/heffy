@@ -43,6 +43,7 @@ pub struct WinInput {
 impl WinInput {
     /// Input that also opens apps, folders and links (`open` lines).
     pub fn with_open(cfg: super::open::OpenConfig) -> WinInput {
+        super::open::warm(cfg.clone());
         WinInput {
             opener: Some(cfg),
             ..Default::default()
