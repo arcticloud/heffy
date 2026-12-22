@@ -187,10 +187,10 @@ process.stdout.write("ok");
     assert out == "ok"
 
 
-EXPECTED_FILES = {"common", "onboarding", "brain", "consent", "notices", "panel", "messages", "settings"}
+EXPECTED_FILES = {"common", "onboarding", "brain", "consent", "notices", "panel", "messages", "settings", "models"}
 
 
-def test_the_eight_table_files_are_flat_objects_of_non_empty_strings():
+def test_the_table_files_are_flat_objects_of_non_empty_strings():
     files = ru_files()
     assert set(files) == EXPECTED_FILES
     for stem, table in files.items():
