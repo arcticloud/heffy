@@ -112,6 +112,56 @@ def test_roadmap_has_current_work_backlog_and_completed_issues() -> None:
     assert set(completed_issues).isdisjoint(open_issues)
 
 
+def _github_anchors(text: str) -> set[str]:
+    anchors: set[str] = set()
+    counts: dict[str, int] = {}
+    for line in text.splitlines():
+        match = re.match(r"^#{1,6}\s+(.*?)\s*#*\s*$", line)
+        if not match:
+            continue
+        heading = re.sub(r"`([^`]*)`", r"\1", match.group(1))
+        slug = re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+        seen = counts.get(slug, 0)
+        counts[slug] = seen + 1
+        anchors.add(slug if seen == 0 else f"{slug}-{seen}")
+    return anchors
+
+
+def test_security_docs_stay_short_and_every_link_and_anchor_exists() -> None:
+    security = ROOT / "SECURITY.md"
+    details = ROOT / "docs" / "security-details.md"
+    text = security.read_text(encoding="utf-8")
+    assert len(text.splitlines()) <= 90, "SECURITY.md is longer than 90 lines"
+    assert details.is_file(), "docs/security-details.md is missing"
+    assert "docs/security-details.md" in text, "SECURITY.md does not link to docs/security-details.md"
+    anchors_by_file: dict[Path, set[str]] = {}
+    for path in (security, details):
+        body = path.read_text(encoding="utf-8")
+        for match in MARKDOWN_LINK.finditer(body):
+            raw = match.group(1).strip()
+            if raw.startswith("<") and ">" in raw:
+                raw = raw[1 : raw.index(">")]
+            if raw.startswith(("http://", "https://", "mailto:", "tel:", "data:")):
+                continue
+            if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", raw):
+                continue
+            file_part, has_anchor, anchor = raw.partition("#")
+            if file_part:
+                target = unquote(file_part.split("?", 1)[0])
+                target_file = (path.parent / target).resolve()
+                assert target_file.exists(), f"{path.name}: missing link target {raw}"
+            else:
+                target_file = path
+            if not has_anchor or not anchor:
+                continue
+            if target_file not in anchors_by_file:
+                assert target_file.is_file(), f"{path.name}: anchor target {raw} is not a file"
+                anchors_by_file[target_file] = _github_anchors(target_file.read_text(encoding="utf-8"))
+            assert unquote(anchor) in anchors_by_file[target_file], (
+                f"{path.name}: missing anchor #{anchor} in {target_file.name}"
+            )
+
+
 def test_handoff_notes_live_under_docs_history() -> None:
     for name in ("HANDOFF-0.2.4-OPUS-REVIEW.md", "HANDOFF-0.2.4-TASKS.md"):
         assert (ROOT / "docs" / "history" / "0.2.4" / name).is_file(), f"{name} was not moved"
