@@ -57,7 +57,7 @@ def test_a_windows_session_plans_open_only_with_the_capability(monkeypatch, capa
             s,
         ):
             s.cfg.provider = "openrouter:test/planner"
-            await send(ws, "input.text.append", text="switch to Calculator")
+            await send(ws, "input.text.append", text="work in Calculator")
             while True:
                 event = json.loads(await asyncio.wait_for(ws.recv(), 3))
                 if event["type"] == "computer.commands":

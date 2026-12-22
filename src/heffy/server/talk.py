@@ -1085,8 +1085,6 @@ class Talking:
     def known_launch(self, text: str) -> bool:
         """An app or folder by its name, or a site Heffy knows: it opens whatever this computer is playing (rule
         zero). Any other web address keeps the question."""
-        if not self.talk_client():
-            return False
         intent = instant.match(text, platform=self.platform)
         if intent is None or intent.kind != "open" or not instant.launchable(intent.text):
             return False
