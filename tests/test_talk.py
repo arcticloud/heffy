@@ -563,6 +563,22 @@ def test_an_old_client_still_hears_busy(monkeypatch):
     talk_test(monkeypatch, scenario, caps=("wake",), idle=0)
 
 
+@pytest.mark.parametrize("said", ["отмени", "cancel that"])
+def test_cancel_stops_the_running_task_and_is_undo_only_without_one(monkeypatch, said):
+    async def scenario(rig):
+        rig.gate = asyncio.Event()
+        await rig.name()
+        await rig.say("найди билеты в Казань")
+        await rig.quiet(4.5)
+        assert rig.s.work_busy()
+        await rig.say(said)
+        await rig.quiet(3)
+        await rig.settle()
+        assert not rig.s.work_busy() and rig.ran == [] and rig.s.talk is not None
+
+    talk_test(monkeypatch, scenario)
+
+
 def test_the_queue_is_bounded(monkeypatch):
     async def scenario(rig):
         rig.gate = asyncio.Event()

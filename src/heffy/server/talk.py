@@ -128,6 +128,8 @@ _QUESTION = frozenset(
     ).split()
 )
 _BARE_ADDRESS = re.compile(r"[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}(?:[/:?#]\S*)?")  # "example.com", said without https
+# "Undo" is a shortcut, but while a task runs it means that task.
+_CANCEL = frozenset(tuple(words(w)) for w in ("отмени", "отмени это", "отменить", "cancel that", "cancel it", "undo"))
 _REQUEST_WORDS = 3  # how many first words may hold the verb ("а в хроме найди" is found by imperative())
 
 
@@ -748,7 +750,7 @@ class Talking:
             log_wake("conversation: nothing was asked")
             return
         voice_latency.mark("transcript")
-        if is_stop(text) or _stops(text):
+        if is_stop(text) or _stops(text) or (self.planning is not None and tuple(words(text)) in _CANCEL):
             await self._talk_spoken_stop(talk, u)
             return
         clauses = _clauses(text)
