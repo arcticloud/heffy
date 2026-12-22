@@ -25,6 +25,12 @@ def site_url(name: str) -> str | None:
     return site["url"] if site else None
 
 
+def new_page_url(name: str) -> str | None:
+    """An address that starts something new ("a new google doc"), else None."""
+    url = site_url(name)
+    return url if url and url.endswith(".new") else None
+
+
 def _valid_query(query: str) -> bool:
     return 1 <= len(query) <= 120 and query.isprintable() and bool(query.strip())
 

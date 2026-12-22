@@ -36,7 +36,8 @@ def test_unique_names_and_installed_apps():
     for app in ("telegram", "discord", "spotify", "steam", "notion", "figma", "whatsapp"):
         assert sites.site_url(app) is None
         assert instant.match(f"open {app}") == instant.Intent("open", text=app)
-    assert sites.site_url("погода") is None
+    assert sites.site_url("погода") == "https://yandex.ru/pogoda"
+    assert instant.match("open weather") == instant.Intent("open", text="weather")
 
 
 @pytest.mark.parametrize("verb", ["open", "go to", "visit", "open up", "launch", "start", "switch to"])
