@@ -17,7 +17,7 @@ const I18N_JS: &str = include_str!("../../ui/i18n.js");
 
 /// The Russian table, one file per area (so tasks never edit the same file): a flat
 /// object, the exact English text to its Russian text.
-const RU_FILES: [&str; 9] = [
+const RU_FILES: [&str; 10] = [
     include_str!("../../ui/i18n/ru/common.json"),
     include_str!("../../ui/i18n/ru/onboarding.json"),
     include_str!("../../ui/i18n/ru/brain.json"),
@@ -27,6 +27,7 @@ const RU_FILES: [&str; 9] = [
     include_str!("../../ui/i18n/ru/messages.json"),
     include_str!("../../ui/i18n/ru/models.json"),
     include_str!("../../ui/i18n/ru/settings.json"),
+    include_str!("../../ui/i18n/ru/voice.json"),
 ];
 
 /// The page languages: `en` (the text in the code) and `ru`.

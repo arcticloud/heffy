@@ -608,6 +608,9 @@ input[type="range"]:disabled { opacity: 0.4; }
 
 .group { margin-top: 22px; }
 .group:first-child { margin-top: 0; }
+/* A tab is a stack of groups. Some sit in a wrapper of their own, where the first group has no gap: the wrapper brings it. */
+.main-body > div > * + div:not(.group) { margin-top: 22px; }
+.group + .stt { margin-top: 12px; }
 .group > h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
 .rows { background: var(--layer); border: 1px solid var(--stroke); border-radius: 6px; }
 .rows + .rows { margin-top: 4px; }
@@ -670,6 +673,8 @@ input[type="range"]:disabled { opacity: 0.4; }
 .ticks { position: relative; height: 14px; margin: 8px 36px 0 32px; white-space: nowrap; font-size: 11px; line-height: 14px; color: var(--ink-2); }
 .ticks span { position: absolute; top: 0; transform: translateX(-50%); }
 .ticks span.on { color: var(--ink); font-weight: 600; }
+/* Russian words are too long for four dots this close: the two ends stay, and the corner names the chosen size. */
+:lang(ru) > body .ticks span:not(:first-child):not(:last-child) { display: none; }
 .fonts { margin-top: 10px; display: flex; flex-direction: column; }
 .fopt { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 6px 2px; border: 0; background: none; text-align: left; border-top: 1px solid var(--divider); width: 100%; }
 .fopt:first-child { border-top: 0; }
