@@ -44,7 +44,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from . import instant_grammar, instant_lang, instant_tidy, sites
+from . import instant_everyday, instant_grammar, instant_lang, instant_tidy, sites
 from .act.keys import parse_combo
 from .platforms import resolve_platform
 from .commands import MAX_TYPE_CHARS, quote
@@ -61,7 +61,7 @@ MAX_PAGES = 10
 MAX_LABEL_WORDS = 6  # without quotes: more words read like a task for the model
 MAX_LABEL_CHARS = 80  # a note, not a page (the overlay draws up to draw.MAX_LABEL)
 # Kinds that post no input: the session answers them itself.
-SPOKEN = frozenset({"help", "routines", "save_hint"})
+SPOKEN = frozenset({"help", "routines", "save_hint", "clock", "date"})
 
 # Words that make a phrase a task for the model rather than an instant command.
 _TASKY = re.compile(
@@ -283,7 +283,7 @@ class InstantError(ValueError):
 @dataclass(frozen=True)
 class Intent:
     # open | scroll | press | click | press_named | type | repeat | label | screenshot
-    # | help | routines | save_hint | run
+    # | help | routines | save_hint | run | volume | clock | date
     kind: str
     text: str = ""  # open, press_named: the name; type, label: the text; run: what follows the verb
     keys: tuple[str, ...] = ()
@@ -563,7 +563,7 @@ def _match_once(
     if found is not None and found.kind == "open" and (grammar or instant_grammar.match(text, platform, "chrome")):
         # An exact shortcut like "open an incognito window" is not an app name.
         return grammar
-    return found or grammar
+    return found or grammar or instant_everyday.match(text, platform=platform)
 
 
 _QUOTE_MARKS = frozenset("\"'\u201c\u201d\u2018\u2019\u00ab\u00bb\u201e\u300c\u300d\u300e\u300f")
@@ -1038,6 +1038,9 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return [f"scroll {x} {y} {_scaled(intent.dx, intent.scale)} {_scaled(intent.dy, intent.scale)}"]
     if k == "press":
         return ["press " + "+".join(intent.keys)] * intent.count
+    if k == "volume":
+        # The Windows volume keys move the level 2% each: down to 0, then up to the level.
+        return ["press volumedown"] * 50 + ["press volumeup"] * round(intent.count / 2)
     if k == "type":
         return ["type " + quote(intent.text)]
     if k == "open":

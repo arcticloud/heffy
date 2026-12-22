@@ -11,11 +11,12 @@ import uuid
 from collections import deque
 from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
+from datetime import datetime
 from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant, instant_grammar, instant_lang, named_control, voice_latency
+from .. import draw, instant, instant_everyday, instant_grammar, instant_lang, named_control, voice_latency
 from ..app_notes import AppNotes
 from ..voice_latency import VoiceLatency
 from ..brand import preview_only, words
@@ -1648,10 +1649,18 @@ class Session(Talking, EarlyActing, WakeListening):
                 )
             ):
                 intent = None
-            if intent is not None and not user and (intent.kind in instant.SPOKEN or intent.kind == "run"):
+            if (
+                intent is not None
+                and not user
+                and (
+                    intent.kind == "run"
+                    or (intent.kind in instant.SPOKEN and not (wake and intent.kind in instant_everyday.ANSWERED))
+                )
+            ):
                 # A person's routines and Heffy's own answers are for the
                 # person's own request only: an MCP client, a Live model or
                 # a History replay asking "run search with ..." gets the model.
+                # The time and the date are also answered when heard after the name.
                 intent = None
             saved = None
             if intent is not None and intent.kind == "run":
@@ -1966,13 +1975,20 @@ class Session(Talking, EarlyActing, WakeListening):
     }
 
     def wake_nav_intent(self, intent, text, app, mode, *, brain=None):
-        """Allow exact voice shortcuts on a direct Windows client in an acting mode."""
-        if intent is None or intent.kind not in ("scroll", "press", "type", "press_named"):
+        """Allow exact voice shortcuts on a direct Windows client in an acting mode,
+        and Heffy's own answers (the time, the date) anywhere."""
+        if intent is None:
+            return False
+        if intent.kind in instant_everyday.ANSWERED:
+            return True  # answered by Heffy itself: nothing is posted
+        if intent.kind not in ("scroll", "press", "type", "press_named", "volume"):
             return False
         if not (
             self.launch_direct() and resolve_platform(self.platform) == "windows" and mode in ("background", "drive")
         ):
             return False
+        if intent.kind == "volume":
+            return True
         if intent.kind == "scroll":
             return intent.dx == 0 and (intent.dy != 0 or intent.pages != 0)
         if intent.kind == "press_named":
@@ -2172,23 +2188,30 @@ class Session(Talking, EarlyActing, WakeListening):
         return any(SENSITIVE_FIELD.search(n.casefold()) for n in element_names(focus))
 
     async def named_click(self, name, frame):
-        """Resolve a control against the current frame and scope."""
+        """Resolve a control against the current frame and scope. On a screen that keeps changing (a video plays)
+        the control must stand at the same place in two readings."""
         if self.local or "ax.query" not in self.capabilities:
             return None
-        changes, generation, app = self.ring.changes, self._frame_generation, self.input_app()
+        size, app, generation = (frame.width, frame.height), self.input_app(), self._frame_generation
+        before = None
         try:
-            async with asyncio.timeout(0.6):
-                elements = await self.ax_query()
+            async with asyncio.timeout(0.8):
+                while True:
+                    changes = self.ring.changes
+                    elements = await self.ax_query()
+                    if (
+                        not elements
+                        or self.ax_frame != list(size)
+                        or self._frame_generation != generation
+                        or self.input_app() != app
+                        or (element := named_control.pick(name, elements, frame=size)) is None
+                    ):
+                        return None
+                    place = named_control.center(element)
+                    if self.ring.changes == changes or place == before:
+                        break
+                    before = place
         except TimeoutError:
-            return None
-        size = (frame.width, frame.height)
-        if (
-            not elements
-            or self.ax_frame != list(size)
-            or self.ring.changes != changes
-            or self._frame_generation != generation
-            or self.input_app() != app
-        ):
             return None
         newest = self.ring.newest()
         if (
@@ -2198,8 +2221,6 @@ class Session(Talking, EarlyActing, WakeListening):
             or newest.meta.get("display") != frame.meta.get("display")
         ):
             return None
-        if (element := named_control.pick(name, elements, frame=size)) is None:
-            return None
         try:
             table = parse_table(
                 dict(table="named", frame_seq=newest.seq, frame=list(size), elements=[dict(element, n=1)])
@@ -2208,17 +2229,19 @@ class Session(Talking, EarlyActing, WakeListening):
             return None
         if not table.elements:
             return None
-        x, y = named_control.center(element)
-        return f"click {x} {y}", table
+        return f"click {place[0]} {place[1]}", table
 
     def instant_answer(self, intent):
-        """What Heffy itself answers to "what can I say", "routines" and a
-        spoken "save the last two as ...", in the language it was said in."""
+        """What Heffy itself answers to "what can I say", "routines", a
+        spoken "save the last two as ...", the time and the date, in the
+        language it was said in."""
         lang = intent.lang
         if intent.kind == "help":
             return instant_lang.help_text(lang)
         if intent.kind == "save_hint":
             return instant_lang.text(lang, "save_hint")
+        if intent.kind in instant_everyday.ANSWERED:
+            return instant_everyday.answer(intent.kind, lang, datetime.fromtimestamp(self.clock.wall(self.clock.now())))
         if not self.local_routines:
             return instant_lang.text(lang, "routines_none")
         rows = [r.describe(lang) for r in self.local_routines.values()]
