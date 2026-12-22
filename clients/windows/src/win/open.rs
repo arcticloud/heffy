@@ -51,8 +51,8 @@ use windows::Win32::UI::Shell::{
     SLGP_RAWPATH, ShellExecuteExW, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SW_RESTORE,
-    SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+    AllowSetForegroundWindow, BringWindowToTop, GA_ROOTOWNER, GetAncestor, GetForegroundWindow,
+    GetWindowThreadProcessId, IsIconic, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
 };
 use windows::core::{GUID, Interface, PCWSTR, PWSTR};
 
@@ -1225,38 +1225,124 @@ fn is_own_file(path: &str) -> bool {
     winlist::is_own_image(path, &exe)
 }
 
-/// Bring a window forward without any input event: restore it when
-/// minimized, then SetForegroundWindow with this thread's input attached to
-/// the foreground window's thread for the moment it takes. Never one of
-/// Heffy's own windows or its brain's (false).
+#[derive(Debug, PartialEq, Eq)]
+enum FocusDecision {
+    Done,
+    RetryAttach,
+    RetryRestore,
+    GiveUp,
+}
+
+/// A foreground window owned by the requested window or app counts too
+/// (for example, a dialog that the app opened).
+fn focus_decision(front: (isize, u32), target: (isize, u32), attempt: usize) -> FocusDecision {
+    if front.0 != 0 && (front.0 == target.0 || (front.1 != 0 && front.1 == target.1)) {
+        return FocusDecision::Done;
+    }
+    match attempt {
+        0 => FocusDecision::RetryAttach,
+        1 => FocusDecision::RetryRestore,
+        _ => FocusDecision::GiveUp,
+    }
+}
+
+fn foreground_owner() -> (isize, u32) {
+    // SAFETY: read-only queries. A missing foreground has no owner.
+    let root = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) };
+    (root.0 as isize, probe::owner_of(root).0)
+}
+
+fn wait_for_foreground(target: (isize, u32), attempt: usize, wait: Duration, limit: Instant) -> FocusDecision {
+    let deadline = (Instant::now() + wait).min(limit);
+    let mut asked = Instant::now();
+    loop {
+        // A window that has just opened takes a moment to accept: ask again.
+        if attempt < 2 && asked.elapsed() >= Duration::from_millis(50) {
+            attach_and_activate(probe::hwnd(target.0));
+            asked = Instant::now();
+        }
+        let decision = focus_decision(foreground_owner(), target, attempt);
+        let left = deadline.saturating_duration_since(Instant::now());
+        if decision == FocusDecision::Done || left.is_zero() {
+            return decision;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(15)));
+    }
+}
+
+fn attach_and_activate(h: HWND) {
+    // SAFETY: plain window calls; the input queues are detached again.
+    unsafe {
+        let theirs = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let mine = GetCurrentThreadId();
+        let attached = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true).as_bool();
+        let _ = BringWindowToTop(h);
+        let _ = SetForegroundWindow(h);
+        if attached {
+            let _ = AttachThreadInput(mine, theirs, false);
+        }
+    }
+}
+
+/// Bring the requested window forward without input events. Windows may
+/// refuse activation; verify the actual foreground before reporting success.
 pub fn bring_forward(h: HWND) -> bool {
-    if probe::is_own_window(h) {
+    if h.0.is_null() || probe::is_own_window(h) {
         return false;
     }
-    // SAFETY: plain window calls; the input queues are detached again.
+    let target = (h.0 as isize, probe::owner_of(h).0);
+    if target.1 == 0 || probe::is_own_pid(target.1) {
+        return false;
+    }
+    // Only skip activation if this very window is already in front. A
+    // different window of the same app may be there when we open a new one.
+    if foreground_owner().0 == target.0 {
+        return true;
+    }
+    let pid = probe::pid_of(h);
+    let same_window = || pid != 0 && probe::pid_of(h) == pid && probe::owner_of(h).0 == target.1;
+    let limit = Instant::now() + Duration::from_millis(550);
+    // SAFETY: restore only the requested window if it is minimized.
     unsafe {
         if IsIconic(h).as_bool() {
             let _ = ShowWindow(h, SW_RESTORE);
         }
-        for attempt in 0..50 {
-            let front = GetForegroundWindow();
-            if front == h {
-                return true;
-            }
-            if attempt % 5 == 0 {
-                let theirs = GetWindowThreadProcessId(front, None);
-                let mine = GetCurrentThreadId();
-                let attached = theirs != 0 && theirs != mine && AttachThreadInput(mine, theirs, true).as_bool();
-                let _ = BringWindowToTop(h);
-                let _ = SetForegroundWindow(h);
-                if attached {
-                    let _ = AttachThreadInput(mine, theirs, false);
-                }
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        GetForegroundWindow() == h
     }
+    attach_and_activate(h);
+    let mut decision = wait_for_foreground(target, 0, Duration::from_millis(250), limit);
+    if decision == FocusDecision::RetryAttach && Instant::now() < limit && same_window() {
+        attach_and_activate(h);
+        decision = wait_for_foreground(target, 1, Duration::from_millis(120), limit);
+    }
+    if decision == FocusDecision::RetryRestore && Instant::now() < limit && same_window() {
+        // SAFETY: minimize and restore only the chosen app's window.
+        unsafe {
+            let _ = ShowWindow(h, SW_MINIMIZE);
+            if same_window() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
+        }
+        decision = wait_for_foreground(target, 2, Duration::from_millis(120), limit);
+    }
+    if decision != FocusDecision::Done {
+        eprintln!("open: Windows kept another window in front");
+    }
+    decision == FocusDecision::Done
+}
+
+#[test]
+fn open_focus_decides_when_to_retry_or_give_up() {
+    let target = (10, 100);
+    for attempt in 0..=2 {
+        assert_eq!(focus_decision(target, target, attempt), FocusDecision::Done);
+        assert_eq!(focus_decision((11, 100), target, attempt), FocusDecision::Done);
+    }
+    for front in [(20, 200), (0, 0), (0, 100)] {
+        assert_eq!(focus_decision(front, target, 0), FocusDecision::RetryAttach);
+        assert_eq!(focus_decision(front, target, 1), FocusDecision::RetryRestore);
+        assert_eq!(focus_decision(front, target, 2), FocusDecision::GiveUp);
+    }
+    assert_eq!(focus_decision((20, 0), (10, 0), 2), FocusDecision::GiveUp);
 }
 
 /// A program file's description ("Google Chrome", "Notepad"), from its
