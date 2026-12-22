@@ -214,7 +214,7 @@ class AxClient(Client):
         self.frame_size = frame_size
         self.answer = answer
         self.queried = asyncio.Event()
-        self.move_on_query = False
+        self.move_on_query = None  # pixels the control moves with each reading of a changing screen
 
     async def reply(self, kind, **data):
         await self.session.receive(json.dumps(dict(type=kind, data=data)))
@@ -234,8 +234,9 @@ class AxClient(Client):
             self.screen()
         elif kind == "ax.query":
             self.queried.set()
-            if self.move_on_query:
+            if self.move_on_query is not None:
                 self.screen(changed=True)
+                self.elements = [dict(e, x=e["x"] + self.move_on_query) for e in self.elements]
             if self.elements is not None:
                 await self.reply("ax.result", query_id=data["query_id"], frame=self.frame_size, elements=self.elements)
         elif kind == "confirm.request":
@@ -335,7 +336,7 @@ def test_lookup_miss_goes_to_the_planner_once_with_original_task(monkeypatch, mi
             frame_size=(100, 80) if miss == "old" else (128, 96),
         ) as (rig, ws):
             s = rig.s
-            ws.move_on_query = miss == "moved"
+            ws.move_on_query = 5 if miss == "moved" else None
 
             async def fake_run(request):
                 calls.append((s.current, s.tasks.get(s.current).title, request))
@@ -355,9 +356,22 @@ def test_lookup_miss_goes_to_the_planner_once_with_original_task(monkeypatch, mi
             await asyncio.wait_for(s.job, 2)
             assert calls == [(task_id, title, said)]
             assert ws.clicks == []
-            assert len(ws.of("ax.query")) == (0 if miss == "unsupported" else 1)
+            assert len(ws.of("ax.query")) == {"unsupported": 0, "moved": 3}.get(miss, 1)
             assert ws.of("confirm.request") == ws.of("error") == []
             assert not s.pending
+
+    asyncio.run(run())
+
+
+def test_a_changing_screen_does_not_stop_a_click_on_a_control_that_stays(monkeypatch):
+    async def run():
+        async with client(monkeypatch, [control("Next")]) as (rig, ws):
+            ws.move_on_query = 0  # a video plays beside the button
+            await rig.s.wake_heard_request("click Next", title="Heffy, click Next")
+            await asyncio.wait_for(rig.s.job, 7)
+            assert ws.clicks == ["click 32 29"], ws.of("error")
+            assert len(ws.of("ax.query")) == 2
+            assert ws.of("confirm.request") == []
 
     asyncio.run(run())
 

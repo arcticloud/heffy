@@ -2196,7 +2196,7 @@ class Session(Talking, EarlyActing, WakeListening):
         before = None
         try:
             async with asyncio.timeout(0.8):
-                while True:
+                for _ in range(3):
                     changes = self.ring.changes
                     elements = await self.ax_query()
                     if (
@@ -2211,6 +2211,8 @@ class Session(Talking, EarlyActing, WakeListening):
                     if self.ring.changes == changes or place == before:
                         break
                     before = place
+                else:
+                    return None
         except TimeoutError:
             return None
         newest = self.ring.newest()
