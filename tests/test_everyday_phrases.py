@@ -1,11 +1,20 @@
 """Requests the way people say them: greetings, "please", "now", "there" and a kind word do not hide the command."""
 
+import asyncio
+import json
+from types import SimpleNamespace
+
 import pytest
+
+from brain_host import as_brain_host
+from test_server import ack, client, frame, send
+from test_wake import END, QUIET, SPEECH, ScriptedDetector, mic
 
 from heffy import instant, instant_tidy, sites
 from heffy.decide.local import click_only, explicit_credential, risky
 from heffy.instant_chain import leading
 from heffy.server.early_act import _dangerous_anywhere
+from heffy.server import session as session_mod
 
 PINTEREST = "https://www.pinterest.com"
 
@@ -46,6 +55,119 @@ def test_a_known_site_opens_however_it_is_asked(said):
 @pytest.mark.parametrize("said", ["Открой браузер.", "Открой мне браузер, пожалуйста.", "Open up the browser for me"])
 def test_the_browser_opens_without_its_name(said):
     assert match(said).text == sites.site_url("google")
+
+
+@pytest.mark.parametrize("prefix", ["настройки", "параметры"])
+@pytest.mark.parametrize(
+    ("name", "target"),
+    [
+        ("звука", "Sound settings"),
+        ("экрана", "Display settings"),
+        ("дисплея", "Display settings"),
+        ("вайфай", "Wi-Fi settings"),
+        ("вай-фай", "Wi-Fi settings"),
+        ("wi-fi", "Wi-Fi settings"),
+        ("блютуз", "Bluetooth settings"),
+        ("блютус", "Bluetooth settings"),
+        ("bluetooth", "Bluetooth settings"),
+        ("сети", "Network settings"),
+        ("уведомлений", "Notifications settings"),
+        ("питания", "Power settings"),
+        ("батареи", "Battery settings"),
+        ("мыши", "Mouse settings"),
+        ("клавиатуры", "Keyboard settings"),
+        ("языка", "Language settings"),
+        ("обновлений", "Windows Update settings"),
+        ("времени", "Time settings"),
+        ("микрофона", "Microphone settings"),
+        ("камеры", "Camera privacy settings"),
+        ("обоев", "Wallpaper settings"),
+        ("панели задач", "Taskbar settings"),
+        ("хранилища", "Storage settings"),
+        ("приложений", "Apps settings"),
+    ],
+)
+def test_a_russian_settings_page_names_a_direct_open(prefix, name, target):
+    said = f"Открой {prefix} {name}."
+    intent = match(said)
+    assert (intent.kind, intent.text) == ("open", target)
+    assert leading(said, match) == ([said], "")
+
+
+@pytest.mark.parametrize("form", ["{} settings", "settings {}", "{} in settings"])
+@pytest.mark.parametrize("name", ["sound", "date and time", "camera privacy", "system information"])
+def test_an_english_settings_page_keeps_the_spoken_name(form, name):
+    target = form.format(name)
+    said = f"Open {target}."
+    intent = match(said)
+    assert (intent.kind, intent.text) == ("open", target)
+    assert instant.clear_target(intent, said)
+    assert leading(said, match) == ([said], "")
+
+
+@pytest.mark.parametrize(
+    ("said", "target"),
+    [("Открой корзину.", "Recycle Bin"), ("Open the Recycle Bin.", "Recycle Bin"), ("Open trash.", "trash")],
+)
+def test_the_recycle_bin_names_a_direct_open(said, target):
+    intent = match(said)
+    assert (intent.kind, intent.text) == ("open", target)
+    assert leading(said, match) == ([said], "")
+
+
+@pytest.mark.parametrize("said", ["включи блютуз", "выключи вай-фай"])
+def test_changing_a_setting_still_goes_to_the_planner(said):
+    assert match(said) is None
+    assert leading(said, match) == ([], said)
+
+
+@pytest.mark.parametrize("mode", ["background", "drive"])
+def test_a_settings_page_heard_after_the_name_runs_without_a_question(monkeypatch, mode):
+    as_brain_host(monkeypatch, "windows")
+    title = "Heffy, open Sound settings."
+
+    async def transcribe(*_):
+        return title
+
+    monkeypatch.setattr(session_mod, "make_stt", lambda *_: SimpleNamespace(transcribe=transcribe))
+
+    async def run():
+        async with client(
+            mode,
+            platform="windows",
+            capabilities=["ax.query", "ax.elements", "open", "open.launch", "open.launch.direct", "wake"],
+            drive_consent=True,
+        ) as (ws, session):
+            monkeypatch.setattr(session, "wake_factory", ScriptedDetector)
+            await send(ws, "wake.start", words=["Heffy"])
+            await ws.send(mic(ScriptedDetector.NAME))
+            for chunk in [SPEECH] * 50 + [QUIET] * END:
+                await ws.send(mic(chunk))
+            sent, wake_events = [], []
+            async with asyncio.timeout(5):
+                while True:
+                    event = json.loads(await ws.recv())
+                    kind, data = event["type"], event["data"]
+                    assert kind not in {"confirm.request", "error"}, event
+                    if kind in {"wake.detected", "wake.ended"}:
+                        wake_events.append(kind)
+                    if kind == "wake.ended":
+                        assert data["heard"]
+                        await send(ws, "wake.sound", sound="playing")
+                        await ws.send(frame(seq=18))
+                        await send(ws, "media.frame.meta", seq=18, display=7)
+                    if kind == "computer.commands":
+                        for command in data["cmds"]:
+                            sent.append(command)
+                            await ack(ws, command)
+                    if kind == "task.updated" and data["state"] in {"done", "stopped"}:
+                        return sent, wake_events, data
+
+    sent, wake_events, done = asyncio.run(run())
+    assert wake_events == ["wake.detected", "wake.ended"]
+    assert [c["line"] for c in sent] == ['open "Sound settings"']
+    assert sent[0]["launch"] is True and sent[0]["mode"] == mode
+    assert done["title"] == title and done["origin"] == "wake" and done["state"] == "done"
 
 
 @pytest.mark.parametrize(
