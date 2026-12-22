@@ -46,6 +46,10 @@ const NAMED: &[(&str, u32)] = &[
     ("mute", 0x1008ff12),
     ("volumedown", 0x1008ff11),
     ("volumeup", 0x1008ff13),
+    ("playpause", 0x1008ff14),
+    ("mediastop", 0x1008ff15),
+    ("prevtrack", 0x1008ff16),
+    ("nexttrack", 0x1008ff17),
 ];
 
 pub const ESCAPE: u32 = 0xff1b;
@@ -128,6 +132,10 @@ mod tests {
         assert_eq!(keysym("/"), Ok(0x2f));
         assert!(keysym("f13").is_err());
         assert!(keysym("hyper").is_err());
+        assert_eq!(keysym("playpause"), Ok(0x1008ff14));
+        assert_eq!(keysym("mediastop"), Ok(0x1008ff15));
+        assert_eq!(keysym("prevtrack"), Ok(0x1008ff16));
+        assert_eq!(keysym("nexttrack"), Ok(0x1008ff17));
         assert_eq!(char_keysym('é'), Some(0xe9));
         assert_eq!(char_keysym('€'), Some(0x0100_20ac));
         assert_eq!(char_keysym('\u{7}'), None);
