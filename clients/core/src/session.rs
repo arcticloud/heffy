@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::backend::{AxAction, Backends};
+use crate::backend::{AxAction, Backends, SYSTEM_TIMEOUT, SystemWork};
 use crate::lines::{self, Line};
 use crate::media::{self, CapturedAudio, MediaKind};
 use crate::open;
@@ -122,6 +122,7 @@ pub enum SessionEvent {
     /// Heffy's own words (`say` with `local: true`): written on this
     /// computer with no model. Only these may be shown as Heffy's answer.
     HeffySaid(String),
+    SystemLocking { cmd_id: String },
     Task(TaskUpdated),
     /// A command is about to run. `at` is its target in global points.
     Command {
@@ -369,6 +370,8 @@ pub struct ClientConfig {
     /// Offer the one-use launcher for the person's own open requests.
     /// Only a connection with owner proof and a backend that can open.
     pub open_launch: bool,
+    /// The desktop app plays the lock announcement before the OS call.
+    pub announce_system_lock: bool,
 }
 
 impl ClientConfig {
@@ -387,6 +390,7 @@ impl ClientConfig {
             owner: None,
             owner_token: None,
             open_launch: false,
+            announce_system_lock: false,
         }
     }
 }
@@ -542,6 +546,8 @@ pub struct Client<T: Transport> {
     live: bool,
     /// Tasks the brain reports as active or queued (frames go on meanwhile).
     tasks: HashSet<String>,
+    system_task: Option<String>,
+    system_pending: Option<PendingSystem>,
     /// One local request, then one matched active task, then one launch.
     /// Neither a task update nor a launch flag can mint this permission.
     launch_request: Option<(String, &'static str, bool)>,
@@ -575,6 +581,11 @@ pub struct Client<T: Transport> {
     last_ran: Option<(String, Instant)>,
     /// What the last `client.state` from [`Client::report_state`] said, and when.
     state_sent: Option<(StateKey, Instant)>,
+}
+
+enum PendingSystem {
+    Announcing { until: Instant, ready: bool },
+    Running(SystemWork),
 }
 
 /// `client.state` as compared between reports: the pointer only coarsely.
@@ -663,6 +674,8 @@ impl<T: Transport> Client<T> {
             tasks: HashSet::new(),
             launch_request: None,
             launch_task: None,
+            system_task: None,
+            system_pending: None,
             launch_voice: None,
             launch_silent: false,
             launch_heard: None,
@@ -751,7 +764,9 @@ impl<T: Transport> Client<T> {
             crate::lines::Button::Middle => "middle",
         };
         let (kind, detail, text): (&'static str, String, Option<&'a str>) = match line {
-            Line::Move { .. } | Line::Release { .. } | Line::Wait { .. } | Line::NoInput { .. } => return None,
+            Line::Move { .. } | Line::Release { .. } | Line::Wait { .. } | Line::NoInput { .. } | Line::System(_) => {
+                return None;
+            }
             Line::Click { x, y, button, count } => ("click", format!("{x} {y} {} {count}", btn(*button)), None),
             Line::Double { x, y } => ("double", format!("{x} {y}"), None),
             Line::Drag { x1, y1, x2, y2 } => ("drag", format!("{x1} {y1} {x2} {y2}"), None),
@@ -896,6 +911,8 @@ impl<T: Transport> Client<T> {
         self.last_table = None;
         self.wake = None;
         self.queue.clear();
+        self.system_pending = None;
+        self.system_task = None;
         self.finished.clear();
         let released = self.release_input();
         if !released.is_empty() {
@@ -1002,8 +1019,11 @@ impl<T: Transport> Client<T> {
         if self.b.ax.names_points() {
             capabilities.push(CAP_AX_AT.to_string());
         }
+        if self.b.input.can_run_system() {
+            capabilities.push(CAP_SYSTEM_BASIC.to_string());
+        }
         for c in &self.cfg.extra_capabilities {
-            if !capabilities.contains(c) {
+            if c != CAP_SYSTEM_BASIC && !capabilities.contains(c) {
                 capabilities.push(c.clone());
             }
         }
@@ -1912,6 +1932,8 @@ impl<T: Transport> Client<T> {
                     // The task ended. As on macOS, what is left never runs and
                     // nothing stays held; the brain forgets its holds here too.
                     self.queue.clear();
+                    self.system_pending = None;
+                    self.system_task = None;
                     self.clear_launch();
                     self.wake = None;
                     self.release_input();
@@ -2095,9 +2117,20 @@ impl<T: Transport> Client<T> {
             BrainEvent::TaskUpdated(t) => {
                 let key = t.task_id.to_string();
                 if matches!(t.state.as_str(), "active" | "queued") {
-                    self.tasks.insert(key.clone());
+                    let new = self.tasks.insert(key.clone());
+                    if new
+                        && t.state == "active"
+                        && t.planned_by.as_deref() == Some("builtin")
+                        && t.local.as_deref() == Some("command")
+                        && matches!(t.origin.as_deref(), Some("user" | "wake"))
+                    {
+                        self.system_task = Some(key.clone());
+                    }
                 } else {
                     self.tasks.remove(&key);
+                    if self.system_task.as_ref() == Some(&key) {
+                        self.system_task = None;
+                    }
                 }
                 // A finished task is safely retired: its ledger records are
                 // never replayed again. The brain's ledger task id is the
@@ -2297,7 +2330,8 @@ impl<T: Transport> Client<T> {
             if self.poll_user()? != Decision::Ignore {
                 break;
             }
-            if let Ok(Line::Wait { ms }) = lines::parse(&c.line)
+            let parsed = lines::parse(&c.line);
+            if let Ok(Line::Wait { ms }) = parsed
                 && !self.stopped
             {
                 let now = Instant::now();
@@ -2306,7 +2340,7 @@ impl<T: Transport> Client<T> {
                 }
                 self.wake = None;
             }
-            if self.events.is_some() {
+            if self.events.is_some() && self.system_pending.is_none() {
                 let mapping = self.mapping_for(c.frame_seq.or(c.seq));
                 let at = c
                     .target
@@ -2317,7 +2351,14 @@ impl<T: Transport> Client<T> {
                     mapping,
                 });
             }
-            let result = self.execute(&c);
+            let result = if let Ok(Line::System(action)) = parsed {
+                let Some(outcome) = self.run_system(&c, action) else {
+                    break;
+                };
+                self.command_result(&c, outcome)
+            } else {
+                self.execute(&c)
+            };
             self.emit(SessionEvent::CommandDone {
                 cmd_id: result.cmd_id.clone(),
                 ok: result.ok,
@@ -2346,6 +2387,10 @@ impl<T: Transport> Client<T> {
         // answers before it runs); nothing is finalized here for a step the
         // ledger answered.
         let outcome = self.run(c);
+        self.command_result(c, outcome)
+    }
+
+    fn command_result(&self, c: &WireCommand, outcome: Result<Value, String>) -> CommandResult {
         let at = self.now();
         match outcome {
             Ok(observed) => CommandResult {
@@ -2362,6 +2407,64 @@ impl<T: Transport> Client<T> {
                 error: Some(error),
                 observed: None,
             },
+        }
+    }
+
+    pub(crate) fn system_lock_ready(&mut self, cmd_id: &str) -> Result<(), String> {
+        if self.queue.front().is_some_and(|c| c.cmd_id == cmd_id)
+            && let Some(PendingSystem::Announcing { ready, .. }) = &mut self.system_pending
+        {
+            *ready = true;
+            self.run_queue()?;
+        }
+        Ok(())
+    }
+
+    fn run_system(&mut self, c: &WireCommand, action: SystemAction) -> Option<Result<Value, String>> {
+        match &self.system_pending {
+            Some(PendingSystem::Running(work)) => {
+                let result = work.poll()?;
+                self.system_pending = None;
+                return Some(result.map(|()| json!({ "via": "system" })));
+            }
+            Some(PendingSystem::Announcing { until, ready }) if !ready && Instant::now() < *until => return None,
+            Some(PendingSystem::Announcing { .. }) => {}
+            None => {
+                if self.stopped
+                    || self.session.is_none()
+                    || self.live_on()
+                    || !self.b.input.can_run_system()
+                    || c.mode != Some(self.cfg.mode)
+                    || self.cfg.mode == Mode::Guide
+                    || (self.cfg.mode == Mode::DryRun && !self.launch_step())
+                    || c.task_id.is_none()
+                    || c.task_id != self.system_task
+                {
+                    return Some(Err("system_refused".into()));
+                }
+                self.system_task = None;
+                if action == SystemAction::Lock {
+                    if self.cfg.announce_system_lock && self.events.is_some() {
+                        self.system_pending = Some(PendingSystem::Announcing {
+                            until: Instant::now() + SYSTEM_TIMEOUT,
+                            ready: false,
+                        });
+                        self.emit(SessionEvent::SystemLocking { cmd_id: c.cmd_id.clone() });
+                        return None;
+                    }
+                    self.said.push("Locking.".into());
+                }
+            }
+        }
+        match self.b.input.start_system(action) {
+            Ok(work) => {
+                self.system_pending = Some(PendingSystem::Running(work));
+                self.run_system(c, action)
+            }
+            Err(error) => {
+                self.system_pending = None;
+                Some(Err(error))
+            }
         }
     }
 
@@ -2806,6 +2909,8 @@ impl<T: Transport> Client<T> {
     /// Withdraw what is queued, let go of held input, and tell the brain.
     fn halt(&mut self, scope: NackScope) -> Result<(), String> {
         self.clear_launch();
+        self.system_pending = None;
+        self.system_task = None;
         let released = self.release_input();
         self.wake = None;
         let cmd_ids: Vec<String> = self.queue.drain(..).map(|c| c.cmd_id).collect();

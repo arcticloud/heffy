@@ -65,6 +65,7 @@ VERBS = {
     "open",
     "ink",
     "copy",
+    "system",
 } | INK_VERBS
 VERB_ALIASES = {
     "doubleclick": "double",
@@ -85,7 +86,7 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy"} | ELEMENT_VERBS
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy", "system"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
 # said in the prompt): at most this many strokes (a `drag` line, or a `hold
@@ -417,6 +418,16 @@ def parse_line(
         return 0 <= x < width and 0 <= y < height
 
     verb_word = m.group(1)
+    if verb == "system":
+        if rest == "lock":
+            return Command("system", {"action": "lock"}, raw, index)
+        level = re.fullmatch(r"brightness\s+([+-]?[0-9]{1,3})", rest)
+        if level and abs(n := int(level[1])) <= 100:
+            return Command(
+                "system", {"action": "brightness", "level": n, "relative": level[1][0] in "+-"}, raw, index
+            )
+        return bad("system needs lock or brightness with a level from 0 to 100 or a signed change")
+
     if verb == "ink":
         sub = re.match(r"([A-Za-z_]+)\b(.*)$", rest)
         sub_verb = draw.DRAW_ALIASES.get(sub.group(1).lower(), sub.group(1).lower()) if sub else ""

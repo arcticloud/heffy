@@ -5,12 +5,15 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::Instant;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Focused, Frame, Input};
+use crate::backend::{Accessibility, AxAction, Backends, Capture, Focused, Frame, Input, SYSTEM_TIMEOUT, SystemWork};
 use crate::open::{OpenOutcome, OpenRequest};
 use crate::plan::{Held, PlannedEvent};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
-use crate::protocol::{AxElement, DisplayInfo, Mode};
+use crate::protocol::{AxElement, DisplayInfo, Mode, SystemAction};
 
 /// 1280x800 JPEG: white, a blue button-sized block in the middle.
 pub const FIXTURE_JPEG: &[u8] = include_bytes!("../fixtures/frame.jpg");
@@ -146,6 +149,8 @@ pub type FakeOpened = Rc<RefCell<Vec<(String, Mode, Option<String>)>>>;
 /// that Windows cuts short; the fake then releases, as a real backend must.
 #[derive(Default)]
 pub struct FakeInput {
+    pub system: Rc<RefCell<Option<Result<(), String>>>>,
+    pub system_actions: Rc<RefCell<Vec<SystemAction>>>,
     pub posted: Rc<RefCell<Vec<(Mode, PlannedEvent)>>>,
     pub held: Rc<RefCell<Held>>,
     /// Every release, with what it let go of.
@@ -156,6 +161,16 @@ pub struct FakeInput {
 }
 
 impl Input for FakeInput {
+    fn can_run_system(&self) -> bool {
+        self.system.borrow().is_some()
+    }
+    fn start_system(&mut self, action: SystemAction) -> Result<SystemWork, String> {
+        let result = self.system.borrow().clone().ok_or("system_unsupported")?;
+        self.system_actions.borrow_mut().push(action);
+        let (send, reply) = mpsc::channel();
+        let _ = send.send(result);
+        Ok(SystemWork::new(reply, Arc::default(), Instant::now() + SYSTEM_TIMEOUT))
+    }
     fn can_open(&self) -> bool {
         self.opener.borrow().is_some()
     }

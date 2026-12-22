@@ -167,6 +167,20 @@ pub const CAP_OPEN_LAUNCH_DIRECT: &str = "open.launch.direct";
 /// brain may start a talk-key open from a stable partial transcript while the
 /// person is still speaking. Without it the brain waits for the release.
 pub const CAP_OPEN_LAUNCH_EARLY: &str = "open.launch.early";
+/// The client can lock its session and change monitor brightness.
+pub const CAP_SYSTEM_BASIC: &str = "system.basic";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemAction {
+    Lock,
+    Brightness(Brightness),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Brightness {
+    Absolute(u8),
+    Relative(i8),
+}
 /// Live mode (`live.start`, continuous audio and frames).
 pub const CAP_LIVE: &str = "live";
 /// The brain may send the Live model's voice (media kind 3).
@@ -596,7 +610,8 @@ pub struct WireCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<bool>,
     /// The task this line belongs to and the planner step it applies
-    /// (issue #11): the exactly-once ledger. A command without a `step_id`
+    /// (issue #11): the exactly-once ledger. On a system line, `task_id` is
+    /// instead the active built-in task's number. A command without a `step_id`
     /// runs as before, never ledgered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,

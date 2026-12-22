@@ -283,7 +283,7 @@ class InstantError(ValueError):
 @dataclass(frozen=True)
 class Intent:
     # open | scroll | press | click | press_named | type | repeat | label | screenshot
-    # | help | routines | save_hint | run | volume | clock | date
+    # | help | routines | save_hint | run | volume | clock | date | system
     kind: str
     text: str = ""  # open, press_named: the name; type, label: the text; run: what follows the verb
     keys: tuple[str, ...] = ()
@@ -320,6 +320,7 @@ LAUNCH_CAPABILITY = "open.launch"
 # only `open.launch` keeps the older contract (confirmed voice launches and
 # the stripped request as the exact task title).
 DIRECT_LAUNCH_CAPABILITY = "open.launch.direct"
+SYSTEM_CAPABILITY = "system.basic"
 # A file name the shell would run or follow, never an app name.
 _LAUNCH_SUFFIX = re.compile(
     r"\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|msi|msc|msp|scr|pif|cpl|lnk|url|reg|appref-ms)$", re.I
@@ -1050,6 +1051,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
     (the pointer then does not jump), else at the frame centre. A click
     needs the pointer.
     """
+    if intent.kind == "system":
+        return [f"system {intent.text}"]
     if width <= 0 or height <= 0:
         raise InstantError("no screen frame yet")
     if pointer is not None and not (0 <= pointer[0] < width and 0 <= pointer[1] < height):

@@ -1,12 +1,50 @@
 //! The OS seams. Each client implements these for its platform; `fakes`
 //! implements them for tests on any OS.
 
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 use crate::open::{self, OpenOutcome, OpenRequest};
 use crate::plan::PlannedEvent;
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
-use crate::protocol::{AxElement, DisplayInfo, Mode};
+use crate::protocol::{AxElement, DisplayInfo, Mode, SystemAction};
+
+pub const SYSTEM_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The command thread polls the result. Dropping it cancels work that has
+/// yet to reach the OS write.
+pub struct SystemWork {
+    reply: Receiver<Result<(), String>>,
+    cancelled: Arc<AtomicBool>,
+    deadline: Instant,
+}
+
+impl SystemWork {
+    pub fn new(reply: Receiver<Result<(), String>>, cancelled: Arc<AtomicBool>, deadline: Instant) -> Self {
+        Self {
+            reply,
+            cancelled,
+            deadline,
+        }
+    }
+
+    pub(crate) fn poll(&self) -> Option<Result<(), String>> {
+        match self.reply.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Disconnected) => Some(Err("system_failed".into())),
+            Err(TryRecvError::Empty) if Instant::now() >= self.deadline => Some(Err("system_timeout".into())),
+            Err(TryRecvError::Empty) => None,
+        }
+    }
+}
+
+impl Drop for SystemWork {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+}
 
 /// One encoded frame.
 #[derive(Debug, Clone)]
@@ -165,6 +203,12 @@ pub trait Accessibility {
 pub trait Input {
     /// `input_backend` in session.create.
     fn name(&self) -> &'static str;
+    fn can_run_system(&self) -> bool {
+        false
+    }
+    fn start_system(&mut self, _action: SystemAction) -> Result<SystemWork, String> {
+        Err("system_unsupported".into())
+    }
     /// Post events. Background mode delivers to `target` only (no pointer
     /// takeover); drive mode posts system input. Returns `observed.via`.
     fn post(

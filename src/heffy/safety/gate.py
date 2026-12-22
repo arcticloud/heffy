@@ -3999,6 +3999,10 @@ class SafetyGate:
         return None
 
     def rule_check(self, cmd: Command, held: Iterable[str] = ()) -> Verdict | None:
+        if cmd.verb == "system":
+            if self.origin == "instant" and self.platform == "windows":
+                return Verdict("allow")
+            return Verdict("deny", "system commands are only for Heffy's own instant requests on Windows")
         if cmd.verb in TEXT_VERBS:
             text = cmd.args["text"]
             v = self.text_rules(text)
@@ -4298,7 +4302,7 @@ class SafetyGate:
         followed it; read only to tell where keys go (evidence), so it can
         only add a confirmation."""
         v = self.rule_check(cmd, held)
-        if v is not None and v.action == "deny":
+        if cmd.verb == "system" or (v is not None and v.action == "deny"):
             return v
         runs = self.runs_rule(cmd, targets)
         if runs is not None:

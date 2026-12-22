@@ -34,7 +34,7 @@ from ..config import ConfigError, split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
-from ..commands import MAX_TYPE_CHARS, quote
+from ..commands import MAX_TYPE_CHARS, parse_line, quote
 from ..decide import Question, get_decider
 from ..providers import get_provider
 from ..redact import error_text, redact
@@ -1643,6 +1643,10 @@ class Session(Talking, EarlyActing, WakeListening):
             intent = instant.match(
                 text, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
             )
+            if intent is not None and intent.kind == "system" and not (
+                (user or wake) and self.system_basic(mode or self.mode)
+            ):
+                intent = None
             if (
                 wake
                 and intent is not None
@@ -2007,6 +2011,14 @@ class Session(Talking, EarlyActing, WakeListening):
         "unchecked": "scroll sent, but no new screen frame came to check that anything moved.",
     }
 
+    def system_basic(self, mode):
+        return (
+            not self.local
+            and resolve_platform(self.platform) == "windows"
+            and instant.SYSTEM_CAPABILITY in self.capabilities
+            and (mode in ("background", "drive") or (mode == "dry-run" and self.launch_stage()))
+        )
+
     def wake_nav_intent(self, intent, text, app, mode, *, brain=None):
         """Allow exact voice shortcuts on a direct Windows client in an acting mode,
         and Heffy's own answers (the time, the date) anywhere."""
@@ -2014,6 +2026,8 @@ class Session(Talking, EarlyActing, WakeListening):
             return False
         if intent.kind in instant_everyday.ANSWERED:
             return True  # answered by Heffy itself: nothing is posted
+        if intent.kind == "system":
+            return self.system_basic(mode)
         if intent.kind not in ("scroll", "press", "type", "press_named", "volume"):
             return False
         if not (
@@ -2125,6 +2139,8 @@ class Session(Talking, EarlyActing, WakeListening):
         `saved`: (routine, words for its blank) when `intent` runs a local routine.
         origin="wake": a launch-step open or an exact shortcut allowed by wake_nav_intent."""
         wake = origin == "wake"
+        if intent.kind == "system" and not ((user or wake) and self.system_basic(mode or self.mode)):
+            raise ValueError("system commands are only for Heffy's own instant requests on Windows")
         if wake:
             app = self.input_app()
             open_ok = intent.kind == "open" and self.launch_stage() and instant.launchable(intent.text)
@@ -2197,7 +2213,7 @@ class Session(Talking, EarlyActing, WakeListening):
             said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
         )
         # Clicks and named searches are resolved for a single request.
-        if step is None or step.kind in instant.SPOKEN or step.kind in ("run", "click", "press_named"):
+        if step is None or step.kind in instant.SPOKEN or step.kind in ("run", "click", "press_named", "system"):
             return None
         return step
 
@@ -2320,6 +2336,9 @@ class Session(Talking, EarlyActing, WakeListening):
         expected = 0
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
+                if intent.kind == "system":
+                    status = await self.run_instant_system(t, intent)
+                    raise _Answered
                 if intent.kind in instant.SPOKEN:
                     # "what can I say", "routines": an answer Heffy writes itself.
                     await self.publish_tasks()
@@ -2509,6 +2528,43 @@ class Session(Talking, EarlyActing, WakeListening):
         self.current = None
         await self.publish_tasks()
         await self.label("Listening")
+
+    async def run_instant_system(self, task, intent):
+        line, = instant.plan(intent, 0, 0)
+        gate = WireGate(self, None)
+        gate.origin = "instant"  # Only this built-in path writes system lines.
+        verdict = gate.rule_check(parse_line(line))
+        if verdict.action != "allow":
+            raise instant.InstantError(verdict.reason)
+        await self.publish_tasks()
+        await self.label("Working")
+        if self.stopping:
+            return "stopped"
+        self.serial += 1
+        cmd_id = self.cmd_id = self.sent_cmd_id = f"c_{self.serial:012d}"
+        item = dict(cmd_id=cmd_id, line=line, mode=self.mode, task_id=str(task.id))
+        voice_latency.mark("action_start")
+        reply = await self.request(cmd_id, "computer.commands", 10, cmds=[item])
+        if reply and reply.get("ok") is True:
+            voice_latency.mark("action_done")
+            self.tasks.note("instant: " + line, task.id)
+            return "done"
+        error = (reply or {}).get("error") or "no acknowledgement"
+        if error == "brightness_unsupported":
+            message = (
+                "Этот монитор не позволяет программам менять яркость."
+                if intent.lang == "ru"
+                else "This monitor does not let programs change its brightness."
+            )
+        elif error == "system_timeout":
+            message = "Brightness control did not respond in time."
+        elif intent.text == "lock":
+            message = "Could not lock the computer."
+        else:
+            message = "Could not change the screen brightness."
+        self.stopped.add(task.id)
+        await self.emit("error", code=error, message=message)
+        return "stopped"
 
     def _log_instant(self, kind, status, timings):
         # Omit arguments, client errors and the placeholder model timestamps from raw().

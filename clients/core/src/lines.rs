@@ -21,6 +21,8 @@
 //! do not send the `draw` capability, so the brain sends them only `point` and
 //! the v1 ink lines; an overlay per display, the checks and `draw.event` come later.
 
+use crate::protocol::{Brightness, SystemAction};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
     Left,
@@ -86,6 +88,7 @@ pub enum Line {
     Open {
         target: String,
     },
+    System(SystemAction),
     /// say, done, note, task, inspect, point: nothing is posted.
     NoInput {
         verb: String,
@@ -310,6 +313,7 @@ pub fn parse(line: &str) -> Result<Line, String> {
             text: typed(unquote(quoted)?)?,
         },
         "press" => Line::Press { keys: combo(rest)? },
+        "system" => Line::System(system(rest)?),
         "hold" | "release" => {
             let mut key = key_name(toks.next().ok_or("missing key")?)?;
             if key == "mouse" {
@@ -347,6 +351,28 @@ pub fn parse(line: &str) -> Result<Line, String> {
         "" => return Err("empty line".into()),
         other => return Err(format!("unknown verb {other}")),
     })
+}
+
+fn system(rest: &str) -> Result<SystemAction, String> {
+    if rest == "lock" {
+        return Ok(SystemAction::Lock);
+    }
+    let error = "system needs lock or brightness with a level from 0 to 100 or a signed change";
+    let mut args = rest.split_whitespace();
+    let (Some("brightness"), Some(level), None) = (args.next(), args.next(), args.next()) else {
+        return Err(error.into());
+    };
+    let magnitude = level.strip_prefix(['+', '-']).unwrap_or(level);
+    if magnitude.is_empty() || magnitude.len() > 3 || !magnitude.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(error.into());
+    }
+    let n = magnitude.parse::<u8>().ok().filter(|n| *n <= 100).ok_or(error)?;
+    let brightness = match level.as_bytes()[0] {
+        b'+' => Brightness::Relative(n as i8),
+        b'-' => Brightness::Relative(-(n as i8)),
+        _ => Brightness::Absolute(n),
+    };
+    Ok(SystemAction::Brightness(brightness))
 }
 
 /// `press #N`, `click #N`, `type #N "text"`, `focus #N`.
