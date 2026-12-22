@@ -11,7 +11,6 @@ from . import instant, instant_lang
 from .commands import MAX_TYPE_CHARS
 from .platforms import resolve_platform
 
-_LANGS = ("ru", "en")
 _RECIPIENT = re.compile(
     r"^(?:письм\w*|сообщени\w*|ответ\w*|комментари\w*|маме|папе|бабушке|дедушке|сестре|брату|"
     r"другу|подруге|жене|мужу|коллеге|начальнику|ему|ей|им|мне|тебе|анн[еы]|маше|саше|пете|бобу)\b"
@@ -48,20 +47,27 @@ def _load():
         rows = json.loads(resource.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}, {}, {}
+    by_id = {row["id"]: row for row in rows}
     table, slots = {}, {}
-    for row in rows:
-        for code in _LANGS:
-            lang = instant_lang.load(code)
-            phrases = [phrase for template in row[code] for phrase in instant_lang.expand(template)]
+    for code in instant_lang.LANGS:
+        lang = instant_lang.load(code)
+        for row_id in lang.everyday:
+            if row_id not in by_id or row_id == "type_text":
+                raise ValueError(f"{code}: invalid everyday shortcut {row_id!r}")
+        for row in rows:
+            templates = row.get(code) or lang.everyday.get(row["id"], ())
+            if not templates:
+                continue
+            phrases = [phrase for template in templates for phrase in instant_lang.expand(template)]
             if "type" in row:
                 slots[code] = (row, instant_lang._slot_regex(phrases, lang.fold, lang.spaces))
                 continue
             for phrase in phrases:
-                key = (code, instant_lang.fold(phrase, lang)[0])
+                key = (code, instant_lang._key(phrase, lang.fold, lang.spaces))
                 if table.get(key, row) != row:
-                    raise ValueError(f"ambiguous instant command {phrase!r}")
+                    raise ValueError(f"{code}: ambiguous instant command {phrase!r}")
                 table[key] = row
-    return {row["id"]: row for row in rows}, table, slots
+    return by_id, table, slots
 
 
 def _in_target(row: dict, app: str | None) -> bool:
@@ -97,10 +103,10 @@ def match(text: str, platform: str | None, app: str | None) -> instant.Intent | 
     if not text.isprintable():
         return None
     _, table, slots = _load()
-    if not slots:
+    if not table and not slots:
         return None
     os = resolve_platform(platform)
-    for code in _LANGS:
+    for code in instant_lang.LANGS:
         folded, where = instant_lang.fold(text, instant_lang.load(code))
         key = folded.rstrip(".!… ")
         if row := table.get((code, key)):
@@ -112,7 +118,10 @@ def match(text: str, platform: str | None, app: str | None) -> instant.Intent | 
                 count = 5 if row["id"] in ("volume_up", "volume_down") else 1
                 return instant.Intent("press", keys=tuple(keys.split("+")), count=count, lang=code, rule=row["id"])
             return None
-        row, rx = slots[code]
+        slot = slots.get(code)
+        if slot is None:
+            continue
+        row, rx = slot
         if _in_target(row, app) and (hit := rx.fullmatch(folded)):
             start, end = hit.span(hit.lastgroup)
             arg = text[where[start] : where[end - 1] + 1]
@@ -141,7 +150,7 @@ def split_target(text: str) -> tuple[str, str] | None:
         return None
     command = original[: where[suffix.end(1) - 1] + 1]
     intent = match(command, "windows", "chrome")
-    if intent is None or intent.kind != "press":
+    if intent is None or intent.kind != "press" or intent.lang not in ("en", "ru"):
         return None
     name = next(name for name, value in zip(_TARGETS, suffix.groups()[1:], strict=True) if value is not None)
     return name, command

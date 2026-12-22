@@ -19,62 +19,116 @@
       "что я могу сказать маме", "назад в прошлое"]
   },
   "es": {
-    "yes": [["Desplázate hacia abajo", "down"], ["baja", "down"], ["sube un poco", "up"], ["otra página", "repeat"],
+    "yes": [
+      ["copiar","press:control+c"], ["pegar","press:control+v"], ["cortar","press:control+x"],
+      ["selecciona todo","press:control+a"], ["guardar los cambios","press:control+s"], ["cierra esta pestaña","press:control+w"],
+      ["reabre la pestaña cerrada","press:control+shift+t"], ["pantalla completa","press:f11"], ["sube el volumen","press:volumeup"],
+      ["baja el volumen","press:volumedown"], ["siguiente canción","press:nexttrack"], ["restablecer el zoom","press:control+0"],
+      ["Desplázate hacia abajo", "down"], ["baja", "down"], ["sube un poco", "up"], ["otra página", "repeat"],
       ["abre descargas", "open:Downloads"], ["abre el bloc de notas", "open:Notepad"], ["nueva pestaña", "press:control+t"],
       ["atrás", "press:alt+left"], ["haz una captura de pantalla", "screenshot"], ["¿qué puedo decir?", "help"],
       ["doble clic", "click2"], ["escribe «hola»", "type:hola"]],
-    "no": ["¡Deshaz eso!", "¿Puedes volver atrás?", "abre el correo y responde a Ana", "baja hasta los precios",
+    "no": ["copia esto y mándaselo a Ana", "pega el texto en el correo", "¿cómo cerrar la pestaña?",
+      "¡Deshaz eso!", "¿Puedes volver atrás?", "abre el correo y responde a Ana", "baja hasta los precios",
       "escribe hola a Ana"]
   },
   "pt": {
-    "yes": [["rola para baixo", "down"], ["desce", "down"], ["sobe a página", "up"], ["abre os downloads", "open:Downloads"],
+    "yes": [
+      ["copiar isso","press:control+c"], ["colar","press:control+v"], ["recortar","press:control+x"],
+      ["seleciona tudo","press:control+a"], ["salvar o arquivo","press:control+s"], ["fecha esta aba","press:control+w"],
+      ["reabre a aba fechada","press:control+shift+t"], ["tela cheia","press:f11"], ["aumenta o volume","press:volumeup"],
+      ["abaixa o volume","press:volumedown"], ["próxima faixa","press:nexttrack"], ["redefine o zoom","press:control+0"],
+      ["rola para baixo", "down"], ["desce", "down"], ["sobe a página", "up"], ["abre os downloads", "open:Downloads"],
       ["nova aba", "press:control+t"], ["voltar", "press:alt+left"], ["tira um print", "screenshot"],
       ["o que eu posso dizer", "help"], ["clique duplo", "click2"]],
-    "no": ["abre o e-mail e responde ao João", "rola até o fim do artigo", "volta para a página de preços"]
+    "no": ["copia isso e manda para Ana", "cola o texto no e-mail", "como fechar a aba?",
+      "abre o e-mail e responde ao João", "rola até o fim do artigo", "volta para a página de preços"]
   },
   "de": {
-    "yes": [["Scroll nach unten bitte", "down"], ["runterscrollen", "down"], ["nach oben scrollen", "up"],
+    "yes": [
+      ["Kopieren","press:control+c"], ["Einfügen","press:control+v"], ["ausschneiden","press:control+x"],
+      ["alles markieren","press:control+a"], ["speichern","press:control+s"], ["schließ den Tab","press:control+w"],
+      ["geschlossenen Tab wieder öffnen","press:control+shift+t"], ["Vollbild","press:f11"], ["lauter","press:volumeup"],
+      ["leiser","press:volumedown"], ["nächster Titel","press:nexttrack"], ["Zoom zurücksetzen","press:control+0"],
+      ["Scroll nach unten bitte", "down"], ["runterscrollen", "down"], ["nach oben scrollen", "up"],
       ["öffne den Editor", "open:Notepad"], ["mach Downloads auf", "open:Downloads"], ["neuer Tab", "press:control+t"],
       ["zurück", "press:alt+left"], ["Screenshot machen", "screenshot"], ["was kann ich sagen", "help"],
       ["Doppelklick", "click2"], ["Rechtsklick", "clickR"]],
-    "no": ["öffne die Einstellungen und schalte den Dunkelmodus ein", "scroll bis zu den Preisen", "schreib Anna eine Mail"]
+    "no": ["kopiere das für Anna", "füge das in die Mail ein", "wie schließe ich den Tab?",
+      "öffne die Einstellungen und schalte den Dunkelmodus ein", "scroll bis zu den Preisen", "schreib Anna eine Mail"]
   },
   "fr": {
-    "yes": [["descends", "down"], ["fais défiler vers le bas", "down"], ["remonte", "up"], ["va à l'onglet suivant", "press:control+tab"],
+    "yes": [
+      ["copier","press:control+c"], ["coller","press:control+v"], ["couper","press:control+x"],
+      ["sélectionne tout","press:control+a"], ["enregistre le fichier","press:control+s"], ["ferme cet onglet","press:control+w"],
+      ["rouvre l'onglet fermé","press:control+shift+t"], ["plein écran","press:f11"], ["augmente le volume","press:volumeup"],
+      ["baisse le volume","press:volumedown"], ["morceau suivant","press:nexttrack"], ["réinitialise le zoom","press:control+0"],
+      ["descends", "down"], ["fais défiler vers le bas", "down"], ["remonte", "up"], ["va à l'onglet suivant", "press:control+tab"],
       ["capture d'écran", "screenshot"], ["ouvre le dossier des téléchargements", "open:Downloads"],
       ["nouvel onglet", "press:control+t"], ["retour", "press:alt+left"], ["qu'est-ce que je peux dire", "help"],
       ["double-clic", "click2"]],
-    "no": ["ouvre les paramètres et active le mode sombre", "descends jusqu'aux prix", "écris à Anne"]
+    "no": ["copie ça pour Anne", "colle le texte dans le mail", "comment fermer cet onglet ?",
+      "ouvre les paramètres et active le mode sombre", "descends jusqu'aux prix", "écris à Anne"]
   },
   "zh": {
-    "yes": [["向下滚动", "down"], ["往下翻", "down"], ["向上滚动", "up"], ["再滚动一点", "repeat"], ["打开下载", "open:Downloads"],
+    "yes": [
+      ["复制","press:control+c"], ["粘贴","press:control+v"], ["剪切","press:control+x"],
+      ["全选","press:control+a"], ["保存文件","press:control+s"], ["关闭当前标签页","press:control+w"],
+      ["重新打开关闭的标签页","press:control+shift+t"], ["全屏","press:f11"], ["调高音量","press:volumeup"],
+      ["调低音量","press:volumedown"], ["下一首歌","press:nexttrack"], ["重置缩放","press:control+0"],
+      ["向下滚动", "down"], ["往下翻", "down"], ["向上滚动", "up"], ["再滚动一点", "repeat"], ["打开下载", "open:Downloads"],
       ["打开记事本", "open:Notepad"], ["新标签页", "press:control+t"], ["后退", "press:alt+left"], ["截图", "screenshot"],
       ["我能说什么", "help"], ["双击", "click2"], ["右键", "clickR"]],
-    "no": ["打开设置然后开启深色模式", "滚动到价格那里", "取消", "下拉"]
+    "no": ["复制给小王", "粘贴到邮件里", "怎么关闭当前标签页",
+      "打开设置然后开启深色模式", "滚动到价格那里", "取消", "下拉"]
   },
   "ja": {
-    "yes": [["下にスクロールしてください", "down"], ["上にスクロール", "up"], ["ダウンロードを開いて", "open:Downloads"],
+    "yes": [
+      ["コピーして","press:control+c"], ["貼り付けて","press:control+v"], ["切り取って","press:control+x"],
+      ["すべて選択して","press:control+a"], ["保存して","press:control+s"], ["タブを閉じて","press:control+w"],
+      ["閉じたタブを開き直して","press:control+shift+t"], ["全画面表示","press:f11"], ["音量を上げて","press:volumeup"],
+      ["音量を下げて","press:volumedown"], ["次の曲","press:nexttrack"], ["ズームをリセットして","press:control+0"],
+      ["下にスクロールしてください", "down"], ["上にスクロール", "up"], ["ダウンロードを開いて", "open:Downloads"],
       ["メモ帳を開いて", "open:Notepad"], ["新しいタブ", "press:control+t"], ["戻って", "press:alt+left"],
       ["スクリーンショット", "screenshot"], ["何て言えばいい", "help"], ["ダブルクリック", "click2"]],
-    "no": ["設定を開いてダークモードにして", "価格のところまでスクロールして", "やめて"]
+    "no": ["コピーして田中さんに送って", "メールに貼り付けて", "どうやってタブを閉じるの",
+      "設定を開いてダークモードにして", "価格のところまでスクロールして", "やめて"]
   },
   "ko": {
-    "yes": [["아래로 스크롤해 줘", "down"], ["위로 스크롤", "up"], ["다운로드 열어 줘", "open:Downloads"],
+    "yes": [
+      ["복사해","press:control+c"], ["붙여 넣어","press:control+v"], ["잘라내기","press:control+x"],
+      ["전체 선택해","press:control+a"], ["저장해","press:control+s"], ["탭 닫아","press:control+w"],
+      ["닫은 탭 다시 열어","press:control+shift+t"], ["전체 화면","press:f11"], ["볼륨 높여","press:volumeup"],
+      ["볼륨 낮춰","press:volumedown"], ["다음 곡","press:nexttrack"], ["줌 초기화","press:control+0"],
+      ["아래로 스크롤해 줘", "down"], ["위로 스크롤", "up"], ["다운로드 열어 줘", "open:Downloads"],
       ["메모장 열어", "open:Notepad"], ["새 탭", "press:control+t"], ["뒤로 가기", "press:alt+left"],
       ["스크린샷", "screenshot"], ["뭐라고 말할 수 있어", "help"], ["더블 클릭", "click2"]],
-    "no": ["설정 열고 다크 모드 켜 줘", "가격 나올 때까지 스크롤해", "취소"]
+    "no": ["복사해서 민수에게 보내", "메일에 붙여 넣어", "탭을 어떻게 닫아",
+      "설정 열고 다크 모드 켜 줘", "가격 나올 때까지 스크롤해", "취소"]
   },
   "ar": {
-    "yes": [["مرر للأسفل", "down"], ["انزل", "down"], ["مرر للأعلى", "up"], ["افتح التنزيلات", "open:Downloads"],
+    "yes": [
+      ["انسخ هذا","press:control+c"], ["لصق","press:control+v"], ["قص النص المحدد","press:control+x"],
+      ["حدد الكل","press:control+a"], ["احفظ الملف","press:control+s"], ["أغلق التبويب","press:control+w"],
+      ["أعد فتح التبويب المغلق","press:control+shift+t"], ["ملء الشاشة","press:f11"], ["ارفع الصوت","press:volumeup"],
+      ["اخفض الصوت","press:volumedown"], ["الأغنية التالية","press:nexttrack"], ["أعد ضبط التكبير","press:control+0"],
+      ["مرر للأسفل", "down"], ["انزل", "down"], ["مرر للأعلى", "up"], ["افتح التنزيلات", "open:Downloads"],
       ["افتح المفكرة", "open:Notepad"], ["علامة تبويب جديدة", "press:control+t"], ["ارجع", "press:alt+left"],
       ["لقطة شاشة", "screenshot"], ["ماذا يمكنني أن أقول", "help"], ["نقرة مزدوجة", "click2"]],
-    "no": ["افتح الإعدادات وفعّل الوضع الداكن", "مرر حتى الأسعار", "توقف"]
+    "no": ["انسخ هذا وأرسله إلى أحمد", "الصق النص في البريد", "كيف أغلق التبويب",
+      "افتح الإعدادات وفعّل الوضع الداكن", "مرر حتى الأسعار", "توقف"]
   },
   "hi": {
-    "yes": [["नीचे स्क्रॉल करो", "down"], ["ऊपर स्क्रॉल करो", "up"], ["डाउनलोड खोलो", "open:Downloads"],
+    "yes": [
+      ["कॉपी करो","press:control+c"], ["पेस्ट करो","press:control+v"], ["कट करो","press:control+x"],
+      ["सब कुछ सेलेक्ट करो","press:control+a"], ["फ़ाइल सेव करो","press:control+s"], ["टैब बंद करो","press:control+w"],
+      ["बंद टैब फिर से खोलो","press:control+shift+t"], ["फुल स्क्रीन","press:f11"], ["वॉल्यूम बढ़ाओ","press:volumeup"],
+      ["वॉल्यूम घटाओ","press:volumedown"], ["अगला गाना","press:nexttrack"], ["ज़ूम रीसेट करो","press:control+0"],
+      ["नीचे स्क्रॉल करो", "down"], ["ऊपर स्क्रॉल करो", "up"], ["डाउनलोड खोलो", "open:Downloads"],
       ["नोटपैड खोलो", "open:Notepad"], ["नया टैब", "press:control+t"], ["वापस जाओ", "press:alt+left"],
       ["स्क्रीनशॉट लो", "screenshot"], ["मैं क्या बोल सकता हूँ", "help"], ["डबल क्लिक", "click2"]],
-    "no": ["सेटिंग्स खोलो और डार्क मोड चालू करो", "कीमत तक स्क्रॉल करो", "रुको"]
+    "no": ["कॉपी करके अन्ना को भेजो", "मेल में पेस्ट करो", "टैब कैसे बंद करें",
+      "सेटिंग्स खोलो और डार्क मोड चालू करो", "कीमत तक स्क्रॉल करो", "रुको"]
   },
   "en": {
     "yes": [["what can I say", "help"], ["screenshot", "screenshot"], ["take a screenshot", "screenshot"],
