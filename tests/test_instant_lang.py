@@ -128,14 +128,16 @@ def test_two_languages_never_give_one_phrase_two_meanings():
             if key in seen and seen[key][1] != command:
                 pytest.fail(f"{key!r}: {seen[key]} vs {(code, command)}")
             seen.setdefault(key, (code, command))
-    for (code, key), row in instant_grammar._load()[1].items():
-        # The English and Russian grammar keeps its existing phrases.
-        if code in ("en", "ru"):
+    for (page, code, key), row in instant_grammar._load()[1].items():
+        # The English and Russian grammar keeps its existing phrases. On a site with rows of its own
+        # a phrase may mean something else than elsewhere, but never two things.
+        if page is None and code in ("en", "ru"):
             continue
         command = "find" if row["id"] == "find_on_page" else row["id"]
-        if key in seen and seen[key][1] != command:
-            pytest.fail(f"{key!r}: {seen[key]} vs {(code, command)}")
-        seen.setdefault(key, (code, command))
+        place = key if page is None else (page, key)
+        if place in seen and seen[place][1] != command:
+            pytest.fail(f"{place!r}: {seen[place]} vs {(code, command)}")
+        seen.setdefault(place, (code, command))
 
 
 def test_again_needs_a_scroll_just_before():
