@@ -11,11 +11,12 @@ import uuid
 from collections import deque
 from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
+from datetime import datetime
 from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant, instant_grammar, instant_lang, voice_latency
+from .. import draw, instant, instant_everyday, instant_grammar, instant_lang, voice_latency
 from ..app_notes import AppNotes
 from ..voice_latency import VoiceLatency
 from ..brand import preview_only, words
@@ -1648,10 +1649,18 @@ class Session(Talking, EarlyActing, WakeListening):
                 )
             ):
                 intent = None
-            if intent is not None and not user and (intent.kind in instant.SPOKEN or intent.kind == "run"):
+            if (
+                intent is not None
+                and not user
+                and (
+                    intent.kind == "run"
+                    or (intent.kind in instant.SPOKEN and not (wake and intent.kind in instant_everyday.ANSWERED))
+                )
+            ):
                 # A person's routines and Heffy's own answers are for the
                 # person's own request only: an MCP client, a Live model or
                 # a History replay asking "run search with ..." gets the model.
+                # The time and the date are also answered when heard after the name.
                 intent = None
             saved = None
             if intent is not None and intent.kind == "run":
@@ -1966,13 +1975,20 @@ class Session(Talking, EarlyActing, WakeListening):
     }
 
     def wake_nav_intent(self, intent, text, app, mode, *, brain=None):
-        """Allow exact voice shortcuts on a direct Windows client in an acting mode."""
-        if intent is None or intent.kind not in ("scroll", "press", "type"):
+        """Allow exact voice shortcuts on a direct Windows client in an acting mode,
+        and Heffy's own answers (the time, the date) anywhere."""
+        if intent is None:
+            return False
+        if intent.kind in instant_everyday.ANSWERED:
+            return True  # answered by Heffy itself: nothing is posted
+        if intent.kind not in ("scroll", "press", "type", "volume"):
             return False
         if not (
             self.launch_direct() and resolve_platform(self.platform) == "windows" and mode in ("background", "drive")
         ):
             return False
+        if intent.kind == "volume":
+            return True
         if intent.kind == "scroll":
             return intent.dx == 0 and (intent.dy != 0 or intent.pages != 0)
         rule = intent.rule
@@ -2145,13 +2161,16 @@ class Session(Talking, EarlyActing, WakeListening):
         return any(SENSITIVE_FIELD.search(n.casefold()) for n in element_names(focus))
 
     def instant_answer(self, intent):
-        """What Heffy itself answers to "what can I say", "routines" and a
-        spoken "save the last two as ...", in the language it was said in."""
+        """What Heffy itself answers to "what can I say", "routines", a
+        spoken "save the last two as ...", the time and the date, in the
+        language it was said in."""
         lang = intent.lang
         if intent.kind == "help":
             return instant_lang.help_text(lang)
         if intent.kind == "save_hint":
             return instant_lang.text(lang, "save_hint")
+        if intent.kind in instant_everyday.ANSWERED:
+            return instant_everyday.answer(intent.kind, lang, datetime.fromtimestamp(self.clock.wall(self.clock.now())))
         if not self.local_routines:
             return instant_lang.text(lang, "routines_none")
         rows = [r.describe(lang) for r in self.local_routines.values()]
