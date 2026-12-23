@@ -80,7 +80,7 @@ pub const CLIENT_NAME: &str = concat!(
 );
 /// The brain restarts by itself this many times before the app gives up.
 pub const BRAIN_RETRIES: u32 = 3;
-const CLIENT_STATE_EVERY: Duration = Duration::from_millis(500);
+pub(super) const CLIENT_STATE_EVERY: Duration = Duration::from_millis(500);
 const BRAIN_CHECK_EVERY: Duration = Duration::from_secs(5);
 const INSERT_DELAY: Duration = Duration::from_millis(350);
 /// After a command from outside a task (an MCP client's `act`), the app

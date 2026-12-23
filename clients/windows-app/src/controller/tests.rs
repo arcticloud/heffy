@@ -107,8 +107,13 @@ struct Driver {
 }
 
 impl Driver {
+    /// What the controller sent, without the pointer it sends twice a second: on a slow machine one of those
+    /// lands between any two steps of a test.
     fn sent(&self) -> Vec<Inbound> {
-        self.inbound.try_iter().collect()
+        self.inbound
+            .try_iter()
+            .filter(|m| !matches!(m, Inbound::ClientState { .. }))
+            .collect()
     }
 }
 
@@ -544,8 +549,7 @@ impl Harness {
         r.drivers.last().map(Driver::sent).unwrap_or_default()
     }
 
-    /// The confirmation answers sent (a wait longer than
-    /// `CLIENT_STATE_EVERY` also sends a client state).
+    /// The confirmation answers sent.
     fn confirms(&self) -> Vec<Inbound> {
         self.sent()
             .into_iter()
@@ -574,6 +578,21 @@ impl Harness {
             })
             .collect()
     }
+}
+
+#[test]
+fn the_brain_is_told_twice_a_second_where_the_pointer_is() {
+    let mut h = Harness::connected(accepted());
+    std::thread::sleep(super::state::CLIENT_STATE_EVERY);
+    h.ctl.tick();
+    let told: Vec<Inbound> = h.rec.borrow().drivers[0].inbound.try_iter().collect();
+    assert_eq!(
+        told.last(),
+        Some(&Inbound::ClientState {
+            pointer: Point { x: 10.0, y: 20.0 },
+            frontmost: None,
+        })
+    );
 }
 
 #[test]
@@ -4175,13 +4194,8 @@ fn a_heard_request_is_asked_and_a_real_yes_resumes_first() {
         ok: true,
         injected: false,
     });
-    let sent: Vec<Inbound> = h
-        .sent()
-        .into_iter()
-        .filter(|m| !matches!(m, Inbound::ClientState { .. }))
-        .collect();
     assert_eq!(
-        sent,
+        h.sent(),
         vec![
             Inbound::Resume,
             Inbound::Confirm {

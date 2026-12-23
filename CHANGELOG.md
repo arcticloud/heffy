@@ -22,7 +22,7 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 - You can put the name in front of any command, also when you type it: "Heffy, copy", "Heffy, press Subscribe".
 - The first step comes sooner, because Heffy gets its picture of the screen ready while you are still speaking.
 - On a busy computer Heffy reacts to your voice up to three times sooner. Its work now goes before a video render or a build.
-- Shortcuts such as "new tab" or "scroll down" start about a fifth of a second after your last word. They no longer wait for a picture of the screen, and neither does opening an app or pressing a button by its name.
+- Shortcuts such as "new tab" or "scroll down" start within about a third of a second after your last word, even on a busy computer. They no longer wait for a picture of the screen, and neither does opening an app or pressing a button by its name.
 - Say the whole name of a button you can see and Heffy presses it at the first short pause. While you are still speaking, it already checks which buttons the window has.
 - Buttons are found by the name you know them by. "Press cancel" finds a button called "Отмена", and Russian endings no longer matter.
 - Say "again" or "a little more" after a scroll and the page moves further at once, without the model. The same goes for "scroll down to the end".
@@ -45,6 +45,7 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 - Sites open even when the speech model writes their names by ear: "Pin Arrest" is Pinterest and "you tube" is YouTube.
 - When only the Demo model is connected, the panel now says so from the start. The Demo model shows what it would do and never acts.
 - A scripted test of a developer build could change the settings of the installed app. Test runs now keep everything in a folder of their own.
+- On a slow computer a request from the command line could end with "no session.created from the brain". Heffy now gives its brain half a minute to start instead of five seconds.
 - Heffy now asks before it presses an order button in more languages, for example "Passer la commande", "Tramitar pedido" or "Bestellung aufgeben".
 
 ## [0.2.7] - 2026-12-22
