@@ -7,7 +7,7 @@ import re
 from functools import lru_cache
 from importlib import resources
 
-from . import instant, instant_lang, instant_player
+from . import instant, instant_lang, instant_player, instant_stems
 from .commands import MAX_TYPE_CHARS
 from .platforms import resolve_platform
 
@@ -112,7 +112,7 @@ def _easy_keys(os: str) -> frozenset[tuple[str, ...]]:
 
 def easy(intent: instant.Intent, platform: str | None) -> bool:
     """A shortcut that only shows, moves or plays something (`_EASY`), a scroll or a volume."""
-    if intent.kind in ("scroll", "volume"):
+    if intent.kind in ("scroll", "repeat", "volume"):
         return True
     if intent.kind != "press":
         return False
@@ -172,7 +172,8 @@ def match(text: str, platform: str | None, app: str | None, page: str | None = N
     for code in instant_lang.LANGS:
         folded, where = instant_lang.fold(text, instant_lang.load(code))
         key = folded.rstrip(".!… ")
-        if row := table.get((None, code, key)):
+        # A speech model puts commas where it hears a pause: "сохрани, как есть".
+        if row := table.get((None, code, key)) or table.get((None, code, key.replace(",", ""))):
             return _press(row, os, app, code)
         slot = slots.get(code)
         if slot is None:
@@ -195,6 +196,19 @@ def match(text: str, platform: str | None, app: str | None, page: str | None = N
             if body and len(body) <= MAX_TYPE_CHARS:
                 return instant.Intent("type", text=row["type"].format(x=body), lang=code, rule=row["id"])
     return None
+
+
+@lru_cache(maxsize=1)
+def _loose_ru() -> dict[str, dict]:
+    rows = {key: row["id"] for (page, code, key), row in _load()[1].items() if code == "ru" and page is None}
+    return {key: _load()[0][rule] for key, rule in instant_stems.by_stems(rows).items()}
+
+
+def loose(text: str, platform: str | None, app: str | None) -> instant.Intent | None:
+    """The Russian shortcut `text` is, whatever endings its nouns and adjectives have."""
+    folded, _ = instant_lang.fold(text, instant_lang.load("ru"))
+    row = _loose_ru().get(instant_stems.stems(folded.rstrip(".!… ")))
+    return _press(row, resolve_platform(platform), app, "ru") if row else None
 
 
 def split_target(text: str) -> tuple[str, str] | None:

@@ -107,3 +107,65 @@ def test_command_limit_leaves_original_tail():
 def test_duplicates_do_not_use_the_command_limit():
     text = ", ".join(["open Edge"] * 10 + ["scroll up"])
     assert leading(text, match) == (["open Edge", "scroll up"], "")
+
+
+@pytest.mark.parametrize(
+    "text, commands",
+    [
+        ("Открой Википедию. Ой, нет, лучше открой Пинтерест.", ["открой Пинтерест."]),
+        ("Открой Википедию, нет, Пинтерест.", ["открой Пинтерест."]),
+        ("Открой Википедию, то есть Пинтерест.", ["открой Пинтерест."]),
+        ("Нет, открой Пинтерест.", ["открой Пинтерест."]),
+        ("Open Wikipedia. Oh, no, open Pinterest instead.", ["open Pinterest."]),
+        ("Open Chrome, wait, no, Edge", ["open Edge"]),
+        ("Open the calculator. Wait, no, open a new tab.", ["open a new tab."]),
+        ("Закрой вкладку. Нет, подожди, открой новую вкладку.", ["открой новую вкладку."]),
+        ("Прокрути вниз. Нет, вверх.", ["вверх."]),
+        ("Сделай громче, нет, тише", ["тише"]),
+        ("Не то, назад.", ["назад."]),
+    ],
+)
+def test_a_sentence_corrected_on_the_way_does_only_what_is_meant(text, commands):
+    assert leading(text, match) == (commands, "")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Открой Википедию. Нет, не открывай.",
+        "Нет, не открывай Пинтерест.",
+        "No, don't open Pinterest.",
+        "Нет, спасибо.",
+        "Удали файл. Нет, открой Пинтерест.",
+        "Напиши Ане, что нет, я не приеду",
+        "найди на ютубе котов, нет, собак",
+        "Открой почту, нет ли там письма от Ани",
+        "Что лучше, Хром или Эдж?",
+        "Which one is better",
+        "I actually like it",
+    ],
+)
+def test_a_refusal_and_a_text_are_no_correction(text):
+    assert leading(text, match) == ([], text)
+
+
+def test_a_search_with_the_word_better_stays_a_search():
+    said = "search youtube for better call saul"
+    assert leading(said, match) == ([said], "")
+
+
+@pytest.mark.parametrize(
+    "text, commands, rest",
+    [
+        ("Громче, не слышно", ["Громче"], ""),
+        ("Ничего не слышно", ["Ничего не слышно"], ""),
+        ("Не слышно, сделай погромче", ["сделай погромче"], ""),
+        ("Zoom in, I can't read this.", ["Zoom in"], ""),
+        ("Страница не загрузилась", ["Страница не загрузилась"], ""),
+        ("Прокрути вниз, не надо", [], "Прокрути вниз, не надо"),
+        ("Прокрути вниз, но не сильно", [], "Прокрути вниз, но не сильно"),
+        ("Не открывай Пинтерест, ничего не видно", [], "Не открывай Пинтерест, ничего не видно"),
+    ],
+)
+def test_why_something_is_asked_is_no_refusal(text, commands, rest):
+    assert leading(text, match) == (commands, rest)

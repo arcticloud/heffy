@@ -12,7 +12,7 @@ from heffy import instant, named_control
 from heffy.server.session import NoModel, Session
 from heffy.types import Frame
 from test_instant import NoNetwork
-from test_talk import CAPS, Client, make_rig
+from test_talk import CAPS, STATE_CAPS, Client, make_rig
 
 
 @pytest.mark.parametrize(
@@ -37,6 +37,22 @@ from test_talk import CAPS, Client, make_rig
         ("tap 設定", "設定"),
         ("tap " + "a" * 60, "a" * 60),
         ("click Open Recent Files FromHere Today", "Open Recent Files FromHere Today"),
+        ("push Save", "Save"),
+        ("нажмите Войти", "Войти"),
+        ("щёлкните по кнопку Далее", "Далее"),
+        ("нажми кнопку «Сохранить черновик»", "Сохранить черновик"),
+        ("click “Save draft”", "Save draft"),
+        # Words that also describe things, inside a name.
+        ("нажми Сохранить черновик", "Сохранить черновик"),
+        ("нажми Больше", "Больше"),
+        ("нажми Пятница", "Пятница"),
+        ("нажми Чёрный список", "Чёрный список"),
+        ("нажми Последние новости", "Последние новости"),
+        ("click Black Friday", "Black Friday"),
+        # Only descriptions of a thing: the picture tells which one it is.
+        ("нажми зелёный значок", None),
+        ("нажми последний результат", None),
+        ("click the last result", None),
     ],
 )
 def test_named_intent(said, label):
@@ -178,6 +194,43 @@ def test_exact_beats_two_prefixes_and_prefix_must_end_at_a_word_boundary():
     assert named_control.pick("Play", [control("Player")]) is None
     assert named_control.pick("Play", [control("Playlist")]) is None
     assert named_control.pick("क", [control("किताब")]) is None
+
+
+@pytest.mark.parametrize(
+    ("said", "title"),
+    [
+        ("корзину", "Корзина"),
+        ("главную", "Главная"),
+        ("последние новость", "Последние новости дня"),
+        ("сохранить", "Save"),
+        ("отмену", "Отмена"),
+        ("отмена", "Cancel"),
+        ("cancel", "Отмена"),
+        ("окей", "OK"),
+        ("войти", "Log in"),
+        ("sign in", "Войти"),
+        ("далее", "Next"),
+    ],
+)
+def test_a_button_is_found_with_other_endings_and_by_its_usual_name(said, title):
+    element = control(title)
+    assert named_control.pick(said, [control("Help", x=90), element]) is element
+
+
+def test_the_name_on_the_button_wins_over_the_usual_one():
+    own, usual = control("Отмена"), control("Cancel", x=90)
+    assert named_control.pick("отмена", [usual, own]) is own
+    assert named_control.pick("отмена", [usual, control("Cancel", x=160)]) is None  # which one?
+    assert named_control.pick("save", [control("Saved")]) is None
+
+
+def test_a_name_that_also_describes_is_pressed_only_when_a_button_is_called_so():
+    assert instant.describes("Чёрный список") and instant.describes("Black Friday")
+    assert not instant.describes("Сохранить черновик")
+    exact = control("Black Friday")
+    assert named_control.pick("Black Friday", [exact], whole=True) is exact
+    assert named_control.pick("Black Friday", [control("Black Friday deals")], whole=True) is None
+    assert named_control.pick("Black Friday", [control("Black Friday deals")]) is not None
 
 
 def test_empty_title_uses_accessible_label():
@@ -328,6 +381,7 @@ class AxClient(Client):
         self.under = None  # what stands at the point right before the click
         self.points = []
         self.move_on_query = None  # pixels the control moves with each reading of a changing screen
+        self.new_picture = True  # the app sends a picture right after it took the request
 
     async def reply(self, kind, **data):
         await self.session.receive(json.dumps(dict(type=kind, data=data)))
@@ -335,7 +389,9 @@ class AxClient(Client):
     def screen(self, *, changed=False):
         heard = self.session.wake_heard_t or 0.0
         shown = max(self.session.clock.now(), heard + 0.000001)
-        return self.session.ring.push(Frame(b"", 128, 96, shown, changed=changed))
+        s = self.session
+        meta = dict(hold_generation=s._frame_generation if s.frames_held is None else -1)  # as Session.frame does
+        return s.ring.push(Frame(b"", 128, 96, shown, changed=changed, meta=meta))
 
     async def send(self, raw):
         await super().send(raw)
@@ -344,7 +400,8 @@ class AxClient(Client):
         event = json.loads(raw)
         kind, data = event["type"], event["data"]
         if kind == "wake.ended" and data["heard"]:
-            self.screen()
+            if self.new_picture:
+                self.screen()
         elif kind == "ax.query" and "at" in data:
             self.points.append((data["at"]["x"], data["at"]["y"]))
             await self.reply("ax.result", query_id=data["query_id"], elements=[], at=self.under)
@@ -372,19 +429,21 @@ class AxClient(Client):
 
 
 @asynccontextmanager
-async def client(monkeypatch, elements, *, mode="drive", supports_ax=True, names_points=False, **kw):
+async def client(
+    monkeypatch, elements, *, mode="drive", supports_ax=True, names_points=False, caps=CAPS, front="editor.exe", **kw
+):
     # Reuse the scripted audio rig but run the real brain, gate and session job.
     as_brain_host(monkeypatch, "windows")
-    caps = (*CAPS, "ax.query") if supports_ax else CAPS
+    caps = (*caps, "ax.query") if supports_ax else caps
     caps = (*caps, "ax.at") if names_points else caps
-    rig = await make_rig(monkeypatch, caps=caps, mode=mode, front="editor.exe", early="off")
+    rig = await make_rig(monkeypatch, caps=caps, mode=mode, front=front, early="off")
     s = rig.s
     monkeypatch.setattr(s, "brain", Session.brain.__get__(s))
     monkeypatch.setattr(s, "run_instant", Session.run_instant.__get__(s))
     monkeypatch.setattr(s, "fresh", Session.fresh.__get__(s))
     ws = rig.ws = s.ws = AxClient(s, elements, **kw)
     ws.screen()
-    await ws.reply("client.state", frontmost_app="editor.exe", ax_focus=dict(role="field", title="Search"))
+    await ws.reply("client.state", frontmost_app=front, ax_focus=dict(role="field", title="Search"))
     try:
         yield rig, ws
     finally:
@@ -428,6 +487,45 @@ def test_named_clicks_from_wake_run_the_real_gate_without_a_model(monkeypatch, s
                 assert questions[0]["voice"] is False
             assert len(ws.of("ax.query")) == 1
             assert offline.calls == []
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("said", "line"),
+    [
+        ("новая вкладка", "press control+t"),
+        ("прокрути вниз", "scroll "),
+        ("нажми войти", "click 32 29"),
+        ("открой Edge", "open "),
+    ],
+)
+@pytest.mark.parametrize("held", [False, True], ids=["old picture", "pictures held"])
+def test_what_looks_at_no_picture_is_done_before_a_new_one_comes(monkeypatch, said, line, held):
+    async def run():
+        async with client(monkeypatch, [control("Войти")], names_points=True, caps=STATE_CAPS, front="chrome.exe") as (
+            rig,
+            ws,
+        ):
+            ws.new_picture = False  # the newest one is from before the name
+            ws.under = dict(role="button", title="Войти")
+            if held:
+                rig.s.note_frames_held("a private window is in front")
+            await rig.name()
+            await rig.say(said)
+            await rig.quiet(1.5)
+            await rig.until(lambda: rig.s.job is not None)
+
+            def done():
+                return [c["line"] for e in ws.of("computer.commands") for c in e["cmds"]]
+
+            if held:  # nothing is done over a picture the app holds back, and it is not done twice afterwards
+                await rig.settle(300)
+                assert done() == []
+                rig.s.note_frames_held(None)
+                ws.screen()
+            await asyncio.wait_for(rig.s.job, 3)
+            assert len(done()) == 1 and done()[0].startswith(line), ws.of("error")
 
     asyncio.run(run())
 

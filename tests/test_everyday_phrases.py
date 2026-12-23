@@ -219,3 +219,133 @@ def test_the_words_of_a_web_search_are_not_an_order():
 def test_the_title_names_the_app_the_way_the_client_knows_it():
     assert instant.spoken_command("Open VS Code") == "open Visual Studio Code"
     assert instant.spoken_command("Открой Эдж.") == "Открой Эдж."
+
+
+def shortcut(said, page=None):
+    found = instant.match(said, platform="windows", app="chrome.exe", page=page)
+    return found and (found.rule or "+".join(found.keys) or found.kind)
+
+
+@pytest.mark.parametrize(
+    ("said", "rule"),
+    [
+        ("Слишком громко.", "volume_down"),
+        ("Too loud", "volume_down"),
+        ("Ничего не слышно", "volume_up"),
+        ("Прибавь-ка звука", "volume_up"),
+        ("I can barely hear this", "volume_up"),
+        ("Сделай потише немного", "volume_down"),
+        ("turn it down a notch", "volume_down"),
+        ("убери этот звук совсем", "mute"),
+        ("экран какой-то тусклый", "brightness_up"),
+        ("сделай поярче чуть-чуть", "brightness_up"),
+        ("Слишком ярко", "brightness_down"),
+        ("Верни вкладку, которую я случайно закрыл.", "reopen_tab"),
+        ("bring back the tab I just closed", "reopen_tab"),
+        ("хочу увидеть рабочий стол", "show_desktop"),
+        ("hide everything", "show_desktop"),
+        ("сделай буквы покрупнее", "zoom_in"),
+        ("the text is tiny", "zoom_in"),
+        ("everything here is way too big", "zoom_out"),
+        ("обнови эту страничку ещё разок", "reload"),
+        ("this page is stuck", "reload"),
+        ("вернись туда, где я был", "back"),
+        ("take me back where I was", "back"),
+        ("отмотай в самое начало страницы", "top"),
+        ("промотай до самого конца", "bottom"),
+        ("scroll all the way down", "bottom"),
+        ("эта песня надоела", "next_track"),
+        ("skip this song", "next_track"),
+        ("включи прошлую песню ещё раз", "prev_track"),
+        ("прижми это окно к левому краю", "snap_left"),
+        ("stick this window to the right side", "snap_right"),
+        ("make this window fill the screen", "maximize"),
+        ("перекинь окно на другой монитор", "window_next_monitor"),
+        ("покажи все открытые окна", "task_view"),
+        ("let me see all my windows", "task_view"),
+        ("что я копировал раньше", "clipboard_history"),
+        ("сохрани, что получилось", "save"),
+        ("вырежь кусочек экрана", "snip"),
+        ("запомни эту страницу в закладках", "bookmark"),
+        ("поменяй язык на клавиатуре", "switch_layout"),
+        ("закрой-ка вкладку", "close_tab"),
+        ("закрой вкладку сейчас", "close_tab"),
+        # Endings a speech model did not catch.
+        ("Создай ещё одна вкладка.", "new_tab"),
+        ("Покажи следующая вкладку", "next_tab"),
+        ("Обнови страница", "reload"),
+    ],
+)
+def test_a_shortcut_said_the_everyday_way(said, rule):
+    assert shortcut(said) == rule
+
+
+@pytest.mark.parametrize(
+    ("said", "down"),
+    [
+        ("Прокрути страниц вниз.", True),
+        ("Прокрути страница вверх", False),
+        ("Покажи, что там дальше на странице.", True),
+        ("Scroll down the page.", True),
+        ("scroll the page up", False),
+        ("scroll up on this page", False),
+        ("scroll a little down", True),
+        ("scroll down some more", True),
+        ("scroll further down", True),
+        ("keep scrolling", True),
+        ("Show me what's further down on this page.", True),
+        ("scroll down now", True),
+    ],
+)
+def test_a_page_is_scrolled_however_it_is_asked(said, down):
+    found = instant.match(said, platform="windows", app="chrome.exe")
+    assert found.kind == "scroll" and (found.dy > 0) is down
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "закрыл вкладку",  # what was done already, or will be done later: not a request
+        "закрою вкладку потом",
+        "я закрою окно",
+        "обновил страницу",
+        "прокрутил страницу вниз",
+        "закрой вкладки",  # all of them
+        "закрой вкладка сейчас",
+        "слишком громко говоришь",
+        "не слишком громко",
+        "говори громче",
+        "сосед слишком громко орёт",
+        "it's way too loud in this café",
+        "на улице сегодня слишком ярко",
+        "it's too dark outside",
+        "слишком яркое платье",
+        "эта песня просто супер",
+        "last song was better",
+        "какая песня играет",
+        "положи обратно на полку",
+        "обратно поедем на поезде",
+        "take me back to 2010",
+        "I'm back",
+        "save this for later",
+        "сохрани всё в папку проекта",
+        "keep this between us",
+        "а дальше что",
+        "что дальше делать",
+        "make the text bigger in the header",
+        "put the image on the left side of the slide",
+        "I closed the wrong deal",
+        "поменяй язык сайта на английский",
+        "промотай до конца недели",
+        "scroll down the page to the comments",
+        "scroll down until you see my name",
+        "прокрути страницу до комментариев",
+    ],
+)
+def test_talk_in_the_room_and_longer_tasks_are_no_shortcut(said):
+    assert shortcut(said) is None
+
+
+def test_words_to_type_keep_every_one_of_them():
+    for said, text in (("напечатай приду сейчас", "приду сейчас"), ("type see you now", "see you now")):
+        assert instant.match(said, platform="windows", app="notepad.exe").text == text

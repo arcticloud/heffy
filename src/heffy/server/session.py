@@ -2332,7 +2332,8 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
                     elif intent.kind == "skip_ad":
                         element = named_control.skip_ad(elements, frame=size)
                     else:
-                        element = named_control.pick(intent.text, elements, frame=size)
+                        whole = instant.describes(intent.text)
+                        element = named_control.pick(intent.text, elements, frame=size, whole=whole)
                     if element is None:
                         return None
                     place = named_control.center(element)
@@ -2410,8 +2411,9 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
         the command carries `launch` for the client to open it for real.
         granted=False: the same open as an ordinary line of the acting mode, for a client that gave one grant to
         a request of several opens.
-        unseen: a shortcut for the app the client's state names in front, whatever the screen shows (talk.py
-        _client_ready): no new picture is waited for."""
+        unseen: a shortcut for the app the client's state names in front, whatever the screen shows, or a control
+        found by its name, which is read again right before the click (talk.py _client_ready): no new picture is
+        waited for."""
         b = None
         status = "stopped"
         expected = 0
@@ -2433,10 +2435,11 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
                     raise instant.InstantError(
                         instant_lang.text(intent.lang, "routine_needs_words", name=saved[0].name)
                     )
+                blind = unseen or (launch and self.talk_client())  # opening an app needs nothing from the screen
                 if unseen:
                     self.drop_scroll_check()
-                elif not (launch and self.talk_client()):
-                    await self.fresh(allow_held=True)  # opening an app or a site needs nothing from the screen
+                elif not blind:
+                    await self.fresh(allow_held=True)
                 named = intent.kind in instant.CONTROL_CLICKS
                 b = self.brain(decider="local" if named else decider, model=NoModel(), origin=origin, request=request)
                 if (
@@ -2488,8 +2491,10 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
                             f"Step {n + 1} of \u201c{saved[0].name}\u201d (\u201c{said[:60]}\u201d) is not a command "
                             "Heffy runs without a model here, so it and the steps after it did not run."
                         )
-                    # Frames held by the app: the newest is from before the hold.
-                    if (why := await b._wait_frames()) is not None:
+                    # Frames held by the app: the newest is from before the hold. What looks at no picture waits
+                    # for the end of a hold only, not for a newer picture.
+                    waits = not blind or self.frame_hold() is not None
+                    if waits and (why := await b._wait_frames()) is not None:
                         raise instant.InstantError(f"Nothing was done: the app stopped sending the screen ({why}).")
                     frame = self.ring.newest() or await self.ring.wait_first()
                     if frame is None:

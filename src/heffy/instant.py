@@ -145,8 +145,14 @@ _POLITE = re.compile(r"^(?:please\s+|hey\s+heffy[,\s]+|heffy[,\s]+|can you\s+|co
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
 _SCROLL = re.compile(
-    r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
+    r"^scroll\s+(?:(a\s+(?:little\s+)?bit|a\s+little|slightly|a\s+lot|further)\s+)?(up|down)"
+    r"(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?"
+    r"|\s+(a\s+(?:little\s+)?bit|a\s+little|slightly|a\s+lot|(?:some\s+)?more|further))?$",
     re.I,
+)
+# "scroll the page down", "scroll down on this page": it is always the page on the screen.
+_ON_PAGE = re.compile(
+    r"(?<=\w)\s+(?:(?:on|in)\s+)?(?:the|this|my)\s+(?:page|screen|window|site|website|article|list|feed)\b", re.I
 )
 _NUM = {"a": 1, "one": 1, "1": 1, "two": 2, "three": 3, "four": 4, "five": 5}
 _PAGE_SCROLL = re.compile(
@@ -161,10 +167,10 @@ _TAB = re.compile(r"^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s
 _ZOOM = re.compile(r"^zoom\s+(in|out)$", re.I)
 _CLICK = re.compile(r"^(?:(double|right)[\s-]+)?click(?:\s+(?:here|there))?$", re.I)
 _NAMED_EN = re.compile(
-    r"(?P<verb>click|press|tap|hit)\s+(?:on\s+)?(?:the\s+)?(?P<label>.+?)(?:\s+(?:button|link|tab))?", re.I
+    r"(?P<verb>click|press|tap|hit|push)\s+(?:on\s+)?(?:the\s+)?(?P<label>.+?)(?:\s+(?:button|link|tab))?", re.I
 )
 _NAMED_RU = re.compile(
-    r"(?P<verb>нажми|кликни|тыкни|щёлкни|щелкни|жми)\s+(?:(?:на|по)\s+)?"
+    r"(?P<verb>нажми(?:те)?|нажать|кликни(?:те)?|тыкни(?:те)?|ткни(?:те)?|щ[её]лкни(?:те)?|клацни|жми(?:те)?)\s+(?:(?:на|по)\s+)?"
     r"(?:(?:кнопку|ссылку|вкладку)\s+)?(?P<label>.+)",
     re.I,
 )
@@ -188,26 +194,45 @@ _SKIP_RU = frozenset(
 )
 _VIDEO_EN = re.compile(r"(?P<verb>open|play|click(?:\s+on)?)\s+(?:the\s+)?(?P<order>[a-z]+)\s+(?P<noun>video|one)")
 _VIDEO_RU = re.compile(r"(?:открой|включи|нажми(?:\s+на)?)\s+(?P<order>[а-я]+)\s+(?P<noun>видео|ролик)")
-_CONTROL_DESCRIPTION = re.compile(
-    r"\b(?:a|an|the|my|some|this|that|these|those|it|them|one|another|here|there|above|below|left|right|top|bottom|"
-    r"upper|lower|middle|center|corner|under|beside|near|between|next to|next (?:one|video|item)|previous|"
-    r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d+(?:st|nd|rd|th)|"
-    r"red|blue|green|yellow|orange|purple|pink|black|white|gr[ae]y|brown|dark|light|small|big|large|tiny|"
+# Words that point at a control or start a second step: what is said is not the name on a button.
+_NOT_A_LABEL = re.compile(
+    r"\b(?:it|them|that|these|those|here|there|above|below|under|beside|near|between|next to|next (?:one|video|item)|"
     r"button|link|tab|on|key|keys)\b|"
-    r"\b(?:ее|нее|её|неё|его|него|их|них|им|ним|он|она|оно|это|эту|этот|эти|тот|ту|те|там|тут|сюда|здесь|"
-    r"на|по|под|над|возле|около|рядом|между|вверху|внизу|сверху|снизу|ниже|выше|слева|справа|"
-    r"(?:лев|прав)(?:ый|ая|ую|ое|ые|ой|ого|ым|ом|ых)|"
-    r"верхн\w*|нижн\w*|средн\w*|крайн\w*|перв\w*|втор\w*|треть\w*|четверт\w*|пят\w*|шест\w*|"
-    r"седьм\w*|восьм\w*|девят\w*|десят\w*|последн\w*|\d+[-‑](?:й|я|ю|ую|ой|ая)|"
-    r"красн\w*|син(?:ий|яя|юю|ее|ие|ей|его|им|ем|их)|голуб\w*|зелен\w*|ж[её]лт\w*|оранжев\w*|"
-    r"фиолетов\w*|розов\w*|черн\w*|бел\w*|сер(?:ый|ая|ую|ое|ые|ой|ого|ым|ом|ых)|коричнев\w*|"
-    r"маленьк\w*|больш\w*|кругл\w*|квадратн\w*|кнопк\w*|ссылк\w*|вкладк\w*|после|"
-    r"потом|затем|чтобы|котор\w*)\b|"
-    r"\bи\s+(?:[а-яё]+(?:ть|ти|чь)|нажми|кликни|жми|открой|закрой|выбери|сделай|напиши|введи|"
+    r"\b(?:ее|нее|его|него|их|них|им|ним|он|она|оно|это|эту|этот|эти|тот|ту|те|там|тут|сюда|здесь|"
+    r"под|над|возле|около|рядом|между|вверху|внизу|сверху|снизу|ниже|выше|слева|справа|"
+    r"кнопк\w*|ссылк\w*|вкладк\w*|после|потом|затем|чтобы|котор\w*)\b|"
+    r"\bи\s+(?:[а-я]+(?:ть|ти|чь)|нажми|кликни|жми|открой|закрой|выбери|сделай|напиши|введи|"
     r"удали|отправь|оплати|купи|настрой|перейди|прокрути|выйди|войди|продолжи|сохрани|"
-    r"подтверди|запусти|перезапусти|включи|выключи|скопируй|вставь|прими|отмени)\b|(?<=\w)\.(?=\s)",
-    re.I,
+    r"подтверди|запусти|перезапусти|включи|выключи|скопируй|вставь|прими|отмени)\b|(?<=\w)\.(?=\s)"
 )
+# A place, a number, a colour or a size: "the red one", "первую". It may also stand in a name ("Black Friday",
+# "Последние новости"): such a label is pressed only when a control is called exactly so.
+_ADJ = r"(?:ый|ий|ой|ая|яя|ое|ее|ую|юю|ые|ие|ого|его|ому|ему|ым|им|ом|ем|ей|ых|их|ыми|ими)"
+_DESCRIBES = re.compile(
+    r"\b(?:a|an|the|my|some|this|one|another|other|left|right|top|bottom|upper|lower|middle|center|corner|previous|"
+    r"first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d+(?:st|nd|rd|th)|"
+    r"red|blue|green|yellow|orange|purple|pink|black|white|gr[ae]y|brown|dark|light|small|big|large|tiny)\b|"
+    r"\b(?:на|по|треть(?:я|ю|е|и|ей|его|ем)|третий|\d+[-‑](?:й|я|ю|ую|ой|ая)|"
+    rf"(?:лев|прав|верхн|нижн|средн|крайн|перв|втор|четверт|пят|шест|седьм|восьм|девят|десят|последн|красн|син|голуб|"
+    rf"зелен|желт|оранжев|фиолетов|розов|черн|бел|сер|коричнев|маленьк|больш|кругл|квадратн){_ADJ})\b"
+)
+# What a description is of: "the last result", "зелёный значок".
+_ANY_THING = re.compile(
+    r"\b(?:items?|results?|videos?|pictures?|images?|photos?|icons?|logos?|fields?|box(?:es)?|rows?|lines?|options?|"
+    r"entr(?:y|ies)|messages?|e?-?mails?|letters?|posts?|articles?|stor(?:y|ies)|songs?|tracks?|products?|pages?|"
+    r"elements?|things?|menus?|windows?|checkbox(?:es)?|squares?|circles?|arrows?|signs?|symbols?|cards?|blocks?|"
+    r"sections?|значо?к\w*|икон\w*|логотип\w*|результат\w*|пункт\w*|элемент\w*|строк\w*|строчк\w*|пол[ея]|картин\w*|"
+    r"изображени\w*|фот\w*|видео\w*|ролик\w*|сообщени\w*|письм\w*|пост\w{0,2}|стать\w*|песн\w*|трек\w*|товар\w*|"
+    r"карточк\w*|блок\w{0,2}|раздел\w*|стрел\w*|галочк\w*|квадрат\w{0,2}|круж?о?к\w*|штук\w*|меню|ок(?:но|на)|"
+    r"вариант\w*|страниц\w*)\b"
+)
+
+
+def describes(label: str) -> bool:
+    """Whether a label holds a word that also describes a control ("Black Friday"): only its whole name counts then."""
+    return _DESCRIBES.search(label.casefold().replace("ё", "е")) is not None
+
+
 # Common app shortcuts, English and Spanish, by exact phrasing only: anything
 # longer ("find Jev on this page", "go back to the inbox") goes to the model.
 # Each is one key chord, so nothing is typed and no text field is involved.
@@ -444,7 +469,27 @@ def _read_as_written(text: str, **where) -> tuple[str, Intent | None]:
             return plain, short
     if found is None:
         found = _match_repeated_open(text, platform=where.get("platform"), app=where.get("app"))
+    found = found or _shortcut_by_ear(text, **where)
     return text, found or _press_named(text) or (_press_named(plain) if plain is not None else None)
+
+
+def _shortcut_by_ear(text: str, **where) -> Intent | None:
+    """A shortcut with words around it that change nothing ("обнови страницу ещё разок"), or with endings the speech
+    model did not catch ("прокрути страниц вниз"): the second only for what shows, moves or plays something, never
+    for what closes, deletes or saves."""
+    if (said := instant_tidy.shortcut(text)) is None:
+        return None
+    platform, app = where.get("platform"), where.get("app")
+    for found in (instant_grammar.match(said, platform, app), _match_once(said, **where)):
+        if found is not None and (
+            found.kind in ("scroll", "repeat", "volume") or (found.rule and found.kind in ("press", "system"))
+        ):
+            return found
+    if found := instant_grammar.loose(said, platform, app):
+        return found if instant_grammar.easy(found, platform) or found.rule.startswith("brightness") else None
+    if hit := instant_lang.loose(said):
+        found = _from_hit(hit, last_scroll=where.get("last_scroll"), now=where.get("now"), platform=platform, app=app)
+    return found if found is not None and found.kind in ("scroll", "repeat") else None
 
 
 def _video_request(text: str) -> Intent | None:
@@ -471,6 +516,9 @@ _LABEL_IDIOM = re.compile(
 )
 
 
+_QUOTED_LABEL = re.compile(r"[\"“”„«]([^\"“”„«»]+)[\"“”„»]")
+
+
 def _press_named(text: str) -> Intent | None:
     said = text.strip().rstrip(" .…")
     match = _NAMED_EN.fullmatch(said)
@@ -481,12 +529,16 @@ def _press_named(text: str) -> Intent | None:
     if match is None:
         return None
     label = " ".join(match["label"].split())
+    if inside := _QUOTED_LABEL.fullmatch(label):
+        label = " ".join(inside[1].split())
+    low = label.casefold().replace("ё", "е")
     if (
         not 1 <= len(label) <= 60
         or len(label.split()) > 5
         or not any(c.isalnum() for c in label)
         or (_TASKY.search(label) and not _LABEL_IDIOM.fullmatch(label))
-        or _CONTROL_DESCRIPTION.search(label.casefold().replace("ё", "е"))
+        or _NOT_A_LABEL.search(low)
+        or not re.search(r"\w", _ANY_THING.sub("", rest) if (rest := _DESCRIBES.sub("", low)) != low else low)
         or (match["verb"].casefold() == "press" and "+" in label)
     ):
         return None
@@ -1045,17 +1097,16 @@ def _match_en(
             return None
         return Intent("open", text="Visual Studio Code" if key == "vs code" else name)
 
-    m = _SCROLL.match(low)
+    m = _SCROLL.match(_ON_PAGE.sub("", low, count=1) if verb == "scroll" else low)
     if m:
-        sign = 1 if m.group(1) == "down" else -1
+        sign = 1 if m.group(2) == "down" else -1
         notches = DEFAULT_NOTCHES
-        if m.group(2):
-            notches = int(m.group(2))
+        if m.group(3):
+            notches = int(m.group(3))
             if not 1 <= notches <= MAX_NOTCHES:
                 return None
-        elif m.group(3):
-            word = m.group(3)
-            notches = 8 if "lot" in word else DEFAULT_NOTCHES if word == "more" else 1
+        elif word := m.group(4) or m.group(1):
+            notches = 8 if "lot" in word else DEFAULT_NOTCHES if word.endswith(("more", "further")) else 1
         return Intent("scroll", dy=sign * notches * NOTCH_PX)
 
     m = _PAGE_SCROLL.match(low)

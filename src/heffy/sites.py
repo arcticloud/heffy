@@ -36,6 +36,8 @@ _BY_FIRST: dict[str, list[str]] = {}
 for _known in _NAMES:
     _BY_FIRST.setdefault(_known[0], []).append(_known)
 _MOST_WORDS = 5  # said for one site: "chat g p t"
+# "Open Pinterest and": more is coming, the last word is no part of a name.
+_GOES_ON = frozenset("и а или но да на в во с со к по а and or then in on to at with from the a for".split())
 
 
 @lru_cache(maxsize=512)
@@ -44,7 +46,7 @@ def heard_name(name: str) -> str | None:
     letter off in a long name ("Google calender"). None when no site or more than one is that near, and for a short
     name of as many words as the site's: "Revolt" is an app of its own, not "Revolut"."""
     said = _name(name).split()
-    if not 1 <= len(said) <= _MOST_WORDS:
+    if not 1 <= len(said) <= _MOST_WORDS or (len(said) > 1 and said[-1] in _GOES_ON):
         return None
     best, nearest = 3, {}
     for known in _BY_FIRST.get(said[0][0], ()):
