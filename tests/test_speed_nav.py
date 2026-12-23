@@ -298,9 +298,8 @@ def test_browser_navigation_outside_a_browser_or_unknown_app_plans(monkeypatch, 
     assert seen["via"] == "planner" and seen["origin"] == "wake"
 
 
-def test_a_repeat_of_the_last_scroll_still_plans(monkeypatch):
-    """A browser is in front, but "again" repeats the last scroll: not the
-    exact safe scroll the wake path allows."""
+@pytest.mark.parametrize(("scroll", "via"), [((0, 360), "instant"), ((360, 0), "planner")])
+def test_again_after_the_name_repeats_only_an_up_or_down_scroll(monkeypatch, scroll, via):
     as_brain_host(monkeypatch, "windows")
     seen = {}
 
@@ -309,7 +308,7 @@ def test_a_repeat_of_the_last_scroll_still_plans(monkeypatch):
         s.modes, s.mode = set(MODES), "background"
         s.platform = "windows"
         s.state["frontmost_app"] = "chrome.exe"
-        s.last_scroll = s.last_instant_scroll = (s.clock.now(), 0, 360)
+        s.last_scroll = s.last_instant_scroll = (s.clock.now(), *scroll)
 
         async def run_instant(t, intent, *a, **kw):
             seen.update(kw, kind=intent.kind, via="instant")
@@ -324,7 +323,7 @@ def test_a_repeat_of_the_last_scroll_still_plans(monkeypatch):
         await s.job
 
     asyncio.run(run())
-    assert seen["via"] == "planner" and seen["origin"] == "wake"
+    assert seen["via"] == via and seen["origin"] == "wake"
 
 
 # ----------------------------------------------------------- the guard itself

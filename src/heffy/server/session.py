@@ -2077,7 +2077,10 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
                 and mode in ("background", "drive")
                 and instant_grammar.wake_allowed(intent.rule, app, page)
             )
-        if intent.kind not in ("scroll", "press", "type", "volume") and intent.kind not in instant.CONTROL_CLICKS:
+        if (
+            intent.kind not in ("scroll", "repeat", "press", "type", "volume")
+            and intent.kind not in instant.CONTROL_CLICKS
+        ):
             return False
         if not (
             self.launch_direct() and resolve_platform(self.platform) == "windows" and mode in ("background", "drive")
@@ -2085,7 +2088,7 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
             return False
         if intent.kind == "volume":
             return True
-        if intent.kind == "scroll":
+        if intent.kind in ("scroll", "repeat"):
             return intent.dx == 0 and (intent.dy != 0 or intent.pages != 0)
         if intent.kind in instant.CONTROL_CLICKS:
             return not self.typing_secret(brain if brain is not None else self.brain(decider="local", model=NoModel()))
@@ -2224,6 +2227,7 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
         user_shortcut = user and (launch or bool(intent.rule) or intent.kind in instant.CONTROL_CLICKS)
         # Started early from a held recording: the number the act took when it started (only for its own words, once).
         early, self.talk_launch_recording = self.talk_launch_recording, None
+        unseen, self.shortcut_ready = wake and self.shortcut_ready, False
         if launch and user and early is not None and early[0] is not None and early[1] == text:
             self.task_recordings[t.id] = early[0]
         if self.telemetry:
@@ -2250,6 +2254,7 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
                     request=text if wake or user_shortcut or intent.kind in instant.CONTROL_CLICKS else "",
                     launch=launch,
                     **({} if granted else {"granted": False}),
+                    **({"unseen": True} if unseen else {}),
                 )
             )
         return self.describe(t)
@@ -2395,6 +2400,7 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
         request="",
         launch=False,
         granted=True,
+        unseen=False,
     ):
         """The matched lines go through the same safety gate, mode checks and
         client acknowledgements as a model's lines; no model is called.
@@ -2403,7 +2409,9 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
         checks it as a line that acts (it asks, it is not just reported), and
         the command carries `launch` for the client to open it for real.
         granted=False: the same open as an ordinary line of the acting mode, for a client that gave one grant to
-        a request of several opens."""
+        a request of several opens.
+        unseen: a shortcut for the app the client's state names in front, whatever the screen shows (talk.py
+        _client_ready): no new picture is waited for."""
         b = None
         status = "stopped"
         expected = 0
@@ -2425,7 +2433,9 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
                     raise instant.InstantError(
                         instant_lang.text(intent.lang, "routine_needs_words", name=saved[0].name)
                     )
-                if not (launch and self.talk_client()):
+                if unseen:
+                    self.drop_scroll_check()
+                elif not (launch and self.talk_client()):
                     await self.fresh(allow_held=True)  # opening an app or a site needs nothing from the screen
                 named = intent.kind in instant.CONTROL_CLICKS
                 b = self.brain(decider="local" if named else decider, model=NoModel(), origin=origin, request=request)
@@ -2445,6 +2455,7 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
                     b.gate.confirmations = True
                     b.executor.launch = granted
                     b.executor.recording = self.task_recordings.get(t.id)
+                b.executor.unseen = unseen
                 # Its clicks land where the person pointed (S12), when the
                 # person made this request with a pointer (N10).
                 # A saved routine takes no pointer: its steps change the screen.

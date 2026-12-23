@@ -108,6 +108,7 @@ These sections describe the Windows app: what the microphone sends, the wake wor
 - If a wake question is already open, a click on Yes while a fresh frame is still unavailable counts as No.
 - While frames are held for more than about 2 s, the app says why and the agent pauses instead of acting on an old screenshot; if the hold lasts, the run stops and names the cause.
 - Whatever the client, in Background and Drive the brain sends no click, key, scroll or typed text while its newest screenshot is more than 3 s old: it waits up to 10 s for a newer one and otherwise stops the run and says why.
+- The exception is a shortcut you say in a conversation that only shows, moves or plays something, such as a new tab, a scroll or the volume. It is your own command for the app in front, so it goes out at once. Commands that type, delete, close or click still wait for the screenshot.
 - When a screenshot fails on Windows, the client itself refuses every click, scroll, key press and typed text the agent asks for, from that moment until frames flow again, and also refuses a line mapped through a screenshot taken before the failure.
 - Frames count as held while most grabs of the last 6 s failed, so one good frame now and then does not end a hold.
 - After about 2 s, or when short holds keep coming back (three within a minute), the brain is told and the panel shows why.

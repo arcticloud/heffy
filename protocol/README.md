@@ -251,6 +251,15 @@ before running it and after the preceding command finishes. The client
 accepts follows only in an open conversation, without a chime or stopping
 speech. Older clients keep the one-request behaviour.
 
+`wake.talk.state`, sent together with `wake.talk`, promises two things: the
+client reports `client.state` all through the conversation, so the brain knows
+the app in front after a person switched windows by hand, and after
+`wake.ended {heard: true}` it runs a command that is already waiting before it
+takes the picture for the request. For such a client the brain sends a
+shortcut that only shows, moves or plays something (a new tab, a scroll, the
+volume) after its `wake.sound` and does not wait for a new frame. Commands
+that type, delete, close or click still wait for one.
+
 From then on every media kind 2 chunk goes to the brain's local wake word
 detector and nowhere else: no speech-to-text, no early transcription, no
 cloud service, nothing written to disk, and at most 1.5 s kept in memory for
