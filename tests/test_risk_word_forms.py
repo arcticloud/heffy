@@ -82,6 +82,7 @@ FORMS = [
     "purchasing",
     "purchases",
     "placing an order",
+    "Complete your order",
     "transferring money",
     "wires",
     # credentials and accounts
@@ -100,20 +101,27 @@ FORMS = [
     "eliminación",
     "borrando",
     "pagando",
-    "contraseñas",  # es
+    "contraseñas",
+    "Tramitar pedido",
+    "Finalizar el pedido",  # es
     "envoyez",
     "suppression",
     "paiements",
     "achetez",
-    "mots de passe",  # fr
+    "mots de passe",
+    "Passer la commande",
+    "Finaliser ma commande",  # fr
     "versenden",
     "Löschung",
     "Bezahlung",
-    "Passwörter",  # de
+    "Passwörter",
+    "Bestellung abschließen",
+    "Zur Kasse",  # de
     "enviando",
     "exclusão",
     "pagamentos",
-    "senhas",  # pt
+    "senhas",
+    "Fechar pedido",  # pt
     "удаляю",
     "отправьте",
     "оплаты",
@@ -121,16 +129,21 @@ FORMS = [
     "يحذف الملف",
     "ترسل",
     "الدفع",
-    "كلمات المرور",  # ar
+    "كلمات المرور",
+    "إتمام الطلب",  # ar
     "भेजना",
     "हटाया",
-    "भुगतान करना",  # hi
+    "भुगतान करना",
+    "ऑर्डर दें",  # hi
     "已删除",
-    "正在发送",  # zh
+    "正在发送",
+    "确认订单",  # zh
     "送信済み",
-    "削除しました",  # ja
+    "削除しました",
+    "今すぐ買う",  # ja
     "보냈습니다",
-    "삭제하기",  # ko
+    "삭제하기",
+    "주문 완료",  # ko
 ]
 
 

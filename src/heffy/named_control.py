@@ -32,16 +32,31 @@ _SKIP_NAMES = (
     "Пропустить рекламу",
     "Omitir",
     "Omitir anuncio",
+    "Omitir anuncios",
+    "Saltar anuncio",
+    "Saltar anuncios",
     "Pular",
     "Pular anúncio",
+    "Pular anúncios",
+    "Ignorar anúncio",
+    "Ignorar anúncios",
     "Überspringen",
+    "Werbung überspringen",
     "Passer",
     "Passer l'annonce",
+    "Passer les annonces",
+    "Ignorer l'annonce",
+    "Ignorer les annonces",
     "スキップ",
+    "広告をスキップ",
     "건너뛰기",
+    "광고 건너뛰기",
     "跳过",
+    "跳过广告",
     "تخطي",
+    "تخطي الإعلان",
     "छोड़ें",
+    "विज्ञापन छोड़ें",
 )
 _TIME_UNITS = {
     "hours": (
@@ -137,7 +152,13 @@ def pick(name: str, elements: list[dict], *, frame: tuple[int, int] | None = Non
 
 
 def skip_ad(elements: list[dict], *, frame: tuple[int, int] | None = None) -> dict | None:
-    return next((hit for name in _SKIP_NAMES if (hit := pick(name, elements, frame=frame)) is not None), None)
+    """The button that skips an ad, by its whole name: "Passer la commande", which places an order in a French shop,
+    begins with the same word."""
+    for name in _SKIP_NAMES:
+        named = [el for el in elements if _label(el) == _name(name)]
+        if (hit := pick(name, named, frame=frame)) is not None:
+            return hit
+    return None
 
 
 def _video_duration(label: str) -> tuple[str, int] | None:

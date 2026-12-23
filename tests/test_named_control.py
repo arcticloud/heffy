@@ -223,6 +223,11 @@ def test_skip_prefers_the_first_unique_name():
     assert named_control.skip_ad([control("Skip forward", enabled=False), control("Continue")]) is None
 
 
+@pytest.mark.parametrize("label", ["Passer la commande", "Passer en Premium", "Skip navigation", "Pular para o caixa"])
+def test_skipping_an_ad_never_presses_a_button_that_only_begins_with_the_word(label):
+    assert named_control.skip_ad([control(label)]) is None
+
+
 def link(title, *, x=20, y=10, w=100, h=40, **kw):
     return control(title, x=x, y=y, w=w, h=h, role="AXLink", **kw)
 
