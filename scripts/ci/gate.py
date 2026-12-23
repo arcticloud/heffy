@@ -69,7 +69,7 @@ SKIP_DIRS = ("docs/",)  # the website: generated from a template the export alre
 # path:line and the value is a SHA-256 prefix of the stripped line: a moved line
 # or changed text is reported again. Patterns are never relaxed.
 LEAK_ALLOW: dict[str, str] = {
-    "README.md:249": "37ba5369a74a23cd",
+    "README.md:167": "326e5cde5aa83d67",
     "clients/brain/gate/tests/fixtures/gate_cases.json:124290": "e6c24a8b76d138fd",
     "clients/core/src/open.rs:813": "0a798f56b1b324e2",
     "clients/windows-app/src/brainhost.rs:1655": "3c4f1733b36a999e",

@@ -1,148 +1,97 @@
-<h1 align="center">
-  <img src="docs/assets/heffy-hero.png" width="100%" alt="Heffy. You talk. Heffy clicks.">
-</h1>
-
 <p align="center">
-  <strong>Say or type a request. Heffy clicks and types for you in Windows apps.</strong>
+  <picture>
+    <source media="(max-width: 767px)" srcset="docs/assets/readme/title-phone.webp">
+    <img src="docs/assets/readme/title.webp" width="100%" alt="Heffy. Say it, and it clicks. A free voice agent for Windows.">
+  </picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/arcticloud/heffy/actions/workflows/ci.yml"><img src="https://github.com/arcticloud/heffy/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-7286ff" alt="MIT licence"></a>
-  <a href="#how-do-i-install-it"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20preview-7286ff" alt="Windows, macOS, Linux preview"></a>
-  <a href="https://github.com/arcticloud/heffy/releases/latest"><img src="https://img.shields.io/github/v/release/arcticloud/heffy?label=latest%20release" alt="Latest release"></a>
+  <picture>
+    <source media="(max-width: 767px)" srcset="docs/assets/readme/hero-phone.webp">
+    <img src="docs/assets/readme/hero.webp" width="100%" alt="In a moving demo you say “Heffy, find last month's invoices and email them to Anna”. Heffy selects three files, attaches them to a new email and asks “Send the email to Anna?” before it sends.">
+  </picture>
 </p>
 
 <p align="center">
-  <a href="#how-do-i-install-it"><strong>Install</strong></a> ·
-  <a href="#try-it-in-a-minute">Try it</a> ·
-  <a href="#is-it-safe">Safety</a> ·
-  <a href="#what-leaves-my-pc">Privacy</a>
+  <a href="https://github.com/arcticloud/heffy/releases/latest/download/Heffy-windows-x64.msi"><img src="docs/assets/readme/btn-get.webp" height="52" alt="Download for Windows"></a>
+  <a href="#what-can-it-do"><img src="docs/assets/readme/btn-what.webp" height="52" alt="What can it do?"></a>
+  <a href="#is-it-safe"><img src="docs/assets/readme/btn-safe.webp" height="52" alt="Is it safe?"></a>
 </p>
 
-<details>
-<summary>View the invoice demo as a still image</summary>
-
-![Heffy’s paper plane beside a folder of invoices](docs/assets/heffy-product.png)
-
-</details>
-
-![Heffy selects three invoices, attaches them to an email to Anna and waits for approval](docs/assets/heffy-demo.gif)
-
-<p align="center"><em>In this 10-second illustration, Heffy attaches three invoices and asks before sending the email.</em></p>
+<p align="center">
+  <strong>You say what you want, or type it, and Heffy clicks and types for you in your Windows apps.</strong><br>
+  Heffy is an early version and we are building it in the open. If it gets stuck, please tell us in <a href="https://github.com/arcticloud/heffy/issues">Issues</a>.
+</p>
 
 **English** · [Русский](docs/i18n/README.ru.md) · [Español](docs/i18n/README.es.md) · [Português (Brasil)](docs/i18n/README.pt-BR.md) · [Deutsch](docs/i18n/README.de.md) · [Français](docs/i18n/README.fr.md) · [简体中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [हिन्दी](docs/i18n/README.hi.md) · [العربية](docs/i18n/README.ar.md)
 
-> **Heffy is early, and we are building it in the open.** Simple requests like opening an app work today, but longer tasks still trip it up, and it is not always fast. Try it, tell us in [Issues](https://github.com/arcticloud/heffy/issues) where it got stuck, and let’s make it better together.
-
-<a href="https://go.cloudroom.dev/ua5012bd06"><img src="docs/assets/cloudroom.png" width="40" height="40" align="left" alt="Cloudroom logo"></a> **Built with [Cloudroom](https://go.cloudroom.dev/ua5012bd06).** The agents that write Heffy’s code run in Cloudroom: open-source cloud agents with any model, any harness and any subscription.
-<br clear="left">
-
-## How does it work?
-
-<p align="center">
-  <a href="docs/assets/drawn/how-it-works.webp"><img src="docs/assets/drawn/how-it-works.webp" width="100%" alt="You ask, Heffy clicks, and it asks before Send. A person on a sofa asks, the Heffy paper plane clicks on a laptop, and then holds up a Send button with a question mark above it."></a>
-</p>
-
-<details>
-<summary>Follow the steps in a flowchart</summary>
-
-```mermaid
-flowchart TD
-  R["1. Say or type a request"] --> S["2. Read the screenshot and available buttons"]
-  S --> P["3. The model plans the next step"]
-  P --> G{"4. Is the step safe?"}
-  G -->|Yes| A["5. Click or type and check the result"]
-  G -->|Risky| Q{"Do you approve?"}
-  G -->|Blocked| X[Skip this step]
-  Q -->|Yes| A
-  Q -->|No or timeout| X
-  A -->|More to do| S
-  A -->|Complete| D[Done]
-```
-
-</details>
-
-For the invoice request, Heffy looks at a screenshot and any button names the app provides. The model might suggest clicking **Attach**. Heffy checks the step, clicks and looks for the file picker. When it recognizes **Send**, it asks for your approval.
-
-Short commands can skip the model. Type `scroll down` or `next tab` in the panel. Heffy recognizes those commands on your PC and still checks the action.
-
 ## What can it do?
 
-<table>
-  <tr>
-    <td width="50%" valign="top" align="center">
-      <img src="docs/assets/drawn/voice.webp" width="144" height="144" alt="Heffy listening with a hand cupped to its ear"><br>
-      <strong>Open an app by voice</strong><br>
-      Turn on the wake word and say “Heffy, open Notepad.” Heffy listens for its name on your PC.
-    </td>
-    <td width="50%" valign="top" align="center">
-      <img src="docs/assets/drawn/background.webp" width="144" height="144" alt="Heffy peeking out from the corner of a laptop screen while you work elsewhere"><br>
-      <strong>Work in the background</strong><br>
-      In Background mode, Heffy can click and type in one supported app while you use your mouse elsewhere.
-    </td>
-  </tr>
-  <tr>
-    <td valign="top" align="center">
-      <img src="docs/assets/drawn/safety.webp" width="144" height="144" alt="Heffy raising one hand to stop while the other holds out a blank button"><br>
-      <strong>Draft a reply</strong><br>
-      Open an email and ask for a short reply. Review the draft before you approve sending it.
-    </td>
-    <td valign="top" align="center">
-      <img src="docs/assets/drawn/offline.webp" width="144" height="144" alt="Heffy holding a padlock to keep everything on this PC"><br>
-      <strong>Work offline</strong><br>
-      Choose <strong>Keep it on this PC</strong> to download the vision and speech models. You can then work offline without an API key.
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="docs/assets/readme/bento1-phone.webp">
+    <img src="docs/assets/readme/bento1.webp" width="100%" alt="Say its name once and keep talking: “Heffy, open Edge”, then “new tab”, then “open Pinterest”. It opens apps and sites by name, for example when you say “Heffy, open the browser”. It presses the button you name, for example “Export as PDF” in a save dialog.">
+  </picture>
+</p>
 
-[See 20 example requests](docs/guide/what-heffy-can-do.md)
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="docs/assets/readme/bento2-phone.webp">
+    <img src="docs/assets/readme/bento2.webp" width="100%" alt="In Background mode Heffy adds a chart in Excel while you keep typing in Word. It follows you to the second monitor. Quick commands such as “scroll down” work in 11 languages and run on your PC without a model.">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="docs/assets/readme/bento3-phone.webp">
+    <img src="docs/assets/readme/bento3.webp" width="100%" alt="Heffy works with models from OpenAI, Claude, Gemini, DeepSeek and OpenRouter, or with Ollama, LM Studio and models on your own PC. You pick one of nine companions, or none.">
+  </picture>
+</p>
+
+You can find more things to ask in [20 example requests](docs/guide/what-heffy-can-do.md).
 
 ## Is it safe?
 
-**Press Esc twice quickly to stop Heffy.** In Drive mode, you can also interrupt active input by moving your mouse or pressing a key.
+Heffy does ordinary things right away, such as opening, clicking, scrolling and typing. It stops and asks you first when a step could cost you something:
 
-- **Ordinary steps run right away.** Heffy can scroll or type plain text without asking.
-- **Risky steps need approval.** By default, Heffy asks when it recognizes a send, delete, payment or password action. It also asks before running a terminal command or using a shortcut like `Alt+F4`.
-- **You can answer by voice when offered.** Payment and password prompts require a click. If you decline or the prompt times out, the step does not run.
-- **Heffy tracks completed clicks.** If a completed step arrives again with the same IDs, Heffy reports success without clicking twice. If the outcome is unclear, it checks a fresh screenshot.
+- deleting, sending or posting,
+- paying, or typing a password or card details,
+- changing system settings or installing software,
+- running a terminal command.
 
-Heffy can misread a control. Check the recipient and attachments before you approve an email.
+You can often answer out loud. Payments and passwords always need your own click. **Press Esc twice quickly to stop Heffy** at any moment.
 
-[Security details and private reporting](SECURITY.md)
+Heffy can misread a screen, so check the recipient and the attachments before you say yes to an email. The full rules and the way to report a problem privately are in [SECURITY.md](SECURITY.md).
 
 ## What leaves my PC?
 
 <p align="center">
-  <a href="docs/assets/drawn/privacy.webp"><img src="docs/assets/drawn/privacy.webp" width="100%" alt="Heffy holds a laptop that stays on your PC, and only the task goes out as a small page flying to a cloud. Offline: nothing leaves."></a>
+  <picture>
+    <source media="(max-width: 767px)" srcset="docs/assets/readme/privacy-phone.webp">
+    <img src="docs/assets/readme/privacy.webp" width="100%" alt="Two lists. On your PC stay the listening for its name, your API keys in Windows Credential Manager, quick commands, settings and logs. To the model you picked go your request, screenshots, text in apps, button names and, with cloud speech, your voice.">
+  </picture>
 </p>
 
-**Cloud models** can receive your request, screenshots, app text and button names. Screenshots can show the contents of open files. If you turn on memory, Heffy can include a summary of recent tasks. If you choose a cloud safety checker, it can also receive the proposed action and a screenshot.
+With a cloud model, your request, screenshots, app text and button names go to the provider you chose. If you turn on memory, a summary of recent tasks can go along. A cloud safety checker, if you pick one, also gets the proposed action and a screenshot. Cloud speech sends your audio to the transcription service.
 
-**Cloud speech** sends your audio to the transcription service. Use local speech to keep your voice on your PC.
+With **Keep it on this PC**, screen analysis, speech and planning stay on your computer after the models download. Your other apps still work as usual, so an email you send still reaches its recipient.
 
-**Offline mode** keeps screen analysis, speech and planning on your PC after the models download. Other apps can still send data. For example, emailing an invoice sends the file to the recipient.
-
-Choose **Private mode: one app** to share only the selected app. Heffy masks password fields that Windows identifies. Some apps omit fields, and new fields can appear between scans.
-
-Windows Credential Manager stores your API keys. Heffy uses each key to authenticate with its provider. Crash reports are off by default.
-
-[Where Heffy stores data](docs/guide/getting-started.md#where-heffy-keeps-things)
+If you want Heffy to see only one window, choose **Private mode: one app**. It blacks out the password fields that Windows points out to it, although some apps do not mark theirs. Your API keys stay in Windows Credential Manager, and crash reports are off until you turn them on. More detail is in [Safety and privacy](docs/guide/safety.md).
 
 ## How do I install it?
 
-On **Windows 10 or 11 (x64)**, run this in PowerShell. The [install script](scripts/install.ps1) downloads the latest MSI and checks its SHA-256 hash before starting Windows Installer. The MSI includes Python.
+You need Windows 10 or 11 on a 64-bit PC. Run this line in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/arcticloud/heffy/main/scripts/install.ps1 | iex
 ```
 
-To install manually, download [Heffy-windows-x64.msi](https://github.com/arcticloud/heffy/releases/latest/download/Heffy-windows-x64.msi) and [SHA256SUMS](https://github.com/arcticloud/heffy/releases/latest/download/SHA256SUMS) into the same folder. Check the MSI before you open it.
+The [script](scripts/install.ps1) downloads the latest installer, checks its SHA-256 hash and then starts Windows Installer. Python comes inside. You can also download [Heffy-windows-x64.msi](https://github.com/arcticloud/heffy/releases/latest/download/Heffy-windows-x64.msi) yourself.
 
 <details>
-<summary>Verify the MSI in PowerShell</summary>
+<summary>Check the MSI by hand</summary>
 
-Run this in the folder with both files. Open the MSI only if the check prints `OK`.
+Download [SHA256SUMS](https://github.com/arcticloud/heffy/releases/latest/download/SHA256SUMS) into the same folder as the MSI and run this there. Open the MSI only if the check prints `OK`.
 
 ```powershell
 $f = "Heffy-windows-x64.msi"
@@ -151,7 +100,9 @@ $hash = if (Test-Path -LiteralPath $f) { (Get-FileHash -LiteralPath $f -Algorith
 if ($hash -and $line.Count -eq 1 -and $line[0].Line.Split(" ")[0] -eq $hash) { "OK: matches SHA256SUMS" } else { "STOP: does not match, do not run it" }
 ```
 
-Both files come from the same release. You can also use the GitHub CLI to verify which workflow built the MSI.
+The MSI is not signed yet, so SmartScreen may warn about an unknown publisher. When the hash matches, choose **More info** and then **Run anyway**.
+
+You can also ask the GitHub CLI which workflow built the file:
 
 ```powershell
 gh attestation verify Heffy-windows-x64.msi --repo arcticloud/heffy --signer-workflow arcticloud/heffy/.github/workflows/release.yml
@@ -159,34 +110,24 @@ gh attestation verify Heffy-windows-x64.msi --repo arcticloud/heffy --signer-wor
 
 </details>
 
-<!-- REAL-SCREENSHOT: install -->
-
-For other platforms, see the [macOS app](app/) and [Linux client preview](clients/README.md#linux-client). Check [Releases](https://github.com/arcticloud/heffy/releases) for available builds.
+Heffy also has a separate [macOS app](app/) and a [Linux client preview](clients/README.md#linux-client).
 
 ### Try it in a minute
 
-During setup, choose a model and review what it can see. Select **Do it for me** to let Heffy use your mouse and keyboard in Drive mode. Turn on the wake word for the first example.
+In setup you pick a model, choose **Do it for me** and turn on listening for the name. Then try these:
 
-1. **“Heffy, open Notepad.”** On a quiet PC, Notepad opens without a click or a follow-up question.
-2. **“Type hello.”** With the cursor in a blank note, hold **Ctrl+Space**, say the request and release the keys. You should see `hello`.
-3. **“Undo.”** Use the same talk shortcut. Heffy presses **Ctrl+Z** to remove the word.
+1. Say **“Heffy, open Notepad.”** Notepad opens without a click from you.
+2. Click into the blank note, hold **Ctrl+Space**, say **“type hello”** and let go. The word appears.
+3. Hold the same keys and say **“undo”**, and the word is gone.
 
-On Windows, you say the name once and then keep talking. Say “Heffy, open Edge,” then “new tab,” then “open Pinterest.” Heffy does each request as soon as it hears it. It stops listening after 30 seconds of silence, and you can change that time in Settings.
+You can also type a request into Heffy's panel. The [getting started guide](docs/guide/getting-started.md) covers the rest, and [Troubleshooting](docs/guide/troubleshooting.md) helps when something goes wrong.
 
-<!-- REAL-SCREENSHOT: notepad-hello -->
+## Under the hood
 
-You can also type the requests in Heffy’s panel. The default talk shortcut for Chinese, Japanese and Korean keyboard layouts is **Ctrl+Shift+Space**.
-
-[Getting started](docs/guide/getting-started.md) · [Troubleshooting](docs/guide/troubleshooting.md) · [CLI and MCP setup](skills/heffy/SKILL.md)
-
-## What runs under the hood?
-
-![The app sees and clicks on a laptop, the Heffy brain checks each step, and your model sits in the cloud. The app and the brain are marked as on your PC.](docs/assets/drawn/architecture.webp)
-
-The Windows app starts a bundled Python process on your PC. The Rust client and Python brain communicate over a local WebSocket at `/v1/session`.
+The Windows app is written in Rust and starts a Python process on your PC. That process plans each step with the model you chose and checks the step before the app clicks or types. You can also set Heffy up from your coding agent through its [CLI and MCP server](skills/heffy/SKILL.md).
 
 <details>
-<summary>See how the clients and models connect</summary>
+<summary>How the parts connect, and how updates are checked</summary>
 
 ```mermaid
 flowchart TD
@@ -198,38 +139,15 @@ flowchart TD
   B <-->|If selected| P[Cloud model and speech providers]
 ```
 
-</details>
+The two processes talk over a local WebSocket at `/v1/session`. Heffy checks for updates once a day if you leave that on. Before it installs one, it verifies a signed manifest, the version and the SHA-256 hash of the download. An update that fails a check is not installed. The details are in [releasing updates](docs/releasing-updates.md).
 
 [Windows app](clients/windows-app/README.md) · [Rust clients](clients/README.md) · [Python brain](src/heffy/) · [Protocol](protocol/)
 
-## How do Windows updates work?
-
-Check for updates in **Settings → About**. Once Heffy verifies an update, it waits until you quit or choose **Restart**.
-
-<p align="center">
-  <a href="docs/assets/drawn/installer-checks.webp"><img src="docs/assets/drawn/installer-checks.webp" width="100%" alt="Heffy goes from Signed to Checked, with a magnifying glass over a package, to Installed. If the check fails, nothing installs."></a>
-</p>
-
-<details>
-<summary>See the update checks in order</summary>
-
-```mermaid
-flowchart TD
-  R[GitHub release] --> M[Verify the Ed25519 signature on the manifest]
-  M --> V[Check for a newer version]
-  V --> I[Download the MSI and check its size and SHA-256]
-  I --> W[Wait for Quit or Restart]
-  W --> C[Verify again and check the MSI version]
-  C -->|Checks pass| U[Run Windows Installer]
-```
-
 </details>
 
-[How maintainers sign updates](docs/releasing-updates.md)
+## Build it from source
 
-## How do I build it from source?
-
-Use a short checkout path on Windows x64. Install Python 3.13, Rust with the MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. Run these commands in PowerShell.
+On Windows x64, install Python 3.13, Rust with the MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK. Use a folder with a short path and run:
 
 ```powershell
 git clone https://github.com/arcticloud/heffy.git
@@ -242,13 +160,14 @@ cargo build --locked --manifest-path clients/Cargo.toml -p heffy-app
 .\target\debug\heffy.exe
 ```
 
-[Build the MSI](clients/windows/README.md) · [Contribute](CONTRIBUTING.md) · [Sponsor Heffy](https://github.com/sponsors/arcticloud)
+[Build the MSI](clients/windows/README.md) explains the installer. To send a fix or an idea, start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Sponsors and partners
 
-Heffy is free and open source. If it is useful to you, you can sponsor its development on GitHub Sponsors: https://github.com/sponsors/arcticloud. Heffy is open to sponsors and partners: write to nikpopovai@proton.me.
+Heffy is free. If it is useful to you, you can [sponsor it on GitHub](https://github.com/sponsors/arcticloud). Companies that want to become sponsors or partners can write to nikpopovai@proton.me.
 
-Heffy is built with [Cloudroom](https://go.cloudroom.dev/ua5012bd06), where its coding agents work in the cloud.
+<a href="https://go.cloudroom.dev/ua5012bd06"><img src="docs/assets/readme/cloudroom.png" width="40" height="40" align="left" alt="Cloudroom logo"></a> **Built with [Cloudroom](https://go.cloudroom.dev/ua5012bd06).** The agents that write Heffy's code run in Cloudroom, which gives you open-source cloud agents with any model, any harness and any subscription.
+<br clear="left">
 
 Thanks to [Walid Boulanouar](https://github.com/walidboulanouar) and the contributors who built the original project.
 
