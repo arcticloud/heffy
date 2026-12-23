@@ -48,7 +48,7 @@ flowchart TB
 Key pieces:
 
 - **Heffy app (`clients/windows-app`)** — Windows UI, overlay, hotkeys, Credential Manager, brain host, update helper. Keys live in Credential Manager under `dev.heffy.app/`; the brain is started with an allow-listed environment and a kill-on-close job.
-- **Local brain (`src/heffy`, Python 3.13)** — WebSocket session server, planner loop, safety gate, local speech and wake word, simple commands without a model, routines, MCP server and `heffy-cli`. Python package name is still `heffy` pending the internal rename tracked in [BRANDING-TASKS.md](BRANDING-TASKS.md).
+- **Local brain (`src/heffy`, Python 3.13)** — WebSocket session server, planner loop, safety gate, local speech and wake word, simple commands without a model, routines, MCP server and `heffy-cli`.
 - **Rust clients (`clients/core`, `clients/windows`, `clients/windows-app`)** — capture, UI Automation, privacy masking, input backends and mode enforcement (`dry-run`, `background`, `drive`, `guide`). Crate/bin names are still `heffy-*` pending the internal rename.
 - **Providers** — cloud APIs or local Ollama/LM Studio; when a local model and local speech are chosen, nothing leaves the PC.
 - **Data** — settings in `%APPDATA%\Heffy`, history/logs/updates in `%LOCALAPPDATA%\Heffy`, brain data and models in `%USERPROFILE%\.heffy`.

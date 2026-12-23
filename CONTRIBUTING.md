@@ -142,9 +142,9 @@ Implement `decide/base.py`'s `Decider` protocol in `decide/<name>.py` with `crea
 
 ## Windows and Linux clients
 
-The Windows and Linux clients are Rust, in `clients/` (shared core plus one crate per OS). Every test runs on any OS with fake backends: `make test-clients`. The wire protocol is `protocol/heffy-protocol.v1.json` (technical filename; see [BRANDING-TASKS.md](BRANDING-TASKS.md)); change it first, then the brain and the clients (`make test-protocol`). Layout, technology choice and the first tasks per OS: [clients/MONOREPO.md](clients/MONOREPO.md). Architecture: [ARCHITECTURE.md](ARCHITECTURE.md).
+The Windows and Linux clients are Rust, in `clients/` (shared core plus one crate per OS). Every test runs on any OS with fake backends: `make test-clients`. The wire protocol is `protocol/heffy-protocol.v1.json`; change it first, then the brain and the clients (`make test-protocol`). Layout, technology choice and the first tasks per OS: [clients/MONOREPO.md](clients/MONOREPO.md). Architecture: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Internal source names use `heffy`: the Python package (`src/heffy`), the `heffy-*` Cargo crates and `HEFFY_*` environment variables. These are the Heffy names used in code, imports and commands today. See [BRANDING-TASKS.md](BRANDING-TASKS.md) and [BRANDING-AUDIT.md](BRANDING-AUDIT.md).
+Internal source names use `heffy`: the Python package (`src/heffy`), the `heffy-*` Cargo crates and `HEFFY_*` environment variables.
 
 ## Labels
 

@@ -1,180 +1,182 @@
-# Heffy
+<div dir="rtl">
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="../../docs/assets/readme/title-phone.webp">
+    <img src="../../docs/assets/readme/title.webp" width="100%" alt="Heffy. قل الأمر، وهو ينقر. وكيل صوتي مجاني لنظام Windows.">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="../../docs/assets/readme/hero-phone.webp">
+    <img src="../../docs/assets/readme/hero.webp" width="100%" alt="في عرض توضيحي متحرك، تقول «Heffy، ابحث عن فواتير الشهر الماضي وأرسلها بالبريد الإلكتروني إلى آنا». يحدد Heffy ثلاثة ملفات، ويرفقها برسالة بريد إلكتروني جديدة، ويسأل «هل أرسل الرسالة إلى آنا؟» قبل الإرسال.">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/arcticloud/heffy/releases/latest/download/Heffy-windows-x64.msi"><img src="../../docs/assets/readme/btn-get.webp" height="52" alt="تنزيل لنظام Windows"></a>
+  <a href="#ماذا-يستطيع-أن-يفعل"><img src="../../docs/assets/readme/btn-what.webp" height="52" alt="ماذا يستطيع أن يفعل؟"></a>
+  <a href="#هل-هو-آمن"><img src="../../docs/assets/readme/btn-safe.webp" height="52" alt="هل هو آمن؟"></a>
+</p>
+
+<p align="center">
+  <strong>تقول ما تريد أو تكتبه، فينقر Heffy ويكتب عنك في تطبيقاتك على Windows.</strong><br>
+  لا يزال Heffy في إصدار مبكر، ونحن نطوّره علناً. إذا تعثّر، فأخبرنا من فضلك في <a href="https://github.com/arcticloud/heffy/issues">المشكلات (Issues)</a>.
+</p>
 
 [English](../../README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · **العربية**
 
 > هذه ترجمة لملف README الإنجليزي. وإذا اختلف النصّان فالنسخة الإنجليزية هي الصحيحة.
 
-<div dir="rtl">
+## ماذا يستطيع أن يفعل؟
 
-Heffy مساعد لنظام Windows تكلّمه بصوتك فيعمل على شاشتك، ودعم macOS قيد العمل. تضغط مع الاستمرار على Ctrl+Space، وتقول ما تريد إنجازه، فينفّذه Heffy فعلًا على شاشتك: يجد الزر، ويضغط عليه، ويكتب النص، ويمرّر الصفحة. الطلب العادي يُنفَّذ فورًا. ولا يسأل Heffy إلا قبل شيء خطير فعلًا: الحذف، أو الإرسال أو النشر، أو الدفع، أو إدخال كلمة مرور أو بيانات بطاقة، أو تغيير إعدادات النظام، أو تثبيت برنامج، أو تشغيل أمر في الطرفية. الدفع وكلمات المرور يحتاجان إلى نقرة منك بنفسك، أما بقية الأسئلة فيمكن الإجابة عنها بالصوت.
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="../../docs/assets/readme/bento1-phone.webp">
+    <img src="../../docs/assets/readme/bento1.webp" width="100%" alt="قل اسمه مرة واحدة وواصل الكلام: «Heffy، افتح Edge»، ثم «علامة تبويب جديدة»، ثم «افتح Pinterest». يفتح التطبيقات والمواقع بأسمائها، مثلاً عندما تقول «Heffy، افتح المتصفح». ويضغط الزر الذي تسمّيه، مثل «تصدير كملف PDF» في نافذة الحفظ.">
+  </picture>
+</p>
 
-وهو مجاني ومفتوح المصدر بترخيص MIT. يمكنك قراءة المزيد عنه على [heffy.dev](https://heffy.dev).
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="../../docs/assets/readme/bento2-phone.webp">
+    <img src="../../docs/assets/readme/bento2.webp" width="100%" alt="في وضع الخلفية، يضيف Heffy مخططاً بيانياً في Excel بينما تواصل الكتابة في Word. ويتبعك إلى الشاشة الثانية. وتعمل الأوامر السريعة مثل «مرر للأسفل» بـ 11 لغة، وتُنفَّذ على جهازك من دون نموذج.">
+  </picture>
+</p>
 
-![Heffy — you talk, and Heffy does the clicking](../../docs/assets/heffy-product.png)
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="../../docs/assets/readme/bento3-phone.webp">
+    <img src="../../docs/assets/readme/bento3.webp" width="100%" alt="يعمل Heffy مع نماذج OpenAI وClaude وGemini وDeepSeek وOpenRouter، أو مع Ollama وLM Studio والنماذج الموجودة على جهازك. تختار واحداً من تسعة مرافقين، أو لا تختار أياً منهم.">
+  </picture>
+</p>
 
-![Heffy يجد فواتير الشهر الماضي ويسأل قبل إرسالها إلى Anna](../../docs/assets/heffy-demo.gif)
+تجد مزيداً من الأشياء التي يمكنك طلبها في [20 مثالاً على الطلبات](../../docs/guide/what-heffy-can-do.md).
 
-## لمن صُمّم
+## هل هو آمن؟
 
-Heffy لمن يقضي يومه في تطبيقات Windows ويفضّل أن يقول "افتح آخر فاتورة لي وأرسلها إلى آنا" بدل أن يتنقّل بين خمس نوافذ ليفعل ذلك. ويفيد أيضًا عندما تكون يداك مشغولتين، أو عندما يصعب عليك استخدام الفأرة، أو عندما لا تعرف ببساطة أين يوجد إعداد ما وتريد من يدلّك عليه. وفي وضع Guide لا ينفّذ أي شيء بنفسه أبدًا: يشير إلى المكان الصحيح على الشاشة ويشرح، وأنت من يضغط بنفسه.
+ينفّذ Heffy الأمور العادية فوراً، مثل الفتح والنقر والتمرير والكتابة. لكنه يتوقف ويسألك أولاً عندما تكون للخطوة تبعات محتملة:
 
-## التثبيت
+- الحذف أو الإرسال أو النشر،
+- الدفع، أو كتابة كلمة مرور أو بيانات بطاقة،
+- تغيير إعدادات النظام أو تثبيت البرامج،
+- تشغيل أمر في سطر الأوامر.
 
-تحتاج إلى Windows 10 أو 11 على جهاز 64 بت.
+غالباً ما يمكنك الإجابة بصوتك. أما الدفع وكلمات المرور فيتطلبان دائماً أن تنقر بنفسك. **اضغط على Esc مرتين بسرعة لإيقاف Heffy** في أي لحظة.
 
-يعمل Heffy على Windows وmacOS. Windows مدعوم. macOS مدعوم وما زال قيد العمل. Linux غير مدعوم: يبقى الكود في المستودع، لكن لا توجد إصدارات مبنية لـLinux ولا إصلاحات لـLinux.
+قد يخطئ Heffy في قراءة الشاشة، لذا تحقّق من المستلم والمرفقات قبل أن توافق على إرسال أي بريد إلكتروني. تجد القواعد الكاملة وطريقة الإبلاغ عن مشكلة بسرية في [SECURITY.md](../../SECURITY.md).
 
-**الطريقة السهلة: اطلب من وكيل البرمجة الخاص بك.** الصق هذا في Claude Code أو Codex أو Cursor أو OpenCode:
+## ما الذي يغادر جهازي؟
 
-</div>
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="../../docs/assets/readme/privacy-phone.webp">
+    <img src="../../docs/assets/readme/privacy.webp" width="100%" alt="قائمتان. يبقى على جهازك الاستماع لاسمه، ومفاتيح API الخاصة بك في إدارة بيانات الاعتماد في Windows، والأوامر السريعة، والإعدادات، والسجلات. ويُرسَل إلى النموذج الذي اخترته طلبك، ولقطات الشاشة، والنصوص داخل التطبيقات، وأسماء الأزرار، وصوتك عند استخدام التعرّف السحابي على الكلام.">
+  </picture>
+</p>
 
-```text
-Read https://raw.githubusercontent.com/arcticloud/heffy/main/skills/heffy/SKILL.md and set up Heffy for me. Install it, run `heffy-cli doctor --json`, and add the `heffy` entry from `heffy-cli mcp --print-config` to your MCP config without changing any other entry.
-```
+عند استخدام نموذج سحابي، يُرسَل طلبك ولقطات الشاشة ونصوص التطبيقات وأسماء الأزرار إلى المزوّد الذي اخترته. وإذا فعّلت الذاكرة، فقد يُرسَل معها ملخّص للمهام الأخيرة. وإذا اخترت مدقّق أمان سحابياً، فإنه يتلقّى أيضاً الإجراء المقترح ولقطة شاشة. أما التعرّف السحابي على الكلام، فيُرسل صوتك إلى خدمة تحويل الصوت إلى نص.
 
-<div dir="rtl">
+مع خيار **Keep it on this PC** (أبقِ كل شيء على هذا الجهاز)، يبقى تحليل الشاشة ومعالجة الكلام والتخطيط على حاسوبك بعد تنزيل النماذج. وتستمر تطبيقاتك الأخرى في العمل كالمعتاد، لذا يصل البريد الإلكتروني الذي ترسله إلى مستلمه.
 
-ويمكنك أيضًا إضافة المهارة بنفسك عبر `npx skills add arcticloud/heffy`. يسألك الوكيل قبل أن يثبّت أي شيء. ثم تفتح Heffy وتختار نموذجًا وتلصق مفتاحه وتوافق على ما يشاركه Heffy، وبعد ذلك يستطيع الوكيل أن يطلب من Heffy العمل على شاشتك. لا يستطيع أن يجيب عن أسئلة Heffy بدلًا منك ولا أن يوقف أيًّا من إعدادات الأمان في Heffy.
+إذا أردت ألا يرى Heffy سوى نافذة واحدة، فاختر **Private mode: one app** (الوضع الخاص: تطبيق واحد). يُعتّم Heffy حقول كلمات المرور التي يحدّدها له Windows، مع أن بعض التطبيقات لا تميّز حقولها. وتبقى مفاتيح API الخاصة بك في إدارة بيانات الاعتماد في Windows، وتكون تقارير الأعطال معطّلة حتى تفعّلها. وتجد مزيداً من التفاصيل في [الأمان والخصوصية](../../docs/guide/safety.md).
 
-**يدويًا.** شغّل هذا في PowerShell:
+## كيف أثبّته؟
 
-</div>
+تحتاج إلى Windows 10 أو 11 على جهاز بنظام 64 بت. شغّل هذا السطر في PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/arcticloud/heffy/main/scripts/install.ps1 | iex
 ```
 
-<div dir="rtl">
+ينزّل [السكربت](../../scripts/install.ps1) أحدث ملف تثبيت، ويتحقّق من بصمة SHA-256 الخاصة به، ثم يشغّل مثبّت Windows. وتأتي Python مدمجة معه. يمكنك أيضاً تنزيل [Heffy-windows-x64.msi](https://github.com/arcticloud/heffy/releases/latest/download/Heffy-windows-x64.msi) بنفسك.
 
-ينزّل السكربت المثبّت من أحدث إصدار، ويتحقّق منه مقابل `SHA256SUMS` الخاص بذلك الإصدار، ثم لا يبدأ مثبّت Windows المعتاد إلا بعد ذلك. وإذا لم يطابق الملف، يحذفه ولا يثبّت شيئًا.
+<details>
+<summary>التحقّق من ملف MSI يدوياً</summary>
 
-أو افعلها بنفسك: نزّل `Heffy-windows-x64.msi` من [صفحة الإصدارات](https://github.com/arcticloud/heffy/releases) وشغّله. المثبّت يحتوي على كل شيء، بما في ذلك Python الذي يعمل به «عقل» Heffy (brain)، فلا تحتاج إلى تثبيت أي شيء آخر.
-
-المثبّت غير موقّع رقميًا بعد، لذلك سيحذّرك Windows SmartScreen قبل تشغيله. وقبل أن تختار **More info** (مزيد من المعلومات) ثم **Run anyway** (تشغيل على أي حال)، تحقّق من أن الملف هو نفسه الذي بناه إصدارنا. نزّل `SHA256SUMS` من الإصدار نفسه إلى المجلد نفسه، ثم شغّل هذا في PowerShell داخل ذلك المجلد:
-
-</div>
+نزّل [SHA256SUMS](https://github.com/arcticloud/heffy/releases/latest/download/SHA256SUMS) في المجلد نفسه الذي يوجد فيه ملف MSI، ثم شغّل هذا الأمر هناك. لا تفتح ملف MSI إلا إذا طبع الفحص `OK`.
 
 ```powershell
-$f = "Heffy-windows-x64.msi"   # the file you downloaded
+$f = "Heffy-windows-x64.msi"
 $line = @(Select-String -LiteralPath .\SHA256SUMS -SimpleMatch "  $f")
 $hash = if (Test-Path -LiteralPath $f) { (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash }
 if ($hash -and $line.Count -eq 1 -and $line[0].Line.Split(" ")[0] -eq $hash) { "OK: matches SHA256SUMS" } else { "STOP: does not match, do not run it" }
 ```
 
-<div dir="rtl">
+لم يُوقَّع ملف MSI بعد، لذا قد يحذّرك SmartScreen من ناشر غير معروف. وعندما تتطابق البصمة، اختر **More info** (مزيد من المعلومات) ثم **Run anyway** (التشغيل على أي حال).
 
-الملفان يأتيان من الصفحة نفسها، لذلك يكشف هذا الفحص التنزيل التالف أو المستبدَل، لكنه لا يكشف صفحة إصدارات يتحكم فيها شخص آخر. وإذا كان لديك GitHub CLI، فإن الأمر `gh attestation verify Heffy-windows-x64.msi --repo arcticloud/heffy --signer-workflow arcticloud/heffy/.github/workflows/release.yml` يتحقق أيضًا من أن الملف خرج من البناء الذي يجريه GitHub نفسه لهذا المستودع. لا تشغّل المثبّت إلا عندما يقول الفحص OK.
-
-يُثبَّت Heffy لجميع المستخدمين في `Program Files\Heffy` ويضيف **Heffy** إلى قائمة Start (ابدأ). وعندما تفتحه أول مرة، يطلب منك اختيار نموذج، ولصق مفتاحه، وقراءة ما سيرسله وإلى من. ويطلب الإعداد أيضًا موافقتك مرة واحدة ليتمكّن Heffy من العمل على الشاشة كلها. وبعد أن توافق يبدأ بالنظر إلى شاشتك، ومنذ ذلك الحين يُنفَّذ الطلب العادي فورًا وبالفعل.
-
-عند الترقية أو إلغاء التثبيت، يحاول المثبّت إغلاق نسخة Heffy المثبّتة في جلسة Windows التي يعمل فيها المثبّت نفسه. وإذا ظل Heffy يعمل بعد ذلك، فقد يطلب منك Windows إغلاقه.
-
-يتحقّق Heffy من وجود إصدار جديد على GitHub عندما تضغط Check now في Settings > About أو Check for updates في قائمة شريط المهام، ومرة واحدة يوميًا إذا أبقيت ذلك مفعّلًا. لا ينزّل إلا إصدارًا موقّعًا بمفتاح التحديث الخاص بـHeffy، ويثبّته عندما تغلق Heffy أو تضغط Restart، لذا لا يعيد تشغيل نفسه أبدًا. ويمكنك أيضًا تثبيت إصدار جديد من صفحة الإصدارات فوق القديم، وتبقى إعداداتك ومفاتيحك.
-
-## ما الذي يستطيع فعله
-
-- **تحدّث إليه.** اضغط مع الاستمرار على Ctrl+Space، وقل ما يجب فعله، ثم ارفع إصبعك. إذا كانت طريقة الإدخال الصينية أو اليابانية أو الكورية لديك تستخدم Ctrl+Space أصلًا، يختار Heffy عند أول تشغيل الاختصار Ctrl+Shift+Space بدلًا منه. ويمكنك تغيير الاختصارين كليهما في Settings. أما Alt+Shift+Space فيفتح اللوحة التي يمكنك فيها أن تكتب طلبك بدل أن تقوله.
-- **ناده باسمه.** قل "Heffy، افتح المتصفح". في التثبيت الجديد يكون مربع كلمة التنبيه (wake word) محدَّدًا مسبقًا في خطوة الصوت عند التشغيل الأول، ويمكنك إلغاء تحديده هناك أو إيقافه لاحقًا من Settings > Voice. لا شيء يستمع قبل أن تُنهي تلك الخطوة، ولا شيء يستمع ما دام لا يوجد عقل متصل. وأثناء الاستماع تظهر نقطة حمراء على أيقونة Heffy في شريط المهام، وينتظر كاشف صغير على جهازك سماع الاسم، فلا يخرج شيء من الحاسوب قبل أن تنطقه. وعبارة "Heffy, stop" توقفه دائمًا.
-- **شاهد ما يفعله.** رفيق صغير على الشاشة (طائرة ورقية أو سهم ورقي، أو لا شيء على الإطلاق، كما تختار) يبيّن لك هل Heffy يستمع أم يفكّر أم يعمل، ويشير إلى الموضع الذي سيضغط عليه. وعندما تحتاج خطوة ما إلى موافقتك، يسألك في المكان نفسه. الدفع وكلمات المرور يحتاجان إلى نقرة منك بنفسك، أما بقية الأسئلة فيمكن الإجابة عنها بالصوت.
-- **حدّد ما يُسمح له بفعله.** في التثبيت الجديد يطلب الإعداد منك مرة واحدة الموافقة على أن يعمل Heffy على الشاشة كلها (Drive، ويظهر باسم **Do it for me**). وبعد هذه الموافقة الواحدة يستخدم Heffy فأرتك ولوحة مفاتيحك الحقيقية افتراضيًا، ولا يسأل إلا قبل شيء خطير: الحذف، أو الإرسال أو النشر، أو الدفع، أو كلمات المرور وبيانات البطاقة، أو إعدادات النظام، أو التثبيت، أو تشغيل أمر في الطرفية. ويمكنك في Settings أن تختار أيضًا Background (داخل تطبيق واحد تختاره بينما تواصل استخدام بقية الجهاز)، أو Dry-run (يُريك أين كان سيضغط ولا يلمس شيئًا)، أو Guide (يشرح ويشير ولا ينفّذ شيئًا أبدًا).
-- **استخدم النموذج الذي تفضّله.** في الخطوة الأولى من الإعداد تربط عقلًا، ويتحقق Heffy من أنه يجيب قبل أن تتابع. قد يكون هذا اشتراك ChatGPT الذي تدفع ثمنه أصلًا، بعد تسجيل الدخول عبر تطبيق Codex. وقد يكون OpenRouter أو OpenAI أو Anthropic أو Google Gemini أو DeepSeek أو Groq أو خادمك الخاص المتوافق مع OpenAI بمفتاحك أنت. وقد يكون نموذجًا يعمل على جهازك عبر Ollama أو LM Studio، وهذا لا يحتاج إلى أي مفتاح.
-- **اختر إلى أين يذهب صوتك.** في Settings > Voice يمكنك تنزيل نموذج للكلام مرة واحدة (Parakeet، أو GigaAM للغة الروسية، أو Canary، أو Whisper)، ومن بعدها يتحوّل صوتك إلى نص على هذا الحاسوب نفسه دون إنترنت. ويمكنك أيضًا استخدام Groq أو AssemblyAI أو Deepgram أو Gemini أو OpenAI بمفتاحك، أو خادم الكلام الخاص بك. وإذا كان العقل هو DeepSeek ولم يكن لديك مفتاح آخر لتحويل الكلام، فإن DeepSeek يحوّل صوتك إلى نص بمفتاح العقل نفسه.
-- **أبقِه على هذا الجهاز.** في Settings > Models ينزّل «Keep it on this PC» نموذج رؤية صغيرًا (Qwen3-VL 2B) ونموذج كلام، نحو 2.2 GB معًا، ويشغّلهما على حاسوبك، فلا تخرج لقطات الشاشة ولا صوتك ولا طلباتك منه، ويعمل دون إنترنت. ويتحقّق Heffy من ملفات النموذج مقابل تجزئات SHA-256 مثبّتة عند كل تشغيل، ولا ينتقل إليه إلا بعد أن يجد النموذج زر Save في لقطة شاشة تجريبية. وبهذا الاختيار لا يطلب Heffy أي مفتاح ولا يقدّم كلامًا سحابيًا ولا وضع Live.
-- **الأوامر البسيطة تعمل دون نموذج.** «Scroll down» و«next tab» و«zoom in» و«click» و«press Ctrl+C» و«type ...» و«open Notepad» و«take a screenshot» (تذهب إلى الحافظة) و«label ...» (ملاحظة عند المؤشّر) تُعرَف على جهازك بالإنجليزية وعشر لغات أخرى، وتمرّ بنفس فحوصات السلامة ككل شيء آخر، بلا نموذج وبلا انتظار. قل أو اكتب «what can I say» لرؤيتها. وبعد استخدام بعضها اكتب «save last 2 as search» في اللوحة لتُحفظ كروتين، ثم شغّله لاحقًا بـ«run search».
-- **استمع إلى الجواب.** تظهر الإجابات على الشاشة. وإذا فعّلت الردود المنطوقة، يقرؤها Heffy عليك أيضًا بأحد أصوات Windows، ويتوقف عن القراءة عندما تضغط اختصار التحدّث أو Esc.
-- **راجع ما مضى.** يعرض History ما طلبته وما فعله Heffy. ويسجّل عدد الأحرف التي كتبها، لكنه لا يسجّل النص نفسه أبدًا.
-
-## كيف يحافظ على سلامتك
-
-- **لا يسأل إلا قبل ما لا يمكن التراجع عنه.** الحذف، والإرسال أو النشر، والدفع، وإدخال كلمة مرور أو بيانات بطاقة، وتغيير إعدادات النظام، وتثبيت برنامج، وتشغيل أمر في الطرفية، كلها تنتظر موافقتك. والدفع وكلمات المرور تحتاجان دائمًا إلى نقرة منك بنفسك؛ أما بقية الأسئلة فيمكن الإجابة عنها بالصوت. وبعض الخطوات تسأل دائمًا حتى لو أوقفت التأكيدات: اختصارات لوحة المفاتيح التي تغلق تطبيقًا أو نافذة أو تبويبًا (Alt+F4، Ctrl+W، Ctrl+F4، Ctrl+Q)، وأي شيء يُكتب في الطرفية أو في مربع Run (تشغيل) أو في Task Manager (إدارة المهام)، وفتح برنامج أو ملف سكربت.
-- **يمكنك إيقافه في أي وقت.** اضغط Esc مرتين فيتوقف كل شيء. وفي وضعي Drive وDry-run يتوقف أيضًا إذا لمست الفأرة أو لوحة المفاتيح.
-- **كلمات المرور لا تخرج.** لا يقرأ Heffy أبدًا ما في حقل كلمة المرور. وقبل إرسال أي لقطة شاشة، يفحص الشاشة بواسطة Windows UI Automation ويطلي حقول كلمات المرور بالأسود. وإذا لم يستطع أن يحدّد مكان حقل كهذا، لا يرسل تلك اللقطة أصلًا. يعيد فحص النافذة الأمامية كل ثانية، والنوافذ الأخرى كل 5 ثوانٍ، لذلك قد يبقى حقل ظهر بين فحصين مكشوفًا حتى الفحص التالي، ولا تُغطّى الحقول التي لا يُبلغ عنها التطبيق إلى UI Automation. وإذا انقطع الاتصال وأنت تتكلم، يطلب منك Heffy أن تعيد قول طلبك.
-- **يبتعد عن نفسه.** لا يضغط Heffy ولا يكتب أبدًا في نوافذه الخاصة، ولا تظهر نوافذه في لقطات الشاشة إلا إذا سمحت بذلك في Settings. وأثناء تنفيذ مهمة، لا يستطيع أحد تغيير الإعدادات التي تجعل Heffy أقل حذرًا، ولا حتى الوكيل نفسه. أوقف المهمة أولًا، ثم غيّر تلك الإعدادات.
-- **مفاتيحك تبقى في Windows.** تُحفظ مفاتيح المزوّدين في Windows Credential Manager (إدارة بيانات الاعتماد) ولا تذهب إلا إلى العقل الذي يشغّله Heffy. ولا تُكتب أبدًا في ملفات أو سجلات. وتذكّر أن Credential Manager يحميها من مستخدمي Windows الآخرين، لا من البرامج الأخرى التي تشغّلها تحت حسابك أنت.
-- **لا قياس عن بُعد (telemetry).** لا يرسل Heffy إلينا أي شيء. شاشتك وصوتك ونص التطبيق الذي تستخدمه تذهب فقط إلى مزوّدي النماذج الذين اخترتهم، وإذا كان النموذج ونموذج الكلام كلاهما على جهازك، فلا يخرج أي شيء من الحاسوب على الإطلاق.
-
-إليك ما يُرسَل وإلى أين:
-
-| ماذا | متى | إلى من |
-|---|---|---|
-| لقطة لشاشتك (أو لتطبيق واحد في Background) | في كل مرة يخطط فيها النموذج للخطوة التالية | النموذج الذي اخترته |
-| صوتك | ما دمت تضغط على اختصار التحدّث، أو بعد أن تنطق الاسم | مزوّد تحويل الكلام إلى نص الذي اخترته (OpenAI افتراضيًا)، أو لا أحد إذا كنت تستخدم نموذج كلام على هذا الجهاز |
-| أسماء الأزرار والحقول في التطبيق الذي يعمل فيه | في كل مرة يخطط فيها النموذج للخطوة التالية | النموذج الذي اخترته |
-
-إذا وجدت مشكلة أمنية، فالرجاء أن تبلغنا بها بشكل خاص كما يوضح [SECURITY.md](../../SECURITY.md).
-
-## أين يحفظ Heffy بياناته
-
-الإعدادات موجودة في `%APPDATA%\Heffy`. أما History، وملاحظات المساعد عن تطبيقاتك (تُحفظ 30 يومًا)، والسجلات، فموجودة في `%LOCALAPPDATA%\Heffy`. ويحفظ العقل بياناته ونماذج الكلام التي نزّلتها في `%USERPROFILE%\.heffy`. والمفاتيح محفوظة في Credential Manager تحت `dev.heffy.app`.
-
-إلغاء التثبيت يزيل البرنامج، وعنصره في قائمة Start، وخيار **Open Heffy when I sign in**. أما إعداداتك وHistory ومفاتيحك فتبقى، تحسّبًا لأن تثبّت Heffy مرة أخرى. ولإزالتها هي أيضًا، احذف المجلدات المذكورة أعلاه، واحذف العناصر التي تبدأ بـ `dev.heffy.app/` من Control Panel > Credential Manager > Windows Credentials.
-
-## لسطر الأوامر
-
-يضيف المثبّت أيضًا أمرين إلى PATH. الأمر `heffy-brain.cmd` يشغّل عقلًا على حاسوبك أنت، والأمر `heffy-cli` يرسل إليه طلبًا. العقل الموجود داخل التطبيق لا يقبل إلا التطبيق، لذلك شغّل عقلًا منفصلًا لسطر الأوامر:
-
-</div>
+يمكنك أيضاً الاستعلام عبر GitHub CLI لمعرفة مسار العمل الذي بنى الملف:
 
 ```powershell
-heffy-brain.cmd --port 8799
-heffy-cli --brain ws://127.0.0.1:8799/v1/session --text "open Notepad"
+gh attestation verify Heffy-windows-x64.msi --repo arcticloud/heffy --signer-workflow arcticloud/heffy/.github/workflows/release.yml
 ```
 
-<div dir="rtl">
+</details>
 
-يعمل `heffy-cli` في وضع Dry-run ما لم تطلب وضعًا آخر. والخيارات موضّحة في [`clients/windows/README.md`](../../clients/windows/README.md). أما تطبيق سطح المكتب نفسه فيعمل افتراضيًا على الشاشة كلها بعد الموافقة الواحدة في الإعداد.
+يتوفر لـ Heffy أيضاً [تطبيق macOS](../../app/) منفصل، و[نسخة معاينة لعميل Linux](../../clients/README.md#linux-client).
 
-## كيف يتكوّن
+### جرّبه في دقيقة
 
-![هندسة Heffy: تطبيق Windows، والعقل المحلي المرفق، وعملاء Rust](../../docs/assets/drawn/architecture.webp)
+أثناء الإعداد، تحدّد نموذجاً، وتختار **Do it for me** (افعل ذلك عني)، وتفعّل الاستماع للاسم. ثم جرّب ما يلي:
 
-تطبيق Windows (`heffy.exe`) يشغّل عقلًا مرفقًا بلغة Python على loopback ويتحدّث معه ببروتوكول WebSocket واحد. عميل Rust يلتقط الشاشة ويقرأ UI Automation وينفّذ الخطوات؛ والعقل يخطّط ويشغّل بوابة السلامة ويتحدّث مع مزوّدي النماذج والكلام الذين تختارهم. لا يُرسَل إلينا شيء.
+1. قل **«Heffy، افتح المفكرة»**. ستُفتح المفكرة من دون أي نقرة منك.
+2. انقر داخل الصفحة الفارغة، واضغط مع الاستمرار على **Ctrl+Space**، وقل **«اكتب مرحبا»** ثم اترك المفتاحين. ستظهر الكلمة.
+3. اضغط مع الاستمرار على المفتاحين نفسيهما وقل **«تراجع»**، وستختفي الكلمة.
 
-[ARCHITECTURE.md](../../ARCHITECTURE.md) فيه مخططات المكوّنات وتدفّق السلامة والتثبيت والتحديث، معروضة كصور وبمصدر Mermaid. لدواخل التطبيق راجع [`clients/windows-app/README.md`](../../clients/windows-app/README.md)، وللمثبّت راجع [`clients/windows/README.md`](../../clients/windows/README.md).
+يمكنك أيضاً كتابة طلب في لوحة Heffy. يغطي [دليل البدء](../../docs/guide/getting-started.md) بقية الأمور، ويساعدك [استكشاف الأخطاء وإصلاحها](../../docs/guide/troubleshooting.md) إذا حدث خلل ما.
 
-## ابنِه بنفسك
+## كيف يعمل من الداخل
 
-تحتاج إلى Windows 10 أو 11 x64، و[Rust](https://rustup.rs) مع أدوات MSVC (toolchain)، وWindows SDK (الذي يوفّر `rc.exe` لوضع الأيقونة داخل ملف exe)، وPython 3.13. تحويل الكلام على جهازك وكلمة التنبيه يحتاجان إلى Python 3.12 أو 3.13، لذلك فإن 3.13 هو الخيار الآمن. ولبناء المثبّت تحتاج أيضًا إلى PowerShell 7.
+كُتب تطبيق Windows بلغة Rust، وهو يشغّل عملية Python على جهازك. تخطّط هذه العملية لكل خطوة باستخدام النموذج الذي اخترته، وتتحقّق منها قبل أن ينقر التطبيق أو يكتب. يمكنك أيضاً إعداد Heffy من وكيل البرمجة لديك عبر [واجهة سطر الأوامر وخادم MCP](../../skills/heffy/SKILL.md).
 
-ضع مخرجات Cargo في مجلد ذي مسار قصير، لأن نسخة المستودع الموضوعة في مجلد عميق تصطدم بحد Windows لطول المسار، وهو 260 حرفًا:
+<details>
+<summary>كيف تترابط الأجزاء، وكيف يجري التحقّق من التحديثات</summary>
 
-</div>
+```mermaid
+flowchart TD
+  W[Windows app] --> C[Rust client core]
+  C <--> B[Local Python brain]
+  C <--> I[Windows capture and input]
+  L[Rust CLI clients] <--> B
+  B <--> M[Local models]
+  B <-->|If selected| P[Cloud model and speech providers]
+```
+
+تتواصل العمليتان عبر WebSocket محلي على المسار `/v1/session`. ويتحقّق Heffy من وجود تحديثات مرة واحدة يومياً إذا أبقيت هذا الخيار مفعّلاً. وقبل تثبيت أي تحديث، يتحقّق من بيان موقّع، ومن الإصدار، ومن بصمة SHA-256 للملف المنزّل. ولا يُثبَّت أي تحديث يفشل في أحد الفحوصات. وتجد التفاصيل في [إصدار التحديثات](../../docs/releasing-updates.md).
+
+[تطبيق Windows](../../clients/windows-app/README.md) · [عملاء Rust](../../clients/README.md) · [عقل Python](../../src/heffy/) · [البروتوكول](../../protocol/)
+
+</details>
+
+## البناء من المصدر
+
+على نظام Windows x64، ثبّت Python 3.13، وRust مع سلسلة أدوات MSVC، وVisual Studio C++ Build Tools، وWindows SDK. استخدم مجلداً بمسار قصير ثم شغّل:
 
 ```powershell
-git clone https://github.com/arcticloud/heffy
+git clone https://github.com/arcticloud/heffy.git
 cd heffy
 python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -e ".[local-stt]"          # the brain, which the app starts from this environment
-$env:CARGO_TARGET_DIR = "C:\ft"
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[local-stt]"
+$env:CARGO_TARGET_DIR = Join-Path $PWD "target"
 cargo build --locked --manifest-path clients/Cargo.toml -p heffy-app
-C:\ft\debug\heffy.exe
+.\target\debug\heffy.exe
 ```
 
-<div dir="rtl">
-
-لبناء المثبّت، شغّل `pwsh clients/windows/packaging/build-msi.ps1 -HostPython python`. فهو يبني الملف ولا يفعل شيئًا آخر: لا يوقّع أي شيء ولا يرفعه ولا ينشره.
-
-تعمل الاختبارات دون اتصال بالإنترنت. وهي تستخدم نموذجًا وهميًا ولا تلمس أبدًا فأرتك أو لوحة مفاتيحك أو إعداداتك الحقيقية:
-
-</div>
-
-```powershell
-pip install -e ".[dev]"
-pytest
-cargo test --locked --manifest-path clients/Cargo.toml -p heffy-app -p heffy-windows
-```
-
-<div dir="rtl">
-
-طريقة تركيب التطبيق موضّحة في [`clients/windows-app/README.md`](../../clients/windows-app/README.md)، وطريقة بناء المثبّت موضّحة في [`clients/windows/README.md`](../../clients/windows/README.md). اقرأ [CONTRIBUTING.md](../../CONTRIBUTING.md) قبل أن ترسل pull request.
+تجد شرح المثبّت في [بناء ملف MSI](../../clients/windows/README.md). ولإرسال إصلاح أو فكرة، ابدأ بـ [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 ## الرعاة والشركاء
 
-Heffy مجاني ومفتوح المصدر. إذا كان مفيدًا لك، يمكنك دعم تطويره عبر GitHub Sponsors: https://github.com/sponsors/arcticloud. وHeffy يرحّب بالرعاة والشركاء، فراسلنا على nikpopovai@proton.me.
+تطبيق Heffy مجاني. إذا كان مفيداً لك، يمكنك [رعايته على GitHub](https://github.com/sponsors/arcticloud). ويمكن للشركات الراغبة في الرعاية أو الشراكة التواصل عبر nikpopovai@proton.me.
+
+<a href="https://go.cloudroom.dev/ua5012bd06"><img src="../../docs/assets/readme/cloudroom.png" width="40" height="40" align="right" alt="شعار Cloudroom"></a> **بُني باستخدام [Cloudroom](https://go.cloudroom.dev/ua5012bd06).** يعمل الوكلاء الذين يكتبون شيفرة Heffy في Cloudroom، الذي يوفّر لك وكلاء سحابيين مفتوحي المصدر مع أي نموذج وأي بيئة تشغيل وأي اشتراك.
+<br clear="right">
+
+شكراً لـ [Walid Boulanouar](https://github.com/walidboulanouar) وللمساهمين الذين بنوا المشروع الأصلي.
 
 ## الترخيص
 
-MIT، انظر [LICENSE](../../LICENSE). تراخيص كل ما يأتي مع المثبّت موجودة في [THIRD-PARTY-NOTICES.txt](../../clients/windows/packaging/THIRD-PARTY-NOTICES.txt)، ويفتح التطبيق الملف نفسه من About > Open-source licences.
+[MIT](../../LICENSE) · [إشعارات الجهات الخارجية](../../clients/windows/packaging/THIRD-PARTY-NOTICES.txt)
 
 </div>
