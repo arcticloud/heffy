@@ -49,6 +49,7 @@ pub const START_WAIT: Duration = Duration::from_secs(60);
 /// `brain.log` is moved to `brain.1.log` past this size.
 pub const LOG_ROTATE_BYTES: u64 = 5 * 1024 * 1024;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
 const KEEP_LINES: usize = 200;
 const KEEP_NOTES: usize = 50;
 /// Spoken-to-text on this computer when the user picked local voice but no model.
@@ -585,7 +586,9 @@ impl BrainHost {
                 Err(why) => return failed(why),
             }
         };
-        let (mut child, job) = match spawn_contained(&mut cmd, CREATE_NO_WINDOW) {
+        // The brain hears the person: its turn on a busy processor comes as early as the app's
+        // (`platform::raise_priority`), and Windows does not hand that class down by itself.
+        let (mut child, job) = match spawn_contained(&mut cmd, CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS) {
             Ok(c) => c,
             Err(e) => {
                 lock(&log).line(&format!("--- could not start: {e}"));
@@ -1138,7 +1141,7 @@ pub fn key_vendor(spec: &str) -> Option<String> {
         "openai-decisions" | "decisions" | "openai-responses" | "openai-realtime" | "realtime" => "openai",
         "jev" => "typesafe",
         "claude" => "anthropic",
-        "google" | "gemini-live" | "gemini-computer-use" => "gemini",
+        "google" | "gemini-live" | "gemini-duplex" | "gemini-computer-use" => "gemini",
         "qwen" | "qwen-omni" => "dashscope",
         other => other,
     };
@@ -1886,6 +1889,10 @@ mod tests {
             Some("gemini")
         );
         assert_eq!(key_vendor("gemini-live:gemini-4-live").as_deref(), Some("gemini"));
+        assert_eq!(
+            key_vendor("gemini-duplex:gemini-live-duplex-1").as_deref(),
+            Some("gemini")
+        );
         assert_eq!(key_vendor("claude:sonnet").as_deref(), Some("anthropic"));
         assert_eq!(key_vendor("structured:openai:gpt-5").as_deref(), Some("openai"));
         assert_eq!(key_vendor("jev:openrouter:x/y").as_deref(), Some("openrouter"));
@@ -1897,6 +1904,23 @@ mod tests {
             key_envs_for(&s),
             ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"]
         );
+    }
+
+    #[test]
+    fn a_duplex_live_model_hands_the_gemini_key_to_the_brain() {
+        // The planner is Anthropic, so Live is the only thing that needs Gemini.
+        let mut s = settings();
+        s.provider = "anthropic:claude-haiku-5-5".into();
+        s.decider = "local".into();
+        s.live_provider = "gemini-duplex:gemini-live-duplex-1".into();
+        assert!(key_envs_for(&s).contains(&"GEMINI_API_KEY"), "{:?}", key_envs_for(&s));
+        // The same Live spec on the older family keeps working.
+        s.live_provider = "gemini-live:gemini-live-1".into();
+        assert!(key_envs_for(&s).contains(&"GEMINI_API_KEY"));
+        // OpenAI Realtime still hands over the OpenAI key, not Gemini's.
+        s.live_provider = "openai-realtime:gpt-realtime".into();
+        s.stt = "off".into();
+        assert!(!key_envs_for(&s).contains(&"GEMINI_API_KEY"));
     }
 
     #[test]
@@ -2873,6 +2897,18 @@ sys.stdin.buffer.read()
         );
         assert!(reports >= 1);
         assert!(host.owner().is_some());
+        // Its turn on a busy processor comes before background work.
+        #[cfg(windows)]
+        {
+            use windows::Win32::Foundation::CloseHandle;
+            use windows::Win32::System::Threading::{GetPriorityClass, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+            // SAFETY: a handle of a running child, closed right after the read.
+            unsafe {
+                let brain = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, host.pid().unwrap()).unwrap();
+                assert_eq!(GetPriorityClass(brain), ABOVE_NORMAL_PRIORITY_CLASS);
+                CloseHandle(brain).unwrap();
+            }
+        }
         // The listener is ready before it reads any application messages.
         // Checking the established connection must not require session.create.
         let socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();

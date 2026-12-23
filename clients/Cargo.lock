@@ -561,7 +561,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "heffy-app"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "heffy-client-core",
  "heffy-protocol",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "heffy-client-core"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "getrandom",
  "heffy-protocol",
@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "heffy-gate"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "fancy-regex",
  "heffy-lines",
@@ -598,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "heffy-lines"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "heffy-pycompat",
  "serde_json",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "heffy-linux"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "heffy-client-core",
  "jpeg-encoder",
@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "heffy-protocol"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -627,14 +627,14 @@ dependencies = [
 
 [[package]]
 name = "heffy-pycompat"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "fancy-regex",
 ]
 
 [[package]]
 name = "heffy-windows"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "heffy-client-core",
  "serde_json",

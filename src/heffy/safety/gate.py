@@ -3423,6 +3423,7 @@ class SafetyGate:
         # not apply to it.
         self.origin = origin
         self.request = request
+        self.player_page: Callable[[], str | None] | None = None
         confirmations = confirmations or origin in ("wake", "follow_up")
         # The client's OS (session.create); None: the brain's own OS.
         self.platform = resolve_platform(platform)
@@ -3999,6 +4000,10 @@ class SafetyGate:
         return None
 
     def rule_check(self, cmd: Command, held: Iterable[str] = ()) -> Verdict | None:
+        if cmd.verb == "system":
+            if self.origin == "instant" and self.platform == "windows":
+                return Verdict("allow")
+            return Verdict("deny", "system commands are only for Heffy's own instant requests on Windows")
         if cmd.verb in TEXT_VERBS:
             text = cmd.args["text"]
             v = self.text_rules(text)
@@ -4055,8 +4060,20 @@ class SafetyGate:
             private = {"cmd" if self.platform == "macos" else "control", "shift", "p"}
             if keys == private and self._private_window_asked():
                 return False  # Firefox's private window, which the person asked for
+            if self._player_shortcut(cmd, held):
+                return False
             return not (keys <= SAFE_KEYS or keys in self.safe_combos)
         return True
+
+    def _player_shortcut(self, cmd: Command, held: Iterable[str]) -> bool:
+        if self.player_page is None or self.player_page() != "youtube" or self.held_keys(held):
+            return False
+        from ..instant_player import PLAYER_KEYS, PLAYER_SHIFT_KEYS
+
+        keys = set(cmd.args["keys"])
+        return (len(keys) == 1 and keys <= PLAYER_KEYS) or (
+            len(keys) == 2 and "shift" in keys and keys - {"shift"} <= PLAYER_SHIFT_KEYS
+        )
 
     def _private_window_asked(self) -> bool:
         from .. import instant_grammar  # imports modules that import the gate
@@ -4298,8 +4315,10 @@ class SafetyGate:
         followed it; read only to tell where keys go (evidence), so it can
         only add a confirmation."""
         v = self.rule_check(cmd, held)
-        if v is not None and v.action == "deny":
+        if cmd.verb == "system" or (v is not None and v.action == "deny"):
             return v
+        if self.player_page is not None and cmd.verb == "press" and not self._player_shortcut(cmd, held):
+            return Verdict("deny", "the YouTube player shortcut no longer has clear focus and unheld keys")
         runs = self.runs_rule(cmd, targets)
         if runs is not None:
             return Verdict("confirm", runs[1], terminal=runs[0], runs=runs[1])
@@ -4552,6 +4571,10 @@ class SafetyGate:
         # server runs this twice, and finalize reads them. The line is the
         # one of the place this line acts on (Lines.focus).
         self.lines.focus(self.spot_at(v))
+        if self.player_page is not None and cmd.verb == "press" and not self._player_shortcut(cmd, ()):
+            return replace(
+                v, action="deny", reason="the YouTube player shortcut no longer has clear focus and unheld keys"
+            )
         if v.action == "allow":
             again = self.rule_check(cmd)
             if again is not None and again.action != "allow":

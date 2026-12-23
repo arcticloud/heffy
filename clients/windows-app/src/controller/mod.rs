@@ -276,6 +276,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if let Some(n) = &instance.notice {
         log(n);
     }
+    #[cfg(windows)]
+    platform::raise_priority();
     // After the single-instance guard: a second launch has already asked the
     // running Heffy to open its panel, and only this first instance checks
     // that this PC can run the app.

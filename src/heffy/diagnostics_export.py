@@ -44,6 +44,7 @@ _PRIVATE_NAMES = frozenset(
         "memory.json.bad",
         "app-notes.json",
         "app-notes.json.bad",
+        "learned-words.json",
         "tasks.sqlite",
         "tasks.sqlite-journal",
         "tasks.sqlite-wal",
@@ -644,6 +645,20 @@ def _windows_path_key(path: str) -> str:
     return os.path.normcase(os.path.normpath(text))
 
 
+def _windows_long_path(path: Path) -> str:
+    """`path` with every short name (RUNNER~1) written out, the way Windows names an opened file. Only for a path
+    whose folders were checked for links before."""
+    import ctypes
+    from ctypes import wintypes
+
+    get_long = ctypes.WinDLL("kernel32", use_last_error=True).GetLongPathNameW
+    get_long.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    get_long.restype = wintypes.DWORD
+    size = get_long(str(path), None, 0)
+    buf = ctypes.create_unicode_buffer(size + 1)
+    return buf.value if size and 0 < get_long(str(path), buf, size) < size else str(path)
+
+
 def _windows_open_anchored(root: Path, expected: Path) -> tuple[int, os.stat_result] | None:
     """Validate the opened root/file handles' real locations on Windows."""
     import ctypes
@@ -679,7 +694,7 @@ def _windows_open_anchored(root: Path, expected: Path) -> tuple[int, os.stat_res
         attrs, _tag = root_attrs
         if not attrs & 0x10 or attrs & _FILE_ATTRIBUTE_REPARSE_POINT:
             return None
-        if _windows_path_key(root_path) != _windows_path_key(str(root)):
+        if _windows_path_key(root_path) != _windows_path_key(_windows_long_path(root)):
             return None
         # Re-check immediately before os.open; keep the post-open handle checks too.
         if _lstat_without_reparse(expected, want_dir=False) is None:
@@ -704,7 +719,7 @@ def _windows_open_anchored(root: Path, expected: Path) -> tuple[int, os.stat_res
             if file_attributes & (_FILE_ATTRIBUTE_REPARSE_POINT | 0x10):
                 os.close(fd)
                 return None
-            if _windows_path_key(file_path) != _windows_path_key(str(expected)):
+            if _windows_path_key(file_path) != _windows_path_key(_windows_long_path(expected)):
                 os.close(fd)
                 return None
             if not _within(Path(_windows_path_key(file_path)), Path(_windows_path_key(root_path))):

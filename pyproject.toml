@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "heffy"
-version = "0.2.7"
+version = "0.2.8"
 description = "The brain of Heffy, an open-source voice and screen assistant for Windows that works with the model you pick"
 readme = "README.md"
 license = { text = "MIT" }
@@ -133,6 +133,7 @@ heffy = [
     "instant_phrases/*.json",
     "sites.json",
     "instant_grammar.json",
+    "instant_tidy.json",
     "audio/fillers.txt",
     "safety/egress_hosts.json",
     "brain/progress_phrases.txt",

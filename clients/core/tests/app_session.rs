@@ -170,7 +170,7 @@ fn session_create_carries_the_app_capabilities_and_the_owner_proof() {
     let create = brain.expect("session.create");
     assert_eq!(
         create["capabilities"],
-        json!(["ax.query", "live", "voice.out", "wake", "wake.talk"])
+        json!(["ax.query", "live", "voice.out", "wake", "wake.talk", "wake.talk.state"])
     );
     assert_eq!(create["confirmations"], json!(true));
     assert_eq!(create["owner_nonce"], json!("a".repeat(32)));
@@ -792,6 +792,44 @@ fn brain_events_reach_the_sink_and_nothing_piles_up() {
     c.pump(T).unwrap();
     c.pump(T).unwrap();
     assert!(!c.task_running() && !c.live_on());
+}
+
+#[test]
+fn an_audio_error_with_the_speech_fallback_flag_asks_the_app_for_help() {
+    let (mut c, mut brain, events) = app_session(app_config());
+    // The flag arrives with an audio error: the error first, as always,
+    // then the one event that asks the app to help.
+    brain.say(
+        "error",
+        json!({"code": "audio", "message": "No key for OpenAI speech. See Settings.", "speech_fallback": true}),
+    );
+    c.pump(T).unwrap();
+    let seen = take(&events);
+    assert!(
+        matches!(&seen[..], [SessionEvent::Error { code, .. }, SessionEvent::SpeechFallback] if code == "audio"),
+        "{seen:?}"
+    );
+    // Without the flag, or with it false, only the error comes.
+    brain.say("error", json!({"code": "audio", "message": "No speech heard"}));
+    c.pump(T).unwrap();
+    brain.say(
+        "error",
+        json!({"code": "audio", "message": "Speech service timed out. Try again.", "speech_fallback": false}),
+    );
+    c.pump(T).unwrap();
+    let seen = take(&events);
+    assert!(
+        matches!(&seen[..], [SessionEvent::Error { .. }, SessionEvent::Error { .. }]),
+        "{seen:?}"
+    );
+    // The flag only counts on an audio error: any other code ignores it.
+    brain.say(
+        "error",
+        json!({"code": "missing_key", "message": "No key", "speech_fallback": true}),
+    );
+    c.pump(T).unwrap();
+    let seen = take(&events);
+    assert!(matches!(&seen[..], [SessionEvent::Error { .. }]), "{seen:?}");
 }
 
 /// Review fix round 2, finding 10: a silent recording during an active task
@@ -1458,6 +1496,7 @@ impl heffy_client_core::backend::Accessibility for MovingFocus {
             title: (*self.0.lock().unwrap()).into(),
             context: None,
             program: None,
+            page: None,
             named_by: None,
         })
     }
@@ -1747,22 +1786,41 @@ fn expect_no_frame(h: &heffy_client_core::driver::SessionHandle, brain: &mut Bra
 
 /// Like [`held_driver_with`], with a brain that can listen for the name.
 fn held_wake_driver(held: i32) -> (heffy_client_core::driver::SessionHandle, Brain, Held) {
-    let (connect, brains) = connector();
     let held = std::sync::Arc::new(std::sync::atomic::AtomicI32::new(held));
     let handle = held.clone();
+    let (h, brain) = wake_driver(move || {
+        Box::new(HeldCapture {
+            inner: fakes::FakeCapture::new(),
+            held,
+        })
+    });
+    (h, brain, handle)
+}
+
+/// A driver with this capture, connected to a brain that listens for "Heffy".
+fn wake_driver(
+    capture: impl FnOnce() -> Box<dyn heffy_client_core::backend::Capture> + Send + 'static,
+) -> (heffy_client_core::driver::SessionHandle, Brain) {
+    let backends = move || {
+        let mut b = fakes::backends(None).0;
+        b.capture = capture();
+        b
+    };
+    wake_driver_with(backends, DriverOptions::default())
+}
+
+/// The same with these backends and options.
+fn wake_driver_with(
+    backends: impl FnOnce() -> heffy_client_core::backend::Backends + Send + 'static,
+    opts: DriverOptions,
+) -> (heffy_client_core::driver::SessionHandle, Brain) {
+    let (connect, brains) = connector();
     let h = spawn_session_with(
         app_config(),
         connect,
-        move || {
-            let mut b = fakes::backends(None).0;
-            b.capture = Box::new(HeldCapture {
-                inner: fakes::FakeCapture::new(),
-                held,
-            });
-            Ok(b)
-        },
+        move || Ok(backends()),
         || Ok(Box::new(Vec::new)),
-        DriverOptions::default(),
+        opts,
     )
     .unwrap();
     let mut brain = Brain(brains.recv_timeout(T).unwrap());
@@ -1780,7 +1838,187 @@ fn held_wake_driver(held: i32) -> (heffy_client_core::driver::SessionHandle, Bra
     brain.until("wake.start");
     brain.say("wake.state", json!({"on": true, "word": "Heffy"}));
     wait_for(&h.rx, |e| matches!(e, SessionEvent::WakeState(_)));
-    (h, brain, handle)
+    (h, brain)
+}
+
+/// A capture that writes down what it is asked for, in order.
+struct NotingCapture {
+    inner: fakes::FakeCapture,
+    asked: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
+}
+
+impl heffy_client_core::backend::Capture for NotingCapture {
+    fn prepare(&mut self, _plan: &heffy_client_core::privacy::CapturePlan) {
+        self.asked.lock().unwrap().push("prepare");
+    }
+    fn displays(&self) -> Vec<DisplayInfo> {
+        self.inner.displays()
+    }
+    fn display_bounds(&self, display: u32) -> Option<[f64; 4]> {
+        self.inner.display_bounds(display)
+    }
+    fn windows(&self) -> Vec<heffy_client_core::privacy::WindowInfo> {
+        self.inner.windows()
+    }
+    fn grab(
+        &mut self,
+        display: u32,
+        plan: &heffy_client_core::privacy::CapturePlan,
+    ) -> Result<heffy_client_core::backend::Frame, String> {
+        self.asked.lock().unwrap().push("grab");
+        self.inner.grab(display, plan)
+    }
+}
+
+/// The frame of a request gets ready while the person still speaks, after
+/// the name and with the keys down, again and again until they are done.
+/// Nobody speaking: nothing is prepared, and nothing is captured either way
+/// before the request is over.
+#[test]
+fn the_frame_gets_ready_while_the_person_speaks() {
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = asked.clone();
+    let (h, mut brain) = wake_driver(move || {
+        Box::new(NotingCapture {
+            inner: fakes::FakeCapture::new(),
+            asked: log,
+        })
+    });
+    let take = || std::mem::take(&mut *asked.lock().unwrap());
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(take(), Vec::<&str>::new(), "nobody speaks");
+
+    brain.say("wake.detected", json!({"word": "Heffy", "at": 1.0}));
+    std::thread::sleep(Duration::from_millis(1000));
+    let seen = take();
+    assert!((2..=3).contains(&seen.len()), "{seen:?}");
+    assert!(seen.iter().all(|a| *a == "prepare"), "{seen:?}");
+    brain.say("wake.ended", json!({"heard": true}));
+    wait_for(&h.rx, |e| matches!(e, SessionEvent::WakeEnded(_)));
+    h.send(Inbound::WakeSound(Sound::Silent));
+    brain.until("media.frame.meta");
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(take(), ["grab"], "the person is done: one frame, nothing more");
+
+    h.send(Inbound::TalkStart);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(take(), ["prepare"], "the keys are down, no sound yet");
+    h.send(Inbound::Audio(vec![1; 960].into()));
+    brain.until("media.frame.meta");
+    assert_eq!(take().first(), Some(&"grab"), "the frame of its start");
+    h.send(Inbound::AudioEnd { pointer: None });
+    brain.until("input.audio.end");
+    let _ = take();
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(take(), Vec::<&str>::new(), "the keys are up");
+    h.shutdown();
+}
+
+/// A shortcut or an `open` needs no picture: a command the brain sends right
+/// after the words runs first, and the frame after it shows what it did.
+/// Words that start nothing get their frame as ever.
+#[test]
+fn a_command_of_the_words_runs_before_a_frame_is_taken() {
+    let backends = || fakes::backends(None).0;
+    let opts = DriverOptions {
+        frame_after_words: Duration::from_secs(2),
+        ..DriverOptions::default()
+    };
+    let (h, mut brain) = wake_driver_with(backends, opts);
+    let words = |brain: &mut Brain| {
+        brain.say("wake.detected", json!({"word": "Heffy", "at": 1.0}));
+        brain.say("wake.ended", json!({"heard": true}));
+        wait_for(&h.rx, |e| matches!(e, SessionEvent::WakeEnded(_)));
+        h.send(Inbound::WakeSound(Sound::Silent));
+        brain.until("wake.sound");
+        Instant::now()
+    };
+    let heard = words(&mut brain);
+    let seen = sent_within(&mut brain, Duration::from_secs(10), "media.frame.meta");
+    assert_eq!(kinds(&seen), ["media", "media.frame.meta"], "{seen:?}");
+    assert!(heard.elapsed() >= Duration::from_millis(1900), "not before its time");
+
+    std::thread::sleep(Duration::from_millis(1100)); // the wake rate limit
+    let heard = words(&mut brain);
+    brain.say(
+        "task.updated",
+        json!({"task_id": 1, "state": "active", "title": "new tab"}),
+    );
+    brain.say(
+        "computer.commands",
+        json!({"cmds": [{"cmd_id": "c1", "line": "press control+t", "frame_seq": 1, "mode": "dry-run"}]}),
+    );
+    let seen = sent_within(&mut brain, Duration::from_secs(10), "media.frame.meta");
+    assert_eq!(
+        kinds(&seen),
+        ["computer.command.results", "media", "media.frame.meta"],
+        "neither the words' own frame nor the heartbeat of the task comes first: {seen:?}"
+    );
+    assert_eq!(seen[0].1["results"][0]["ok"], json!(true));
+    assert!(
+        heard.elapsed() < Duration::from_millis(1900),
+        "the frame after the command is the frame of the words"
+    );
+    h.shutdown();
+}
+
+/// The words mean the app in front now, and the person may have changed it
+/// by hand since the last command: the brain hears of it while the
+/// conversation is open, without a task, and not after it.
+#[test]
+fn the_app_in_front_is_known_while_the_conversation_is_open() {
+    use heffy_client_core::backend::{Accessibility, AxAction, Focused};
+    use heffy_client_core::privacy::{AxNode, TargetBinding};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    /// Another program has the keyboard at every look.
+    struct Moving(std::sync::Arc<AtomicU32>);
+    impl Accessibility for Moving {
+        fn tree(&mut self, _: TargetBinding, _: [f64; 4], _: [u32; 2]) -> Result<Vec<AxNode>, String> {
+            Ok(Vec::new())
+        }
+        fn act(&mut self, _: TargetBinding, _: &AxElement, _: &AxAction) -> Result<&'static str, String> {
+            Err("nothing to act on".into())
+        }
+        fn focused(&mut self, _: Option<TargetBinding>) -> Option<Focused> {
+            let n = self.0.fetch_add(1, Ordering::SeqCst);
+            Some(Focused {
+                role: "field".into(),
+                title: String::new(),
+                context: None,
+                program: Some(format!("program{n}.exe")),
+                page: None,
+                named_by: None,
+            })
+        }
+    }
+    let looks = std::sync::Arc::new(AtomicU32::new(0));
+    let ax = looks.clone();
+    let backends = move || {
+        let mut b = fakes::backends(None).0;
+        b.ax = Box::new(Moving(ax));
+        b
+    };
+    let (h, mut brain) = wake_driver_with(backends, DriverOptions::default());
+    h.send(Inbound::ClientState {
+        pointer: Point { x: 1.0, y: 1.0 },
+        frontmost: None,
+    });
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(looks.load(Ordering::SeqCst), 0, "nobody speaks: nothing is looked at");
+
+    let open = json!({"open": true, "idle_s": 30, "left_s": 30, "reason": "opened"});
+    brain.say("talk.state", open);
+    let first = brain.until("client.state")["ax_focus"]["program"].clone();
+    let second = brain.until("client.state")["ax_focus"]["program"].clone();
+    assert_eq!((first, second), (json!("program0.exe"), json!("program1.exe")));
+
+    let closed = json!({"open": false, "idle_s": 30, "left_s": 0, "reason": "silence"});
+    brain.say("talk.state", closed);
+    wait_for(&h.rx, |e| matches!(e, SessionEvent::TalkState(t) if !t.open));
+    let seen = looks.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(looks.load(Ordering::SeqCst), seen, "the conversation is over");
+    h.shutdown();
 }
 
 /// What the brain gets within `wait`, client.state left out.
@@ -1962,9 +2200,10 @@ fn a_request_after_the_name_never_starts_on_an_old_frame() {
         matches!(e, SessionEvent::WakeEnded(WakeEnded { heard: true }))
     });
     h.send(Inbound::WakeSound(Sound::Silent));
+    // The frame the first request still looked for may go out before the report.
+    assert_eq!(brain.until("wake.sound"), json!({"sound": "silent"}));
     let seen = sent_within(&mut brain, Duration::from_secs(5), "media.frame.meta");
-    assert_eq!(kinds(&seen), ["wake.sound", "media", "media.frame.meta"], "{seen:?}");
-    assert_eq!(seen[0].1, json!({"sound": "silent"}));
+    assert_eq!(kinds(&seen), ["media", "media.frame.meta"], "{seen:?}");
 
     // Any reported sound resumes the client, then gets a fresh frame.
     h.send(Inbound::Stop);

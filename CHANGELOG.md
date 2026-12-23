@@ -4,6 +4,50 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-23
+
+### Added
+
+- Heffy's panel, settings and first steps now speak Russian. Pick the language in Settings, or let Heffy follow Windows.
+- The everyday phrases now work in nine more languages: Spanish, Portuguese, German, French, Chinese, Japanese, Korean, Arabic and Hindi.
+- Control YouTube by voice: pause, full screen, subtitles, the next video, "skip ahead 30 seconds", "speed 1.5", "skip the ad" and "open the second video".
+- Say "brighter", "brightness 40" or "lock the computer".
+- Say it your own way. When no phrase fits, a small model picks the command you mean while the main model is still thinking, and with Memory on Heffy remembers your words for the next time.
+- About 900 more everyday ways to say the popular commands in English and Russian: "too loud", "the text is tiny", "bring back the tab I just closed", "stick this window to the right side". They work without the model.
+- Correct yourself on the way. After "open Wikipedia, no, wait, Pinterest" only Pinterest opens.
+- A user guide in English and Russian, and a page that explains how to teach Heffy your language.
+
+### Changed
+
+- You can put the name in front of any command, also when you type it: "Heffy, copy", "Heffy, press Subscribe".
+- The first step comes sooner, because Heffy gets its picture of the screen ready while you are still speaking.
+- On a busy computer Heffy reacts to your voice up to three times sooner. Its work now goes before a video render or a build.
+- Shortcuts such as "new tab" or "scroll down" start within about a third of a second after your last word, even on a busy computer. They no longer wait for a picture of the screen, and neither does opening an app or pressing a button by its name.
+- Say the whole name of a button you can see and Heffy presses it at the first short pause. While you are still speaking, it already checks which buttons the window has.
+- Buttons are found by the name you know them by. "Press cancel" finds a button called "Отмена", and Russian endings no longer matter.
+- Say "again" or "a little more" after a scroll and the page moves further at once, without the model. The same goes for "scroll down to the end".
+- The security promises now fit on one page, with the details on another.
+
+### Fixed
+
+- Opening an app or a site no longer fails when you start with a small word or say it another way: "now open Notepad", "open VS Code", "create a new Google doc". The panel used to refuse these.
+- Requests like "open Chrome" now work in every language Heffy knows. Before, only the English and Russian ones did.
+- Heffy no longer slows down when WhatsApp or a similar app is open. Checking such a window for password fields took several seconds, so Heffy waited more than a second before every step and the model saw an almost black screen.
+- Buttons in WhatsApp and other apps built around a web page can now be pressed by name. Reading them used to take about 20 seconds, and all that time Heffy neither heard you nor saw the screen. Now no window can hold it up for longer than a second or two.
+- Now and then Heffy could not start its session and only said "uia: cache request". That no longer happens.
+- While a program was starting, Heffy heard nothing for up to several seconds, so the second half of "open the calculator, then scroll down" came late or not at all. Now it listens all the time.
+- After a silence of a few seconds Heffy followed your speech almost three times less closely, so commands in a conversation started late.
+- After you switched windows yourself, a command such as "new tab" could take the slow way through the model. In a conversation Heffy now always knows which app is in front.
+- After a start, Heffy listens for its name within about five seconds. On a busy computer this used to take half a minute, and the app could give up waiting, so Heffy did not hear its name until the next start.
+- A command is understood even when the microphone caught only a piece of the name before it.
+- A button whose name the speech model puts in quotes, or whose name looks like a description, can be pressed: "press Save draft", "click Black Friday".
+- Words that only explain a command are no longer sent to the model as a task: "turn it down, my ears hurt", "zoom in, I can't read this".
+- Sites open even when the speech model writes their names by ear: "Pin Arrest" is Pinterest and "you tube" is YouTube.
+- When only the Demo model is connected, the panel now says so from the start. The Demo model shows what it would do and never acts.
+- A scripted test of a developer build could change the settings of the installed app. Test runs now keep everything in a folder of their own.
+- On a slow computer a request from the command line could end with "no session.created from the brain". Heffy now gives its brain half a minute to start instead of five seconds.
+- Heffy now asks before it presses an order button in more languages, for example "Passer la commande", "Tramitar pedido" or "Bestellung aufgeben".
+
 ## [0.2.7] - 2026-12-22
 
 ### Added
@@ -154,7 +198,8 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 - It now includes an MCP server for other agents, a local WebSocket brain server for native clients, timing logs and replay, and a dry run that injects nothing until you pass --live.
 - Heffy now asks before sending, deleting or paying, stops when you press Esc twice, pauses when you touch the keyboard or mouse and hides any app you name from capture.
 
-[Unreleased]: https://github.com/arcticloud/heffy/compare/v0.2.7...HEAD
+[Unreleased]: https://github.com/arcticloud/heffy/compare/v0.2.8...HEAD
+[0.2.8]: https://github.com/arcticloud/heffy/releases/tag/v0.2.8
 [0.2.7]: https://github.com/arcticloud/heffy/releases/tag/v0.2.7
 [0.2.6]: https://github.com/arcticloud/heffy/releases/tag/v0.2.6
 [0.2.5]: https://github.com/arcticloud/heffy/releases/tag/v0.2.5

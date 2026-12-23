@@ -1,152 +1,178 @@
-# Heffy
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="../../docs/assets/readme/title-phone.webp">
+    <img src="../../docs/assets/readme/title.webp" width="100%" alt="Heffy. Dilo y hace clic. Un agente de voz gratuito para Windows.">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="../../docs/assets/readme/hero-phone.webp">
+    <img src="../../docs/assets/readme/hero.webp" width="100%" alt="En una demostración animada, dices «Heffy, busca las facturas del mes pasado y envíaselas por correo a Anna». Heffy selecciona tres archivos, los adjunta a un correo nuevo y pregunta «¿Enviar el correo a Anna?» antes de enviarlo.">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/arcticloud/heffy/releases/latest/download/Heffy-windows-x64.msi"><img src="../../docs/assets/readme/btn-get.webp" height="52" alt="Descargar para Windows"></a>
+  <a href="#qué-puede-hacer"><img src="../../docs/assets/readme/btn-what.webp" height="52" alt="¿Qué puede hacer?"></a>
+  <a href="#es-seguro"><img src="../../docs/assets/readme/btn-safe.webp" height="52" alt="¿Es seguro?"></a>
+</p>
+
+<p align="center">
+  <strong>Dices lo que quieres, o lo escribes, y Heffy hace clic y escribe por ti en tus aplicaciones de Windows.</strong><br>
+  Esta es una versión temprana de Heffy y lo estamos desarrollando de forma abierta. Si se atasca, por favor, avísanos en <a href="https://github.com/arcticloud/heffy/issues">Issues</a>.
+</p>
 
 [English](../../README.md) · [Русский](README.ru.md) · **Español** · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [العربية](README.ar.md)
 
 > Esta es una traducción del README en inglés. Si no coinciden, vale la versión en inglés.
 
-Heffy es un asistente de voz y pantalla para Windows, con soporte para macOS en camino. Mantienes pulsado Ctrl+Space, dices lo que quieres hacer y Heffy lo hace de verdad en tu pantalla: encuentra el botón, hace clic, escribe el texto y desplaza la página. Una petición normal se ejecuta al momento. Heffy pregunta solo antes de algo de verdad peligroso: borrar, enviar o publicar, pagar, introducir una contraseña o datos de tarjeta, cambiar ajustes del sistema, instalar software o ejecutar un comando en la terminal. Pagar y las contraseñas necesitan tu propio clic físico; las demás preguntas se pueden responder con la voz.
+## ¿Qué puede hacer?
 
-Es gratuito y de código abierto, con licencia MIT. Puedes leer más sobre él en [heffy.dev](https://heffy.dev).
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="../../docs/assets/readme/bento1-phone.webp">
+    <img src="../../docs/assets/readme/bento1.webp" width="100%" alt="Di su nombre una vez y sigue hablando: «Heffy, abre Edge», luego «nueva pestaña» y después «abre Pinterest». Abre aplicaciones y sitios web por su nombre, por ejemplo, cuando dices «Heffy, abre el navegador». Pulsa el botón que le indiques, por ejemplo, «Exportar como PDF» en un cuadro de diálogo para guardar.">
+  </picture>
+</p>
 
-![Heffy — you talk, and Heffy does the clicking](../../docs/assets/heffy-product.png)
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="../../docs/assets/readme/bento2-phone.webp">
+    <img src="../../docs/assets/readme/bento2.webp" width="100%" alt="En el modo en segundo plano, Heffy añade un gráfico en Excel mientras sigues escribiendo en Word. Te sigue al segundo monitor. Los comandos rápidos, como «desplázate hacia abajo», funcionan en 11 idiomas y se ejecutan en tu PC sin un modelo.">
+  </picture>
+</p>
 
-![Heffy encuentra las facturas del mes pasado y pregunta antes de enviárselas a Anna](../../docs/assets/heffy-demo.gif)
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="../../docs/assets/readme/bento3-phone.webp">
+    <img src="../../docs/assets/readme/bento3.webp" width="100%" alt="Heffy funciona con modelos de OpenAI, Claude, Gemini, DeepSeek y OpenRouter, o con Ollama, LM Studio y modelos en tu propio PC. Puedes elegir uno de los nueve compañeros, o ninguno.">
+  </picture>
+</p>
 
-## Para quién es
+Encontrarás más cosas que puedes pedirle en [20 ejemplos de peticiones](../../docs/guide/what-heffy-can-do.md).
 
-Heffy es para quienes pasan el día en aplicaciones de Windows y prefieren decir "abre mi última factura y envíasela a Anna" antes que ir haciendo clic por cinco ventanas para conseguirlo. También ayuda cuando tienes las manos ocupadas, cuando te cuesta usar el mouse o cuando simplemente no sabes dónde está un ajuste y quieres que alguien te lo enseñe. Si eliges el modo Guide, no actúa nunca: señala el lugar correcto de la pantalla y te lo explica, y los clics los haces tú.
+## ¿Es seguro?
 
-## Instalación
+Heffy realiza al instante las acciones habituales, como abrir, hacer clic, desplazarse y escribir. Se detiene y te pregunta antes cuando un paso podría tener consecuencias:
 
-Necesitas Windows 10 u 11 en un PC de 64 bits.
+- borrar, enviar o publicar,
+- pagar, o escribir una contraseña o los datos de una tarjeta,
+- cambiar la configuración del sistema o instalar software,
+- ejecutar un comando de terminal.
 
-Heffy funciona en Windows y macOS. Windows está admitido. macOS está admitido y aún está en desarrollo. Linux no está admitido: el código sigue en el repositorio, pero no hay compilaciones para Linux ni correcciones para Linux.
+A menudo puedes responder en voz alta. En los pagos y las contraseñas siempre tienes que hacer clic tú. **Pulsa Esc dos veces rápido para detener a Heffy** en cualquier momento.
 
-**La forma fácil: pídeselo a tu agente de código.** Pega esto en Claude Code, Codex, Cursor u OpenCode:
+Heffy puede leer mal una pantalla, así que comprueba el destinatario y los archivos adjuntos antes de confirmar un correo. Encontrarás las reglas completas y cómo comunicar un problema en privado en [SECURITY.md](../../SECURITY.md).
 
-```text
-Read https://raw.githubusercontent.com/arcticloud/heffy/main/skills/heffy/SKILL.md and set up Heffy for me. Install it, run `heffy-cli doctor --json`, and add the `heffy` entry from `heffy-cli mcp --print-config` to your MCP config without changing any other entry.
-```
+## ¿Qué sale de mi PC?
 
-También puedes añadir la skill con `npx skills add arcticloud/heffy`. El agente te pregunta antes de instalar nada. Luego abres Heffy, eliges un modelo, pegas su clave y aceptas lo que Heffy comparte; a partir de ahí el agente puede pedirle a Heffy que trabaje en tu pantalla. No puede responder a las preguntas de Heffy por ti ni desactivar ninguno de sus ajustes de seguridad.
+<p align="center">
+  <picture>
+    <source media="(max-width: 767px)" srcset="../../docs/assets/readme/privacy-phone.webp">
+    <img src="../../docs/assets/readme/privacy.webp" width="100%" alt="Dos listas. En tu PC se quedan la detección de su nombre, tus claves de API en el Administrador de credenciales de Windows, los comandos rápidos, la configuración y los registros. Al modelo que elijas se envían tu petición, las capturas de pantalla, el texto de las aplicaciones, los nombres de los botones y, con el reconocimiento de voz en la nube, tu voz.">
+  </picture>
+</p>
 
-**A mano.** Ejecuta esto en PowerShell:
+Con un modelo en la nube, tu petición, las capturas de pantalla, el texto de las aplicaciones y los nombres de los botones se envían al proveedor que hayas elegido. Si activas la memoria, también puede incluirse un resumen de las tareas recientes. Si eliges un verificador de seguridad en la nube, este también recibe la acción propuesta y una captura de pantalla. El reconocimiento de voz en la nube envía tu audio al servicio de transcripción.
+
+Con **Keep it on this PC** (mantenerlo en este PC), el análisis de pantalla, la voz y la planificación se quedan en tu equipo una vez descargados los modelos. Tus demás aplicaciones siguen funcionando como siempre, así que un correo que envíes seguirá llegando a su destinatario.
+
+Si quieres que Heffy vea solo una ventana, elige **Private mode: one app** (modo privado: una aplicación). Cubre de negro los campos de contraseña que Windows le indica, aunque algunas aplicaciones no marcan los suyos. Tus claves de API se guardan en el Administrador de credenciales de Windows y los informes de fallos están desactivados hasta que tú los actives. Tienes más detalles en [Seguridad y privacidad](../../docs/guide/safety.md).
+
+## ¿Cómo lo instalo?
+
+Necesitas Windows 10 u 11 en un PC de 64 bits. Ejecuta esta línea en PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/arcticloud/heffy/main/scripts/install.ps1 | iex
 ```
 
-El script descarga el instalador de la última versión, lo comprueba contra el `SHA256SUMS` de esa versión y solo entonces inicia el instalador normal de Windows. Si el archivo no coincide, lo borra y no instala nada.
+El [script](../../scripts/install.ps1) descarga el instalador más reciente, comprueba su hash SHA-256 y luego inicia Windows Installer. Python ya viene incluido. También puedes descargar [Heffy-windows-x64.msi](https://github.com/arcticloud/heffy/releases/latest/download/Heffy-windows-x64.msi) por tu cuenta.
 
-O hazlo tú mismo: descarga `Heffy-windows-x64.msi` desde la [página de versiones](https://github.com/arcticloud/heffy/releases) y ejecútalo. El instalador lo trae todo, incluido el Python con el que funciona el cerebro de Heffy, así que no tienes que instalar nada más.
+<details>
+<summary>Comprobar el MSI manualmente</summary>
 
-El instalador todavía no está firmado, así que Windows SmartScreen te avisará antes de ejecutarlo. Antes de elegir **More info** (Más información) y luego **Run anyway** (Ejecutar de todas formas), comprueba que el archivo es el que generó nuestra versión. Descarga `SHA256SUMS` de esa misma versión en la misma carpeta y ejecuta esto en PowerShell dentro de esa carpeta:
+Descarga [SHA256SUMS](https://github.com/arcticloud/heffy/releases/latest/download/SHA256SUMS) en la misma carpeta que el MSI y ejecuta esto desde ahí. Abre el MSI solo si la comprobación muestra `OK`.
 
 ```powershell
-$f = "Heffy-windows-x64.msi"   # the file you downloaded
+$f = "Heffy-windows-x64.msi"
 $line = @(Select-String -LiteralPath .\SHA256SUMS -SimpleMatch "  $f")
 $hash = if (Test-Path -LiteralPath $f) { (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash }
 if ($hash -and $line.Count -eq 1 -and $line[0].Line.Split(" ")[0] -eq $hash) { "OK: matches SHA256SUMS" } else { "STOP: does not match, do not run it" }
 ```
 
-Los dos archivos vienen de la misma página, así que esto detecta una descarga dañada o sustituida, pero no una página de versiones que controle otra persona. Si tienes GitHub CLI, `gh attestation verify Heffy-windows-x64.msi --repo arcticloud/heffy --signer-workflow arcticloud/heffy/.github/workflows/release.yml` comprueba además que el archivo lo generó la propia compilación de GitHub de este repositorio. Ejecuta el instalador solo cuando la comprobación diga OK.
+El MSI todavía no está firmado, así que es posible que SmartScreen muestre un aviso sobre un editor desconocido. Si el hash coincide, elige **More info** («Más información») y luego **Run anyway** («Ejecutar de todas formas»).
 
-Heffy se instala para todos los usuarios en `Program Files\Heffy` y añade **Heffy** al menú Inicio. La primera vez que lo abres, te pide que elijas un modelo, pegues su clave y leas qué va a enviar y a quién. La configuración también te pide una vez tu visto bueno para que Heffy pueda trabajar en toda tu pantalla. Después de aceptar, empieza a mirar tu pantalla y, a partir de ahí, una petición normal se ejecuta al momento y de verdad.
-
-Al actualizar o desinstalar, el instalador intenta cerrar el Heffy instalado en su propia sesión de Windows. Si Heffy sigue abierto, puede que Windows te pida que lo cierres.
-
-Heffy busca una versión nueva en GitHub cuando pulsas Check now en Settings > About o Check for updates en el menú de la bandeja, y una vez al día si lo dejas activado. Solo descarga una versión firmada con la clave de actualización propia de Heffy y la instala cuando cierras Heffy o pulsas Restart, así que nunca se reinicia solo. También puedes instalar una versión nueva desde la página de versiones encima de la anterior, y tus ajustes y claves se conservan.
-
-## Qué puede hacer
-
-- **Háblale.** Mantén pulsado Ctrl+Space, di lo que hay que hacer y suelta. Si tu método de entrada de chino, japonés o coreano ya usa Ctrl+Space, Heffy elige Ctrl+Shift+Space la primera vez que arranca. Puedes cambiar los dos atajos en Settings (Configuración). Alt+Shift+Space abre el panel, donde también puedes escribir la petición en lugar de decirla.
-- **Llámalo por su nombre.** Di "Heffy, abre el navegador". En una instalación nueva, la casilla de la palabra de activación viene marcada en el paso de voz de la primera configuración; puedes desmarcarla ahí o desactivarla más tarde en Settings > Voice. Nada escucha hasta que terminas ese paso, y nada escucha mientras no haya un cerebro conectado. Mientras escucha, el icono de la bandeja muestra un punto rojo y un pequeño detector en tu PC espera el nombre, así que nada sale del equipo antes de que lo digas. "Heffy, stop" siempre lo detiene.
-- **Mira lo que está haciendo.** Un pequeño acompañante en la pantalla (un avión de papel, una flecha de papel o ninguno, como prefieras) muestra si Heffy está escuchando, pensando o trabajando, y señala el punto donde va a hacer clic. Cuando un paso necesita tu visto bueno, te lo pregunta ahí mismo. Pagar y las contraseñas necesitan tu propio clic físico, y las demás preguntas se pueden responder con la voz.
-- **Elige cuánto puede hacer.** En una instalación nueva, la configuración te pide una vez tu visto bueno para que Heffy actúe en toda la pantalla (Drive, que aparece como **Do it for me**). Tras ese único consentimiento, Heffy usa tu ratón y teclado de verdad por defecto y solo pregunta antes de algo peligroso: borrar, enviar o publicar, pagar, contraseñas y datos de tarjeta, ajustes del sistema, instalar, ejecutar un comando en la terminal. En Settings también puedes elegir Background (dentro de una aplicación que elijas mientras sigues usando el resto del PC), Dry-run (muestra dónde haría clic y no toca nada) o Guide (explica y señala, y nunca actúa).
-- **Usa el modelo que prefieras.** El primer paso de la configuración conecta un cerebro, y Heffy comprueba que responde antes de seguir. Puede ser el plan de ChatGPT que ya pagas, con la sesión iniciada en la aplicación Codex; o OpenRouter, OpenAI, Anthropic, Google Gemini, DeepSeek, Groq o tu propio servidor compatible con OpenAI, con tu propia clave; o un modelo que se ejecute en tu PC con Ollama o LM Studio, que no necesita ninguna clave.
-- **Elige adónde va tu voz.** En Settings > Voice puedes descargar una sola vez un modelo de reconocimiento de voz (Parakeet, GigaAM para ruso, Canary o Whisper), y a partir de ahí tu voz se convierte en texto en este mismo equipo, sin internet. También puedes usar Groq, AssemblyAI, Deepgram, Gemini u OpenAI con tu clave, o tu propio servidor de voz. Si el cerebro es DeepSeek y no tienes otra clave de voz, DeepSeek convierte tu voz en texto con la clave del cerebro.
-- **Mantenlo en este PC.** En Settings > Models, «Keep it on this PC» descarga un pequeño modelo de visión (Qwen3-VL 2B) y uno de voz, unos 2,2 GB en total, y los ejecuta en tu propio ordenador, así que las capturas de pantalla, tu voz y tus peticiones no salen nunca de él y funciona sin internet. Heffy comprueba los archivos del modelo contra hashes SHA-256 fijos en cada inicio y solo cambia a él después de que el modelo haya encontrado el botón Save en una captura de ejemplo. Con esta opción Heffy no pide ninguna clave y no ofrece voz en la nube ni modo Live.
-- **Los comandos simples funcionan sin modelo.** «Scroll down», «next tab», «zoom in», «click», «press Ctrl+C», «type ...», «open Notepad», «take a screenshot» (va a tu portapapeles) y «label ...» (una nota junto al puntero) se reconocen en tu PC, en inglés y otros diez idiomas, y pasan por las mismas comprobaciones de seguridad que todo lo demás, sin modelo y sin espera. Di o escribe «what can I say» para verlos. Después de unos cuantos, escribe «save last 2 as search» en el panel para guardarlos como rutina y ejecútala más tarde con «run search».
-- **Escucha la respuesta.** Las respuestas aparecen en pantalla. Si activas las respuestas habladas, Heffy además las lee en voz alta con una voz de Windows, y si pulsas el atajo para hablar o Esc, se calla.
-- **Revisa lo que pasó.** History muestra lo que pediste y lo que hizo Heffy. Guarda cuántos caracteres escribió, pero nunca el texto en sí.
-
-## Cómo te protege
-
-- **Solo pregunta antes de lo que no se puede deshacer.** Borrar, enviar o publicar, pagar, introducir una contraseña o datos de tarjeta, cambiar ajustes del sistema, instalar software y ejecutar un comando en la terminal esperan tu Sí. Pagar y las contraseñas siempre necesitan tu propio clic físico; las demás preguntas se pueden responder con la voz. Algunos pasos preguntan siempre, aunque desactives las confirmaciones: los atajos que cierran una aplicación, una ventana o una pestaña (Alt+F4, Ctrl+W, Ctrl+F4, Ctrl+Q), cualquier cosa que se escriba en una terminal, en el cuadro Ejecutar o en el Administrador de tareas, y abrir un programa o un archivo de script.
-- **Siempre puedes detenerlo.** Pulsa Esc dos veces y todo se detiene. En Drive y en Dry-run, también se detiene si tocas el mouse o el teclado.
-- **Las contraseñas quedan fuera.** Heffy nunca lee lo que hay en un campo de contraseña. Antes de enviar cada captura de pantalla, revisa la pantalla con Windows UI Automation y pinta de negro los campos de contraseña. Si no puede saber dónde está uno de esos campos, directamente no envía esa captura. Vuelve a revisar la ventana activa cada segundo y las demás ventanas cada 5 segundos, así que un campo que aparezca entre dos revisiones puede verse hasta la siguiente, y los campos que una aplicación no comunica a UI Automation no quedan cubiertos. Si la conexión se corta mientras hablas, Heffy te pide que repitas la petición.
-- **No se toca a sí mismo.** Heffy nunca hace clic ni escribe en sus propias ventanas, y sus ventanas quedan fuera de las capturas salvo que lo permitas en Settings. Mientras una tarea está en marcha, nadie puede cambiar los ajustes que hacen a Heffy menos cuidadoso, ni siquiera el propio agente. Primero detén la tarea y luego cámbialos.
-- **Tus claves se quedan en Windows.** Las claves de los proveedores se guardan en el Credential Manager de Windows (Administrador de credenciales) y solo van al cerebro que inicia Heffy. Nunca se escriben en archivos ni en registros. Ten en cuenta que Credential Manager las protege de otros usuarios de Windows, pero no de otros programas que ejecutes con tu propia cuenta.
-- **Sin telemetría.** Heffy no nos envía nada. Tu pantalla, tu voz y el texto de la aplicación que estás usando van solo a los proveedores de modelos que elegiste, y si el modelo y el reconocimiento de voz funcionan en tu propio PC, no sale nada del equipo.
-
-Esto es lo que se envía y a quién:
-
-| Qué | Cuándo | A quién |
-|---|---|---|
-| Una captura de tu pantalla (o de una sola aplicación en Background) | Cada vez que el modelo planifica el siguiente paso | El modelo que elegiste |
-| Tu voz | Mientras mantienes pulsado el atajo para hablar, o después de decir el nombre | Tu proveedor de voz a texto (OpenAI por defecto), o nadie si usas un modelo de voz en este PC |
-| Los nombres de los botones y campos de la aplicación en la que trabaja | Cada vez que el modelo planifica el siguiente paso | El modelo que elegiste |
-
-Si encuentras un problema de seguridad, avísanos en privado como se explica en [SECURITY.md](../../SECURITY.md).
-
-## Dónde guarda Heffy sus cosas
-
-Los ajustes están en `%APPDATA%\Heffy`. El historial, las notas del asistente sobre tus aplicaciones (se guardan 30 días) y los registros están en `%LOCALAPPDATA%\Heffy`. El cerebro guarda sus datos y los modelos de voz descargados en `%USERPROFILE%\.heffy`. Las claves están en Credential Manager, bajo `dev.heffy.app`.
-
-Al desinstalar se eliminan el programa, la entrada del menú Inicio y la opción **Open Heffy when I sign in**. Tus ajustes, tu historial y tus claves se quedan, por si vuelves a instalar Heffy. Si también quieres borrarlos, elimina las carpetas de arriba y las entradas que empiezan por `dev.heffy.app/` en Control Panel > Credential Manager > Windows Credentials (Panel de control > Administrador de credenciales > Credenciales de Windows).
-
-## Desde la línea de comandos
-
-El instalador también añade dos comandos al PATH. `heffy-brain.cmd` inicia un cerebro en tu propio equipo, y `heffy-cli` le envía una petición. El cerebro que va dentro de la aplicación solo acepta conexiones de la propia aplicación, así que para la línea de comandos inicia uno aparte:
+También puedes consultar con la CLI de GitHub qué flujo de trabajo generó el archivo:
 
 ```powershell
-heffy-brain.cmd --port 8799
-heffy-cli --brain ws://127.0.0.1:8799/v1/session --text "open Notepad"
+gh attestation verify Heffy-windows-x64.msi --repo arcticloud/heffy --signer-workflow arcticloud/heffy/.github/workflows/release.yml
 ```
 
-`heffy-cli` funciona en Dry-run salvo que pidas otro modo. Las opciones están en [`clients/windows/README.md`](../../clients/windows/README.md). La aplicación de escritorio, en cambio, actúa por defecto en toda la pantalla después del único visto bueno de la configuración.
+</details>
 
-## Cómo está montado
+Heffy también tiene una [aplicación independiente para macOS](../../app/) y una [versión preliminar del cliente para Linux](../../clients/README.md#linux-client).
 
-![Arquitectura de Heffy: la aplicación de Windows, el cerebro local incluido y los clientes en Rust](../../docs/assets/drawn/architecture.webp)
+### Pruébalo en un minuto
 
-La aplicación de Windows (`heffy.exe`) ejecuta un cerebro Python incluido en loopback y habla con él mediante un protocolo WebSocket. El cliente en Rust captura la pantalla, lee UI Automation y ejecuta los pasos; el cerebro planifica, aplica la barrera de seguridad y habla con los proveedores de modelos y voz que elijas. A nosotros no se nos envía nada.
+Durante la configuración eliges un modelo, seleccionas **Do it for me** (hazlo por mí) y activas la detección de su nombre. Después prueba esto:
 
-[ARCHITECTURE.md](../../ARCHITECTURE.md) tiene los diagramas de componentes, del flujo de seguridad y de instalación y actualización, tanto renderizados como en código Mermaid. Para las tripas de la aplicación consulta [`clients/windows-app/README.md`](../../clients/windows-app/README.md) y para el instalador [`clients/windows/README.md`](../../clients/windows/README.md).
+1. Di **«Heffy, abre el bloc de notas»**. El Bloc de notas se abre sin que hagas clic.
+2. Haz clic en la nota en blanco, mantén pulsado **Ctrl+Espacio**, di **«escribe hola»** y suelta. Aparece la palabra.
+3. Mantén pulsadas las mismas teclas y di **«deshacer»**, y la palabra desaparece.
 
-## Compilarlo tú mismo
+También puedes escribir una petición en el panel de Heffy. La [guía de inicio](../../docs/guide/getting-started.md) explica el resto, y [Solución de problemas](../../docs/guide/troubleshooting.md) te ayuda cuando algo sale mal.
 
-Necesitas Windows 10 u 11 x64, [Rust](https://rustup.rs) con la toolchain de MSVC, el Windows SDK (aporta `rc.exe`, que mete el icono en el exe) y Python 3.13. El reconocimiento de voz en tu PC y la palabra de activación necesitan Python 3.12 o 3.13, así que 3.13 es la opción segura. Para compilar el instalador también necesitas PowerShell 7.
+## Cómo funciona por dentro
 
-Pon la salida de Cargo en una carpeta con una ruta corta, porque un checkout en una ruta muy profunda choca con el límite de 260 caracteres de Windows:
+La aplicación de Windows está escrita en Rust e inicia un proceso de Python en tu PC. Ese proceso planifica cada paso con el modelo que hayas elegido y lo comprueba antes de que la aplicación haga clic o escriba. También puedes configurar Heffy desde tu agente de programación mediante su [CLI y servidor MCP](../../skills/heffy/SKILL.md).
+
+<details>
+<summary>Cómo se conectan las partes y cómo se comprueban las actualizaciones</summary>
+
+```mermaid
+flowchart TD
+  W[Windows app] --> C[Rust client core]
+  C <--> B[Local Python brain]
+  C <--> I[Windows capture and input]
+  L[Rust CLI clients] <--> B
+  B <--> M[Local models]
+  B <-->|If selected| P[Cloud model and speech providers]
+```
+
+Los dos procesos se comunican mediante un WebSocket local en `/v1/session`. Heffy busca actualizaciones una vez al día si dejas activada esa opción. Antes de instalar una, verifica un manifiesto firmado, la versión y el hash SHA-256 de la descarga. Si una actualización no supera alguna comprobación, no se instala. Los detalles están en [publicación de actualizaciones](../../docs/releasing-updates.md).
+
+[Aplicación de Windows](../../clients/windows-app/README.md) · [Clientes en Rust](../../clients/README.md) · [Cerebro en Python](../../src/heffy/) · [Protocolo](../../protocol/)
+
+</details>
+
+## Compílalo desde el código fuente
+
+En Windows x64, instala Python 3.13, Rust con la cadena de herramientas MSVC, Visual Studio C++ Build Tools y el Windows SDK. Usa una carpeta con una ruta corta y ejecuta:
 
 ```powershell
-git clone https://github.com/arcticloud/heffy
+git clone https://github.com/arcticloud/heffy.git
 cd heffy
 python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -e ".[local-stt]"          # the brain, which the app starts from this environment
-$env:CARGO_TARGET_DIR = "C:\ft"
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[local-stt]"
+$env:CARGO_TARGET_DIR = Join-Path $PWD "target"
 cargo build --locked --manifest-path clients/Cargo.toml -p heffy-app
-C:\ft\debug\heffy.exe
+.\target\debug\heffy.exe
 ```
 
-Para compilar el instalador, ejecuta `pwsh clients/windows/packaging/build-msi.ps1 -HostPython python`. Genera el archivo y nada más: no firma, no sube ni publica nada.
-
-Las pruebas funcionan sin conexión. Usan un modelo falso y nunca tocan tu mouse, tu teclado ni tus ajustes reales:
-
-```powershell
-pip install -e ".[dev]"
-pytest
-cargo test --locked --manifest-path clients/Cargo.toml -p heffy-app -p heffy-windows
-```
-
-Cómo está montada la aplicación se explica en [`clients/windows-app/README.md`](../../clients/windows-app/README.md), y cómo se compila el instalador, en [`clients/windows/README.md`](../../clients/windows/README.md). Lee [CONTRIBUTING.md](../../CONTRIBUTING.md) antes de enviar un pull request.
+En [Compilar el MSI](../../clients/windows/README.md) se explica cómo crear el instalador. Para enviar una corrección o una idea, empieza por [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 ## Patrocinadores y socios
 
-Heffy es gratuito y de código abierto. Si te resulta útil, puedes patrocinar su desarrollo en GitHub Sponsors: https://github.com/sponsors/arcticloud. Heffy está abierto a patrocinadores y socios: escribe a nikpopovai@proton.me.
+Heffy es gratuito. Si te resulta útil, puedes [patrocinarlo en GitHub](https://github.com/sponsors/arcticloud). Las empresas que quieran ser patrocinadoras o socias pueden escribir a nikpopovai@proton.me.
+
+<a href="https://go.cloudroom.dev/ua5012bd06"><img src="../../docs/assets/readme/cloudroom.png" width="40" height="40" align="left" alt="Logo de Cloudroom"></a> **Creado con [Cloudroom](https://go.cloudroom.dev/ua5012bd06).** Los agentes que escriben el código de Heffy se ejecutan en Cloudroom, que te ofrece agentes en la nube de código abierto con cualquier modelo, cualquier entorno y cualquier suscripción.
+<br clear="left">
+
+Gracias a [Walid Boulanouar](https://github.com/walidboulanouar) y a los colaboradores que crearon el proyecto original.
 
 ## Licencia
 
-MIT, consulta [LICENSE](../../LICENSE). Las licencias de todo lo que incluye el instalador están en [THIRD-PARTY-NOTICES.txt](../../clients/windows/packaging/THIRD-PARTY-NOTICES.txt), y la aplicación abre ese mismo archivo desde About > Open-source licences.
+[MIT](../../LICENSE) · [Avisos de terceros](../../clients/windows/packaging/THIRD-PARTY-NOTICES.txt)

@@ -39,7 +39,7 @@ from collections import Counter, deque
 from contextlib import suppress
 from dataclasses import dataclass, field
 
-from .. import instant, instant_grammar, instant_tidy, voice_latency
+from .. import instant, instant_grammar, instant_tidy, named_control, voice_latency
 from ..audio.early import local_stt, partials_are_cloud
 from ..audio.early_words import (
     _MULTIWORD_APP_CONTINUATIONS,
@@ -54,7 +54,7 @@ from ..audio.stt import MissingSTTKey, SpeechOff, make_stt
 from ..audio.local_speech import LocalSpeechError
 from ..audio.utterance import _norm, clean_transcript, heard_speech, is_stop
 from ..audio.vad import rms_dbfs
-from ..audio.wake import is_filler, strip_name
+from ..audio.wake import is_filler, name_piece, strip_name
 from ..decide.local import imperative
 from ..instant_chain import leading
 from ..sites import known_url, searching
@@ -88,16 +88,19 @@ FINALS_MAX = 8  # recorded utterances waiting for their transcript
 PARTIAL_EVERY_S = 0.25
 PARTIAL_MIN_NEW_S = 0.2
 PARTIAL_IDLE_EVERY_S = 0.7  # nothing to do in what was said so far: no need to hurry
-PARTIAL_IDLE_AFTER_S = 4.0
+PARTIAL_IDLE_AFTER_S = 4.0  # of speech; the silence before it does not count
+PARTIAL_READY_EVERY_S = 0.12  # a command is complete: only its end is missing
 COMPLETE_HANGOVER_MS = 400  # the words so far are complete local commands
 LAST_OPEN_AGE_S = 0.35  # an app name at the very end of a partial must hold this long, or be followed by a pause
 COVER_S = 0.16  # a partial with this much audio after the last voiced sound already is the whole utterance
+TAIL_S = 0.12  # a voice this short after a partial is the end of its last word, not one more word
 
 JOIN_S = 4.0  # an utterance this soon after the last one may continue its sentence
 JOIN_WORDS = 4  # a longer one is understood on its own
 SQUEEZED_PAUSE_S = 0.2  # pauses inside two utterances heard again as one sentence
 OPEN_SETTLE_S = 4.0  # the most a command waits for the app opened before it to come to the front
 SETTLE_POLL_S = 0.05
+CLIENT_READY_S = 0.35  # the client's word that it may act again; without it a shortcut waits for a picture
 
 _now = time.monotonic  # the conversation's clock (tests replace it)
 
@@ -133,6 +136,12 @@ _BARE_ADDRESS = re.compile(r"[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}(?:[/:?#]\S*)?")  
 # "Undo" is a shortcut, but while a task runs it means that task.
 _CANCEL = frozenset(tuple(words(w)) for w in ("отмени", "отмени это", "отменить", "cancel that", "cancel it", "undo"))
 _REQUEST_WORDS = 3  # how many first words may hold the verb ("а в хроме найди" is found by imperative())
+_BUTTONS = frozenset({"press_named", "skip_ad"})  # found by their names among the controls of the window
+# After these shortcuts the next words are often something to type or to look for: "новая вкладка, погода в Лондоне".
+_TAKES_WORDS = frozenset(
+    tuple(sorted(keys.split("+")))
+    for keys in ("control+t", "control+n", "control+shift+n", "control+shift+p", "control+l", "control+f", "cmd+s")
+)
 
 
 def request_like(text: str) -> bool:
@@ -180,6 +189,8 @@ def intent_key(intent) -> tuple:
     """What an instant command does, however it was spelled."""
     if intent.kind == "open":
         return ("open", _launch_key(intent.text))
+    if intent.kind == "repeat":
+        return ("repeat", intent.scale)  # it may have run since: how far it goes says nothing
     return (intent.kind, intent.text, intent.keys, intent.dx, intent.dy, intent.count, intent.pages)
 
 
@@ -250,6 +261,9 @@ class Utterance(WakeRequest):
     complete: bool = False  # those words are complete local commands
     split: "Split" = field(default_factory=lambda: Split([], ""), repr=False)  # the same words as commands and rest
     last_open: tuple | None = field(default=None, repr=False)  # (key, bytes fed) of an app name at the very end
+    ready: tuple | None = field(default=None, repr=False)  # (commands, bytes fed): they start as soon as a pause comes
+    look: asyncio.Task | None = field(default=None, repr=False)  # reads the controls once a button is named
+    controls: tuple | None = field(default=None, repr=False)  # what it read: (elements, frame size)
     done: list = field(default_factory=list, repr=False)  # keys of the commands already queued
     done_said: list = field(default_factory=list, repr=False)
     traced: bool = False
@@ -312,6 +326,7 @@ class Talking:
         self._talk_stop_by: Utterance | None = None  # the utterance whose words are stopping the task now
         self._talk_opened: tuple | None = None  # (front app before, state reports before, when) of the last open
         self.state_reports = 0  # client.state messages so far
+        self.shortcut_ready = False  # the request being started is a shortcut that needs no picture (_client_ready)
 
     def talk_client(self) -> bool:
         return "wake.talk" in self.capabilities
@@ -481,10 +496,12 @@ class Talking:
             return
         if not u.vad._silent_samples:
             u.voiced_at = u.fed
-        if u.ticker is not None:
-            # A pause: hear the words so far now, not at the next tick. Once per pause (the copy moves snap_fed).
-            hurry = u.covered(u.fed) and not u.covered(u.snap_fed) and not partials_are_cloud(self.cfg)
-            u.ticker.poke(u.fed, hurry=hurry)
+        if u.ready is not None and u.covered(u.fed):
+            self._talk_run_ready(talk, u)
+        if u.ticker is not None and not u.covered(u.snap_fed):
+            # A pause: hear the words so far now, not at the next tick. Once per pause (the copy moves snap_fed): there
+            # is nothing more to hear in it, and the final would wait for one more transcript of the same words.
+            u.ticker.poke(u.fed, hurry=u.covered(u.fed) and not partials_are_cloud(self.cfg))
 
     def _talk_hangover(self, u: Utterance) -> tuple[int, int]:
         """The pause that ends the utterance: short when the words so far are complete local commands and nothing
@@ -565,9 +582,14 @@ class Talking:
         now = u.split
         u.complete = is_stop(u.said) or bool(now.commands) and not now.rest
         if u.ticker is not None and not partials_are_cloud(self.cfg):
-            slow = not now.commands and fed > PARTIAL_IDLE_AFTER_S * RATE * 2
-            u.ticker.every_s = PARTIAL_IDLE_EVERY_S if slow else PARTIAL_EVERY_S
+            slow = not now.commands and fed - (u.started_at or fed) > PARTIAL_IDLE_AFTER_S * RATE * 2
+            u.ticker.every_s, u.ticker.min_new_s = PARTIAL_IDLE_EVERY_S if slow else PARTIAL_EVERY_S, PARTIAL_MIN_NEW_S
         paused = u.covered(fed)  # said to the end of a pause: as good as a second partial that agrees
+        u.ready = None
+        if not paused:
+            self._talk_get_ready(talk, u)
+        if now.commands and now.commands[-1].intent.kind in _BUTTONS and self._talk_early_ok():
+            self._talk_look(talk, u)
         if not u.said or (before is None and not paused):
             return
         if paused and not now.commands and not u.done and not u.covered(u.again) and self._talk_early_ok():
@@ -586,14 +608,85 @@ class Talking:
         ready: list[Command] = []
         for i, command in enumerate(now.commands):
             agreed = i < len(earlier.commands) and earlier.commands[i].key == command.key  # at the same place
-            if not agreed and not (paused and self._talk_known_open(command)):
+            easy = paused and (self._talk_easy(command.intent) or self._talk_button(u, command))
+            if not agreed and not easy and not (paused and self._talk_known_open(command)):
                 break
             last = i == len(now.commands) - 1 and not now.rest
-            if last and not self._talk_last_open(u, command, fed, paused):
+            if last and not easy and not self._talk_last_open(u, command, fed, paused):
                 break
             ready.append(command)
         if not any(f is not u and self._talk_owes(f) for f in talk.finals):
             self._talk_queue(talk, u, ready)
+
+    def _talk_easy(self, intent) -> bool:
+        """It may start at the first pause. "Again" waits for the end: "again" is also how "again, but louder" begins."""
+        return intent.kind != "repeat" and instant_grammar.easy(intent, self.platform)
+
+    def _talk_look(self, talk: Talk, u: Utterance) -> None:
+        """A button is named: read the controls of the window while the person still speaks, once per utterance. The
+        click reads them again; this only tells whether more of the name can follow."""
+        if u.look is not None or self.local or "ax.query" not in self.capabilities:
+            return
+
+        async def look():
+            try:
+                elements = await self.ax_query()
+            except Exception as exc:  # the click looks for the button itself, at the end of the utterance
+                log_wake(f"the controls of the window were not read: {type(exc).__name__}")
+                return
+            if self.talk is not talk or u.ended or u.dropped or not elements or len(elements) >= named_control.CUT_AT:
+                return
+            size = self.ax_frame
+            u.controls = elements, tuple(size) if isinstance(size, list) and len(size) == 2 else None
+            self._talk_get_ready(talk, u)
+
+        u.look = asyncio.create_task(look())
+
+    def _talk_button(self, u: Utterance, command: Command) -> bool:
+        """The button is in the window under exactly this name, and no other name there goes on with the same words."""
+        if u.controls is None or command.intent.kind not in _BUTTONS:
+            return False
+        elements, size = u.controls
+        if command.intent.kind == "skip_ad":
+            return named_control.skip_ad(elements, frame=size) is not None
+        return named_control.complete(command.intent.text, elements, frame=size)
+
+    def _talk_get_ready(self, talk: Talk, u: Utterance) -> None:
+        """The newest partial holds complete commands and nothing else: they start as soon as a pause comes."""
+        now, fed, u.ready = u.split, u.partial_fed, None
+        if not now.commands or now.rest or not self._talk_early_ok():
+            return
+        if not all(self._talk_sure(u, c) for c in self._talk_new(u, now.commands)):
+            return
+        u.ready = now.commands, fed
+        if u.covered(u.fed):
+            self._talk_run_ready(talk, u)
+        elif u.ticker is not None and not partials_are_cloud(self.cfg):
+            u.ticker.every_s = u.ticker.min_new_s = PARTIAL_READY_EVERY_S
+
+    def _talk_sure(self, u: Utterance, command: Command) -> bool:
+        """A shortcut that loses nothing, a button whose whole name is in the window, or an open of something known by
+        name: when a pause follows, it needs no second transcript. A number may still grow ("volume 3" is the
+        beginning of "volume 30")."""
+        intent = command.intent
+        if intent.kind == "volume" or any(c.isdigit() for c in command.text):
+            return False
+        if self._talk_easy(intent) or self._talk_button(u, command):
+            return True
+        return (
+            self._talk_known_open(command)
+            and not searching(intent.text)
+            and instant.clear_target(intent, command.text)
+            and words(command.text)[-1] not in _MULTIWORD_APP_CONTINUATIONS
+        )
+
+    def _talk_run_ready(self, talk: Talk, u: Utterance) -> None:
+        """The pause is here, and since the last partial there was hardly a sound: its commands are all that was said.
+        Transcribing the pause once more would cost a fifth of a second."""
+        (commands, fed), u.ready = u.ready, None
+        if u.voiced_at - fed > int(TAIL_S * RATE) * 2 or any(f is not u and self._talk_owes(f) for f in talk.finals):
+            return
+        self._talk_queue(talk, u, commands)
 
     @staticmethod
     def _talk_owes(f: Utterance) -> bool:
@@ -613,8 +706,9 @@ class Talking:
         return instant.is_browser(t) or " ".join(t.casefold().split()) in instant._KNOWN_APPS
 
     def _talk_last_open(self, u: Utterance, command: Command, fed: int, paused: bool) -> bool:
-        """The newest words may start already: only an open of one clear thing, and only once its name stopped
-        growing. Anything else that may still go on waits for the next words or the final."""
+        """The newest words may start already: an open of one clear thing, and only once its name stopped growing (or,
+        at a pause, a shortcut that loses nothing: `easy`). Anything else that may still go on waits for the next
+        words or the final."""
         if command.intent.kind != "open" or searching(command.intent.text):
             return False  # words to search for go on until the sentence is over
         first = u.last_open if u.last_open is not None and u.last_open[0] == command.key else (command.key, fed)
@@ -643,6 +737,9 @@ class Talking:
             or (u.stopped and is_stop(pieces[0]))
         ):
             pieces.pop(0)
+        if len(pieces) > 1 and name_piece(pieces[0], talk.word):
+            if leading(" ".join(pieces[1:]), self._talk_matcher())[0]:
+                pieces.pop(0)  # "He open Edge", "Hy открой Pinterest": just the start of the name was written down
         if u.stopped and pieces and is_stop(" ".join(pieces)):
             return ""  # that stop was carried out while it was said
         if len(pieces) > 1 and (verb := pieces[0].rstrip(",.:;…")) != pieces[0] and instant.open_head(f"{verb} Edge"):
@@ -680,7 +777,12 @@ class Talking:
             nonlocal coming
             for where in (app, "chrome.exe") if coming else (app,):
                 intent = instant.match(
-                    said, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=where
+                    said,
+                    last_scroll=self.instant_scroll(),
+                    now=self.clock.now(),
+                    platform=self.platform,
+                    app=where,
+                    page=None if coming else self.input_page(),
                 )
                 if intent is None:
                     continue
@@ -816,12 +918,21 @@ class Talking:
                 if not self._talk_amend(talk, u, text):
                     log_wake("conversation: talk in the room, ignored")
                 return
+        if rest and split.commands and self._explains(split.commands[-1].intent, rest):
+            log_wake("conversation: the rest of the sentence only explains the command")
+            rest = ""
         self._talk_queue(talk, u, split.commands)
         last = split.commands[-1] if split.commands and not rest else None
         verb = instant.open_head(last.text) if last is not None and last.intent.kind == "open" else None
         talk.last_open = (verb, u.ended_at, last.key, u.pcm) if verb else None
         if rest:
             self._talk_put(talk, u, Work(rest, self._talk_trace(u), hint=self._talk_hint(u, text, rest)))
+
+    def _explains(self, intent, rest: str) -> bool:
+        """ "Сделай потише, уши режет": words after a shortcut that ask for nothing are no task for the model."""
+        if not instant_grammar.easy(intent, self.platform) and intent.kind != "system":
+            return False
+        return tuple(sorted(intent.keys)) not in _TAKES_WORDS and not request_like(rest)
 
     @staticmethod
     def _talk_hint(u: Utterance, text: str, rest: str) -> str:
@@ -1141,6 +1252,18 @@ class Talking:
             return  # listening was turned off meanwhile
         self.idle()
         await self._talk_announce(talk)
+        ready = (
+            item.kind != "answer"
+            and item.intent is not None
+            and (
+                instant_grammar.easy(item.intent, self.platform)
+                # A button is looked for among the controls of the window, not in the picture.
+                or (item.intent.kind in instant.CONTROL_CLICKS and "ax.at" in self.capabilities)
+            )
+            and await self._client_ready()
+        )
+        if self.talk is not talk or self.guard_tripped():
+            return
         origin, more = "wake", {}
         if item.kind == "answer":
             # The question's own context, claimed by start() like a recorded answer.
@@ -1157,8 +1280,12 @@ class Talking:
             front = self.front_app()
             self._talk_opened = (front, self.state_reports, _now(), self._opens_browser(item.intent))
         before = self.current
-        # Judged now, not when it was heard: the words decide whether it is asked first.
-        await self.wake_heard_request(item.text, origin=origin, ask=_dangerous_anywhere(item.text), **more)
+        self.shortcut_ready = ready
+        try:
+            # Judged now, not when it was heard: the words decide whether it is asked first.
+            await self.wake_heard_request(item.text, origin=origin, ask=_dangerous_anywhere(item.text), **more)
+        finally:
+            self.shortcut_ready = False
         if item.intent is None and self.current is not None and self.current != before:
             talk.planned = (self.current, item)
 
@@ -1175,6 +1302,19 @@ class Talking:
         await self.emit("wake.detected", word=talk.word, at=self.clock.now(), follow=True)
         self.wake_heard_t = self.clock.now()
         await self.emit("wake.ended", heard=True)
+
+    async def _client_ready(self) -> bool:
+        """The client took the request, so a stop before it is over, and its state has followed the app in front all
+        through the conversation (capability wake.talk.state): a shortcut needs no picture of the screen then."""
+        if "wake.talk.state" not in self.capabilities:
+            return False
+        if self.wake_sound is None:
+            try:
+                async with asyncio.timeout(CLIENT_READY_S):
+                    await self._wake_sound_seen.wait()
+            except TimeoutError:
+                return False
+        return True
 
     async def _work_front(self, item: Work) -> None:
         """A command right after an open is for what opens: wait until the client reports it in front."""
@@ -1204,7 +1344,12 @@ class Talking:
     def _front_takes(self, item: Work, front) -> bool:
         app = self.target_app or (front if isinstance(front, str) else None)
         intent = instant.match(
-            item.text, last_scroll=self.instant_scroll(), now=self.clock.now(), platform=self.platform, app=app
+            item.text,
+            last_scroll=self.instant_scroll(),
+            now=self.clock.now(),
+            platform=self.platform,
+            app=app,
+            page=self.input_page(),
         )
         return self.wake_nav_intent(intent, item.text, app, self.mode)
 

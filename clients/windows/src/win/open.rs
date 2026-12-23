@@ -24,9 +24,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use heffy_client_core::backend::OpenWork;
 use heffy_client_core::open::{
     LAUNCH_REFUSED, Link, NOT_FOUND, OFF_TARGET, OpenKind, OpenOutcome, OpenRequest, launch_name,
 };
@@ -277,8 +278,14 @@ struct Job {
     target: Option<(TargetBinding, String)>,
 }
 
-/// `open` on a thread with a single-threaded COM apartment.
+/// [`start`], and wait for its answer.
 pub fn open(cfg: &OpenConfig, req: &OpenRequest) -> Result<OpenOutcome, String> {
+    start(cfg, req).wait()
+}
+
+/// `open` on a thread with a single-threaded COM apartment: the app takes
+/// seconds to show its window, and the caller has more to do meanwhile.
+pub fn start(cfg: &OpenConfig, req: &OpenRequest) -> OpenWork {
     let job = Job {
         text: req.text.to_string(),
         link: req.link.cloned(),
@@ -287,25 +294,25 @@ pub fn open(cfg: &OpenConfig, req: &OpenRequest) -> Result<OpenOutcome, String> 
     };
     let launch = req.launch;
     let cfg = cfg.clone();
-    std::thread::Builder::new()
-        .name("heffy-open".into())
-        .spawn(move || {
-            // SAFETY: COM for this thread only, undone before it ends.
-            let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
-            let out = if launch {
-                launch_only(&cfg, &job)
-            } else {
-                run(&cfg, &job)
-            };
-            if com {
-                // SAFETY: pairs the successful CoInitializeEx above.
-                unsafe { CoUninitialize() };
-            }
-            out
-        })
-        .map_err(|e| format!("open_failed: {e}"))?
-        .join()
-        .map_err(|_| "open_failed: the launcher stopped".to_string())?
+    let (send, reply) = mpsc::channel();
+    let started = std::thread::Builder::new().name("heffy-open".into()).spawn(move || {
+        // SAFETY: COM for this thread only, undone before it ends.
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
+        let out = if launch {
+            launch_only(&cfg, &job)
+        } else {
+            run(&cfg, &job)
+        };
+        if com {
+            // SAFETY: pairs the successful CoInitializeEx above.
+            unsafe { CoUninitialize() };
+        }
+        let _ = send.send(out);
+    });
+    match started {
+        Ok(_) => OpenWork::new(reply),
+        Err(e) => OpenWork::done(Err(format!("open_failed: {e}"))),
+    }
 }
 
 /// Resolve only (dry-run, any thread): what `text` would open.

@@ -140,9 +140,10 @@ def voice_answer(text: str) -> str | None:
 
 def default_detector(word: str, sensitivity: str):
     """The detector on this computer; WakeError when it cannot listen."""
-    if why := wake.problem():
-        raise wake.WakeError(why)
-    return wake.WakeDetector(word, sensitivity)
+    with wake.making():
+        if why := wake.problem():
+            raise wake.WakeError(why)
+        return wake.WakeDetector(word, sensitivity)
 
 
 def chime_pcm() -> bytes:
@@ -1306,6 +1307,7 @@ class WakeListening:
                 now=self.clock.now(),
                 platform=self.platform,
                 app=app,
+                page=self.input_page(),
             )
         except Exception:
             intent = None

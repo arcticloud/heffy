@@ -27,6 +27,7 @@ from test_wake import ScriptedDetector, mic, new_session
 RATE = 24000
 CHUNK = RATE // 50  # samples in 20 ms
 CAPS = ("wake", "wake.talk", "open", "open.launch", "open.launch.direct", "voice.mode")
+STATE_CAPS = (*CAPS, "wake.talk.state")
 LOUD = 8000
 
 
@@ -86,6 +87,7 @@ class Rig:
         self.s, self.ws, self.voice, self.clock = s, ws, voice, clock
         self.ran = []  # what each instant task did, in order
         self.grants, self.titles = [], []  # (open, may use the client's launch grant); the task titles
+        self.unseen = []  # (keys or kind, runs without a new picture of the screen)
         self.brains, self.gate, self.gates, self.results = [], None, {}, {}
         self.hold = None  # an Event a running instant task waits for
         self.running = 0
@@ -174,8 +176,10 @@ async def make_rig(monkeypatch, *, caps=CAPS, idle=30, mode="drive", front="note
         request="",
         launch=False,
         granted=True,
+        unseen=False,
     ):
         rig.grants.append((intent.text, granted))
+        rig.unseen.append(("+".join(intent.keys) or intent.kind, unseen))
         rig.titles.append(t.title)
         rig.running += 1
         assert rig.running == 1, "one request at a time"
@@ -372,6 +376,301 @@ def test_a_known_open_starts_at_the_pause_not_at_the_end_of_the_utterance(monkey
         assert rig.s.talk.utterance.started_at is not None  # still the same utterance
 
     talk_test(monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("start", ["He", "Hy", "Хэ", "Ха"])
+def test_a_command_runs_when_only_the_start_of_the_name_was_written_down(monkeypatch, start):
+    async def scenario(rig):
+        await rig.name()
+        await rig.say(f"{start} открой Пинтерест")  # "Hy открой Pinterest.", measured
+        await rig.quiet(0.14)
+        await rig.settle()
+        assert rig.opened == ["https://www.pinterest.com"]
+        assert rig.brains == []
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_a_sentence_about_somebody_keeps_its_first_word(monkeypatch):
+    async def scenario(rig):
+        await rig.name()
+        words = rig.s._talk_words(rig.s.talk, SimpleNamespace(stopped=False), "He said open Edge")
+        assert words == "He said open Edge"
+
+    talk_test(monkeypatch, scenario)
+
+
+@pytest.mark.parametrize(
+    ("said", "kind"), [("новая вкладка", "press"), ("прокрути вниз", "scroll"), ("громкость 30", "volume")]
+)
+def test_a_shortcut_starts_at_the_pause_too(monkeypatch, said, kind):
+    async def scenario(rig):
+        await rig.name()
+        await rig.say(said)
+        await rig.quiet(0.14)  # 0.2 s with the pause after the word
+        await rig.settle()
+        assert [k for k, *_ in rig.ran] == [kind]
+        assert rig.s.talk.utterance.started_at is not None, "still the same utterance"
+        await rig.quiet(3)
+        assert len(rig.ran) == 1, "the final adds nothing"
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+def test_a_scroll_repeated_during_the_sentence_runs_once(monkeypatch):
+    async def scenario(rig):
+        run_instant = rig.s.run_instant
+
+        async def scrolled(t, intent, *a, **kw):
+            rig.s.last_scroll = rig.s.last_instant_scroll = (rig.s.clock.now(), 0, intent.dy // 2)
+            await run_instant(t, intent, *a, **kw)
+
+        monkeypatch.setattr(rig.s, "run_instant", scrolled)
+        rig.s.last_scroll = rig.s.last_instant_scroll = (rig.s.clock.now(), 0, 360)
+        await rig.name()
+        await rig.say("ещё, а потом открой Edge")  # by the final, "again" means the new, shorter scroll
+        await rig.quiet(3)
+        assert [k for k, *_ in rig.ran] == ["repeat", "open"]
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+def test_a_shortcut_that_goes_on_after_a_breath_ends_as_it_was_said(monkeypatch):
+    async def scenario(rig):
+        await rig.name()
+        await rig.say("прокрути вниз")
+        await rig.quiet(0.14)
+        await rig.settle()
+        await rig.say("до конца")
+        await rig.quiet(3)
+        assert [(k, t) for k, t, _ in rig.ran] == [("scroll", ""), ("press", "control+end")]
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+@pytest.mark.parametrize("said", ["закрой вкладку", "скопируй", "ещё"])
+def test_a_command_that_loses_something_or_repeats_waits_for_the_end(monkeypatch, said):
+    async def scenario(rig):
+        await rig.name()
+        await rig.say("прокрути вниз")
+        await rig.quiet(3)
+        rig.s.last_scroll = rig.s.last_instant_scroll = (rig.s.clock.now(), 0, 360)
+        await rig.say(said)
+        await rig.quiet(0.14)
+        await rig.settle()
+        assert len(rig.ran) == 1, "the person may still go on"
+        await rig.quiet(3)
+        assert len(rig.ran) == 2
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+@pytest.mark.parametrize(
+    ("said", "caps", "sound", "unseen"),
+    [
+        ("новая вкладка", STATE_CAPS, "silent", True),
+        ("прокрути вниз", STATE_CAPS, "playing", True),
+        ("закрой вкладку", STATE_CAPS, "silent", False),  # it closes what the person sees
+        ("новая вкладка", CAPS, "silent", False),  # an older app reports no app in front between the commands
+        ("новая вкладка", STATE_CAPS, None, False),  # the app never said it took the request
+    ],
+    ids=["shortcut", "scroll", "closing", "older app", "silent app"],
+)
+def test_a_shortcut_of_the_conversation_needs_no_new_picture(monkeypatch, said, caps, sound, unseen):
+    async def scenario(rig):
+        rig.ws.sound = sound
+        await rig.name()
+        await rig.say(said)
+        await rig.quiet(1)
+        await rig.until(lambda: rig.unseen)
+        assert [u for _, u in rig.unseen] == [unseen]
+        assert rig.s.shortcut_ready is False
+
+    talk_test(monkeypatch, scenario, caps=caps, front="chrome.exe")
+
+
+def nothing_after(rig, monkeypatch, text):
+    """The model comes as far as `text` and says it once: every later transcript waits for the event."""
+    monkeypatch.setattr(talk_mod, "PARTIAL_EVERY_S", 0.1)
+    monkeypatch.setattr(talk_mod, "PARTIAL_MIN_NEW_S", 0.1)
+    plain, seen, go = rig.voice.transcribe, [], asyncio.Event()
+
+    async def transcribe(pcm, rate):
+        heard = await plain(pcm, rate)
+        if heard.startswith(text) and (seen or heard != text):
+            await go.wait()
+        elif heard == text:
+            seen.append(heard)
+        return heard
+
+    rig.voice.transcribe = transcribe
+    return seen, go
+
+
+@pytest.mark.parametrize(
+    ("said", "does"),
+    [("новая вкладка", "control+t"), ("прокрути вниз", "scroll"), ("открой Пинтерест", "https://www.pinterest.com")],
+)
+def test_a_complete_command_starts_at_the_pause_without_a_second_transcript(monkeypatch, said, does):
+    async def scenario(rig):
+        await rig.name()
+        await rig.quiet(0.5)
+        monkeypatch.setattr(talk_mod, "PARTIAL_EVERY_S", 0.1)
+        monkeypatch.setattr(talk_mod, "PARTIAL_MIN_NEW_S", 0.1)
+        await rig.say(said)
+        assert rig.voice.calls and rig.ran == []  # it may still go on
+        plain, go = rig.voice.transcribe, asyncio.Event()
+
+        async def slow(pcm, rate):
+            await go.wait()
+            return await plain(pcm, rate)
+
+        rig.voice.transcribe = slow
+        await rig.quiet(0.2)
+        await rig.until(lambda: rig.ran)
+        assert [t or k for k, t, _ in rig.ran] == [does]
+        go.set()
+        await rig.quiet(3)
+        assert len(rig.ran) == 1 and rig.brains == []
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+def window(rig, monkeypatch, *names):
+    """The app answers that its window shows these buttons, one below the other. Counts the readings."""
+    reads = []
+
+    async def ax_query():
+        reads.append(1)
+        rig.s.ax_frame = [1280, 720]
+        return [
+            dict(role="button", title=name, x=40, y=40 + 40 * n, w=160, h=28, enabled=True)
+            for n, name in enumerate(names)
+        ]
+
+    rig.s.capabilities = {*rig.s.capabilities, "ax.query"}
+    monkeypatch.setattr(rig.s, "ax_query", ax_query)
+    monkeypatch.setattr(rig.s, "typing_secret", lambda brain: False)
+    return reads
+
+
+@pytest.mark.parametrize(
+    ("said", "names", "does"),
+    [
+        ("нажми Сохранить черновик", ("Отмена", "Сохранить черновик"), "Сохранить черновик"),
+        ("press the Save draft button", ("Save as", "Save draft"), "Save draft"),
+        ("skip the ad", ("Skip ad",), "skip_ad"),
+    ],
+)
+def test_a_button_named_in_full_is_pressed_at_the_pause(monkeypatch, said, names, does):
+    async def scenario(rig):
+        reads = window(rig, monkeypatch, *names)
+        await rig.name()
+        await rig.quiet(0.5)
+        monkeypatch.setattr(talk_mod, "PARTIAL_EVERY_S", 0.1)
+        monkeypatch.setattr(talk_mod, "PARTIAL_MIN_NEW_S", 0.1)
+        await rig.say(said)
+        assert rig.ran == []  # it may still go on
+        plain, go = rig.voice.transcribe, asyncio.Event()
+
+        async def slow(pcm, rate):
+            await go.wait()
+            return await plain(pcm, rate)
+
+        rig.voice.transcribe = slow
+        await rig.quiet(0.2)
+        await rig.until(lambda: rig.ran)
+        assert [t or k for k, t, _ in rig.ran] == [does]
+        go.set()
+        await rig.quiet(3)
+        assert len(rig.ran) == 1 and len(reads) == 1
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+@pytest.mark.parametrize("names", [("Save", "Save draft"), ("Save draft",), ("Save", "Cancel", "Save"), ()])
+def test_a_button_waits_for_the_end_while_its_name_may_go_on_or_is_not_there_once(monkeypatch, names):
+    async def scenario(rig):
+        window(rig, monkeypatch, *names)
+        await rig.name()
+        await rig.quiet(0.5)
+        seen, go = nothing_after(rig, monkeypatch, "press Save")
+        await rig.say("press Save")
+        await rig.quiet(0.3)
+        await rig.settle()
+        assert seen and rig.ran == []
+        go.set()
+        await rig.quiet(3)
+        await rig.until(lambda: rig.ran)
+        assert [t for _, t, _ in rig.ran] == ["Save"]  # as before: the end of the utterance decides
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+def test_silence_before_the_words_does_not_slow_the_transcripts_down(monkeypatch):
+    async def scenario(rig):
+        await rig.name()
+        await rig.quiet(10)
+        before = rig.voice.calls
+        await rig.say("слушай ну вот значит такое дело")
+        assert rig.voice.calls - before >= 5  # every quarter of a second, not every 0.7 s
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+@pytest.mark.parametrize("said", ["прокрути вниз до отзывов", "открой Телеграм Веб", "громкость 3 0"])
+def test_a_command_that_goes_on_waits_for_the_next_transcript(monkeypatch, said):
+    async def scenario(rig):
+        await rig.name()
+        await rig.quiet(0.5)
+        seen, go = nothing_after(rig, monkeypatch, " ".join(said.split()[:2]))
+        await rig.say(said)
+        await rig.quiet(0.3)
+        await rig.settle()
+        assert seen and rig.ran == []  # what was heard so far is not all of it
+        go.set()
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+@pytest.mark.parametrize(
+    ("said", "ran", "planned"),
+    [
+        ("сделай потише, уши режет", ["volumedown"], []),
+        ("сделай погромче, ничего не слышно", ["volumeup"], []),
+        ("zoom in, I can't read this", ["control+="], []),
+        ("прокрути вниз, там отзывы", ["scroll"], []),
+        ("прокрути вниз, какой там номер телефона?", ["scroll"], ["какой там номер телефона?"]),
+        ("сделай потише, напиши маме", ["volumedown"], ["напиши маме"]),
+        ("новая вкладка, погода в Лондоне", ["control+t"], ["погода в Лондоне"]),  # something to look for
+    ],
+)
+def test_words_that_only_explain_a_shortcut_are_no_task_for_the_model(monkeypatch, said, ran, planned):
+    async def scenario(rig):
+        await rig.name()
+        await rig.say(said)
+        await rig.quiet(4)
+        await rig.settle()
+        assert [k for k, _ in rig.unseen] == ran
+        assert [b.request for b in rig.brains] == planned
+
+    talk_test(monkeypatch, scenario, caps=STATE_CAPS, front="chrome.exe")
+
+
+def test_a_shortcut_waiting_for_the_app_does_not_run_after_listening_is_off(monkeypatch):
+    async def scenario(rig):
+        rig.ws.sound = None
+        monkeypatch.setattr(talk_mod, "CLIENT_READY_S", 5)
+        await rig.name()
+        await rig.say("новая вкладка")
+        await rig.quiet(1)
+        await rig.until(lambda: rig.ws.of("wake.ended"))
+        assert rig.ran == []
+        await rig.s.receive(json.dumps({"type": "wake.stop", "data": {}}))
+        await rig.settle()
+        assert rig.ran == [] and rig.brains == []
+
+    talk_test(monkeypatch, scenario, caps=STATE_CAPS, front="chrome.exe")
 
 
 def test_a_short_second_part_misheard_alone_is_heard_again_with_the_first(monkeypatch):
@@ -901,8 +1200,11 @@ def test_nothing_said_reaches_the_log(monkeypatch):
     talk_test(monkeypatch, scenario)
 
 
-@pytest.mark.parametrize(("text", "waits"), [("открой Edge", False), ("прокрути вниз", True)])
-def test_an_open_does_not_wait_for_a_new_frame(monkeypatch, text, waits):
+@pytest.mark.parametrize(
+    ("text", "caps", "waits"),
+    [("открой Edge", CAPS, False), ("прокрути вниз", CAPS, True), ("прокрути вниз", STATE_CAPS, False)],
+)
+def test_an_open_and_a_shortcut_do_not_wait_for_a_new_frame(monkeypatch, text, caps, waits):
     async def scenario(rig):
         waited = []
 
@@ -921,7 +1223,7 @@ def test_an_open_does_not_wait_for_a_new_frame(monkeypatch, text, waits):
         await rig.until(lambda: rig.ws.of("error"))
         assert rig.ws.of("error")[0]["message"] == "reached" and bool(waited) is waits
 
-    talk_test(monkeypatch, scenario)
+    talk_test(monkeypatch, scenario, caps=caps)
 
 
 def test_the_focus_report_names_the_browser_when_no_front_app_is_sent(monkeypatch):

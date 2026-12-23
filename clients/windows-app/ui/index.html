@@ -2,7 +2,7 @@
 <!-- The panel, settings, onboarding and history (WP-E). One template for every
      window: the shell fills in the page, the CSP nonce and the inlined
      style.css and app.js (src/ui/page.rs). Nothing loads from the network. -->
-<html lang="en" data-page="{{PAGE}}" data-backdrop="{{BACKDROP}}">
+<html lang="{{LANG}}" data-page="{{PAGE}}" data-backdrop="{{BACKDROP}}">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="{{CSP}}">
@@ -13,6 +13,7 @@
 <body>
 <div id="app"></div>
 <script type="application/json" id="companion-data">{{DATA}}</script>
+<script type="application/json" id="i18n-data">{{I18N}}</script>
 <script nonce="{{NONCE}}">{{JS}}</script>
 </body>
 </html>

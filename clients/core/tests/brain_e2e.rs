@@ -17,6 +17,10 @@ use heffy_client_core::safety::ConfirmPolicy;
 use heffy_client_core::transport::WsTransport;
 use heffy_client_core::{Client, ClientConfig};
 
+/// Only a limit, nothing waits this long when it works: several brains start at once here, and on a slow disk
+/// each of them takes its time.
+const SLOW: Duration = Duration::from_secs(60);
+
 const APP: TargetBinding = TargetBinding {
     pid: 4242,
     start_time: 1,
@@ -94,7 +98,7 @@ fn brain_with_token(token: Option<&str>) -> Option<FakeBrain> {
 fn run_demo(c: &mut Client<WsTransport>) {
     c.capture_once().unwrap();
     c.send_text("show me a dry run").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + SLOW;
     let mut last = Instant::now();
     while Instant::now() < deadline {
         if let Some(BrainEvent::TaskUpdated(t)) = c.pump(Duration::from_millis(100)).unwrap()
@@ -114,9 +118,9 @@ fn run_demo(c: &mut Client<WsTransport>) {
 fn dry_run_demo_with_the_real_brain_posts_nothing() {
     let Some(b) = brain() else { return };
     let (backends, h) = fakes::backends(None);
-    let t = WsTransport::connect(&b.url, Duration::from_secs(5)).unwrap();
+    let t = WsTransport::connect(&b.url, SLOW).unwrap();
     let mut c = Client::new(ClientConfig::new("heffy-test/0.1"), t, backends);
-    let created = c.start(Duration::from_secs(5)).unwrap();
+    let created = c.start(SLOW).unwrap();
     assert_eq!(created.brain, "heffy/0.2");
     run_demo(&mut c);
     let lines: Vec<&str> = c.results.iter().map(|r| r.cmd_id.as_str()).collect();
@@ -310,9 +314,9 @@ fn private_background_demo_with_the_real_brain_stays_on_the_target() {
     // demo clicks the text field under (640, 360) and types a phrase with
     // spaces: the click names the focus (a "field"), so nothing asks.
     assert_eq!(cfg.confirm, ConfirmPolicy::Deny);
-    let t = WsTransport::connect(&b.url, Duration::from_secs(5)).unwrap();
+    let t = WsTransport::connect(&b.url, SLOW).unwrap();
     let mut c = Client::new(cfg, t, backends);
-    c.start(Duration::from_secs(5)).unwrap();
+    c.start(SLOW).unwrap();
     run_demo(&mut c);
     assert!(!c.log.iter().any(|l| l.starts_with("confirm ")), "{:?}", c.log);
     assert!(c.results.iter().all(|r| r.ok), "{:?}", c.results);
@@ -412,7 +416,7 @@ fn push_to_talk_through_the_driver_starts_a_task() {
     )
     .unwrap();
     let wait = |what: &dyn Fn(&SessionEvent) -> bool, label: &str| {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + SLOW;
         let mut seen = Vec::new();
         while Instant::now() < deadline {
             if let Ok(e) = h.rx.recv_timeout(Duration::from_millis(100)) {

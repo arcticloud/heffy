@@ -281,13 +281,31 @@ MSI's bytes and with them its SHA-256.
    that was already there is replaced and never written through. The script
    also refuses a key that `update_keys.json` does not list, so a release
    can't go out signed with a key no build trusts.
-3. Unplug the key, upload the two files and your own MSI to the draft
-   (replace the one CI attached), update `SHA256SUMS` for the MSI you
-   uploaded, and publish:
+3. Wait until every job of the release workflow has finished. Its last job
+   writes CI's files over the draft, also when a slow or repeated Mac job
+   ends much later, so a file you upload before that is silently replaced.
+
+   Then unplug the key, upload the two files and your own MSI to the draft
+   (replace the one CI attached) and update `SHA256SUMS` for the MSI you
+   uploaded:
 
    ```
    gh release upload v0.3.0 release-0.3.0/signed/heffy-update.json release-0.3.0/signed/heffy-update.json.sig
+   gh release upload v0.3.0 --clobber release-0.3.0/Heffy-windows-x64.msi release-0.3.0/SHA256SUMS
    ```
+
+   Compare the digests GitHub shows with your own files, and only then
+   publish:
+
+   ```
+   gh release view v0.3.0 --json assets --jq '.assets[] | .digest + "  " + .name'
+   sha256sum release-0.3.0/Heffy-windows-x64.msi release-0.3.0/SHA256SUMS release-0.3.0/signed/*
+   ```
+
+GitHub drops the `dmg` job when no Mac is free for 15 minutes. Ask again with
+`gh run rerun <run id> --failed`. If the release is public by then, the last
+job refuses to touch it: download the `release-dmg` artifact, and upload the
+DMG and a new `SHA256SUMS` yourself.
 
 ## Signing the Windows binaries (Authenticode)
 

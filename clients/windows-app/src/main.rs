@@ -334,8 +334,10 @@ fn trusted_line_in(
     let log = chain[chain.len() - 1].join("heffy.log");
     let open = |create_new: bool| {
         // READ_CONTROL with the append right: the owner is read through the
-        // same held handle, never by name.
+        // same held handle, never by name. `append` says so to the standard
+        // library too: before Rust 1.99 it makes no file without it.
         OpenOptions::new()
+            .append(true)
             .create_new(create_new)
             .access_mode(FILE_APPEND_DATA.0 | READ_CONTROL.0)
             .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)
@@ -1235,10 +1237,28 @@ mod start_tests {
         // owned by this user or, elevated, by Administrators); the
         // production owner check itself is tested just below.
         let me = heffy_windows::trust::current_user_sid().unwrap();
-        let ok = move |sd: &heffy_windows::trust::Security| {
+        let ok = |sd: &heffy_windows::trust::Security| {
             sd.owner
                 .as_deref()
                 .is_some_and(|o| o == me || heffy_windows::trust::SYSTEM_SIDS.contains(&o))
+        };
+        // What a refusal was about: each part of the chain and its owner.
+        let chain = || {
+            let mut path = root.clone();
+            let mut out = format!("this user is {me}");
+            for part in ["", "Logs", "Heffy", "heffy.log"] {
+                path = if part.is_empty() { path } else { path.join(part) };
+                let state = match hold_dir(&path) {
+                    Ok(f) => format!(
+                        "{:?}, owner {:?}",
+                        f.metadata().map(|m| m.file_type()),
+                        heffy_windows::trust::file_security(&f).map(|(sd, _)| sd.owner)
+                    ),
+                    Err(e) => e.to_string(),
+                };
+                out += &format!("\n{}: {state}", path.display());
+            }
+            out
         };
         assert!(!trusted_line_in(
             std::path::Path::new(""),
@@ -1247,7 +1267,8 @@ mod start_tests {
         ));
         assert!(
             trusted_line_in(&root, "one test line", &ok),
-            "the trusted sink takes one line"
+            "the trusted sink takes one line; {}",
+            chain()
         );
         let path = root.join("Logs").join("Heffy").join("heffy.log");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "heffy: one test line\r\n");

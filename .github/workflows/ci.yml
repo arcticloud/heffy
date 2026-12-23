@@ -86,11 +86,14 @@ jobs:
         run: make ci-python
       # The Makefile uses .venv/bin; Windows runs the same install and tests.
       # Tests that cannot pass on Windows yet are skipped one by one in tests/conftest.py.
+      # Heffy does not work as administrator, and this machine runs every step as one.
       - name: Tests (Windows)
         if: runner.os == 'Windows'
         run: |
           python -m pip install --disable-pip-version-check -e ".[dev,local-stt]"
-          python -m pytest -p no:cacheprovider
+          # The checkout belongs to the administrators, and one test builds the package in it.
+          icacls . /grant "${env:USERNAME}:(OI)(CI)F" /T /C /Q
+          python scripts/run_as_user.py python -m pytest -p no:cacheprovider
 
   rust:
     name: rust-${{ matrix.name }}
@@ -125,12 +128,21 @@ jobs:
           python -m pip install --disable-pip-version-check -e ".[dev,local-stt]"
           HEFFY_PYTHON="$(python -c 'import sys; print(sys.executable)')"
           export HEFFY_PYTHON
-          # The end to end step below needs it too.
-          echo "HEFFY_PYTHON=$HEFFY_PYTHON" >> "$GITHUB_ENV"
           rustup run "$RUST_TOOLCHAIN" cargo clippy --locked --manifest-path clients/Cargo.toml --workspace --all-targets -- -D warnings
-          rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml
+          # This machine runs every step as administrator, and Heffy refuses to work as one: cargo starts the tests
+          # with a person's ordinary rights. They also write into the checkout, which belongs to the administrators.
+          MSYS2_ARG_CONV_EXCL='*' icacls . /grant "$USERNAME:(OI)(CI)F" /T /C /Q
+          as_user="$HEFFY_PYTHON $(cygpath -m "$PWD")/scripts/run_as_user.py"
+          export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER="$as_user"
+          # The end to end step below needs both too.
+          {
+            echo "HEFFY_PYTHON=$HEFFY_PYTHON"
+            echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER=$as_user"
+          } >> "$GITHUB_ENV"
+          rustup run "$RUST_TOOLCHAIN" cargo test --locked --no-fail-fast --manifest-path clients/Cargo.toml
       - name: Windows end to end on the runner's desktop (fixture app, UI Automation, capture, hooks)
-        if: runner.os == 'Windows'
+        # Also after a failed step above: one run shows everything that is broken.
+        if: runner.os == 'Windows' && !cancelled()
         env:
           HEFFY_WINDOWS_E2E: "1"
         # One process per test, as the client runs: win::init and win::backends
@@ -140,10 +152,12 @@ jobs:
           e2e() { rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml -p heffy-windows --test e2e_windows -- "$@"; }
           tests=$(e2e --list --format terse | sed -n 's/: test$//p')
           [ -n "$tests" ] || { echo "no e2e tests listed"; exit 1; }
+          failed=""
           for t in $tests; do
             echo "== $t"
-            e2e --exact "$t" --test-threads=1 --nocapture
+            e2e --exact "$t" --test-threads=1 --nocapture || failed="$failed $t"
           done
+          [ -z "$failed" ] || { echo "failed:$failed"; exit 1; }
 
   # The Linux client's real backends against a virtual display, and the
   # AppImage build (never uploaded). Linux only, so no make target.
@@ -330,6 +344,13 @@ jobs:
           python -I scripts/ci/check_msi.py tables $msi[0].FullName
           if ($LASTEXITCODE -ne 0) { throw "the MSI is incomplete (see above)" }
           clients/windows/packaging/check-msi.ps1 -Msi $msi[0].FullName
+      # The installer of this very commit, to try a change before it is merged. Never a release: it is not signed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: heffy-msi-to-try
+          path: clients/windows/packaging/out/Heffy-*-x64.msi
+          if-no-files-found: error
+          retention-days: 7
 
   # Docs: the static site has no template placeholders, every referenced
   # visual exists, and the public surface keeps the Heffy name.

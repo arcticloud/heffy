@@ -56,6 +56,8 @@ import tarfile
 import tempfile
 import threading
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -65,6 +67,7 @@ import httpx
 
 from .. import net
 from ..home import mkdir_private
+from ..spelling import distance
 from .local_speech import CHUNK, LocalSpeechError, download_problem, models_root, python_supported
 
 RATE = 24000  # what the clients stream (media kind 2)
@@ -369,7 +372,7 @@ def _install_archive(m: WakeModel, folder: Path, client: httpx.Client, step: Cal
 def remove() -> None:
     import shutil
 
-    with _spotters_lock:
+    with _spotter_locks["en"], _spotter_locks["ru"]:
         _spotters.clear()
     for key in MODELS:
         try:
@@ -754,12 +757,30 @@ def _nbest(word: str, pieces: dict[str, float], n: int, maxlen: int = 12) -> lis
 # ---------------------------------------------------------------- listening
 
 _spotters: dict[str, object] = {}
-_spotters_lock = threading.Lock()
+_spotter_locks = {key: threading.Lock() for key in MODELS}
+_asked, _settled = threading.Event(), threading.Event()
+
+
+@contextmanager
+def making():
+    """Around making a detector: what waits for the first one (`first_detector`) goes on after it, made or not."""
+    _asked.set()
+    try:
+        yield
+    finally:
+        _settled.set()
+
+
+def first_detector(ask_s: float = 8.0, load_s: float = 60.0) -> None:
+    """Wait for the first detector to be ready, `ask_s` at most when nobody asks for one. The big speech model loads
+    after it: side by side, a busy computer needs half a minute before Heffy hears its name."""
+    if _asked.wait(ask_s):
+        _settled.wait(load_s)
 
 
 def _spotter(key: str):
     """One loaded model per process; streams are per detector."""
-    with _spotters_lock:
+    with _spotter_locks[key]:
         if key not in _spotters:
             import sherpa_onnx
 
@@ -874,9 +895,13 @@ class WakeDetector:
         self.word = self.spelling.word
         self.sensitivity = sensitivity
         lines = keywords(self.spelling, sensitivity)
-        self.models = {k: (_spotter(k), lines[k]) for k in models if k in lines}
-        if not self.models:
+        wanted = [k for k in models if k in lines]
+        if not wanted:
             raise WakeError("This name cannot be heard by the wake word model. Try another name.")
+        with ThreadPoolExecutor(len(wanted)) as pool:  # side by side: on a busy computer each takes seconds
+            self.models = {
+                k: (spotter, lines[k]) for k, spotter in zip(wanted, pool.map(_spotter, wanted), strict=True)
+            }
         self.thresholds = {k: TUNING[k][sensitivity][0] for k in self.models}
         probes = keywords(self.spelling, sensitivity, PROBE_AT) if probe else {}
         self.probes = {k: probes[k] for k in self.models if k in probes}
@@ -1070,31 +1095,46 @@ def strip_name(text: str, word: str) -> str:
 
 def _sounds_like(a: str, forms: set[str]) -> bool:
     a = _collapse(_ru_from_latin(a) if a.isascii() else a)
-    return any(_distance(a, _collapse(f)) <= max(1, len(f) // 4) for f in forms)
+    return any(distance(a, _collapse(f)) <= max(1, len(f) // 4) for f in forms)
 
 
 _FRONT_VOWELS = str.maketrans("аяэиыйё", "еееееее")
-_LIP_SOUNDS = str.maketrans("вп", "фф")
+_LIP_SOUNDS = str.maketrans("впх", "ффф")
+_HISSING = "шщчсжхгк"  # what a breathy first letter is taken for
+
+
+def _sounds(s: str) -> str:
+    return _collapse(_collapse(_ru_from_latin(s) if s.isascii() else s).translate(_FRONT_VOWELS))
+
+
+def name_piece(token: str, word: str) -> bool:
+    """A word that may be the first sounds of the name alone ("He", "Hy", "Хэ" for Heffy): a speech model writes that
+    when the recording began inside the name. It may be an ordinary word too, so what follows has to decide."""
+    said = _sounds(_bare(token))
+    return len(said) >= 2 and any(_sounds(f).startswith(said) for f in _name_forms(word))
 
 
 def _misheard(token: str, forms: set[str]) -> bool:
     """A speech model's real word for a made-up name ("Ифи", "Эфи", "Happy," for Heffy): the same sounds without
-    the breathy first letter and with any front vowels. A word that also mixes up f, v and p counts only when
-    a comma or a stop sets it apart: "Heavy, open Edge", not "heavy metal"."""
+    the breathy first letter and with any front vowels. Only a word that a comma or a stop sets apart counts when
+    it also mixes up f, v and p ("Heavy, open Edge", not "heavy metal"), has a hissing letter for the breathy one
+    ("Шифи, ...", "Jeffy, ..."), or is just the piece of the name the recording began in ("Хэ, ...")."""
     word = _bare(token)
     apart = _plain(token)[-1:] in tuple(",.!?:;")
-
-    def sounds(s: str) -> str:
-        s = _collapse(_ru_from_latin(s) if s.isascii() else s).removeprefix("х").translate(_FRONT_VOWELS)
-        return _collapse(s)
-
-    said = sounds(word)
-    if len(said) < 3:
-        return False
-    names = {sounds(f) for f in forms}
-    if said in names:
+    said, whole = _sounds(word), {_sounds(f) for f in forms}
+    names = {n.removeprefix("х") for n in whole}
+    if len(plain := said.removeprefix("х")) >= 3 and plain in names:
         return True
-    return apart and said.translate(_LIP_SOUNDS) in {n.translate(_LIP_SOUNDS) for n in names}
+    if not apart or len(said) < 2:
+        return False
+    if any(n.startswith(said) for n in whole | names):
+        return True
+    lips = {n.translate(_LIP_SOUNDS) for n in names}
+    if len(plain) >= 3 and plain.translate(_LIP_SOUNDS) in lips:
+        return True
+    breathy = {n[1:].translate(_LIP_SOUNDS) for n in whole if n.startswith("х")}
+    said = said.removeprefix("д") if said.startswith("дж") else said  # "Jeffy, ..."
+    return len(said) >= 4 and said[0] in _HISSING and said[1:].translate(_LIP_SOUNDS) in breathy
 
 
 # B4: words that on their own are not a request after the name ("Okay.").
@@ -1135,13 +1175,3 @@ def is_request(text: str, word: str) -> bool:
     the name alone (stripped away), not only filler words."""
     stripped = strip_name(text, word) if text else ""
     return bool(stripped) and not is_filler(stripped)
-
-
-def _distance(a: str, b: str) -> int:
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        cur = [i]
-        for j, cb in enumerate(b, 1):
-            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
-        prev = cur
-    return prev[-1]

@@ -230,9 +230,6 @@ def test_with_no_app_reported_a_tab_request_plans(monkeypatch):
         "press ctrl+w",
         "new tab with gmail",
         "go back to the inbox",
-        "atr\u00e1s",
-        "nueva pesta\u00f1a",
-        "ir adelante",
         "click",
         "screenshot",
         'type "hello"',
@@ -250,6 +247,9 @@ def test_every_other_shortcut_and_action_still_plans(monkeypatch, text):
         ("open a new tab", "press control+t"),
         ("go back", "press option+left"),
         ("go forward", "press option+right"),
+        ("atr\u00e1s", "press option+left"),
+        ("nueva pesta\u00f1a", "press control+t"),
+        ("ir adelante", "press option+right"),
         ("find on page", "press control+f"),
         ("find on this page", "press control+f"),
         ("\u043d\u043e\u0432\u0430\u044f \u0432\u043a\u043b\u0430\u0434\u043a\u0430", "press control+t"),
@@ -298,9 +298,8 @@ def test_browser_navigation_outside_a_browser_or_unknown_app_plans(monkeypatch, 
     assert seen["via"] == "planner" and seen["origin"] == "wake"
 
 
-def test_a_repeat_of_the_last_scroll_still_plans(monkeypatch):
-    """A browser is in front, but "again" repeats the last scroll: not the
-    exact safe scroll the wake path allows."""
+@pytest.mark.parametrize(("scroll", "via"), [((0, 360), "instant"), ((360, 0), "planner")])
+def test_again_after_the_name_repeats_only_an_up_or_down_scroll(monkeypatch, scroll, via):
     as_brain_host(monkeypatch, "windows")
     seen = {}
 
@@ -309,7 +308,7 @@ def test_a_repeat_of_the_last_scroll_still_plans(monkeypatch):
         s.modes, s.mode = set(MODES), "background"
         s.platform = "windows"
         s.state["frontmost_app"] = "chrome.exe"
-        s.last_scroll = s.last_instant_scroll = (s.clock.now(), 0, 360)
+        s.last_scroll = s.last_instant_scroll = (s.clock.now(), *scroll)
 
         async def run_instant(t, intent, *a, **kw):
             seen.update(kw, kind=intent.kind, via="instant")
@@ -324,7 +323,7 @@ def test_a_repeat_of_the_last_scroll_still_plans(monkeypatch):
         await s.job
 
     asyncio.run(run())
-    assert seen["via"] == "planner" and seen["origin"] == "wake"
+    assert seen["via"] == via and seen["origin"] == "wake"
 
 
 # ----------------------------------------------------------- the guard itself

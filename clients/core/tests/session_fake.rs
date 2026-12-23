@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use heffy_client_core::backend::{AxAction, Focused, Input};
-use heffy_client_core::fakes::{self, FakeHandles};
+use heffy_client_core::fakes::{self, FakeHandles, FakeSystem};
 use heffy_client_core::media;
 use heffy_client_core::plan::PlannedEvent;
 use heffy_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
@@ -50,6 +50,13 @@ impl Brain {
     }
     fn idle(&mut self) -> bool {
         self.0.recv(Duration::from_millis(20)).unwrap().is_none()
+    }
+    /// The next message that has arrived, if any.
+    fn waiting(&mut self) -> Option<String> {
+        self.0
+            .recv(Duration::from_millis(20))
+            .unwrap()
+            .map(|m| format!("{m:?}"))
     }
 }
 
@@ -1073,6 +1080,7 @@ fn client_state_reports_the_focused_element_with_the_last_command() {
         title: "Password".into(),
         context: None,
         program: None,
+        page: None,
         named_by: None,
     });
     assert!(c.report_state(None).unwrap());
@@ -1086,6 +1094,7 @@ fn client_state_reports_the_focused_element_with_the_last_command() {
         title: "Windows PowerShell".into(),
         context: None,
         program: Some("WindowsTerminal.exe".into()),
+        page: None,
         named_by: None,
     });
     assert!(c.report_state(None).unwrap());
@@ -1099,6 +1108,7 @@ fn client_state_reports_the_focused_element_with_the_last_command() {
         title: "Windows PowerShell".into(),
         context: None,
         program: Some(String::new()),
+        page: None,
         named_by: None,
     });
     assert!(c.report_state(None).unwrap());
@@ -1123,6 +1133,32 @@ fn client_state_reports_the_focused_element_with_the_last_command() {
         (s["pointer"]["x"].clone(), s["frontmost_app"].clone()),
         (json!(900.0), Value::Null)
     );
+}
+
+#[test]
+fn changing_only_the_focused_tab_page_sends_another_client_state() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, true);
+    *h.pointer.borrow_mut() = Some([100.0, 200.0]);
+    *h.focus.borrow_mut() = Some(Focused {
+        role: "document".into(),
+        title: String::new(),
+        context: None,
+        program: Some("chrome.exe".into()),
+        page: Some("youtube"),
+        named_by: None,
+    });
+    assert!(c.report_state(None).unwrap());
+    let mut youtube = brain.expect(ev::CLIENT_STATE);
+    assert_eq!(
+        youtube["ax_focus"].as_object_mut().unwrap().remove("page"),
+        Some(json!("youtube"))
+    );
+    assert!(!c.report_state(None).unwrap());
+
+    h.focus.borrow_mut().as_mut().unwrap().page = None;
+    assert!(c.report_state(None).unwrap());
+    assert_eq!(brain.expect(ev::CLIENT_STATE), youtube);
+    assert!(!c.report_state(None).unwrap());
 }
 
 #[test]
@@ -1364,6 +1400,7 @@ fn a_point_query_names_the_control_under_a_pixel_click() {
         title: "Send".into(),
         context: Some("".into()),
         program: Some("olk.exe".into()),
+        page: None,
         named_by: Some("ancestor"),
     });
     brain.say(
@@ -1395,6 +1432,7 @@ fn a_point_query_names_the_control_under_a_pixel_click() {
         title: "".into(),
         context: None,
         program: None,
+        page: None,
         named_by: None,
     });
     brain.say(
@@ -1592,6 +1630,64 @@ fn the_launch_step_opens_the_persons_own_open_for_real_and_says_what() {
         "{r:?}"
     );
     assert!(h.posted.borrow().is_empty(), "nothing is posted in the launch step");
+}
+
+/// A launch session whose program is still starting: asked for, no window yet.
+fn starting_session() -> (Client<MemTransport>, Brain, FakeHandles, Seen) {
+    let (mut c, mut brain, h, _, seen) = launch_session(true);
+    *h.slow_open.borrow_mut() = Some(Vec::new());
+    c.send_text("open Microsoft Edge").unwrap();
+    brain.expect(ev::INPUT_TEXT_APPEND);
+    task(&mut brain, &mut c, "t1", "active", "user", "builtin");
+    brain.say("computer.commands", json!({"cmds": launch_cmd("Microsoft Edge")}));
+    c.pump(T).unwrap();
+    c.pump(Duration::from_millis(5)).unwrap();
+    assert!(brain.idle(), "nothing is reported while the program is starting");
+    (c, brain, h, seen)
+}
+
+fn the_window_is_there(h: &FakeHandles) {
+    for answer in h.slow_open.borrow_mut().as_mut().unwrap().drain(..) {
+        answer();
+    }
+}
+
+#[test]
+fn the_session_goes_on_while_a_program_starts() {
+    let (mut c, mut brain, h, seen) = starting_session();
+    c.send_audio(&[1, 2]).unwrap();
+    brain.expect("media"); // the person is heard
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect(ev::FRAME_META);
+    // Their own mouse and keys are in the way of nothing.
+    assert_eq!(c.on_user_event(CLICK).unwrap(), Decision::Ignore);
+    the_window_is_there(&h);
+    c.pump(Duration::from_millis(5)).unwrap();
+    let r = brain.expect("computer.command.results")["results"].clone();
+    assert_eq!(
+        r[0]["observed"],
+        json!({"via": "shell", "open": "app", "launched": true})
+    );
+    assert_eq!(r.as_array().unwrap().len(), 1);
+    assert_eq!(h.opened.borrow().len(), 1, "it is asked once");
+    let shown = |e: &&SessionEvent| matches!(e, SessionEvent::Command { .. });
+    assert_eq!(seen.borrow().iter().filter(shown).count(), 1);
+    assert!(!c.busy());
+}
+
+#[test]
+fn a_stop_does_not_wait_for_a_program_that_starts() {
+    let (mut c, mut brain, h, _) = starting_session();
+    c.user_stop().unwrap();
+    brain.expect(ev::INPUT_NACK);
+    assert_eq!(brain.expect("computer.command.results")["results"][0]["ok"], false);
+    the_window_is_there(&h);
+    c.pump(Duration::from_millis(5)).unwrap();
+    assert!(!c.busy());
+    while let Some(text) = brain.waiting() {
+        assert!(!text.contains("computer.command.results"), "answered twice: {text}");
+    }
 }
 
 #[test]
@@ -2238,4 +2334,231 @@ fn launch_needs_the_launch_step() {
     );
     assert_eq!(r[0]["observed"], json!({"via": "dry-run", "open": "app"}));
     assert!(!seen.borrow().iter().any(|e| matches!(e, SessionEvent::Opened { .. })));
+}
+
+/// A session on a computer that can be locked and dimmed.
+fn system_session(mode: Mode, answer: Option<Result<(), String>>) -> (Client<MemTransport>, Brain, FakeHandles, Value) {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    *h.system.borrow_mut() = Some(FakeSystem::new(answer));
+    let mut cfg = ClientConfig::new("heffy-test/0.1");
+    cfg.mode = mode;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "heffy/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let create = brain.expect("session.create");
+    (c, brain, h, create)
+}
+
+/// A task as the brain numbers it.
+fn numbered(brain: &mut Brain, c: &mut Client<MemTransport>, id: u32, state: &str, origin: &str, planned_by: &str) {
+    brain.say(
+        "task.updated",
+        json!({"task_id": id, "state": state, "title": "brighter", "origin": origin, "planned_by": planned_by, "local": "command"}),
+    );
+    c.pump(T).unwrap();
+}
+
+fn system_cmd(id: &str, line: &str, task: Option<u32>, mode: &str) -> Value {
+    let mut cmd = json!({"cmd_id": id, "line": line, "mode": mode});
+    if let Some(task) = task {
+        cmd["task_id"] = json!(task.to_string());
+    }
+    json!([cmd])
+}
+
+fn asked(h: &FakeHandles) -> Vec<SystemAction> {
+    h.system.borrow().as_ref().unwrap().asked.clone()
+}
+
+#[test]
+fn a_computer_that_can_be_locked_and_dimmed_says_so_and_no_other_does() {
+    let (_c, _brain, _h, create) = system_session(Mode::Background, None);
+    let caps = create["capabilities"].as_array().unwrap();
+    assert!(caps.contains(&json!("system.basic")));
+
+    // An app cannot offer it for a computer that cannot do it.
+    let (client_end, brain_end) = mem_pair();
+    let (backends, _h) = fakes::backends(None);
+    let mut cfg = ClientConfig::new("heffy-test/0.1");
+    cfg.extra_capabilities.push("system.basic".into());
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "heffy/0.2"}));
+    Client::new(cfg, client_end, backends)
+        .start(Duration::from_secs(1))
+        .unwrap();
+    let create = brain.expect("session.create");
+    assert!(
+        !create["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("system.basic"))
+    );
+}
+
+#[test]
+fn the_persons_own_request_locks_the_computer_and_changes_the_brightness() {
+    for (mode, origin) in [(Mode::Background, "user"), (Mode::Drive, "wake")] {
+        let (mut c, mut brain, h, _) = system_session(mode, Some(Ok(())));
+        for (id, line, action) in [
+            (
+                1,
+                "system brightness 60",
+                SystemAction::Brightness(Brightness::Absolute(60)),
+            ),
+            (
+                2,
+                "system brightness +10",
+                SystemAction::Brightness(Brightness::Relative(10)),
+            ),
+            (
+                3,
+                "system brightness -10",
+                SystemAction::Brightness(Brightness::Relative(-10)),
+            ),
+            (4, "system lock", SystemAction::Lock),
+        ] {
+            numbered(&mut brain, &mut c, id, "active", origin, "builtin");
+            let r = command(&mut brain, &mut c, system_cmd("c1", line, Some(id), mode.as_str()));
+            assert_eq!(r[0]["ok"], true, "{line}: {r:?}");
+            assert_eq!(r[0]["observed"], json!({"via": "system"}));
+            assert_eq!(asked(&h).last(), Some(&action));
+            numbered(&mut brain, &mut c, id, "done", origin, "builtin");
+        }
+        assert_eq!(asked(&h).len(), 4);
+        assert!(h.posted.borrow().is_empty(), "no key or click stands in for it");
+    }
+}
+
+#[test]
+fn a_system_line_needs_the_persons_own_builtin_task_and_runs_once() {
+    let (mut c, mut brain, h, _) = system_session(Mode::Background, Some(Ok(())));
+    let refused = |r: &[Value]| r[0]["ok"] == false && r[0]["error"] == "system_refused";
+    // No task at all, then a task of a model, then one that a routine or an agent started.
+    assert!(refused(&command(
+        &mut brain,
+        &mut c,
+        system_cmd("c1", "system lock", None, "background")
+    )));
+    numbered(&mut brain, &mut c, 1, "active", "user", "model");
+    assert!(refused(&command(
+        &mut brain,
+        &mut c,
+        system_cmd("c2", "system lock", Some(1), "background")
+    )));
+    numbered(&mut brain, &mut c, 2, "active", "mcp", "builtin");
+    assert!(refused(&command(
+        &mut brain,
+        &mut c,
+        system_cmd("c3", "system lock", Some(2), "background")
+    )));
+    // The right task, under another mode or another number.
+    numbered(&mut brain, &mut c, 3, "active", "user", "builtin");
+    assert!(refused(&command(
+        &mut brain,
+        &mut c,
+        system_cmd("c4", "system lock", Some(3), "drive")
+    )));
+    assert!(refused(&command(
+        &mut brain,
+        &mut c,
+        system_cmd("c5", "system lock", Some(9), "background")
+    )));
+    assert!(asked(&h).is_empty());
+    // One line for one request.
+    let r = command(
+        &mut brain,
+        &mut c,
+        system_cmd("c6", "system brightness 60", Some(3), "background"),
+    );
+    assert_eq!(r[0]["ok"], true);
+    assert!(refused(&command(
+        &mut brain,
+        &mut c,
+        system_cmd("c7", "system lock", Some(3), "background")
+    )));
+    assert_eq!(asked(&h).len(), 1);
+}
+
+/// The planner began the task, then the decider named a command for the person's own words.
+#[test]
+fn a_task_understood_from_the_persons_own_words_gets_the_same_one_line() {
+    let (mut c, mut brain, h, _) = system_session(Mode::Background, Some(Ok(())));
+    let run = |c: &mut Client<MemTransport>, brain: &mut Brain, id: &str, line: &str, task: u32| {
+        command(brain, c, system_cmd(id, line, Some(task), "background"))[0]["error"].clone()
+    };
+    let refused = json!("system_refused");
+    numbered(&mut brain, &mut c, 1, "active", "user", "openai:gpt-6-luna");
+    assert_eq!(run(&mut c, &mut brain, "c1", "system lock", 1), refused);
+    numbered(&mut brain, &mut c, 1, "active", "user", "words");
+    assert_eq!(run(&mut c, &mut brain, "c2", "system brightness -10", 1), Value::Null);
+    // Its row again, with a new note for example, gives nothing more.
+    numbered(&mut brain, &mut c, 1, "active", "user", "words");
+    assert_eq!(run(&mut c, &mut brain, "c3", "system lock", 1), refused);
+    // Never for a request that is not the person's.
+    numbered(&mut brain, &mut c, 2, "active", "model", "words");
+    assert_eq!(run(&mut c, &mut brain, "c4", "system lock", 2), refused);
+    assert_eq!(asked(&h), [SystemAction::Brightness(Brightness::Relative(-10))]);
+}
+
+#[test]
+fn guide_and_a_plain_dry_run_never_touch_the_computer() {
+    for mode in [Mode::Guide, Mode::DryRun] {
+        let (mut c, mut brain, h, _) = system_session(mode, Some(Ok(())));
+        numbered(&mut brain, &mut c, 1, "active", "user", "builtin");
+        let r = command(
+            &mut brain,
+            &mut c,
+            system_cmd("c1", "system lock", Some(1), mode.as_str()),
+        );
+        assert_eq!(r[0]["error"], "system_refused", "{mode:?}");
+        assert!(asked(&h).is_empty());
+    }
+}
+
+#[test]
+fn a_monitor_that_refuses_is_reported_and_a_wrong_line_is_not_run() {
+    let (mut c, mut brain, h, _) = system_session(Mode::Background, Some(Err("brightness_unsupported".into())));
+    numbered(&mut brain, &mut c, 1, "active", "user", "builtin");
+    let r = command(
+        &mut brain,
+        &mut c,
+        system_cmd("c1", "system brightness 60", Some(1), "background"),
+    );
+    assert_eq!(r[0]["error"], "brightness_unsupported");
+    for (i, line) in [
+        "system",
+        "system brightness 101",
+        "system brightness +-5",
+        "system lock now",
+        "system shutdown",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let task = 10 + i as u32;
+        numbered(&mut brain, &mut c, task, "active", "user", "builtin");
+        let r = command(&mut brain, &mut c, system_cmd("c1", line, Some(task), "background"));
+        assert_eq!(r[0]["ok"], false, "{line}");
+    }
+    assert_eq!(asked(&h).len(), 1);
+}
+
+#[test]
+fn a_slow_monitor_holds_the_line_and_a_stop_gives_it_up() {
+    let (mut c, mut brain, h, _) = system_session(Mode::Background, None);
+    numbered(&mut brain, &mut c, 1, "active", "user", "builtin");
+    brain.say(
+        "computer.commands",
+        json!({"cmds": system_cmd("c1", "system brightness 60", Some(1), "background")}),
+    );
+    c.pump(T).unwrap();
+    c.pump(Duration::from_millis(5)).unwrap();
+    assert!(brain.idle(), "nothing is reported while the monitor is still at it");
+    assert_eq!(asked(&h).len(), 1, "it is asked once");
+    let cancelled = h.system.borrow().as_ref().unwrap().cancelled.clone();
+    assert!(!cancelled.load(std::sync::atomic::Ordering::Acquire));
+    c.user_stop().unwrap();
+    assert!(cancelled.load(std::sync::atomic::Ordering::Acquire));
 }

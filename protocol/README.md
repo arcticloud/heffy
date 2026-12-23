@@ -78,6 +78,9 @@ on one side and not here fails the tests.
   terminal). Older clients, macOS and Linux can omit this field.
   A pre-S1 Python brain ignores the extra field. A validator using the
   pre-S1 schema rejects it, so update strict receivers before senders.
+  Windows reports `page: "youtube"` when a supported browser's foreground
+  window title identifies YouTube. The caption and URL are never sent as
+  `page`. The field is omitted for unknown sites and on macOS and Linux.
 - `ax.query` with `at` (capability `ax.at`, the Windows client): before a pixel
   click, double click, drag, mouse press or release goes out in a session
   without an element table (or on no entry of its table), the brain asks the client to name the control
@@ -225,8 +228,8 @@ never sends `wake.start`, nor a wake stream, to a brain without it (an older
 or hand-started one). `wake.start {words: [name], sensitivity}` turns
 listening on; the brain answers `wake.state {on, word, heard_as}` or
 `wake.state {on: false, error}`. The client opens its microphone only on
-`wake.state {on: true}` for the name it sent; no answer within 20 s, an
-error, `wake.state {on: false}` while it listens, or a lost connection
+`wake.state {on: true}` for the name it sent; no answer in time (two minutes
+in the Windows app), an error, `wake.state {on: false}` while it listens, or a lost connection
 closes it, and the client does not listen again by itself after a
 reconnect until the new brain says `wake: true` and acknowledges a new start.
 The Windows app requires its own verified brain. A name or sensitivity change
@@ -247,6 +250,15 @@ silence. For each subsequent command the brain sends `wake.detected
 before running it and after the preceding command finishes. The client
 accepts follows only in an open conversation, without a chime or stopping
 speech. Older clients keep the one-request behaviour.
+
+`wake.talk.state`, sent together with `wake.talk`, promises two things: the
+client reports `client.state` all through the conversation, so the brain knows
+the app in front after a person switched windows by hand, and after
+`wake.ended {heard: true}` it runs a command that is already waiting before it
+takes the picture for the request. For such a client the brain sends a
+shortcut that only shows, moves or plays something (a new tab, a scroll, the
+volume) after its `wake.sound` and does not wait for a new frame. Commands
+that type, delete, close or click still wait for one.
 
 From then on every media kind 2 chunk goes to the brain's local wake word
 detector and nowhere else: no speech-to-text, no early transcription, no
@@ -303,9 +315,12 @@ is open, and not while the stream is muted for its own voice). Then:
 
 `task.updated {planned_by}` (optional) says how a task was planned once it
 started: `builtin` for an instant command and `routine` for a saved routine
-(no model was called for either), otherwise the planner's provider spec
-(`anthropic:claude-haiku-5-5`). Apps show it in History so a person can see
-whether a request reached a model. It carries no token count or price.
+(no model was called for either), `words` for an instant command that the
+decider named when no phrase matched the person's own words, otherwise the
+planner's provider spec (`anthropic:claude-haiku-5-5`). A task can change from
+the provider spec to `words` once, before anything was sent for it. Apps show
+it in History so a person can see whether a request reached a model. It
+carries no token count or price.
 
 The Windows client offers `open.launch` and `open.launch.direct` with its
 owner-verified brain. An explicit open, typed or spoken, can use it in any
@@ -326,6 +341,18 @@ The launcher accepts installed apps, home folders and HTTP(S) links. Model
 commands, saved routines, History replays, MCP and Live still use the
 session's normal mode and scope. A replay the person explicitly starts from
 a preview of a wake request keeps its wake origin.
+
+The Windows client offers `system.basic`: it can lock the computer and change
+the brightness of the screen under the window in front, which no key does. The
+line is `system lock`, `system brightness 60` (percent) or
+`system brightness +10` (a step up or down). Only Heffy's own instant commands
+send it, one line for one request. The command carries the `task_id` of that
+task, as `task.updated` numbered it, and the client runs it only while a
+`builtin` or `words` task with that number, made by the person (origin `user`
+or `wake`), is active and has not used its line. Models, saved routines, MCP
+and Live never get one. The client answers `brightness_unsupported` for a
+monitor that does not let programs change its brightness, and
+`system_timeout` after 3 seconds.
 
 For audio media (kind 2) `ts` is the capture time of the chunk's first PCM
 sample, not when the client later sent it; the end of the last sample is

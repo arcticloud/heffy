@@ -80,7 +80,7 @@ pub const CLIENT_NAME: &str = concat!(
 );
 /// The brain restarts by itself this many times before the app gives up.
 pub const BRAIN_RETRIES: u32 = 3;
-const CLIENT_STATE_EVERY: Duration = Duration::from_millis(500);
+pub(super) const CLIENT_STATE_EVERY: Duration = Duration::from_millis(500);
 const BRAIN_CHECK_EVERY: Duration = Duration::from_secs(5);
 const INSERT_DELAY: Duration = Duration::from_millis(350);
 /// After a command from outside a task (an MCP client's `act`), the app
@@ -105,8 +105,10 @@ const SAY_MUTE: Duration = Duration::from_millis(1500);
 /// (the room's echo; S21).
 const SAY_TAIL: Duration = Duration::from_millis(400);
 /// How long the brain has to answer wake.start before the app gives up
-/// listening for the name (S20). Loading the detector takes a few seconds.
-const WAKE_ANSWER_WAIT: Duration = Duration::from_secs(20);
+/// listening for the name (S20). Loading the detector takes a few seconds,
+/// and half a minute on a computer that is busy starting everything else:
+/// giving up there would leave Heffy deaf until its next start.
+const WAKE_ANSWER_WAIT: Duration = Duration::from_secs(120);
 /// A request after the name with no wake.ended this long after the name
 /// ends as heard nothing (GLM W5): the brain waits 6 s for speech and cuts a
 /// request at 30 s, so only a brain that lost it (an older one swapping its
@@ -197,7 +199,7 @@ pub const CAP_DRAW_VISIBLE: &str = "draw.visible";
 const RECENT: usize = crate::history::CAP;
 /// B2: while a voice question listens in silence, report coverage often
 /// enough that the answer audio ending after the last report is confirmed.
-const VOICE_REPORT_EVERY: Duration = Duration::from_millis(200);
+pub(super) const VOICE_REPORT_EVERY: Duration = Duration::from_millis(200);
 /// B2: never keep one cumulative silent verdict longer than the meter history
 /// is comfortable certifying; a fresh 500 ms window starts after this.
 const VOICE_COVER_MAX: Duration = Duration::from_secs(20);
@@ -1653,6 +1655,28 @@ impl Controller {
         })
     }
 
+    /// The brain could not turn a push to talk into text and has no speech
+    /// model of its own to try (`speech_fallback`). The way out that stays
+    /// on this PC is a speech model from Settings > Voice: say so. Nothing is
+    /// downloaded or switched here; the person presses the button.
+    fn speech_fallback_line(&self) -> Option<String> {
+        let models = &self.view.speech_models;
+        if models.iter().any(|m| m.checking) {
+            return None; // the first status check is not done: claim nothing
+        }
+        if let Some(m) = models.iter().find(|m| m.progress.is_some()) {
+            // Same sentence as `speech_model_missing`: the panel already maps it.
+            return Some(format!("I can\u{2019}t hear you yet: {} is still downloading.", m.name));
+        }
+        if models.iter().any(|m| m.installed) {
+            return None; // the brain already tried it; offering it again helps nobody
+        }
+        Some(
+            "Speech to text did not work, and no speech model is on this PC to use instead. Download one in Settings \u{2192} Voice."
+                .into(),
+        )
+    }
+
     /// On in Settings, agreed to, but not listening now: the short reason.
     fn wake_off_reason(&self) -> Option<String> {
         let s = &self.settings;
@@ -2778,6 +2802,11 @@ impl Controller {
         }
         if crate::overlay::theme::FontChoice::parse(&new.font).is_none() {
             new.font = self.settings.font.clone();
+        }
+        // The app language: a value the app does not know keeps the current
+        // one (a page cannot save "klingon").
+        if crate::ui::lang::known_or_auto(&new.ui_language) != new.ui_language {
+            new.ui_language = self.settings.ui_language.clone();
         }
         let old = std::mem::replace(&mut self.settings, new);
         // 026-L8-crash-client: revocation takes effect immediately, before
@@ -4550,7 +4579,12 @@ impl Controller {
                 let acts = cmd.launch == Some(true) || !matches!(self.session_mode.as_str(), "dry-run" | "guide");
                 if let Some([x, y]) = at {
                     self.overlay(OverlayCmd::Point { x, y });
-                } else if acts && matches!(verb, "open" | "press" | "hold" | "type" | "insert" | "scroll") {
+                } else if acts
+                    && matches!(
+                        verb,
+                        "open" | "press" | "hold" | "type" | "insert" | "scroll" | "system"
+                    )
+                {
                     self.overlay(OverlayCmd::Act { ripple: verb == "open" });
                 }
                 if verb == "clear" || cmd.line.trim() == "ink clear" {
@@ -4779,6 +4813,13 @@ impl Controller {
                     self.show_notice(message);
                 }
                 self.apply_background_request();
+            }
+            SessionEvent::SpeechFallback => {
+                self.trace("speech_fallback".into());
+                match self.speech_fallback_line() {
+                    Some(line) => self.notice(line),
+                    None => log("speech fallback: nothing to add"),
+                }
             }
             SessionEvent::Nack { scope, .. } => {
                 self.trace(format!("nack:{scope:?}"));

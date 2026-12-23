@@ -16,7 +16,7 @@ import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, TextIO, Protocol
+from typing import Awaitable, Callable, TextIO, Protocol
 
 from ..console import pad, truncate
 from ..act.events import HeldState, OSEvent
@@ -418,7 +418,7 @@ def no_frames_error() -> str:
 
 @dataclass
 class RunResult:
-    status: str  # done | asked | unverified | max_turns | timeout | stopped | stuck | error
+    status: str  # done | asked | unverified | max_turns | timeout | stopped | stuck | error | own_words (first_hold)
     summary: str = ""
     turns: int = 0
     commands: int = 0
@@ -614,6 +614,9 @@ class Brain:
         self._seq_at_mutation: int | None = None  # the ring's newest frame seq before that command
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
+        # Whether Heffy has a command of its own for this request (server/own_words.py): an awaitable that is
+        # soon None (no) or not None (yes). The first turn is planned meanwhile, its commands wait for it.
+        self.first_hold: Awaitable | None = None
         self._turn_mutated = False
         self._model_failed = False  # the last turn ended because the model call failed
         # The last turn's reply stopped at the token limit before any line of
@@ -2894,7 +2897,8 @@ class Brain:
 
     def acting(self):
         """The acting lock when this brain posts real input (not Dry-run or
-        Guide); AgentActing when another run holds it. An async context:`r`n        a held lock is retried without blocking the event loop."""
+        Guide); AgentActing when another run holds it. An async context:
+        a held lock is retried without blocking the event loop."""
         return acting_async() if not self.cfg.dry_run and not self.cfg.guide else nullcontext()
 
     async def _run(self, task: str) -> RunResult:
@@ -2956,6 +2960,9 @@ class Brain:
                 self._hold = asyncio.Event()
                 judged_rev = self._request_rev
                 early = asyncio.create_task(self._early_done())
+            first_hold, self.first_hold = self.first_hold, None
+            if first_hold is not None:
+                self._hold = asyncio.Event()
             self._turn_mutated = False
             self._inspected = self._showed = self._refused_turn = False
             self._turn_strokes = self._stroke_points = 0
@@ -2973,6 +2980,24 @@ class Brain:
             self._plain_answer = False
             self._turn_question = False
             turn_task = asyncio.create_task(self._turn(turn))
+            if first_hold is not None:
+                try:
+                    own = await first_hold
+                except BaseException:
+                    turn_task.cancel()
+                    await asyncio.gather(turn_task, return_exceptions=True)
+                    raise
+                # Asked about the request as it was first said: once the person added to it, the planner has it all.
+                if own is not None and self._request_rev == 0 and not self.killswitch.stopped:
+                    turn_task.cancel()
+                    await asyncio.gather(turn_task, return_exceptions=True)
+                    self._hold = None
+                    self._log("own_words", turn=turn)
+                    result.status = "own_words"
+                    turn -= 1  # no line of that turn ran
+                    break
+                self._hold.set()
+                self._hold = None
             if early is not None:
                 try:
                     p = await early

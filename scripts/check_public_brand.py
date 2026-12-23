@@ -38,8 +38,6 @@ def check_md_assets() -> None:
         ROOT / "ARCHITECTURE.md",
         ROOT / "CONTRIBUTING.md",
         ROOT / "SECURITY.md",
-        ROOT / "BRANDING-AUDIT.md",
-        ROOT / "BRANDING-TASKS.md",
         *sorted((ROOT / "docs").rglob("*.md")),
     ]
     md_files = [p for p in md_files if p.exists()]
@@ -188,11 +186,14 @@ def check_public_heffy() -> None:
 
     # 2. Required visuals and mermaid diagrams are present and referenced.
     readme = read_public(ROOT / "README.md")
-    for asset in ("docs/assets/heffy-product.png", "docs/assets/heffy-demo.gif", "docs/assets/drawn/architecture.webp"):
+    for asset in ("docs/assets/readme/title.webp", "docs/assets/readme/hero.webp", "docs/assets/readme/privacy.webp"):
         if asset not in readme:
             fail(f"README.md: missing visual {asset}")
         if not (ROOT / asset).is_file():
             fail(f"missing file {asset}")
+    # The card that heffy.dev shows in links lives here, although the README no longer uses it.
+    if not (ROOT / "docs/assets/heffy-product.png").is_file():
+        fail("missing file docs/assets/heffy-product.png")
     arch = read_public(ROOT / "ARCHITECTURE.md")
     if arch.count("```mermaid") < 3:
         fail("ARCHITECTURE.md: expected 3 Mermaid diagrams")
@@ -203,7 +204,7 @@ def check_public_heffy() -> None:
     ):
         if asset not in arch:
             fail(f"ARCHITECTURE.md: missing diagram {asset}")
-    ok("README + ARCHITECTURE: hero, GIF and 3 rendered/Mermaid diagrams referenced")
+    ok("README + ARCHITECTURE: banner, film and 3 rendered/Mermaid diagrams referenced")
 
 
 def main() -> int:

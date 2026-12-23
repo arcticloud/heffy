@@ -276,6 +276,42 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Settings > System > App language: an older file without the field
+    /// loads `auto`; `en` and `ru` round-trip; a value this build does not
+    /// know (a newer build's, a hand edit, a wrong type) loads as `auto`
+    /// without setting the file aside, and the other settings in it are kept.
+    #[test]
+    fn ui_language_loads_or_falls_back_to_auto() {
+        let dir = temp_dir("settings-lang");
+        std::fs::write(dir.join(FILE), "{\"mode\": \"guide\", \"companion\": \"paper-arrow\"}").unwrap();
+        let s = load_from(&dir);
+        assert_eq!(s.ui_language, "auto");
+        assert_eq!(s.companion, "paper-arrow");
+        for lang in ["ru", "en"] {
+            std::fs::write(
+                dir.join(FILE),
+                format!("{{\"mode\": \"guide\", \"ui_language\": \"{lang}\"}}"),
+            )
+            .unwrap();
+            let s = load_from(&dir);
+            assert_eq!(s.ui_language, lang);
+            save_to(&dir, &s).unwrap();
+            assert_eq!(load_from(&dir), s, "round trip");
+        }
+        for bad in ["\"huge\"", "\"RU\"", "3", "null", "[1]", "{\"a\": 1}"] {
+            std::fs::write(
+                dir.join(FILE),
+                format!("{{\"mode\": \"guide\", \"ui_language\": {bad}}}"),
+            )
+            .unwrap();
+            let s = load_from(&dir);
+            assert_eq!(s.ui_language, "auto", "{bad}");
+            assert_eq!(s.mode, "guide", "{bad}: the rest of the file is kept");
+            assert!(!dir.join("settings.json.bad").exists(), "{bad}: not set aside");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// 026-L8-crash-client: crash reports are off in an older file without
     /// the field and round-trip once the person turns them on.
     #[test]

@@ -167,6 +167,21 @@ pub const CAP_OPEN_LAUNCH_DIRECT: &str = "open.launch.direct";
 /// brain may start a talk-key open from a stable partial transcript while the
 /// person is still speaking. Without it the brain waits for the release.
 pub const CAP_OPEN_LAUNCH_EARLY: &str = "open.launch.early";
+/// The client runs `system` lines: it can lock the computer and change the
+/// brightness of the screen.
+pub const CAP_SYSTEM_BASIC: &str = "system.basic";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemAction {
+    Lock,
+    Brightness(Brightness),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Brightness {
+    Absolute(u8),
+    Relative(i8),
+}
 /// Live mode (`live.start`, continuous audio and frames).
 pub const CAP_LIVE: &str = "live";
 /// The brain may send the Live model's voice (media kind 3).
@@ -176,6 +191,11 @@ pub const CAP_VOICE_OUT: &str = "voice.out";
 pub const CAP_WAKE: &str = "wake";
 /// Continuous conversation after the name (`talk.state`).
 pub const CAP_WAKE_TALK: &str = "wake.talk";
+/// Sent with [`CAP_WAKE_TALK`]: `client.state` follows the app in front while
+/// the person speaks and while the conversation is open, and a request's frame
+/// goes out only when no command of it ran at once. So the brain runs a
+/// shortcut without waiting for a picture of the screen.
+pub const CAP_WAKE_TALK_STATE: &str = "wake.talk.state";
 /// `ax.query` with `at`: the client names the control under a point before
 /// a pixel click (S12). Sent by a client whose accessibility backend can
 /// (`Accessibility::names_points`).
@@ -596,7 +616,8 @@ pub struct WireCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch: Option<bool>,
     /// The task this line belongs to and the planner step it applies
-    /// (issue #11): the exactly-once ledger. A command without a `step_id`
+    /// (issue #11): the exactly-once ledger. On a system line, `task_id` is
+    /// instead the active built-in task's number. A command without a `step_id`
     /// runs as before, never ledgered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
@@ -729,6 +750,11 @@ pub struct VoiceActNow {
 pub struct ErrorEvent {
     pub code: String,
     pub message: String,
+    /// Only on `audio` errors: the brain could not turn this recording into
+    /// text with the speech service and speech models it has, so the app may
+    /// try what it has on this computer (`speech_fallback` in the protocol).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_fallback: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

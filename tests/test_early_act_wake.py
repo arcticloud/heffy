@@ -16,7 +16,7 @@ from heffy.server import early_act as early_mod
 from heffy.server import session as session_mod
 from heffy.server import wake_listen
 from heffy.server.early_act import EARLY_START_HINT
-from test_early_act_talk import FakeBrain
+from test_early_act_talk import FakeBrain, out_of_time
 from test_wake import END, QUIET, SPEECH, ScriptedDetector, mic, new_session
 
 RATE = 24000
@@ -698,10 +698,9 @@ def test_a_filler_retry_never_starts_an_early_task(monkeypatch):
 def test_a_prefix_that_ran_never_runs_again_after_a_timeout(monkeypatch):
     async def go():
         rig = await make_rig(monkeypatch)
-        rig.s.cfg.max_seconds = 0.4
         await rig.name()
         await speak_until_started(rig)
-        await asyncio.wait_for(rig.s.job, 5)  # "find cat" ran; plan() timed out holding for the final
+        await out_of_time(rig)  # "find cat" ran; plan() timed out holding for the final
         await rig.speak(30)
         await rig.end()
         await finish(rig)

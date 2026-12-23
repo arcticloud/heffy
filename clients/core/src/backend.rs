@@ -1,12 +1,83 @@
 //! The OS seams. Each client implements these for its platform; `fakes`
 //! implements them for tests on any OS.
 
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
 
 use crate::open::{self, OpenOutcome, OpenRequest};
 use crate::plan::PlannedEvent;
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
-use crate::protocol::{AxElement, DisplayInfo, Mode};
+use crate::protocol::{AxElement, DisplayInfo, Mode, SystemAction};
+
+/// How long a `system` line may take: a monitor answers slowly over its cable.
+pub const SYSTEM_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// A `system` line at work on another thread. The command thread polls the
+/// result; dropping this cancels what has not reached the screen yet.
+pub struct SystemWork {
+    reply: Receiver<Result<(), String>>,
+    cancelled: Arc<AtomicBool>,
+    deadline: Instant,
+}
+
+impl SystemWork {
+    pub fn new(reply: Receiver<Result<(), String>>, cancelled: Arc<AtomicBool>, deadline: Instant) -> Self {
+        Self {
+            reply,
+            cancelled,
+            deadline,
+        }
+    }
+
+    pub(crate) fn poll(&self) -> Option<Result<(), String>> {
+        match self.reply.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Disconnected) => Some(Err("system_failed".into())),
+            Err(TryRecvError::Empty) if Instant::now() >= self.deadline => Some(Err("system_timeout".into())),
+            Err(TryRecvError::Empty) => None,
+        }
+    }
+}
+
+impl Drop for SystemWork {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+}
+
+/// An `open` on its way: a program takes seconds to show its window. The
+/// session thread polls the answer and goes on listening meanwhile. Nothing
+/// takes it back once the OS was asked: dropping this forgets the answer.
+pub struct OpenWork(Receiver<Result<OpenOutcome, String>>);
+
+const OPEN_STOPPED: &str = "open_failed: the launcher stopped";
+
+impl OpenWork {
+    pub fn new(reply: Receiver<Result<OpenOutcome, String>>) -> Self {
+        Self(reply)
+    }
+
+    /// The answer of a backend that opens at once.
+    pub fn done(result: Result<OpenOutcome, String>) -> Self {
+        let (send, reply) = channel();
+        let _ = send.send(result);
+        Self(reply)
+    }
+
+    pub fn wait(self) -> Result<OpenOutcome, String> {
+        self.0.recv().unwrap_or_else(|_| Err(OPEN_STOPPED.into()))
+    }
+
+    pub(crate) fn poll(&self) -> Option<Result<OpenOutcome, String>> {
+        match self.0.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Disconnected) => Some(Err(OPEN_STOPPED.into())),
+            Err(TryRecvError::Empty) => None,
+        }
+    }
+}
 
 /// One encoded frame.
 #[derive(Debug, Clone)]
@@ -37,6 +108,13 @@ pub trait Capture {
     }
     /// Top-level windows with their owning process (for Private mode).
     fn windows(&self) -> Vec<WindowInfo>;
+    /// A frame of `plan` is wanted soon: someone is speaking to Heffy. A
+    /// backend that has to learn something about the windows before a frame
+    /// can use them (Windows: the password scan) starts now and never waits
+    /// for it here, so the request does not wait for it later.
+    fn prepare(&mut self, plan: &CapturePlan) {
+        let _ = plan;
+    }
     /// A grab is about to change which of the app's own windows screen
     /// capture may show (Windows hides them for the grab). Backends that keep
     /// queued frames should take what they already have now.
@@ -100,6 +178,8 @@ pub struct Focused {
     /// at most [`FOCUS_PROGRAM_CHARS`] characters, never a path; None when
     /// the backend cannot tell.
     pub program: Option<String>,
+    /// Id of a known site in the focused browser window.
+    pub page: Option<&'static str>,
     /// `Some("ancestor")` when `title` is a named ancestor's, not the
     /// element's own name: the brain then does not know what a click there
     /// presses (S12). None when the name is its own or empty.
@@ -163,6 +243,14 @@ pub trait Accessibility {
 pub trait Input {
     /// `input_backend` in session.create.
     fn name(&self) -> &'static str;
+    /// Whether this computer can be locked and its screen made brighter or
+    /// darker (capability `system.basic`).
+    fn can_run_system(&self) -> bool {
+        false
+    }
+    fn start_system(&mut self, _action: SystemAction) -> Result<SystemWork, String> {
+        Err("system_unsupported".into())
+    }
     /// Post events. Background mode delivers to `target` only (no pointer
     /// takeover); drive mode posts system input. Returns `observed.via`.
     fn post(
@@ -205,6 +293,10 @@ pub trait Input {
         let _ = req;
         Err(open::UNSUPPORTED.into())
     }
+    /// [`Input::open`] without waiting until it is done.
+    fn start_open(&mut self, req: &OpenRequest) -> OpenWork {
+        OpenWork::done(self.open(req))
+    }
 }
 
 /// Every OS seam a client needs, boxed so the session is OS-neutral.
@@ -213,4 +305,40 @@ pub struct Backends {
     pub ax: Box<dyn Accessibility>,
     pub input: Box<dyn Input>,
     pub probe: Box<dyn ProcessProbe>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn work_answers_once_the_os_does_and_gives_up_at_the_deadline() {
+        let (send, reply) = mpsc::channel();
+        let work = SystemWork::new(reply, Arc::default(), Instant::now() + SYSTEM_TIMEOUT);
+        assert_eq!(work.poll(), None);
+        send.send(Ok(())).unwrap();
+        assert_eq!(work.poll(), Some(Ok(())));
+
+        let (_send, reply) = mpsc::channel();
+        let work = SystemWork::new(reply, Arc::default(), Instant::now());
+        assert_eq!(work.poll(), Some(Err("system_timeout".into())));
+
+        let (send, reply) = mpsc::channel();
+        drop(send);
+        let work = SystemWork::new(reply, Arc::default(), Instant::now() + SYSTEM_TIMEOUT);
+        assert_eq!(work.poll(), Some(Err("system_failed".into())));
+    }
+
+    #[test]
+    fn dropping_the_work_tells_its_thread_to_stop() {
+        let (_send, reply) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        drop(SystemWork::new(
+            reply,
+            cancelled.clone(),
+            Instant::now() + SYSTEM_TIMEOUT,
+        ));
+        assert!(cancelled.load(Ordering::Acquire));
+    }
 }

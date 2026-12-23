@@ -415,6 +415,13 @@ impl Rules {
 
     /// Rules 1 and 2: hard deny and always-confirm, or None.
     pub fn rule_check(&self, cmd: &Command, held: &[String]) -> Option<Verdict> {
+        if cmd.verb == "system" {
+            // A line of a model: Heffy's own instant requests are not judged here.
+            return Some(Verdict::new(
+                Action::Deny,
+                "system commands are only for Heffy's own instant requests on Windows",
+            ));
+        }
         if TEXT_VERBS.contains(&cmd.verb.as_str()) {
             let text = cmd.text.as_deref().unwrap_or("");
             if let Some(v) = self.text_rules(text) {
@@ -497,6 +504,12 @@ impl Rules {
 
     /// Whether the command gets a risk score (rule 3).
     pub fn needs_risk_check(&self, cmd: &Command, held: &[String]) -> bool {
+        self.needs_risk_check_for_page(cmd, held, None)
+    }
+
+    /// For an instant player command, the page verified by the caller from
+    /// its browser's non-text focus report.
+    pub fn needs_risk_check_for_page(&self, cmd: &Command, held: &[String], page: Option<&str>) -> bool {
         let on = self.mode != "off";
         let verb = cmd.verb.as_str();
         let key = cmd.key.as_deref();
@@ -521,7 +534,8 @@ impl Rules {
             let keys: BTreeSet<String> = cmd.keys.iter().flatten().cloned().collect();
             let all_safe = keys.iter().all(|k| SAFE_KEYS.contains(&k.as_str()));
             let safe_combo = self.safe_combos().iter().any(|c| set(c) == keys);
-            return !(all_safe || safe_combo);
+            let player = page == Some("youtube") && self.held_keys(held).is_empty() && is_player_shortcut(&keys);
+            return !(all_safe || safe_combo || player);
         }
         true
     }
@@ -539,6 +553,13 @@ impl Rules {
             _ => {}
         }
     }
+}
+
+fn is_player_shortcut(keys: &BTreeSet<String>) -> bool {
+    const SINGLE: &[&str] = &["k", "f", "c", "t", "i", "0", "l", "j", "right", "left"];
+    const SHIFT: &[&str] = &["n", "p", ".", ","];
+    (keys.len() == 1 && keys.iter().any(|key| SINGLE.contains(&key.as_str())))
+        || (keys.len() == 2 && keys.contains("shift") && keys.iter().any(|key| SHIFT.contains(&key.as_str())))
 }
 
 #[cfg(test)]

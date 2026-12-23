@@ -13,6 +13,8 @@ import subprocess
 import sys
 import time
 
+from machine_speed import over
+
 from heffy.safety import gate as g
 
 PREFIXES = [
@@ -143,7 +145,7 @@ def _sweep() -> list[str]:
                     pairs.append((half, cap))
                 if any(_grows(check, a, b) for a, b in pairs):
                     slow.append(f"{label}: grows faster than linear")
-                if all(_ms(check, cap, runs) > CAP_MS for runs in TRIES):
+                if all(over(_ms(check, cap, runs), CAP_MS) for runs in TRIES):
                     slow.append(f"{label}: over {CAP_MS} ms at the cap")
     return slow
 
@@ -176,7 +178,7 @@ def test_the_longest_inputs_found_stay_fast():
         ("iwr x -OutFile a" + ".e" * 1000)[:2000],
     ):
         for check in CHECKS.values():
-            assert _ms(check, text, 5) < CAP_MS, (check, text[:40])
+            assert not over(_ms(check, text, 5), CAP_MS), (check, text[:40])
 
 
 # S1 review, F11: two inputs grew four times per doubling, found at 4,000 and
@@ -205,7 +207,7 @@ def _within(check, small: str, big: str) -> bool:
     single run, not every run)."""
     for runs in TRIES:
         s, b = _ms(check, small, runs), _ms(check, big, runs)
-        if b < 4 * CAP_MS and b <= MAX_RATIO * max(s, FLOOR_MS):
+        if not over(b, 4 * CAP_MS) and b <= MAX_RATIO * max(s, FLOOR_MS):
             return True
     return False
 

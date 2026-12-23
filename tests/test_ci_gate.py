@@ -193,7 +193,9 @@ def test_a_one_megabyte_line_of_a_at_scan_finishes_under_a_second(gate):
 def test_pytest_recipes_make_and_remove_their_own_temp_dir():
     makefile = (ROOT / "Makefile").read_text()
     assert "$(shell mktemp" not in makefile
-    setup = "tmp=$$(mktemp -d) && trap 'rm -rf \"$$tmp\"' EXIT"
+    # The path stays short enough for a local socket on macOS too.
+    assert 'MKTEMP := mktemp -d "$${TMPDIR:-/tmp}/heffy.XXXXXX"' in makefile
+    setup = "tmp=$$($(MKTEMP)) && trap 'rm -rf \"$$tmp\"' EXIT"
     assert makefile.count(setup) == 2
     assert makefile.count('--basetemp "$$tmp"') == 2
 

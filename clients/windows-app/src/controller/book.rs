@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use heffy_client_core::protocol::ClockReport;
+use heffy_client_core::protocol::{Brightness, ClockReport, SystemAction};
 use serde::{Deserialize, Serialize};
 
 use crate::contracts::HistoryItem;
@@ -94,6 +94,7 @@ pub fn how_done(planned_by: &str) -> Option<String> {
     match p {
         "builtin" => return Some("Done by a built-in command, no model used".into()),
         "routine" => return Some("Done from a saved routine, no model used".into()),
+        "words" => return Some("Done by a built-in command, understood from your own words".into()),
         _ => {}
     }
     let (vendor, model) = p.split_once(':').unwrap_or((p, ""));
@@ -246,6 +247,7 @@ pub fn words(line: &str, preview: bool, ok: bool, russian: bool) -> String {
             };
             format!("{start} {}", target.split(['?', '#']).next().unwrap_or_default())
         }
+        Line::System(action) => system_words(action, ok, russian),
         Line::NoInput { verb } => match verb.as_str() {
             "say" => format!("Said \"{}\"", rest()),
             "done" if preview => "Finished showing the steps".into(),
@@ -259,6 +261,37 @@ pub fn words(line: &str, preview: bool, ok: bool, russian: bool) -> String {
             "task" => "Planned the task".into(),
             _ => first,
         },
+    }
+}
+
+/// What History says about brightness and the lock screen (Heffy's own commands, never previewed).
+fn system_words(action: SystemAction, ok: bool, russian: bool) -> String {
+    let (done, failed, what) = match (action, russian) {
+        (SystemAction::Lock, false) => ("Locked", "lock", "the computer".to_string()),
+        (SystemAction::Lock, true) => ("Заблокировал", "заблокировать", "компьютер".to_string()),
+        (SystemAction::Brightness(Brightness::Absolute(n)), false) => ("Set", "set", format!("the brightness to {n}%")),
+        (SystemAction::Brightness(Brightness::Absolute(n)), true) => {
+            ("Поставил", "поставить", format!("яркость на {n}%"))
+        }
+        (SystemAction::Brightness(Brightness::Relative(n)), russian) => {
+            let what = match (n < 0, russian) {
+                (true, false) => "the screen darker",
+                (false, false) => "the screen brighter",
+                (true, true) => "экран темнее",
+                (false, true) => "экран ярче",
+            };
+            let (done, failed) = if russian {
+                ("Сделал", "сделать")
+            } else {
+                ("Made", "make")
+            };
+            (done, failed, what.to_string())
+        }
+    };
+    match (ok, russian) {
+        (true, _) => format!("{done} {what}"),
+        (false, false) => format!("Could not {failed} {what}"),
+        (false, true) => format!("Не удалось {failed} {what}"),
     }
 }
 
@@ -504,6 +537,40 @@ mod tests {
             super::words("done \"Opened Notepad\"", true, true, false),
             "Finished showing the steps"
         );
+    }
+
+    #[test]
+    fn history_says_what_happened_to_the_screen_in_the_persons_language() {
+        for (line, ok, english, russian) in [
+            ("system lock", true, "Locked the computer", "Заблокировал компьютер"),
+            (
+                "system lock",
+                false,
+                "Could not lock the computer",
+                "Не удалось заблокировать компьютер",
+            ),
+            (
+                "system brightness 60",
+                true,
+                "Set the brightness to 60%",
+                "Поставил яркость на 60%",
+            ),
+            (
+                "system brightness +10",
+                true,
+                "Made the screen brighter",
+                "Сделал экран ярче",
+            ),
+            (
+                "system brightness -10",
+                false,
+                "Could not make the screen darker",
+                "Не удалось сделать экран темнее",
+            ),
+        ] {
+            assert_eq!(super::words(line, false, ok, false), english);
+            assert_eq!(super::words(line, false, ok, true), russian);
+        }
     }
 
     /// U3-6: no spelling of a typing line puts the text into History, a

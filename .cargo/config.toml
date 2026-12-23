@@ -1,6 +1,9 @@
 # N6: heffy.exe and heffy-windows.exe load the DLLs they import from
 # System32 only (/DEPENDENTLOADFLAG:0x800, S4b), and a clean Windows has no
 # VCRUNTIME140.dll there: the C runtime is linked into the programs instead.
+# Cargo reads this file from the folder it is started in and the ones above,
+# so it stays at the top of the repository: started here with --manifest-path
+# (as in the README and in CI) or in clients/, the programs come out the same.
 # A RUSTFLAGS variable replaces these flags, so packaging/build-msi.ps1 sets
 # the same flag in its own RUSTFLAGS; tests/dll_search.rs and
 # windows-app/tests/imports.rs fail when a build imports a CRT DLL.

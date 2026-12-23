@@ -9,66 +9,49 @@ to the request; what a phrase asks for is still decided by instant.match.
 
 from __future__ import annotations
 
+import json
 import re
 from functools import lru_cache
+from pathlib import Path
 
 from . import instant_lang, sites
 from .audio.early_words import has_quote, opposed
 
 MAX_CHARS = 160
-# Words before a command that ask for nothing. Never a word a command starts with.
-_LEADS = (
-    r"привет|здравствуй(?:те)?|слушай(?:те)?|смотри(?:те)?|послушай|давай(?:те|\s+ка)?|теперь|сейчас|короче|значит|"
-    r"ну|так|а|и|ой|ага|окей|ок|хорошо|ладно|будь\s+добр[аы]?|будьте\s+добры|быстренько|быстро|сразу|тогда|"
-    r"hey|hi|hello|ok|okay|so|now|well|listen|look|alright|all\s+right|just|quickly|then|and"
-)
-_ASKS = (
-    r"(?:ты\s+)?(?:можешь|можете|сможешь|сможете|мог\s+бы|могла\s+бы|могли\s+бы)(?:\s+ты|\s+вы)?|"
-    r"(?:мне\s+)?(?:нужно|надо)|(?:я\s+)?(?:хочу|прошу)(?:\s+тебя)?|"
-    r"(?:can|could|would|will)\s+you|i\s+(?:want|need)(?:\s+you)?\s+to|i['’]?d\s+like(?:\s+you)?\s+to|let['’]?s"
-)
-_PLEASE = r"пожалуйста|пожалуйсто|плиз|please"
-_LEAD = re.compile(rf"(?:(?:{_LEADS}|{_ASKS}|{_PLEASE})(?:\s*[,.!…]+\s*|\s+))+", re.I)
+# The words around a command that ask for nothing. The Windows client reads the same list (open_words.rs).
+_WORDS = json.loads(Path(__file__).with_name("instant_tidy.json").read_text(encoding="utf-8"))
+
+
+def _any(*keys: str) -> str:
+    """A pattern for any phrase the word list has under `keys`, the longest first."""
+    said = {phrase for key in keys for template in _WORDS[key] for phrase in instant_lang.expand(template)}
+    escaped = (re.escape(phrase) for phrase in sorted(said, key=lambda phrase: (-len(phrase), phrase)))
+    return "|".join(p.replace(r"\ ", r"\s+").replace("'", "['’]?").replace("е", "[её]") for p in escaped)
+
+
+_PLEASE = _any("please")
+_LEAD = re.compile(rf"(?:(?:{_any('leads', 'asks', 'please')})(?:\s*[,.!…]+\s*|\s+))+", re.I)
 _PLEASE_ANYWHERE = re.compile(rf"\s*,?\s*(?<!\w)(?:{_PLEASE})(?!\w)\s*,?", re.I)
 _EMPTY_CLAUSE = re.compile(
-    rf"(?:{_LEADS}|{_PLEASE}|спасибо(?:\s+(?:большое|тебе|огромное))?|благодарю|всё|все|это\s+всё|вот|"
-    r"thanks(?:\s+a\s+lot)?|thank\s+you(?:\s+very\s+much)?|cheers|that['’]?s\s+(?:it|all)|хеффи|хэффи|heffy)",
+    rf"(?:{_any('leads', 'please')}|спасибо(?:\s+(?:большое|тебе|огромное))?|благодарю|всё|все|это\s+всё|вот|"
+    r"thanks(?:\s+a\s+lot)?|thank\s+you(?:\s+very\s+much)?|cheers|that['’]?s\s+(?:it|all))",
     re.I,
 )
 
 _OPEN = re.compile(
-    r"(?P<ru>открой(?:те)?(?:-ка)?|открывай(?:те)?|открыть|запусти(?:те)?|запускай(?:те)?|запустить)\s+"
-    r"(?P<rn>.+)|"
-    r"(?P<rg>зайди(?:те)?|зайти|заходи(?:те)?|перейди(?:те)?|перейти|переходи(?:те)?|иди(?:те)?|пойди|сходи)\s+"
-    r"(?:на|в|к)\s+(?P<gn>.+)|"
-    r"(?P<en>open(?:\s+up)?|launch|start(?:\s+up)?|pull\s+up|bring\s+up|fire\s+up)\s+(?P<eo>.+)|"
-    r"(?P<eg>go(?:\s+(?:on|over))?\s+to|navigate\s+to|head(?:\s+over)?\s+to|take\s+me\s+to|visit)\s+(?P<et>.+)",
+    rf"(?P<ru>{_any('open_ru')})\s+(?P<rn>.+)|(?P<rg>{_any('go_ru')})\s+(?P<gn>.+)|"
+    rf"(?P<en>{_any('open_en')})\s+(?P<eo>.+)|(?P<eg>{_any('go_en')})\s+(?P<et>.+)",
     re.I | re.S,
 )
 # Said around the name, not a part of it.
-_RU_PLACE = (
-    r"в\s+(?:[её]м|н[её]м|ней|этом\s+браузере|мо[её]м\s+браузере|браузере|интернете|новой\s+вкладке|"
-    r"отдельной\s+вкладке|этой\s+вкладке)|"
-    r"там|здесь|тут|ещ[её]|также|тоже|сразу|быстро|быстренько|теперь|сейчас|снова|опять|мне|нам|для\s+меня"
-)
-_EN_PLACE = (
-    r"in\s+(?:it|there|(?:the|a|my|this)\s+browser|browser|(?:a\s+)?new\s+tab|another\s+tab)|on\s+the\s+(?:web|internet)|"
-    r"there|here|also|as\s+well|too|now|right\s+now|again|quickly|for\s+me|for\s+us"
-)
-_AROUND = re.compile(rf"(?:{_RU_PLACE}|{_EN_PLACE})", re.I)
-_BEFORE = re.compile(rf"(?:{_RU_PLACE}|{_EN_PLACE}|me|us|up)\s*,?\s+", re.I)
-_AFTER = re.compile(rf"\s*,?\s+(?:{_RU_PLACE}|{_EN_PLACE})", re.I)
-_SITE_KIND = re.compile(
-    r"(?:(?:на\s+)?(?:веб-?\s*сайт|сайт|страниц[уы]|страничку|вкладку(?:\s+с)?|сервис)|"
-    r"(?:the\s+|a\s+)?(?:web\s?site|site|web\s?page|page|tab)(?:\s+(?:of|with|for))?)\s+",
-    re.I,
-)
-_APP_KIND = re.compile(
-    r"(?:(?:приложение|программу|браузер)|(?:the\s+|my\s+)?(?:app|application|program|browser))\s+", re.I
-)
-_EN_KIND_AFTER = re.compile(r"\s+(?:web\s?site|site|web\s?page|page|app|application|browser|сайт|страница)", re.I)
-_THE = re.compile(r"(?:the|my)\s+", re.I)
-_BROWSER = re.compile(r"(?:мой\s+|любой\s+)?(?:браузер|интернет)|(?:(?:the|my|a)\s+)?(?:web\s+)?browser", re.I)
+_AROUND = re.compile(rf"(?:{_any('around')})", re.I)
+_BEFORE = re.compile(rf"(?:{_any('around', 'before')})\s*,?\s+", re.I)
+_AFTER = re.compile(rf"\s*,?\s+(?:{_any('around')})", re.I)
+_SITE_KIND = re.compile(rf"(?:{_any('site')})\s+", re.I)
+_APP_KIND = re.compile(rf"(?:{_any('app')})\s+", re.I)
+_KIND_AFTER = re.compile(rf"\s+(?:{_any('after')})", re.I)
+_THE = re.compile(rf"(?:{_any('the')})\s+", re.I)
+_BROWSER = re.compile(rf"(?:{_any('browser')})", re.I)
 _IN_BROWSER = re.compile(
     r"(?:(?:в|через)\s+(?P<b1>[\w ]{2,30}?)\s+(?P<n1>.+)|(?P<n2>.+?)\s+(?:в|через|in|on|with|using)\s+(?P<b2>[\w ]{2,30}))",
     re.I,
@@ -84,6 +67,15 @@ _NOT_A_QUERY = re.compile(
     re.I,
 )
 _TAIL = " .,!?…"
+# Said after a shortcut, it changes nothing in what the shortcut does: "обнови страницу ещё разок", "louder now".
+_LATE = re.compile(
+    r"\s*,?\s+(?:(?:прямо\s+)?сейчас|быстро|быстренько|быстрее|побыстрее|скорее|еще\s+раз(?:ок)?|ещё\s+раз(?:ок)?|разок|снова|"
+    r"немного|немножко|чуть[- ]чуть|чуток|чутка|слегка|на\s+(?:секунду|секундочку|минуту|минутку)|совсем|тут|здесь|мне|"
+    r"(?:right\s+)?now|(?:real\s+)?quick(?:ly)?|again|once\s+more|for\s+me|for\s+a\s+(?:second|sec|minute|moment)|"
+    r"a\s+(?:little\s+)?bit|a\s+little|a\s+notch|slightly|completely|here)$",
+    re.I,
+)
+_KA = re.compile(r"(?<=[а-яё]{3})-ка(?!\w)", re.I)  # "прибавь-ка"
 
 
 def empty_clause(text: str) -> bool:
@@ -163,7 +155,7 @@ def _open(text: str) -> str | None:
     for kind in (_SITE_KIND, _APP_KIND):
         if m := kind.match(name):
             kinds.append(_bare(name[m.end() :]))
-    if m := list(_EN_KIND_AFTER.finditer(name)):
+    if m := list(_KIND_AFTER.finditer(name)):
         if m[-1].end() == len(name):
             kinds.append(_THE.sub("", name[: m[-1].start()], count=1))
     for one in (name, _THE.sub("", name, count=1), *kinds):
@@ -188,6 +180,19 @@ def plain(text: str) -> str | None:
     out = _open(start) or start
     same = " ".join(text.split())
     return None if not out or out in (same, same[:-1].rstrip() if same[-1:] in (".", "!") else same) else out
+
+
+@lru_cache(maxsize=512)
+def shortcut(text: str) -> str | None:
+    """`text` as a bare shortcut: without the words around it that change nothing, without "-ка" and commas."""
+    if not isinstance(text, str) or len(text) > MAX_CHARS or "\n" in text.strip() or has_quote(text) or opposed(text):
+        return None
+    if ",," in "".join(text.split()):
+        return None  # nobody says that
+    s = _KA.sub("", _start(text)).rstrip(_TAIL)
+    while (m := _LATE.search(s)) and s[: m.start()].strip(_TAIL):
+        s = s[: m.start()].rstrip(_TAIL)
+    return " ".join(s.replace(",", " ").split()) or None
 
 
 @lru_cache(maxsize=512)

@@ -1,6 +1,8 @@
 import asyncio
 import json
+from dataclasses import replace
 from importlib import resources
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,12 +13,15 @@ from heffy.commands import parse_line
 from heffy.decide.local import LocalDecider
 from heffy.safety.gate import SafetyGate
 
+SYSTEMS = {"windows": "win32", "macos": "darwin"}
 
-def test_every_template_expands_to_one_shortcut():
+
+def test_every_template_expands_to_one_shortcut(monkeypatch):
     rows = json.loads(resources.files("heffy").joinpath("instant_grammar.json").read_text(encoding="utf-8"))
     seen = {}
     for row in rows:
         total = 0
+        page = row.get("page")
         app = {
             "any": None,
             "browser": "chrome.exe",
@@ -31,32 +36,104 @@ def test_every_template_expands_to_one_shortcut():
             "office": (None, "explorer.exe", "chrome.exe"),
             "explorer": (None, "winword.exe"),
         }[row["target"]]
-        for lang in ("ru", "en"):
-            assert 2 <= len(row[lang]) <= 6
-            for template in row[lang]:
-                for phrase in instant_lang.expand(template):
+        for lang in instant_lang.LANGS:
+            language = instant_lang.load(lang)
+            templates = row.get(lang) or language.everyday.get(row["id"], ())
+            if page is not None:
+                assert (3 if lang in ("ru", "en") else 1) <= len(templates) <= 8
+            elif lang in ("ru", "en"):
+                assert 2 <= len(templates) <= 11
+            elif row["id"] == "type_text":
+                assert not templates
+            else:
+                assert 1 <= len(templates) <= 4
+            for template in templates:
+                phrases = instant_lang.expand(template)
+                if lang not in ("ru", "en"):
+                    assert len(phrases) <= 40
+                for phrase in phrases:
                     phrase = phrase.strip().replace("{x}", "Hello" if lang == "en" else "Привет")
-                    key, _ = instant_lang.fold(phrase, how="ru")
-                    assert seen.setdefault(key, row["id"]) == row["id"]
-                    total += 1
+                    key, _ = instant_lang.fold(phrase, language)
+                    assert key
+                    assert seen.setdefault((page, key), row["id"]) == row["id"]
+                    if lang in ("ru", "en"):
+                        total += 1
                     for platform, keys in row.get("keys", {"windows": None}).items():
-                        intent = instant_grammar.match(phrase, platform, app)
+                        intent = instant_grammar.match(phrase, platform, app, page=page)
                         assert intent is not None and intent.rule == row["id"], phrase
                         line = instant.plan(intent, 100, 100)[0]
+                        # Each keyboard has keys the other lacks, whatever computer runs this test.
+                        monkeypatch.setattr("heffy.act.keys.sys", SimpleNamespace(platform=SYSTEMS[platform]))
                         assert parse_line(line).verb == intent.kind
                         if keys:
                             assert line == f"press {keys}"
+                        elif "system" in row:
+                            assert line == f"system {row['system']}"
                         else:
                             assert intent.text in ("Hello", "Привет")
-                    assert instant_grammar.wake_allowed(row["id"], app) == row["wake"]
+                    assert instant_grammar.wake_allowed(row["id"], app, page=page) == row["wake"]
+                    if page is not None:
+                        general = instant_grammar.match(phrase, "windows", app)
+                        assert general is None or general.page is None
+                        assert not instant_grammar.wake_allowed(row["id"], app)
                     for other_app in wrong:
-                        assert instant_grammar.match(phrase, "windows", other_app) is None
-                        assert not instant_grammar.wake_allowed(row["id"], other_app)
-                    if "keys" in row and "macos" not in row["keys"]:
+                        other = instant_grammar.match(phrase, "windows", other_app, page=page)
+                        assert other is None or (page is not None and other.page is None)
+                        assert not instant_grammar.wake_allowed(row["id"], other_app, page=page)
+                    if "system" in row or "macos" not in row.get("keys", {"macos": None}):
                         assert instant_grammar.match(phrase, "macos", app) is None
-        # Both languages now have more ways to ask for the bottom of a page.
-        assert total <= (75 if row["id"] == "bottom" else 60), row["id"]
+        assert total <= 160, row["id"]
     assert len(seen) > 500
+
+
+@pytest.mark.parametrize("row_id", ["unknown_shortcut", "type_text"])
+def test_invalid_everyday_row_is_refused(monkeypatch, row_id):
+    original = instant_lang.load
+
+    def load(code):
+        lang = original(code)
+        return replace(lang, everyday={row_id: ("test phrase",)}) if code == "es" else lang
+
+    monkeypatch.setattr(instant_lang, "load", load)
+    instant_grammar._load.cache_clear()
+    try:
+        with pytest.raises(ValueError, match=f"es:.*{row_id}"):
+            instant_grammar._load()
+    finally:
+        instant_grammar._load.cache_clear()
+
+
+def test_duplicate_everyday_phrase_is_refused(monkeypatch):
+    original = instant_lang.load
+
+    def load(code):
+        lang = original(code)
+        return replace(lang, everyday={"copy": ("copiar",), "paste": ("copiar",)}) if code == "es" else lang
+
+    monkeypatch.setattr(instant_lang, "load", load)
+    instant_grammar._load.cache_clear()
+    try:
+        with pytest.raises(ValueError, match="es:.*copiar"):
+            instant_grammar._load()
+    finally:
+        instant_grammar._load.cache_clear()
+
+
+def test_duplicate_player_phrase_is_refused(monkeypatch):
+    original = instant_lang.load
+
+    def load(code):
+        lang = original(code)
+        everyday = {"youtube_fullscreen": ("pantalla",), "youtube_next": ("pantalla",)}
+        return replace(lang, everyday=everyday) if code == "es" else lang
+
+    monkeypatch.setattr(instant_lang, "load", load)
+    instant_grammar._load.cache_clear()
+    try:
+        with pytest.raises(ValueError, match="es:.*pantalla"):
+            instant_grammar._load()
+    finally:
+        instant_grammar._load.cache_clear()
 
 
 _NOT_SHORTCUTS = """
@@ -120,10 +197,6 @@ type the text to Bob
 напиши текст маме привет
 напиши текст Маше спасибо
 напиши текст @anna привет
-lock my computer
-заблокируй компьютер
-brighter
-сделай ярче
 поставь лайк
 play music
 включи музыку
@@ -503,3 +576,28 @@ def test_safe_paste_chord_still_asks_in_a_terminal(monkeypatch):
         ordered_gate("press control+v", "paste", {"role": "field", "title": "Terminal", "program": "cmd.exe"})
     )
     assert verdict.action == "confirm" and "pastes" in verdict.reason
+
+
+@pytest.mark.parametrize(
+    "said, rule",
+    [
+        ("Heffy, copy", "copy"),
+        ("Hey Heffy, minimize the window", "minimize"),
+        ("Heffy, louder, please", "volume_up"),
+        ("Хеффи, закрой вкладку", "close_tab"),
+        ("Эй, Хеффи, сделай жирным", "bold"),
+        ("Хэффи, выдели всё, пожалуйста", "select_all"),
+    ],
+)
+def test_the_name_before_a_command_changes_nothing(said, rule):
+    # A spoken request loses the name earlier; a typed one, or one with the talk key held, brings it along.
+    got = instant.match(said, platform="windows", app="chrome.exe")
+    assert got is not None and got.rule == rule
+
+
+def test_the_name_before_a_named_button_changes_nothing():
+    assert instant.match("Heffy, press Subscribe", platform="windows") == instant.match(
+        "press Subscribe", platform="windows"
+    )
+    assert instant.match("Хеффи, нажми Подписаться", platform="windows").text == "Подписаться"
+    assert instant.match("Heffy, type heffy, hello", platform="windows") is None

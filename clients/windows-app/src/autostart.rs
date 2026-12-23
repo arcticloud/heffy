@@ -126,6 +126,9 @@ fn read_install_string(root: windows::Win32::System::Registry::HKEY, key_path: &
 #[cfg(windows)]
 pub fn installed_transfer() -> Option<(bool, Option<String>)> {
     use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    if cfg!(test) {
+        return None; // a Heffy installed on this computer must not change what a test sees
+    }
     let choice = parse_choice(&read_install_string(
         HKEY_CURRENT_USER,
         INSTALL_KEY,
@@ -206,6 +209,9 @@ fn current_user_sid() -> Option<String> {
 #[cfg(windows)]
 pub fn installed_machine_transfer() -> Option<MachineTransfer> {
     use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    if cfg!(test) {
+        return None; // a Heffy installed on this computer must not change what a test sees
+    }
     let sid = current_user_sid()?;
     let key = machine_choice_key(&sid);
     let text = read_install_string(HKEY_LOCAL_MACHINE, &key, INSTALL_TRANSFER_VALUE)?;

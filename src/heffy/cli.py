@@ -2141,12 +2141,13 @@ def cmd_serve(args):
         print(f"note: {note}", flush=True)
     if os.environ.get("HEFFY_EXIT_WITH_APP") == "1":
         exit_with_app()
-    from .audio import local_speech
+    from .audio import local_speech, wake
 
     if local_speech.is_local(cfg.stt):
         if why := local_speech.problem(cfg.stt):
             print(f"note: push to talk will not work yet. {why}", flush=True)
-        local_speech.preload(cfg.stt)
+        # Heffy's app asks for its name first.
+        local_speech.preload(cfg.stt, after=wake.first_detector if token and wake.problem() is None else None)
     if split_spec(cfg.provider)[0] == "local":
         # The model Heffy runs itself: start it now, so the first request does not wait.
         from . import local_vision

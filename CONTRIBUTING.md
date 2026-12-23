@@ -4,7 +4,7 @@ Thanks for helping. Heffy sees the screen and can control the mouse and keyboard
 
 ## Rule zero (release requirement)
 
-A normal request runs at once with zero questions and zero extra clicks. Only truly dangerous actions ask first: delete, send or post, pay, password or card, system settings, install, and terminal commands. Never add a question, a click or a wait to the normal path. Every release must meet this requirement; the current integration base is stricter on a few paths described below.
+A normal request runs at once with zero questions and zero extra clicks. Ask before dangerous actions such as deleting, sending or posting, paying, entering passwords or card data, changing system settings, installing software, or running a terminal command. Get the maintainer's approval before adding any question, click, wait or non-acting default to the normal path. See [AGENTS.md](AGENTS.md).
 
 ## Setup
 
@@ -40,7 +40,9 @@ python -m pytest -p no:cacheprovider
 cargo test --locked --manifest-path clients/Cargo.toml -p heffy-app -p heffy-windows
 ```
 
-The Windows test stand entry point is [clients/windows/README.md](clients/windows/README.md). Its Tests section explains `make test-windows`, `make check-windows`, `make test-clients` and the real Windows desktop tests in `tests/e2e_windows.rs`.
+Heffy does not work as administrator. In an administrator terminal, start the tests with ordinary rights: `python scripts/run_as_user.py python -m pytest -p no:cacheprovider`.
+
+Use the [Windows test stand](docs/testing/windows-stand.md) to test the installer, voice and desktop on a clean Windows machine. The Tests section of the [Windows client README](clients/windows/README.md) lists the automated targets and desktop fixture tests.
 
 Keep Win32 calls behind platform checks. Test event encoding with a fake dispatcher, use synthetic frames, and bind local test servers to loopback only. The Swift app builds on macOS only.
 
@@ -97,16 +99,12 @@ The tools are pinned and checksum-verified into `.tools/` by `scripts/ci/tools.s
 
 Workflow policy (checked by `make ci-workflows`): no `pull_request_target`, every action pinned by full commit SHA, a read-only token by default, a timeout on every job, no `continue-on-error`. A test that cannot pass on Windows yet is skipped by name in `tests/conftest.py` with its reason and issue, never the whole job.
 
-## How Heffy behaves on this base
+## How Heffy behaves
 
-Rule zero above is the release requirement. The current integration base matches it on the normal path and is stricter on a few paths:
-
-- On a new install, setup asks once: **Do it for me** (Background, the recommended default) or **Only show me** (Dry-run). Acting mode is the default after that one-time consent.
-- The safety gate still asks only before dangerous steps: delete, send or post, pay, password or card, system settings, install, and terminal commands. Some steps always ask even with confirmations off, such as quit or close shortcuts and opening a program or script.
-- `heffy-cli` runs in Dry-run unless you ask for another mode.
-- A request heard after the wake word (`Heffy, ...`) follows extra rules in [SECURITY.md](SECURITY.md). It asks for a physical Yes to the heard words or a physical click on **Do it for real** before it acts, even in a quiet room. It always asks before a risky step and before opening a web address whose site the words did not name, and when this PC was playing sound (or Heffy cannot tell) it starts only after you click Yes on the **Heard: ...** question.
-- Esc twice stops everything. In Drive and Dry-run, touching the mouse or keyboard also stops the run.
-- Tests stay offline. There is no remote telemetry by default; timing logs are local JSONL files only.
+- Setup asks once for permission to act. **Do it for me** is the new-install default and enables Drive on the whole screen after consent. **Only show me** selects Dry-run and can still open apps, folders and links you ask for directly.
+- Say **Heffy** once and make ordinary requests as you would by typing them. The microphone keeps listening as requests run in order. About 30 seconds of idle silence ends the conversation by default.
+- Opening an app, a folder or a known site needs no confirmation. Dangerous steps still ask. [Security](SECURITY.md) covers the other confirmation cases, spoken answers and what speech leaves the PC.
+- Press Esc twice within a second to stop. In Drive and Dry-run, moving the mouse or pressing a key also stops the run.
 
 ## Safety rules contributors must keep
 
@@ -144,9 +142,9 @@ Implement `decide/base.py`'s `Decider` protocol in `decide/<name>.py` with `crea
 
 ## Windows and Linux clients
 
-The Windows and Linux clients are Rust, in `clients/` (shared core plus one crate per OS). Every test runs on any OS with fake backends: `make test-clients`. The wire protocol is `protocol/heffy-protocol.v1.json` (technical filename; see [BRANDING-TASKS.md](BRANDING-TASKS.md)); change it first, then the brain and the clients (`make test-protocol`). Layout, technology choice and the first tasks per OS: [clients/MONOREPO.md](clients/MONOREPO.md). Architecture: [ARCHITECTURE.md](ARCHITECTURE.md).
+The Windows and Linux clients are Rust, in `clients/` (shared core plus one crate per OS). Every test runs on any OS with fake backends: `make test-clients`. The wire protocol is `protocol/heffy-protocol.v1.json`; change it first, then the brain and the clients (`make test-protocol`). Layout, technology choice and the first tasks per OS: [clients/MONOREPO.md](clients/MONOREPO.md). Architecture: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Internal source names use `heffy`: the Python package (`src/heffy`), the `heffy-*` Cargo crates and `HEFFY_*` environment variables. These are the Heffy names used in code, imports and commands today. See [BRANDING-TASKS.md](BRANDING-TASKS.md) and [BRANDING-AUDIT.md](BRANDING-AUDIT.md).
+Internal source names use `heffy`: the Python package (`src/heffy`), the `heffy-*` Cargo crates and `HEFFY_*` environment variables.
 
 ## Labels
 

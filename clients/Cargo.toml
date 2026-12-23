@@ -9,7 +9,7 @@ resolver = "3"
 members = ["protocol", "core", "windows", "windows-app", "linux", "brain/pycompat", "brain/gate", "brain/lines"]
 
 [workspace.package]
-version = "0.2.7"
+version = "0.2.8"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
@@ -18,7 +18,6 @@ publish = false
 [workspace.dependencies]
 heffy-client-core = { path = "core" }
 heffy-protocol = { path = "protocol" }
-heffy-gate = { path = "brain/gate" }
 heffy-pycompat = { path = "brain/pycompat" }
 heffy-lines = { path = "brain/lines" }
 serde = { version = "=1.0.230", features = ["derive"] }

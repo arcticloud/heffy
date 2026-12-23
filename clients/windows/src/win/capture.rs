@@ -507,6 +507,14 @@ impl Capture for WinCapture {
         self.refresh_layout();
     }
 
+    fn prepare(&mut self, plan: &CapturePlan) {
+        // The password scan of the windows a frame would show starts now.
+        let scope = if plan.keep.is_some() { self.target } else { None };
+        if let Ok(shown) = super::secure::frame_windows(scope, plan.region) {
+            self.mask.ask(&shown);
+        }
+    }
+
     fn before_affinity_change(&mut self) {
         // Heffy is about to hide its windows for this grab. Keep the newest
         // frame queued before that, so a grab with no on-screen window to

@@ -262,7 +262,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $Stage "bin"), (Join-Path $
 Write-Host "1/4 desktop app and command-line client (release)"
 # No build-machine paths in the binaries: panic locations name the checkout
 # and the cargo registry (which holds the user name); map both to neutral names.
-# The C runtime is linked in (+crt-static, as clients/.cargo/config.toml,
+# The C runtime is linked in (+crt-static, as .cargo/config.toml at the top,
 # which RUSTFLAGS replaces): the exes load their DLLs from System32 only and
 # a clean Windows has no VCRUNTIME140.dll there (N6).
 # HEFFY_REQUIRE_ICON: heffy-app's build.rs fails instead of building an

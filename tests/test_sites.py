@@ -40,6 +40,63 @@ def test_unique_names_and_installed_apps():
     assert instant.match("open weather") == instant.Intent("open", text="weather")
 
 
+@pytest.mark.parametrize(
+    ("said", "plain", "site"),
+    [
+        ("open Pin Arrest.", "open Pinterest", "pinterest"),  # Parakeet v3, measured
+        ("open pin interest", "open Pinterest", "pinterest"),
+        ("Please open you tube", "open Youtube", "youtube"),
+        ("go to insta gram", "open Instagram", "instagram"),
+        ("open Google calender", "open Google calendar", "google calendar"),
+        ("open Google Meat", "open Google meet", "google meet"),
+        ("открой пин терест", "открой Пинтерест", "pinterest"),
+        ("а теперь открой там инста грамм", "открой Инстаграмм", "instagram"),
+        ("abre pin arrest", "open Pinterest", "pinterest"),
+    ],
+)
+def test_a_site_whose_name_was_written_by_ear(said, plain, site):
+    assert instant.match(said).text == sites.site_url(site)
+    # The app compares the open with these words, so they name the site as its own list does.
+    assert instant.spoken_command(said) == plain
+    assert instant.match(plain).text == sites.site_url(site)
+
+
+def test_more_interesting_alone_is_pinterest_and_a_longer_request_is_not():
+    # "Лучше открой Пинтерест" came out as "поинтереснее" (measured).
+    assert instant.match("открой поинтереснее").text == sites.site_url("pinterest")
+    for said in ("открой что-нибудь поинтереснее", "открой видео поинтереснее"):
+        found = instant.match(said)
+        assert found is None or found.text != sites.site_url("pinterest")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Revolt",  # an app, one letter from Revolut
+        "Patron",
+        "Google Ads",
+        "Google Chat",
+        "Google Play",
+        "Google Earth",
+        "Postman",
+        "Bitwarden",
+        "Photoshop Elements",
+        "Sublime Text",
+        "pin",
+        "Notepad",
+        "Discord",
+    ],
+)
+def test_another_name_is_not_taken_for_a_site(name):
+    assert sites.heard_name(name) is None
+    assert not sites.known_url(instant.match(f"open {name}").text)
+
+
+def test_a_name_as_near_to_two_sites_is_neither():
+    assert sites.heard_name("mercadolibro") == "mercado libre"
+    assert sites.heard_name("mercadolixre") is None
+
+
 @pytest.mark.parametrize("verb", ["open", "go to", "visit", "open up", "launch", "start", "switch to"])
 def test_english_open_forms(verb):
     assert instant.match(f"Please {verb} Google Maps, please!") == instant.Intent(
@@ -174,6 +231,10 @@ def test_open_text_limit():
         "open YouTube",
         "найди кота на ютубе",
         "найди на ютубе как приготовить настоящий украинский борщ с чесноком и пампушками",
+        "öffne youtube",
+        "유튜브 열어 줘",
+        "افتح يوتيوب",
+        "यूट्यूब खोलो",
     ],
 )
 def test_wake_request_launches_once_without_a_question(monkeypatch, said):

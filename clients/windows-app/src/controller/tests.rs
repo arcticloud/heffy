@@ -107,8 +107,13 @@ struct Driver {
 }
 
 impl Driver {
+    /// What the controller sent, without the pointer it sends twice a second: on a slow machine one of those
+    /// lands between any two steps of a test.
     fn sent(&self) -> Vec<Inbound> {
-        self.inbound.try_iter().collect()
+        self.inbound
+            .try_iter()
+            .filter(|m| !matches!(m, Inbound::ClientState { .. }))
+            .collect()
     }
 }
 
@@ -544,8 +549,7 @@ impl Harness {
         r.drivers.last().map(Driver::sent).unwrap_or_default()
     }
 
-    /// The confirmation answers sent (a wait longer than
-    /// `CLIENT_STATE_EVERY` also sends a client state).
+    /// The confirmation answers sent.
     fn confirms(&self) -> Vec<Inbound> {
         self.sent()
             .into_iter()
@@ -574,6 +578,21 @@ impl Harness {
             })
             .collect()
     }
+}
+
+#[test]
+fn the_brain_is_told_twice_a_second_where_the_pointer_is() {
+    let mut h = Harness::connected(accepted());
+    std::thread::sleep(super::state::CLIENT_STATE_EVERY);
+    h.ctl.tick();
+    let told: Vec<Inbound> = h.rec.borrow().drivers[0].inbound.try_iter().collect();
+    assert_eq!(
+        told.last(),
+        Some(&Inbound::ClientState {
+            pointer: Point { x: 10.0, y: 20.0 },
+            frontmost: None,
+        })
+    );
 }
 
 #[test]
@@ -1252,6 +1271,104 @@ fn speech_models_install_select_and_remove() {
         .cloned()
         .unwrap();
     assert_eq!((c.progress, c.error.as_deref()), (None, Some("Download failed")));
+}
+
+/// 027-speech-fallback-app: the brain says push to talk could not be
+/// transcribed and no speech model of its own is installed. The app adds one
+/// sentence with the way out and downloads nothing by itself.
+#[test]
+fn a_speech_fallback_with_no_model_on_this_pc_offers_the_download_and_downloads_nothing() {
+    let mut h = Harness::connected(accepted());
+    let before = h.ctl.settings().clone();
+    h.internal
+        .send(Internal::Speech(SpeechMsg::Status {
+            ready: vec![],
+            problem: None,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    h.event(SessionEvent::Error {
+        code: "audio".into(),
+        message: "No key for OpenAI speech. See Settings.".into(),
+    });
+    h.event(SessionEvent::SpeechFallback);
+    let notices = h.ctl.view().notices.clone();
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.starts_with("Speech to text did not work, and no speech model is on this PC")),
+        "{notices:?}"
+    );
+    // Nothing was installed, selected or switched behind the person's back.
+    assert_eq!(h.rec.borrow().speech, vec![SpeechReq::Status]);
+    assert_eq!(h.ctl.settings().voice_local, before.voice_local);
+    assert_eq!(h.ctl.settings().speech_model, before.speech_model);
+    assert_eq!(h.ctl.settings().stt, before.stt);
+}
+
+#[test]
+fn a_speech_fallback_says_nothing_extra_when_a_model_is_installed_or_unknown() {
+    // Status not answered yet: nothing is known, so nothing is claimed.
+    let mut h = Harness::connected(accepted());
+    h.event(SessionEvent::SpeechFallback);
+    assert!(
+        !h.ctl
+            .view()
+            .notices
+            .iter()
+            .any(|n| n.starts_with("Speech to text did not work")),
+        "{:?}",
+        h.ctl.view().notices
+    );
+    // A model is on this PC: the brain already tried it, so there is nothing
+    // left to offer.
+    h.internal
+        .send(Internal::Speech(SpeechMsg::Status {
+            ready: vec!["parakeet:v3".into()],
+            problem: None,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    h.event(SessionEvent::SpeechFallback);
+    assert!(
+        !h.ctl
+            .view()
+            .notices
+            .iter()
+            .any(|n| n.starts_with("Speech to text did not work")),
+        "{:?}",
+        h.ctl.view().notices
+    );
+}
+
+#[test]
+fn a_speech_fallback_during_a_download_says_the_model_is_still_downloading() {
+    let mut h = Harness::connected(accepted());
+    h.internal
+        .send(Internal::Speech(SpeechMsg::Status {
+            ready: vec![],
+            problem: None,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    h.act(UiAction::InstallSpeechModel {
+        spec: "whisper:small".into(),
+    });
+    h.internal
+        .send(Internal::Speech(SpeechMsg::Progress {
+            spec: "whisper:small".into(),
+            progress: 0.4,
+        }))
+        .unwrap();
+    h.ctl.tick();
+    h.event(SessionEvent::SpeechFallback);
+    let notices = h.ctl.view().notices.clone();
+    assert!(
+        notices
+            .iter()
+            .any(|n| n.starts_with("I can\u{2019}t hear you yet: ") && n.ends_with(" is still downloading.")),
+        "{notices:?}"
+    );
 }
 
 fn offline(h: &mut Harness, m: super::offline::OfflineMsg) {
@@ -2178,7 +2295,7 @@ fn live_streams_and_escape_ends_it() {
     assert!(h.ctl.view().live_on);
     assert_eq!(h.rec.borrow().mic_starts, 1);
     assert!(
-        matches!(&h.sent()[..], [Inbound::LiveStart { provider: Some(p), speak: false }] if p == "gemini-live:gemini-4-live")
+        matches!(&h.sent()[..], [Inbound::LiveStart { provider: Some(p), speak: false }] if p == "gemini-live:gemini-live-1")
     );
     h.event(SessionEvent::Nack {
         scope: NackScope::Escape,
@@ -2323,6 +2440,30 @@ fn the_text_size_and_font_apply_at_once_and_only_known_ones() {
         !h.overlay()
             .iter()
             .any(|c| matches!(c, OverlayCmd::Appearance { text_size, .. } if text_size == "huge"))
+    );
+}
+
+/// Settings > System > App language: `ru` is saved, and a value the app
+/// does not know keeps the current one (a page cannot save "klingon").
+#[test]
+fn the_app_language_saves_and_an_unknown_one_keeps_the_current() {
+    let mut h = Harness::connected(accepted());
+    let n = h.rec.borrow().brain.len();
+    let mut s = h.ctl.settings().clone();
+    assert_eq!(s.ui_language, "auto");
+    s.ui_language = "ru".into();
+    h.act(UiAction::SaveSettings { settings: s });
+    assert_eq!(h.rec.borrow().brain.len(), n, "a language change keeps the session");
+    assert_eq!(h.ctl.settings().ui_language, "ru");
+    assert_eq!(crate::settings::load_from(&h.dir).ui_language, "ru");
+    let mut s = h.ctl.settings().clone();
+    s.ui_language = "klingon".into();
+    h.act(UiAction::SaveSettings { settings: s });
+    assert_eq!(h.ctl.settings().ui_language, "ru");
+    assert_eq!(
+        crate::settings::load_from(&h.dir).ui_language,
+        "ru",
+        "an unknown value is not saved"
     );
 }
 
@@ -4053,13 +4194,8 @@ fn a_heard_request_is_asked_and_a_real_yes_resumes_first() {
         ok: true,
         injected: false,
     });
-    let sent: Vec<Inbound> = h
-        .sent()
-        .into_iter()
-        .filter(|m| !matches!(m, Inbound::ClientState { .. }))
-        .collect();
     assert_eq!(
-        sent,
+        h.sent(),
         vec![
             Inbound::Resume,
             Inbound::Confirm {
@@ -4195,12 +4331,17 @@ fn silence_coverage_keeps_reaching_later_audio_until_the_question_ends() {
         detail: None,
     }));
     std::thread::sleep(std::time::Duration::from_millis(2100));
+    let first = std::time::Instant::now();
     h.ctl.tick();
     h.sent();
-    std::thread::sleep(std::time::Duration::from_millis(120));
+    std::thread::sleep(super::state::VOICE_REPORT_EVERY / 2);
     h.ctl.tick();
-    assert!(voice_reports(&h.sent()).is_empty(), "not due yet");
-    std::thread::sleep(std::time::Duration::from_millis(140));
+    let early = voice_reports(&h.sent());
+    // A slow machine can sleep past the moment the next report is due.
+    if first.elapsed() < super::state::VOICE_REPORT_EVERY {
+        assert!(early.is_empty(), "not due yet");
+    }
+    std::thread::sleep(super::state::VOICE_REPORT_EVERY);
     h.ctl.tick();
     let reports = voice_reports(&h.sent());
     let (_, ready, sound, from, to) = reports
@@ -4221,7 +4362,8 @@ fn voice_coverage_ends_at_the_last_actual_meter_reading() {
     s.voice_on = true;
     let mut h = Harness::listening_for_name(s);
     h.rec.borrow_mut().sound_peak = Some(0.0);
-    h.rec.borrow_mut().sound_age = std::time::Duration::from_millis(250);
+    let age = std::time::Duration::from_millis(250);
+    h.rec.borrow_mut().sound_age = age;
     h.rec.borrow_mut().speaking = true;
     h.event(SessionEvent::ConfirmAsk(ConfirmAsk {
         confirm_id: "c2".into(),
@@ -4236,8 +4378,9 @@ fn voice_coverage_ends_at_the_last_actual_meter_reading() {
     std::thread::sleep(std::time::Duration::from_millis(1600));
     h.ctl.tick();
     std::thread::sleep(std::time::Duration::from_millis(450));
-    let tick_at = std::time::Instant::now();
+    let before = std::time::Instant::now();
     h.ctl.tick();
+    let after = std::time::Instant::now();
     let reports = voice_reports(&h.sent());
     let (_, ready, sound, from, to) = reports
         .into_iter()
@@ -4247,10 +4390,10 @@ fn voice_coverage_ends_at_the_last_actual_meter_reading() {
     let from = from.expect("sound_from");
     let to = to.expect("sound_to");
     assert!(to > from);
-    let lag = tick_at.saturating_duration_since(to);
+    // The meter was read between the two moments, and its last value was `age` old then.
     assert!(
-        lag >= std::time::Duration::from_millis(200) && lag <= std::time::Duration::from_millis(350),
-        "sound_to must be the last meter reading, not now: lag {lag:?}"
+        before.saturating_duration_since(to) <= age && after.saturating_duration_since(to) >= age,
+        "sound_to must be the last meter reading, not now"
     );
 }
 
@@ -4806,6 +4949,28 @@ fn the_panel_knows_when_no_model_can_run() {
         .unwrap();
     h.ctl.tick();
     assert_eq!(h.ctl.view().connect.needed, None);
+}
+
+/// The Demo model never acts, so in an acting mode it is no model at all: the
+/// panel says so from the start, not after a request that failed. In Dry run
+/// it is what the person picked to look around.
+#[test]
+fn the_demo_model_is_no_model_in_a_mode_that_acts() {
+    for (mode, needed) in [
+        (
+            "drive",
+            Some("The Demo model only shows what it would do. Pick a real model to run tasks."),
+        ),
+        ("dry-run", None),
+        ("guide", None),
+    ] {
+        let mut s = keyless();
+        s.mode = mode.into();
+        s.drive_consent = true;
+        let mut h = harness_with(s);
+        h.ctl.start();
+        assert_eq!(h.ctl.view().connect.needed.as_deref(), needed, "{mode}");
+    }
 }
 
 #[test]
@@ -6876,6 +7041,10 @@ fn history_says_whether_a_model_planned_the_task_and_which() {
         Some("Done from a saved routine, no model used")
     );
     assert_eq!(
+        how_done("words").as_deref(),
+        Some("Done by a built-in command, understood from your own words")
+    );
+    assert_eq!(
         how_done("anthropic:claude-haiku-5-5").as_deref(),
         Some("Planned by Claude Haiku 5.5")
     );
@@ -7122,7 +7291,14 @@ fn the_companion_acts_without_a_point_and_returns_on_stop_or_error() {
         ..accepted()
     });
     h.event(task(1, "active", "Edit a note"));
-    for line in ["press tab", "hold shift", "type \"text\"", "insert", "scroll down"] {
+    for line in [
+        "press tab",
+        "hold shift",
+        "type \"text\"",
+        "insert",
+        "scroll down",
+        "system brightness +10",
+    ] {
         h.event(command(line, line));
         assert_eq!(h.overlay(), [OverlayCmd::Act { ripple: false }]);
     }
@@ -11219,7 +11395,7 @@ fn a_question_back_records_followup_audio_with_its_own_origin_and_binding() {
     s.drive_consent = true;
     s.voice_on = true;
     let mut h = Harness::connected(s);
-    h.ctl.set_followup_wait(std::time::Duration::from_millis(200));
+    h.ctl.set_followup_wait(std::time::Duration::from_secs(60)); // never the point here
     h.ctl.set_followup_silence(std::time::Duration::from_millis(40));
     h.act(UiAction::Ask { text: "Okay.".into() });
     h.event(task(1, "active", "Okay."));
@@ -11353,7 +11529,7 @@ fn stop_ends_the_follow_up_listening_and_discards_the_recording() {
     s.mode = "drive".into();
     s.drive_consent = true;
     let mut h = Harness::connected(s);
-    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.ctl.set_followup_wait(std::time::Duration::from_secs(60)); // never the point here
     h.event(question_say("Which file should I open?", 1, "q-2"));
     assert!(h.ctl.view().listening && h.ctl.in_followup());
     let start = h.sent();
@@ -11398,7 +11574,7 @@ fn the_follow_up_timeout_cancels_and_never_submits_buffered_audio() {
     s.mode = "drive".into();
     s.drive_consent = true;
     let mut h = Harness::connected(s);
-    h.ctl.set_followup_wait(std::time::Duration::from_millis(60));
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(500));
     h.ctl.set_followup_silence(std::time::Duration::from_millis(10_000));
     h.event(question_say("Which file should I open?", 1, "q-3"));
     (lock(&h.mic.1).as_mut().unwrap())(vec![1; 1920].into());
@@ -11410,7 +11586,7 @@ fn the_follow_up_timeout_cancels_and_never_submits_buffered_audio() {
         .unwrap();
     h.ctl.tick();
     h.sent(); // drain the start and answer chunks
-    std::thread::sleep(std::time::Duration::from_millis(80));
+    std::thread::sleep(std::time::Duration::from_millis(520));
     h.ctl.tick();
     assert!(!h.ctl.in_followup());
     assert!(!h.ctl.view().listening);
@@ -11451,7 +11627,7 @@ fn the_wake_stream_waits_while_the_follow_up_waits_for_the_answer() {
         assert_eq!(h.rec.borrow().mic_starts, 1, "the wake stream's microphone is open");
         h
     };
-    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(500));
     h.rec.borrow_mut().speaking = true; // Heffy is saying the question
     h.event(question_say("Which file should I open?", 1, "q-4"));
     h.ctl.tick();
@@ -11475,7 +11651,7 @@ fn the_wake_stream_waits_while_the_follow_up_waits_for_the_answer() {
     assert!(h.ctl.view().listening, "the microphone opens for the answer");
     assert_eq!(h.rec.borrow().mic_starts, 2);
     // The window ends (nobody answers): the wake stream comes back.
-    std::thread::sleep(std::time::Duration::from_millis(140));
+    std::thread::sleep(std::time::Duration::from_millis(520));
     h.ctl.tick();
     assert!(!h.ctl.in_followup());
     h.ctl.tick();
@@ -11498,7 +11674,7 @@ fn the_follow_up_never_records_while_windows_is_locked() {
     s.mode = "drive".into();
     s.drive_consent = true;
     let mut h = Harness::connected(s);
-    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.ctl.set_followup_wait(std::time::Duration::from_secs(60)); // never the point here
     h.rec.borrow_mut().away = true;
     h.event(question_say("Which file should I open?", 1, "q-5"));
     h.ctl.tick();
@@ -11528,7 +11704,7 @@ fn progress_say_is_tagged_by_the_brain_and_never_inferred_from_punctuation() {
     s.drive_consent = true;
     s.voice_on = true;
     let mut h = Harness::connected(s);
-    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.ctl.set_followup_wait(std::time::Duration::from_secs(60)); // never the point here
     h.event(task(1, "active", "open Notepad and write hello"));
     // Progress ending with "?" is still progress: no card, no follow-up.
     h.event(progress("Which file should I open?"));

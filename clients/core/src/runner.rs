@@ -89,6 +89,9 @@ pub const FAKE_TARGET: TargetBinding = TargetBinding {
     pid: 4242,
     start_time: 1,
 };
+/// How long the brain may take to answer the first message. A brain that has just started still reads its files
+/// from the disk then, which took more than five seconds on a slow machine. A quick one answers in milliseconds.
+const FIRST_ANSWER: Duration = Duration::from_secs(30);
 const TASK_TIMEOUT: &str = "timed out before the task ended";
 /// Brain errors that refuse the request itself: the model has no key, or a
 /// scripted demo model was asked to act outside dry-run.
@@ -236,7 +239,7 @@ pub fn run_with_output(
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
-    let created = c.start(Duration::from_secs(5))?;
+    let created = c.start(FIRST_ANSWER)?;
     output(format!("session {} with {}", created.session, created.brain));
     if verified {
         output("brain verified: it is the brain this launch started".into());

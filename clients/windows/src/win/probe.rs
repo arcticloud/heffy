@@ -145,13 +145,36 @@ fn hosted(h: HWND, class: &str) -> Vec<(String, u32, isize)> {
     if class != winlist::FRAME_HOST_CLASS {
         return Vec::new();
     }
+    children(h)
+        .into_iter()
+        .map(|c| (class_name(c), pid_of(c), c.0 as isize))
+        .collect()
+}
+
+/// Every window inside a window, at any depth.
+pub fn children(h: HWND) -> Vec<HWND> {
     let mut children: Vec<HWND> = Vec::new();
     // SAFETY: the callback only pushes into `children`, which outlives the call.
     let _ = unsafe { EnumChildWindows(Some(h), Some(collect), LPARAM(&mut children as *mut Vec<HWND> as isize)) };
     children
-        .into_iter()
-        .map(|c| (class_name(c), pid_of(c), c.0 as isize))
-        .collect()
+}
+
+/// Chromium's own windows: a browser's, an Electron app's, a web view's.
+pub fn is_chromium(h: HWND) -> bool {
+    class_name(h).starts_with("Chrome_WidgetWin")
+}
+
+/// An app's own window with a web view (WebView2) in it: WhatsApp, Teams.
+/// Not a browser, nor an app that is a web page as a whole.
+pub fn hosts_web_view(h: HWND) -> bool {
+    !is_chromium(h) && children(h).into_iter().any(is_chromium)
+}
+
+/// The program that draws the web views of other apps' windows.
+pub fn draws_web_views(pid: u32) -> bool {
+    image_path(pid)
+        .and_then(|path| crate::uia::program_name(&path))
+        .is_some_and(|name| name.eq_ignore_ascii_case("msedgewebview2.exe"))
 }
 
 /// The app process a top-level window belongs to, and the window UI

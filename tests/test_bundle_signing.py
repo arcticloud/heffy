@@ -71,16 +71,21 @@ def msys_path(path: Path) -> str:
 
 
 def run_local_identity(home: Path, shims_dir: Path, env: dict | None = None) -> subprocess.CompletedProcess:
+    # The PATH is set inside the shell: Git's own bin/sh.exe puts its programs, a real openssl among them, in front of
+    # the one it is given.
+    start = 'PATH="$1:/usr/bin:/bin"; export PATH; exec sh "$2"'
     environment = {
-        "PATH": f"{msys_path(shims_dir)}:/usr/bin:/bin",
+        "PATH": "/usr/bin:/bin",
         "HOME": str(home),
+        "TMPDIR": msys_path(home.parent),  # Git's own /tmp belongs to the administrator
         "SECURITY_ID": HASH,
         "SECURITY_LOG": str(home / "security.log"),
         "OPENSSL_LOG": str(home / "openssl.log"),
     }
     if env:
         environment.update(env)
-    return subprocess.run(["sh", str(LOCAL_IDENTITY)], env=environment, capture_output=True, text=True, timeout=60)
+    command = ["sh", "-c", start, "sh", msys_path(shims_dir), str(LOCAL_IDENTITY)]
+    return subprocess.run(command, env=environment, capture_output=True, text=True, timeout=60)
 
 
 def test_the_local_identity_is_created_in_its_own_keychain_once(tmp_path):

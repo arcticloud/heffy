@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -81,6 +82,21 @@ def _no_real_speech_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch
     would answer where the test expects an error. Tests that need one set
     HEFFY_MODELS_DIR themselves."""
     monkeypatch.setenv("HEFFY_MODELS_DIR", str(tmp_path_factory.mktemp("speech-models")))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_learned_words(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
+    """Config() points at ~/.heffy: no test reads, changes or clears the words
+    a person taught Heffy there (learned_words.py)."""
+    from heffy import home, learned_words
+
+    kept = tmp_path_factory.mktemp("learned-words")
+    real, in_data_dir = home.home_dir(), learned_words.LearnedWords.in_data_dir.__func__
+
+    def isolated(cls, data_dir):
+        return in_data_dir(cls, kept if Path(data_dir).expanduser() == real else data_dir)
+
+    monkeypatch.setattr(learned_words.LearnedWords, "in_data_dir", classmethod(isolated))
 
 
 @pytest.fixture(autouse=True)

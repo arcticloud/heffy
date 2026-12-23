@@ -4,7 +4,9 @@
 //! text fields only; a password field, and anything under one, is never read.
 //!
 //! A Store app is read from its CoreWindow (winlist::owner), never from the
-//! frame host that draws every Store app.
+//! frame host that draws every Store app. The web views in an app's window
+//! are read directly ([`WinAx::around_web_views`]). The session waits for a
+//! read, so a window that does not answer in time is left out.
 //!
 //! Acting never touches the pointer: InvokePattern, TogglePattern,
 //! SelectionItemPattern, ExpandCollapsePattern, ValuePattern.SetValue and
@@ -13,6 +15,9 @@
 //! none of those patterns). One action is chosen in `uia::plan_act`; never a
 //! password field.
 
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
 use heffy_client_core::backend::{Accessibility, AxAction, Focused};
 use heffy_client_core::privacy::{AxNode, TargetBinding};
 use heffy_client_core::protocol::AxElement;
@@ -20,14 +25,16 @@ use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement,
-    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
-    IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Descendants,
-    TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId,
-    UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_HelpTextPropertyId, UIA_InvokePatternId,
+    CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationCondition,
+    IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+    IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
+    IUIAutomationValuePattern, TreeScope_Children, TreeScope_Descendants, TreeScope_Subtree,
+    UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
+    UIA_ExpandCollapsePatternId, UIA_HelpTextPropertyId, UIA_InvokePatternId, UIA_IsControlElementPropertyId,
     UIA_IsDialogPropertyId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId,
-    UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TextControlTypeId,
-    UIA_TogglePatternId, UIA_ValuePatternId, UIA_WindowIsModalPropertyId,
+    UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId,
+    UIA_SelectionItemPatternId, UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ValuePatternId,
+    UIA_WindowIsModalPropertyId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, WindowFromPoint};
 use windows::core::BSTR;
@@ -55,6 +62,31 @@ const _: () = {
 /// Bounds of one read, so a huge app cannot stall the session.
 const MAX_NODES: usize = 3000;
 const MAX_DEPTH: usize = 40;
+/// One window answers within this, or it is left out. Windows would wait 20 s,
+/// and meanwhile the session neither listens nor sees; the brain itself waits
+/// 2 s for an answer.
+const READ_TIMEOUT_MS: u32 = 1500;
+/// An action may open something that answers late: Windows' own default.
+const ACT_TIMEOUT_MS: u32 = 20_000;
+/// A window that did not answer in time is not asked again for this long, and
+/// for twice as long after every next time: an app that was only starting is
+/// soon back, and one that hangs does not cost a wait at every step.
+const LEFT_ALONE: Duration = Duration::from_secs(2);
+const LEFT_ALONE_MOST: Duration = Duration::from_secs(30);
+/// After this long the app's windows further down are left out.
+const ALL_WINDOWS: Duration = Duration::from_secs(3);
+/// An app's own frame around a web view is walked in at most this many steps
+/// ([`WinAx::around_web_views`]); a larger one is read in one go like any
+/// other window.
+const MAX_STEPS: usize = 200;
+
+/// Why such a frame was not walked to its end.
+enum Stop {
+    /// It has too many elements for that, or takes too long.
+    Large,
+    /// An element or a page in it did not answer, or is gone.
+    Silent,
+}
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |e| format!("uia: {what}: {e}")
@@ -73,8 +105,19 @@ unsafe fn cached_bool(e: &IUIAutomationElement, id: i32) -> bool {
 pub struct WinAx {
     /// Background mode (#747): focus-stealing UIA actions are refused.
     background: bool,
-    uia: IUIAutomation,
+    uia: IUIAutomation2,
     cache: IUIAutomationCacheRequest,
+    /// One element of an app's own frame around a web view: the same, and the
+    /// window it is.
+    step: IUIAutomationCacheRequest,
+    any: IUIAutomationCondition,
+    /// When the read in hand began.
+    started: Instant,
+    /// The windows that did not answer in time: until when each is left alone,
+    /// and how long that is.
+    silent: HashMap<isize, (Instant, Duration)>,
+    /// The windows around a web view whose frame is too large to be walked.
+    large: HashSet<isize>,
     /// Live elements of the last read, indexed by `UiaElement::handle`.
     store: Vec<IUIAutomationElement>,
     last: Vec<UiaElement>,
@@ -85,18 +128,29 @@ pub struct WinAx {
 
 impl WinAx {
     pub fn new(background: bool) -> Result<WinAx, String> {
+        let _one = super::making_a_client();
         // SAFETY: COM is initialized (MTA) by win::init.
         unsafe {
-            let uia: IUIAutomation =
-                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).map_err(err("CUIAutomation"))?;
-            let cache = uia.CreateCacheRequest().map_err(err("cache request"))?;
-            for id in property::CACHED {
-                cache.AddProperty(UIA_PROPERTY_ID(id)).map_err(err("cache property"))?;
+            let uia: IUIAutomation2 =
+                CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).map_err(err("CUIAutomation"))?;
+            uia.SetConnectionTimeout(READ_TIMEOUT_MS).map_err(err("timeout"))?;
+            let request = || -> Result<IUIAutomationCacheRequest, String> {
+                let cache = uia.CreateCacheRequest().map_err(err("cache request"))?;
+                for id in property::CACHED {
+                    cache.AddProperty(UIA_PROPERTY_ID(id)).map_err(err("cache property"))?;
+                }
+                for id in property::DIALOG {
+                    // An older system refuses IsDialog: the others still tell a dialog.
+                    let _ = cache.AddProperty(UIA_PROPERTY_ID(id));
+                }
+                Ok(cache)
+            };
+            let step = request()?;
+            for id in [UIA_NativeWindowHandlePropertyId, UIA_IsControlElementPropertyId] {
+                step.AddProperty(id).map_err(err("cache property"))?;
             }
-            for id in property::DIALOG {
-                // An older system refuses IsDialog: the others still tell a dialog.
-                let _ = cache.AddProperty(UIA_PROPERTY_ID(id));
-            }
+            let any = uia.CreateTrueCondition().map_err(err("condition"))?;
+            let cache = request()?;
             cache.SetTreeScope(TreeScope_Subtree).map_err(err("tree scope"))?;
             cache
                 .SetTreeFilter(&uia.ControlViewCondition().map_err(err("control view"))?)
@@ -105,6 +159,11 @@ impl WinAx {
                 background,
                 uia,
                 cache,
+                step,
+                any,
+                started: Instant::now(),
+                silent: HashMap::new(),
+                large: HashSet::new(),
                 store: Vec::new(),
                 last: Vec::new(),
                 quick: quick_client(),
@@ -112,8 +171,140 @@ impl WinAx {
         }
     }
 
-    /// One cached element to the pure struct; its value read only when allowed.
-    fn read(&mut self, e: &IUIAutomationElement, under_password: bool, depth: usize) -> Result<UiaElement, String> {
+    /// The elements of one window of the app `pid`. None: it closed, or it did
+    /// not answer in time and is left alone for a while.
+    fn window(&mut self, raw: isize, pid: u32) -> Option<UiaElement> {
+        let now = Instant::now();
+        self.started = now;
+        self.silent.retain(|_, (until, _)| *until + LEFT_ALONE_MOST > now);
+        let before = self.silent.get(&raw).copied();
+        if before.is_some_and(|(until, _)| until > now) {
+            return None;
+        }
+        // SAFETY: a plain setter on this thread's client.
+        let _ = unsafe { self.uia.SetTransactionTimeout(READ_TIMEOUT_MS) };
+        let found = self.ask(raw, pid);
+        if found.is_none() && self.late(READ_TIMEOUT_MS) {
+            let pause = before.map_or(LEFT_ALONE, |(_, last)| (2 * last).min(LEFT_ALONE_MOST));
+            self.silent.insert(raw, (Instant::now() + pause, pause));
+        } else {
+            self.silent.remove(&raw);
+        }
+        found
+    }
+
+    /// The window, with every web view in it asked directly.
+    fn ask(&mut self, raw: isize, pid: u32) -> Option<UiaElement> {
+        let h = probe::hwnd(raw);
+        let web = probe::hosts_web_view(h);
+        let found = if !web || self.large.contains(&raw) {
+            self.whole(h, false)
+        } else {
+            match self.around_web_views(h) {
+                Err(Stop::Large) => {
+                    self.large.insert(raw);
+                    self.whole(h, false)
+                }
+                walked => walked.ok(),
+            }
+        };
+        let Some(mut found) = found else {
+            self.large.remove(&raw);
+            return None;
+        };
+        if web {
+            owned_by(&mut found, pid, &mut HashMap::new());
+        }
+        Some(found)
+    }
+
+    /// The read in hand has taken this long already.
+    fn late(&self, ms: u32) -> bool {
+        self.started.elapsed() >= Duration::from_millis(ms.into())
+    }
+
+    /// One window read in one go, everything cached.
+    fn whole(&mut self, h: HWND, under_password: bool) -> Option<UiaElement> {
+        // SAFETY: a UIA client call on this thread's client.
+        let root = unsafe { self.uia.ElementFromHandleBuildCache(h, &self.cache) }.ok()?;
+        Some(self.read(&root, under_password, 0))
+    }
+
+    /// An app's own window with web views in it (WhatsApp, Teams). Read in one
+    /// go, every element of the page goes through the app's process one by
+    /// one: WhatsApp took 19 s and then failed. So the app's own frame, a few
+    /// buttons, is read step by step without entering the pages, and every
+    /// page is asked directly.
+    fn around_web_views(&mut self, h: HWND) -> Result<UiaElement, Stop> {
+        // SAFETY: a UIA client call on this thread's client.
+        let root = unsafe { self.uia.ElementFromHandleBuildCache(h, &self.step) }.map_err(|_| Stop::Silent)?;
+        self.frame(&root, false, &mut Vec::new(), &mut 0)
+    }
+
+    /// One element of that frame with everything under it.
+    fn frame(
+        &mut self,
+        e: &IUIAutomationElement,
+        under_password: bool,
+        pages: &mut Vec<HWND>,
+        steps: &mut usize,
+    ) -> Result<UiaElement, Stop> {
+        *steps += 1;
+        if *steps > MAX_STEPS || self.late(READ_TIMEOUT_MS) {
+            return Err(Stop::Large);
+        }
+        let mut out = self.element(e, under_password);
+        let under_password = under_password || out.is_password;
+        // SAFETY: UIA client calls on this thread's client.
+        unsafe {
+            if !cached_bool(e, UIA_IsControlElementPropertyId.0) {
+                // Layout only, as the control view leaves it out: just the way to its children.
+                (out.control_type, out.name) = (0, String::new());
+            }
+            let silent = |_| Stop::Silent;
+            let found = e
+                .FindAllBuildCache(TreeScope_Children, &self.any, &self.step)
+                .map_err(silent)?;
+            for i in 0..found.Length().map_err(silent)? {
+                let child = found.GetElement(i).map_err(silent)?;
+                let own = child.CachedNativeWindowHandle().unwrap_or_default();
+                if own.0.is_null() || !probe::is_chromium(own) {
+                    out.children.push(self.frame(&child, under_password, pages, steps)?);
+                } else if !pages.contains(&own) {
+                    pages.push(own);
+                    out.children.push(self.whole(own, under_password).ok_or(Stop::Silent)?);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// One cached element to the pure struct, with everything under it.
+    fn read(&mut self, e: &IUIAutomationElement, under_password: bool, depth: usize) -> UiaElement {
+        let mut out = self.element(e, under_password);
+        // SAFETY: cached reads on an element from this thread's UIA client.
+        unsafe {
+            if depth < MAX_DEPTH
+                && self.store.len() < MAX_NODES
+                && let Ok(children) = e.GetCachedChildren()
+            {
+                let n = children.Length().unwrap_or(0);
+                for i in 0..n {
+                    if self.store.len() >= MAX_NODES {
+                        break;
+                    }
+                    if let Ok(c) = children.GetElement(i) {
+                        let child = self.read(&c, under_password || out.is_password, depth + 1);
+                        out.children.push(child);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// One cached element without its children; its value read only when allowed.
+    fn element(&mut self, e: &IUIAutomationElement, under_password: bool) -> UiaElement {
         // SAFETY: cached reads on an element from this thread's UIA client.
         unsafe {
             let control_type = e.CachedControlType().map(|c| c.0).unwrap_or(0); // unknown: "group", never listed as a control
@@ -142,27 +333,13 @@ impl WinAx {
             };
             self.store.push(e.clone());
             if uia::reads_value(control_type, is_password, under_password)
+                && !self.late(2 * READ_TIMEOUT_MS)
                 && let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
                 && let Ok(v) = p.CurrentValue()
             {
                 out.value = Some(uia::clip_value(&v.to_string()));
             }
-            if depth < MAX_DEPTH
-                && self.store.len() < MAX_NODES
-                && let Ok(children) = e.GetCachedChildren()
-            {
-                let n = children.Length().unwrap_or(0);
-                for i in 0..n {
-                    if self.store.len() >= MAX_NODES {
-                        break;
-                    }
-                    if let Ok(c) = children.GetElement(i) {
-                        let child = self.read(&c, under_password || is_password, depth + 1)?;
-                        out.children.push(child);
-                    }
-                }
-            }
-            Ok(out)
+            out
         }
     }
 
@@ -252,6 +429,18 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     }
 }
 
+/// A page in the own window of the app `pid` is the app's, though another
+/// program draws it (`draws`: whether a process is that program).
+fn owned_by(e: &mut UiaElement, pid: u32, draws: &mut HashMap<u32, bool>) {
+    let p = e.process_id;
+    if p != pid && *draws.entry(p).or_insert_with(|| probe::draws_web_views(p)) {
+        e.process_id = pid;
+    }
+    for c in &mut e.children {
+        owned_by(c, pid, draws);
+    }
+}
+
 impl Accessibility for WinAx {
     fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.store.clear();
@@ -268,19 +457,20 @@ impl Accessibility for WinAx {
             .map(|(hwnd, _)| (hwnd, probe::class_name(probe::hwnd(hwnd))))
             .collect();
         let classes: Vec<(isize, &str)> = classes.iter().map(|(h, c)| (*h, c.as_str())).collect();
+        let began = Instant::now();
         for hwnd in winlist::ax_windows(&classes) {
+            if began.elapsed() > ALL_WINDOWS {
+                break;
+            }
             // A Store app is read from its CoreWindow: the frame around it
             // belongs to the frame host, and to_ax drops other processes' nodes.
             let (pid, root) = probe::owner_of(probe::hwnd(hwnd));
             if pid != target.pid {
                 continue; // changed owner between the list and the read
             }
-            // SAFETY: a window of the target, checked just above.
-            let root = match unsafe { self.uia.ElementFromHandleBuildCache(probe::hwnd(root), &self.cache) } {
-                Ok(r) => r,
-                Err(_) => continue, // closed between the list and the read
+            let Some(mut e) = self.window(root, pid) else {
+                continue; // closed between the list and the read, or silent
             };
-            let mut e = self.read(&root, false, 0)?;
             map_rects(&mut e, region, frame);
             self.last.push(e);
         }
@@ -304,9 +494,7 @@ impl Accessibility for WinAx {
             pid,
             start_time: probe::start_time(pid)?,
         };
-        // SAFETY: the window in front, read once with everything cached.
-        let root = unsafe { self.uia.ElementFromHandleBuildCache(probe::hwnd(root), &self.cache) }.ok()?;
-        let mut e = self.read(&root, false, 0).ok()?;
+        let mut e = self.window(root, pid)?;
         map_rects(&mut e, region, frame);
         let node = uia::to_ax(&e, &probe::memo_start_time());
         // Nothing of it may be acted on: that needs a bound target.
@@ -320,6 +508,8 @@ impl Accessibility for WinAx {
             .ok_or("stale_target")?
             .clone();
         let live = self.store.get(found.handle).ok_or("stale_target")?.clone();
+        // SAFETY: a plain setter on this thread's client.
+        let _ = unsafe { self.uia.SetTransactionTimeout(ACT_TIMEOUT_MS) };
         let mut e = found;
         e.patterns = Self::patterns(&live);
         // The current text, to append to (never read for a password field:
@@ -374,27 +564,36 @@ impl Accessibility for WinAx {
     /// Its role, name, dialog and the file name of its program are read
     /// (the brain asks before a Return into a terminal); its value never is.
     fn focused(&mut self, target: Option<TargetBinding>) -> Option<Focused> {
-        let uia = self.quick.clone().unwrap_or_else(|| self.uia.clone());
+        let uia = self.quick.clone().or_else(|| self.uia.cast().ok())?;
         // SAFETY: UIA client calls on this thread (COM initialized by win::init).
         unsafe {
             let e = uia.GetFocusedElement().ok()?;
             let pid = e.CurrentProcessId().ok()? as u32;
+            let window = GetForegroundWindow();
             match target {
                 Some(t) if pid != t.pid || probe::start_time(pid) != Some(t.start_time) => return None,
                 // Never Heffy's own: its process, its brain, or a page in
                 // its panel (WebView2 elements belong to msedgewebview2.exe,
                 // but the window in front is Heffy's).
-                None if pid == 0 || probe::is_own_pid(pid) || probe::is_own_window(GetForegroundWindow()) => {
-                    return None;
-                }
+                None if pid == 0 || probe::is_own_pid(pid) || probe::is_own_window(window) => return None,
                 _ => {}
             }
-            Some(report(&uia, &e, pid, GetForegroundWindow(), target))
+            let mut focused = report(&uia, &e, pid, window, target);
+            let program = focused.program.as_deref();
+            // GetWindowTextW reads the cached caption of another process without sending a message.
+            if uia::browser_caption(program).is_some()
+                && window == GetForegroundWindow()
+                && pid != std::process::id()
+                && probe::pid_of(window) == pid
+            {
+                focused.page = uia::known_page(program, &probe::title(window.0 as isize));
+            }
+            Some(focused)
         }
     }
 
     fn at(&mut self, at: [f64; 2], target: Option<TargetBinding>) -> Option<Focused> {
-        let uia = self.quick.clone().unwrap_or_else(|| self.uia.clone());
+        let uia = self.quick.clone().or_else(|| self.uia.cast().ok())?;
         if !(at[0].is_finite() && at[1].is_finite()) {
             return None;
         }
@@ -477,5 +676,58 @@ unsafe fn report(
             probe::image_path(probe::pid_of(window))
         });
         focused
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+
+    use super::super::secure::frame_windows;
+    use super::*;
+
+    /// How many elements there are, and how many of them belong to `pid`.
+    fn count(e: &UiaElement, pid: u32) -> (usize, usize) {
+        e.children
+            .iter()
+            .map(|c| count(c, pid))
+            .fold((1, usize::from(e.process_id == pid)), |a, b| (a.0 + b.0, a.1 + b.1))
+    }
+
+    /// The controls of this desktop's visible windows, read only: prints how
+    /// long each window took and how many elements it has, never a name. The
+    /// session waits for a read, so none may take long, and a window that did
+    /// not answer is left alone afterwards.
+    #[test]
+    fn no_window_holds_the_session_up() {
+        // SAFETY: this test thread's own apartment.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let mut ax = WinAx::new(true).expect("UI Automation");
+        let region = [-100_000.0, -100_000.0, 200_000.0, 200_000.0];
+        for w in &frame_windows(None, region).expect("the window list") {
+            let (pid, root) = probe::owner_of(probe::hwnd(w.hwnd));
+            let web = probe::hosts_web_view(probe::hwnd(root));
+            ax.store.clear();
+            let at = Instant::now();
+            let found = ax.window(root, pid);
+            let took = at.elapsed();
+            let (all, own) = found.as_ref().map_or((0, 0), |e| count(e, pid));
+            let what = if web { ", a web view in it" } else { "" };
+            eprintln!(
+                "{took:>8.0?} {all:>5} elements, {own} its own: {}{what}",
+                probe::class_of(w.hwnd)
+            );
+            assert!(took < Duration::from_secs(8), "{}", probe::class_of(w.hwnd));
+            if web && found.is_some() {
+                assert_eq!(all, own, "the pages in it are the app's");
+            }
+            if found.is_none() && took >= Duration::from_millis(READ_TIMEOUT_MS.into()) {
+                let at = Instant::now();
+                assert!(ax.window(root, pid).is_none());
+                assert!(at.elapsed() < Duration::from_millis(100), "left alone for a while");
+            }
+        }
     }
 }

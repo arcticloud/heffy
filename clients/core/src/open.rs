@@ -8,6 +8,7 @@
 //! backend sees it, so no app lookup ever turns it into a launch. Apps and
 //! folders are the backend's to resolve (`Input::open`).
 
+use crate::open_words;
 use crate::privacy::TargetBinding;
 use crate::protocol::Mode;
 
@@ -184,31 +185,7 @@ fn bare_web_name(name: &str) -> bool {
 /// against the one open the brain asks it to run. Never infer a different
 /// site, a second command or a target from the task's metadata.
 pub fn launch_matches(request: &str, target: &str) -> bool {
-    let mut request = request.trim();
-    loop {
-        let lower = request.to_lowercase();
-        let prefix = [
-            "please ",
-            "can you ",
-            "could you ",
-            "hey heffy ",
-            "heffy ",
-            "hey heffy,",
-            "heffy,",
-            "пожалуйста ",
-            "пожалуйста, ",
-            "хеффи ",
-            "хэффи ",
-            "хеффи,",
-            "хэффи,",
-        ]
-        .iter()
-        .find(|p| lower.starts_with(**p));
-        match prefix {
-            Some(p) => request = request[p.len()..].trim_start(),
-            None => break,
-        }
-    }
+    let request = open_words::without_leads(request.trim());
     if let Some((first, second)) = request.split_once(',') {
         if matches!(
             target.to_ascii_lowercase().as_str(),
@@ -229,10 +206,10 @@ pub fn launch_matches(request: &str, target: &str) -> bool {
             }
         }
     }
-    launch_matches_single(request, target)
+    launch_matches_single(request, target) || open_words::opens(request, target)
 }
 
-fn launch_matches_single(request: &str, target: &str) -> bool {
+pub(crate) fn launch_matches_single(request: &str, target: &str) -> bool {
     let mut request = request.trim();
     let polite = request.trim_end_matches(['.', '!']);
     if polite.to_ascii_lowercase().ends_with(" please") {
@@ -253,6 +230,9 @@ fn launch_matches_single(request: &str, target: &str) -> bool {
     {
         return true;
     }
+    if target.ends_with(".new") && created(request).is_some_and(|page| web_name(page, target)) {
+        return true;
+    }
     let Some((russian, words)) = open_words(request) else {
         return false;
     };
@@ -263,26 +243,17 @@ fn launch_matches_single(request: &str, target: &str) -> bool {
         let quoted = [("\"", "\""), ("'", "'"), ("“", "”")]
             .iter()
             .find_map(|(a, b)| words.strip_prefix(a)?.strip_suffix(b));
-        let name = quoted.unwrap_or(words);
-        if quoted.is_none()
-            && sites()
-                .iter()
-                .any(|site| site["url"].as_str() == Some(target) && site_name(site, sentence_name(name)))
-        {
-            return true;
-        }
+        let Some(name) = quoted else {
+            return web_name(words, target);
+        };
         return target == name
-            || target.strip_prefix("https://").is_some_and(|host| {
-                bare_web_name(host)
-                    && (host == name
-                        || (quoted.is_none()
-                            && !name.contains(['/', '?', '#'])
-                            && name.strip_suffix('.') == Some(host)))
-            });
+            || target
+                .strip_prefix("https://")
+                .is_some_and(|host| bare_web_name(host) && host == name);
     }
     let mut name = words.trim_end_matches(['.', '!']).trim_end();
     if russian {
-        return launch_name(target) && russian_open_name(name, target);
+        return open_words::app_name(name, target);
     }
     for prefix in ["the ", "my "] {
         if name.to_ascii_lowercase().starts_with(prefix) {
@@ -296,7 +267,7 @@ fn launch_matches_single(request: &str, target: &str) -> bool {
             break;
         }
     }
-    launch_name(target) && name.replace('’', "'").eq_ignore_ascii_case(target)
+    open_words::app_name(name, target)
 }
 
 fn open_words(request: &str) -> Option<(bool, &str)> {
@@ -320,6 +291,36 @@ fn open_words(request: &str) -> Option<(bool, &str)> {
         "открой" | "открыть" | "запусти" | "запустить" => Some((true, without_site(rest))),
         _ => None,
     }
+}
+
+/// "create a new google doc": the page it starts.
+fn created(request: &str) -> Option<&str> {
+    let (verb, page) = request.split_once(char::is_whitespace)?;
+    matches!(
+        verb.to_lowercase().as_str(),
+        "create" | "make" | "start" | "создай" | "создать" | "сделай"
+    )
+    .then(|| page.trim())
+}
+
+/// The link `target` is the site `name` says, by a name the catalog has for
+/// it or by its own address.
+pub(crate) fn web_name(name: &str, target: &str) -> bool {
+    if !matches!(link(target), Ok(Some(link)) if !link.mailto) {
+        return false;
+    }
+    // "a google doc" is the list of them, "a new google doc" starts one.
+    let home = |url: &str| {
+        let site = url.strip_suffix(".new");
+        site.is_some() && site == target.strip_suffix(".google.com")
+    };
+    sites().iter().any(|site| {
+        site["url"].as_str().is_some_and(|url| url == target || home(url)) && site_name(site, sentence_name(name))
+    }) || target == name
+        || target.strip_prefix("https://").is_some_and(|host| {
+            bare_web_name(host)
+                && (host == name || !name.contains(['/', '?', '#']) && name.strip_suffix('.') == Some(host))
+        })
 }
 
 fn without_site(words: &str) -> &str {
@@ -457,36 +458,6 @@ fn search_matches(site: &serde_json::Value, request: &str, query: &str) -> bool 
         }
     }
     false
-}
-
-/// Use the Russian aliases the instant parser uses. An alias authorizes
-/// just its fixed target; an unlisted name must match the person's words.
-fn russian_open_name(name: &str, target: &str) -> bool {
-    static PHRASES: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
-    let phrases = PHRASES.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../src/heffy/instant_phrases/ru.json"))
-            .expect("bundled Russian instant phrases")
-    });
-    let mut name = name
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
-        .replace('ё', "е");
-    if let Some(prefixes) = phrases["strip"]["lead"].as_array() {
-        for prefix in prefixes.iter().filter_map(|p| p.as_str()) {
-            if let Some(rest) = name
-                .strip_prefix(&prefix.replace('ё', "е"))
-                .and_then(|s| s.strip_prefix(' '))
-            {
-                name = rest.to_string();
-            }
-        }
-    }
-    phrases["names"][&name].as_str().map_or_else(
-        || name == target.to_lowercase().replace('ё', "е"),
-        |alias| alias == target,
-    )
 }
 
 /// The link `text` names, None for a plain app or folder name, or why it is
@@ -822,6 +793,12 @@ mod tests {
             ("Открой Пинтерес, пожалуйста", "https://www.pinterest.com"),
             ("Открой сайт Пинтерес", "https://www.pinterest.com"),
             ("open www.pinterest.com", "https://www.pinterest.com"),
+            // The brain opens the site for these too (instant_tidy.py).
+            ("open Pinterest app", "https://www.pinterest.com"),
+            ("open the Pinterest", "https://www.pinterest.com"),
+            ("open Pinterest сайт", "https://www.pinterest.com"),
+            ("open Пинтерес..", "https://www.pinterest.com"),
+            ("open Pinterest?", "https://www.pinterest.com"),
         ] {
             assert!(launch_matches(request, target), "{request} {target}");
         }
@@ -842,13 +819,13 @@ mod tests {
             ("open pinterest.com", "https://www.pinterest.com"),
             ("open \"Pinterest\"", "https://www.pinterest.com"),
             ("open 'Pinterest'", "https://www.pinterest.com"),
-            ("open Pinterest app", "https://www.pinterest.com"),
-            ("open the Pinterest", "https://www.pinterest.com"),
-            ("open Pinterest сайт", "https://www.pinterest.com"),
             ("open Pinterests", "https://www.pinterest.com"),
-            ("open Пинтерес..", "https://www.pinterest.com"),
-            ("open Pinterest?", "https://www.pinterest.com"),
             ("search Pinterest", "https://www.pinterest.com"),
+            ("don't open Pinterest", "https://www.pinterest.com"),
+            ("не открой Пинтерест", "https://www.pinterest.com"),
+            ("открой Пинтерест и удали всё", "https://www.pinterest.com"),
+            ("открой не Пинтерест", "https://www.pinterest.com"),
+            ("now do not open Pinterest", "https://www.pinterest.com"),
             ("Открой Пинтерес, открой Пинтерес.", "https://www.pinterest.com"),
         ] {
             assert!(!launch_matches(request, target), "{request} {target}");

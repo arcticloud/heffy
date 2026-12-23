@@ -14,13 +14,14 @@
 //!   every window the frame shows (every visible window of the captured
 //!   monitor on the full screen, [`screen_windows`]; the bound app's windows
 //!   in Private mode) looks for IsPassword elements, window by window, and
-//!   keeps what it found per window ([`seen`]: the foreground window for
-//!   [`FRONT_TTL_MS`], others for [`OTHER_TTL_MS`], a window that opened or
-//!   moved at once). A frame waits up to [`SCAN_WAIT_MS`] for the windows it
-//!   shows; a window that is still not scanned then, could not be scanned
-//!   (a hung or slow app, an error) or is past [`MAX_SCAN_WINDOWS`] is
-//!   blacked out where it is visible, and the rest of the frame is sent
-//!   ([`scan_rects`], N5).
+//!   keeps what it found per window ([`seen`], [`ttl_ms`]: the foreground
+//!   window for [`FRONT_TTL_MS`], others for [`OTHER_TTL_MS`], longer when the
+//!   window takes long to scan, a window that opened or moved at once). A
+//!   frame waits for the windows it shows, up to [`FRONT_WAIT_MS`] for the
+//!   foreground one and up to [`OTHERS_WAIT_MS`] for the rest ([`wait_left`]);
+//!   a window that is still not scanned then, could not be scanned (a hung
+//!   app, an error) or is past [`MAX_SCAN_WINDOWS`] is blacked out where it is
+//!   visible, and the rest of the frame is sent ([`scan_rects`], N5).
 //!
 //! Limits: apps that do not report their fields to UI Automation, custom
 //! controls, and content that scrolls inside a window that did not move
@@ -36,13 +37,18 @@ pub const HOLD_SCAN_FAILED: &str = "frame held: the windows on screen could not 
 
 /// How often a window that is due for a new scan may be asked for again.
 pub const SCAN_EVERY_MS: u64 = 500;
-/// How long the scan of the foreground window is used, and of the others.
+/// How long the scan of the foreground window is used, and of the others
+/// ([`ttl_ms`]: longer for a window that is slow to scan).
 pub const FRONT_TTL_MS: u64 = 1000;
 pub const OTHER_TTL_MS: u64 = 5000;
-/// How long a frame waits for the scan of the windows it shows (N1): the
-/// first frame after a pause has no fresh scan yet. A window still not
-/// scanned then is blacked out.
-pub const SCAN_WAIT_MS: u64 = 1200;
+/// How long a frame waits for the scan of the foreground window (N1): the
+/// first frame after a pause has no fresh scan yet, and a frame with the
+/// window in use blacked out is of no use to the model. Most windows take
+/// 30 to 150 ms.
+pub const FRONT_WAIT_MS: u64 = 4000;
+/// How long a frame waits for the windows behind it: one slow app there
+/// (WhatsApp took 4.7 s) must not hold every step.
+pub const OTHERS_WAIT_MS: u64 = 500;
 /// Pixels added around every masked field (rounding, focus rings).
 pub const PAD: f64 = 2.0;
 /// Bounds beyond this are not a field on any screen.
@@ -50,9 +56,6 @@ const MAX_COORD: f64 = 1.0e6;
 /// The most windows of one frame that are scanned; the ones past it (after
 /// the covered ones are left out) are blacked out where they are visible.
 pub const MAX_SCAN_WINDOWS: usize = 48;
-/// The longest one round of the scan may take; windows it did not reach
-/// wait for the next round.
-pub const SCAN_BUDGET_MS: u64 = 1500;
 
 /// What UI Automation answered for IsPassword, asked with ignoreDefault
 /// (`GetCurrentPropertyValueEx(UIA_IsPasswordPropertyId, TRUE)`).
@@ -207,13 +210,15 @@ pub fn check_capture_windows(before: &[ScanWindow], after: &[ScanWindow]) -> Res
     Ok(())
 }
 
-/// What the scan found in one window: where the window was, how old the
-/// scan is, and the password fields (None: the scan of it failed).
+/// What the scan found in one window: where the window was, how long ago the
+/// scan ended, how long it took, and the password fields (None: the scan of
+/// it failed).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scanned {
     pub pid: u32,
     pub rect: [f64; 4],
     pub age_ms: u64,
+    pub took_ms: u64,
     pub fields: Option<Vec<[f64; 4]>>,
 }
 
@@ -228,13 +233,41 @@ pub enum Seen {
     Pending,
     /// The scan of it failed (an error or a timeout).
     Failed,
+    /// It failed a while ago and is tried again; no frame waits for it.
+    Retry,
     /// Past [`MAX_SCAN_WINDOWS`]: not scanned.
     TooMany,
 }
 
-/// How long the scan of a window is used.
-pub fn ttl_ms(front: bool) -> u64 {
-    if front { FRONT_TTL_MS } else { OTHER_TTL_MS }
+/// How long the scan of a window is used. A window that takes long to scan
+/// is used longer and asked less often: with one limit for all, the scan of
+/// a slow app is too old the moment it is done, so the model never sees that
+/// app and the scan never rests.
+pub fn ttl_ms(front: bool, took_ms: u64) -> u64 {
+    if front {
+        (took_ms * 4).clamp(FRONT_TTL_MS, 15_000)
+    } else {
+        (took_ms * 12).clamp(OTHER_TTL_MS, 30_000)
+    }
+}
+
+/// How long a frame still waits, `waited_ms` after it asked, for the windows
+/// it shows (`seen`, the foreground one at `front`): None when every window
+/// can be used, or had its time.
+pub fn wait_left(seen: &[Seen], front: Option<usize>, waited_ms: u64) -> Option<u64> {
+    seen.iter()
+        .enumerate()
+        .filter(|(_, s)| **s == Seen::Pending)
+        .map(|(i, _)| {
+            let most = if front == Some(i) {
+                FRONT_WAIT_MS
+            } else {
+                OTHERS_WAIT_MS
+            };
+            most.saturating_sub(waited_ms)
+        })
+        .filter(|left| *left > 0)
+        .min()
 }
 
 /// Where the scan of `w`, the `index`-th window of a frame, stands.
@@ -243,15 +276,17 @@ pub fn seen(index: usize, w: &ScanWindow, front: bool, scanned: Option<&Scanned>
     if index >= MAX_SCAN_WINDOWS {
         return Seen::TooMany;
     }
-    let ttl = ttl_ms(front);
-    match scanned {
-        Some(s) if w.pid != 0 && s.pid == w.pid && s.rect == w.rect && s.age_ms < ttl => match &s.fields {
-            None => Seen::Failed,
-            Some(fields) if !fields.iter().copied().all(usable) => Seen::Failed,
-            Some(_) if s.age_ms >= ttl / 2 => Seen::Due,
-            Some(_) => Seen::Fresh,
-        },
-        _ => Seen::Pending,
+    let Some(s) = scanned.filter(|s| w.pid != 0 && s.pid == w.pid && s.rect == w.rect) else {
+        return Seen::Pending;
+    };
+    let ttl = ttl_ms(front, s.took_ms);
+    match &s.fields {
+        None if s.age_ms >= ttl && !front => Seen::Retry,
+        _ if s.age_ms >= ttl => Seen::Pending,
+        None => Seen::Failed,
+        Some(fields) if !fields.iter().copied().all(usable) => Seen::Failed,
+        Some(_) if s.age_ms >= ttl / 2 => Seen::Due,
+        Some(_) => Seen::Fresh,
     }
 }
 
@@ -271,7 +306,7 @@ pub fn scan_rects(
         let scanned = look(w.hwnd);
         match seen(i, w, front == Some(w.hwnd), scanned.as_ref()) {
             Seen::Fresh | Seen::Due => rects.extend(scanned.and_then(|s| s.fields).unwrap_or_default()),
-            Seen::Pending | Seen::Failed | Seen::TooMany => {
+            Seen::Pending | Seen::Failed | Seen::Retry | Seen::TooMany => {
                 rects.extend(w.visible.iter().copied());
                 whole.push(w.hwnd);
             }
@@ -490,6 +525,7 @@ mod tests {
             pid: a.pid,
             rect: a.rect,
             age_ms: 10,
+            took_ms: 50,
             fields: Some(vec![]),
         };
         assert_eq!(seen(0, &other, true, Some(&scan)), Seen::Pending);
@@ -531,6 +567,7 @@ mod tests {
             pid: 10,
             rect,
             age_ms,
+            took_ms: 50,
             fields,
         };
         let ok = |age| s(a.rect, age, Some(vec![field]));
@@ -555,6 +592,22 @@ mod tests {
             "moved since"
         );
         assert_eq!(seen(0, &a, false, Some(&s(a.rect, 10, None))), Seen::Failed);
+        let failed = s(a.rect, OTHER_TTL_MS, None);
+        assert_eq!(
+            seen(0, &a, false, Some(&failed)),
+            Seen::Retry,
+            "tried again, nobody waits"
+        );
+        assert_eq!(
+            seen(0, &a, true, Some(&failed)),
+            Seen::Pending,
+            "the one in use is waited for"
+        );
+        assert_eq!(
+            scan_rects(std::slice::from_ref(&a), None, &|_| Some(failed.clone())).1,
+            [1],
+            "still black"
+        );
         assert_eq!(seen(MAX_SCAN_WINDOWS, &a, false, Some(&ok(10))), Seen::TooMany);
 
         // A hung window behind the foreground one: only its visible part goes black.
@@ -583,6 +636,56 @@ mod tests {
         );
         assert_eq!(whole, vec![3, 4], "the failed window and the one not scanned in time");
         assert_eq!(scan_rects(&[], None, &look), (vec![], vec![]));
+    }
+
+    /// WhatsApp open on the owner's screen took 4.7 s to scan: its scan was
+    /// always too old, every frame waited 1.2 s and showed the model a black
+    /// screen. A slow window keeps its scan longer, and is asked again early
+    /// enough to have the next one before the last runs out.
+    #[test]
+    fn a_window_that_is_slow_to_scan_can_still_be_seen() {
+        assert_eq!((ttl_ms(true, 60), ttl_ms(false, 60)), (FRONT_TTL_MS, OTHER_TTL_MS));
+        assert_eq!((ttl_ms(true, 60_000), ttl_ms(false, 60_000)), (15_000, 30_000));
+        let a = w(1, [0.0, 0.0, 800.0, 600.0]);
+        for front in [true, false] {
+            for took_ms in [900, 1_500, 3_000] {
+                let at = |age_ms| Scanned {
+                    pid: 10,
+                    rect: a.rect,
+                    age_ms,
+                    took_ms,
+                    fields: Some(vec![]),
+                };
+                let ttl = ttl_ms(front, took_ms);
+                assert_eq!(seen(0, &a, front, Some(&at(ttl / 2 - 1))), Seen::Fresh);
+                assert_eq!(seen(0, &a, front, Some(&at(ttl / 2))), Seen::Due);
+                assert!(
+                    ttl / 2 + took_ms <= ttl,
+                    "asked again at half time, the next scan is there before this one is too old"
+                );
+                assert_eq!(seen(0, &a, front, Some(&at(ttl))), Seen::Pending);
+            }
+        }
+    }
+
+    /// The window in use gets the time it needs, because a frame without it is
+    /// useless; the ones behind it hold a frame only briefly.
+    #[test]
+    fn a_frame_waits_long_only_for_the_window_in_use() {
+        use Seen::{Due, Failed, Fresh, Pending, Retry, TooMany};
+        assert_eq!(wait_left(&[Fresh, Due, Failed, Retry, TooMany], Some(0), 0), None);
+        assert_eq!(wait_left(&[], None, 0), None);
+        assert_eq!(wait_left(&[Pending, Fresh], Some(0), 0), Some(FRONT_WAIT_MS));
+        assert_eq!(wait_left(&[Pending, Pending], Some(0), 0), Some(OTHERS_WAIT_MS));
+        assert_eq!(wait_left(&[Fresh, Pending], Some(0), 200), Some(OTHERS_WAIT_MS - 200));
+        assert_eq!(wait_left(&[Fresh, Pending], Some(0), OTHERS_WAIT_MS), None);
+        assert_eq!(
+            wait_left(&[Pending, Pending], Some(0), OTHERS_WAIT_MS),
+            Some(FRONT_WAIT_MS - OTHERS_WAIT_MS),
+            "the one behind had its time, the one in use has not"
+        );
+        assert_eq!(wait_left(&[Pending, Pending], Some(0), FRONT_WAIT_MS), None);
+        assert_eq!(wait_left(&[Pending], None, OTHERS_WAIT_MS), None, "nothing in front");
     }
 
     /// S9b: on the whole screen every visible window of the captured monitor
