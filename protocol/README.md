@@ -228,8 +228,8 @@ never sends `wake.start`, nor a wake stream, to a brain without it (an older
 or hand-started one). `wake.start {words: [name], sensitivity}` turns
 listening on; the brain answers `wake.state {on, word, heard_as}` or
 `wake.state {on: false, error}`. The client opens its microphone only on
-`wake.state {on: true}` for the name it sent; no answer within 20 s, an
-error, `wake.state {on: false}` while it listens, or a lost connection
+`wake.state {on: true}` for the name it sent; no answer in time (two minutes
+in the Windows app), an error, `wake.state {on: false}` while it listens, or a lost connection
 closes it, and the client does not listen again by itself after a
 reconnect until the new brain says `wake: true` and acknowledges a new start.
 The Windows app requires its own verified brain. A name or sensitivity change

@@ -56,6 +56,8 @@ import tarfile
 import tempfile
 import threading
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -370,7 +372,7 @@ def _install_archive(m: WakeModel, folder: Path, client: httpx.Client, step: Cal
 def remove() -> None:
     import shutil
 
-    with _spotters_lock:
+    with _spotter_locks["en"], _spotter_locks["ru"]:
         _spotters.clear()
     for key in MODELS:
         try:
@@ -755,12 +757,30 @@ def _nbest(word: str, pieces: dict[str, float], n: int, maxlen: int = 12) -> lis
 # ---------------------------------------------------------------- listening
 
 _spotters: dict[str, object] = {}
-_spotters_lock = threading.Lock()
+_spotter_locks = {key: threading.Lock() for key in MODELS}
+_asked, _settled = threading.Event(), threading.Event()
+
+
+@contextmanager
+def making():
+    """Around making a detector: what waits for the first one (`first_detector`) goes on after it, made or not."""
+    _asked.set()
+    try:
+        yield
+    finally:
+        _settled.set()
+
+
+def first_detector(ask_s: float = 8.0, load_s: float = 60.0) -> None:
+    """Wait for the first detector to be ready, `ask_s` at most when nobody asks for one. The big speech model loads
+    after it: side by side, a busy computer needs half a minute before Heffy hears its name."""
+    if _asked.wait(ask_s):
+        _settled.wait(load_s)
 
 
 def _spotter(key: str):
     """One loaded model per process; streams are per detector."""
-    with _spotters_lock:
+    with _spotter_locks[key]:
         if key not in _spotters:
             import sherpa_onnx
 
@@ -875,9 +895,13 @@ class WakeDetector:
         self.word = self.spelling.word
         self.sensitivity = sensitivity
         lines = keywords(self.spelling, sensitivity)
-        self.models = {k: (_spotter(k), lines[k]) for k in models if k in lines}
-        if not self.models:
+        wanted = [k for k in models if k in lines]
+        if not wanted:
             raise WakeError("This name cannot be heard by the wake word model. Try another name.")
+        with ThreadPoolExecutor(len(wanted)) as pool:  # side by side: on a busy computer each takes seconds
+            self.models = {
+                k: (spotter, lines[k]) for k, spotter in zip(wanted, pool.map(_spotter, wanted), strict=True)
+            }
         self.thresholds = {k: TUNING[k][sensitivity][0] for k in self.models}
         probes = keywords(self.spelling, sensitivity, PROBE_AT) if probe else {}
         self.probes = {k: probes[k] for k in self.models if k in probes}

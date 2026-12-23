@@ -566,7 +566,8 @@ class Model:
             return ""
         # The loaded model is shared. Override its default only for this utterance.
         options = {"language": language_hint} if language_hint in MODELS[self.spec].languages else self.options
-        return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()
+        text = str(self.asr.recognize(wave, sample_rate=RATE, **options))
+        return " ".join(text.replace("<unk>", "").split())  # a mark it cannot write, such as «: no part of the words
 
 
 _model: Model | None = None
@@ -584,10 +585,17 @@ def _run(spec: str, pcm: bytes | None, rate: int = RATE, language_hint: str = ""
         return _model.transcribe(pcm, rate, language_hint) if pcm is not None else ""
 
 
-def preload(spec: str) -> None:
-    """Load the model in the background, so the first request does not wait."""
+def preload(spec: str, after: Callable[[], None] | None = None) -> None:
+    """Load the model in the background, so the first request does not wait. `after` returns when its turn has come;
+    a request that comes sooner loads it at once."""
+
+    def load() -> None:
+        if after is not None:
+            after()
+        _run(spec, None)
+
     if problem(spec) is None:
-        threading.Thread(target=_run, args=(spec, None), name="speech-model", daemon=True).start()
+        threading.Thread(target=load, name="speech-model", daemon=True).start()
 
 
 class LocalTranscription:

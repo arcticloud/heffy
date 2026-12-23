@@ -155,7 +155,7 @@ connected, is the app's own verified brain, says `wake: true` in
 models (61 MB, `heffy wake-model install`, checked by SHA-256 before each
 brain run uses them) are on this PC, the app sends `wake.start` and opens the
 microphone only when the brain answers `wake.state {on: true}` for that name
-(no answer in 20 s, an error or a lost brain close it). After a reconnect,
+(no answer in two minutes, an error or a lost brain close it). After a reconnect,
 or a new name or sensitivity, it closes and waits for that answer again; a
 name the brain refused is not asked for again until it changes or you retry.
 The stream goes only to the connection that answered: it is never kept for
