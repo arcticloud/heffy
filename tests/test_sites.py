@@ -61,6 +61,14 @@ def test_a_site_whose_name_was_written_by_ear(said, plain, site):
     assert instant.match(plain).text == sites.site_url(site)
 
 
+def test_more_interesting_alone_is_pinterest_and_a_longer_request_is_not():
+    # "Лучше открой Пинтерест" came out as "поинтереснее" (measured).
+    assert instant.match("открой поинтереснее").text == sites.site_url("pinterest")
+    for said in ("открой что-нибудь поинтереснее", "открой видео поинтереснее"):
+        found = instant.match(said)
+        assert found is None or found.text != sites.site_url("pinterest")
+
+
 @pytest.mark.parametrize(
     "name",
     [

@@ -54,7 +54,7 @@ from ..audio.stt import MissingSTTKey, SpeechOff, make_stt
 from ..audio.local_speech import LocalSpeechError
 from ..audio.utterance import _norm, clean_transcript, heard_speech, is_stop
 from ..audio.vad import rms_dbfs
-from ..audio.wake import is_filler, strip_name
+from ..audio.wake import is_filler, name_piece, strip_name
 from ..decide.local import imperative
 from ..instant_chain import leading
 from ..sites import known_url, searching
@@ -737,6 +737,9 @@ class Talking:
             or (u.stopped and is_stop(pieces[0]))
         ):
             pieces.pop(0)
+        if len(pieces) > 1 and name_piece(pieces[0], talk.word):
+            if leading(" ".join(pieces[1:]), self._talk_matcher())[0]:
+                pieces.pop(0)  # "He open Edge", "Hy открой Pinterest": just the start of the name was written down
         if u.stopped and pieces and is_stop(" ".join(pieces)):
             return ""  # that stop was carried out while it was said
         if len(pieces) > 1 and (verb := pieces[0].rstrip(",.:;…")) != pieces[0] and instant.open_head(f"{verb} Edge"):

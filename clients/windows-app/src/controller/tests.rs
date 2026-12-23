@@ -4331,12 +4331,17 @@ fn silence_coverage_keeps_reaching_later_audio_until_the_question_ends() {
         detail: None,
     }));
     std::thread::sleep(std::time::Duration::from_millis(2100));
+    let first = std::time::Instant::now();
     h.ctl.tick();
     h.sent();
-    std::thread::sleep(std::time::Duration::from_millis(120));
+    std::thread::sleep(super::state::VOICE_REPORT_EVERY / 2);
     h.ctl.tick();
-    assert!(voice_reports(&h.sent()).is_empty(), "not due yet");
-    std::thread::sleep(std::time::Duration::from_millis(140));
+    let early = voice_reports(&h.sent());
+    // A slow machine can sleep past the moment the next report is due.
+    if first.elapsed() < super::state::VOICE_REPORT_EVERY {
+        assert!(early.is_empty(), "not due yet");
+    }
+    std::thread::sleep(super::state::VOICE_REPORT_EVERY);
     h.ctl.tick();
     let reports = voice_reports(&h.sent());
     let (_, ready, sound, from, to) = reports
@@ -4357,7 +4362,8 @@ fn voice_coverage_ends_at_the_last_actual_meter_reading() {
     s.voice_on = true;
     let mut h = Harness::listening_for_name(s);
     h.rec.borrow_mut().sound_peak = Some(0.0);
-    h.rec.borrow_mut().sound_age = std::time::Duration::from_millis(250);
+    let age = std::time::Duration::from_millis(250);
+    h.rec.borrow_mut().sound_age = age;
     h.rec.borrow_mut().speaking = true;
     h.event(SessionEvent::ConfirmAsk(ConfirmAsk {
         confirm_id: "c2".into(),
@@ -4372,8 +4378,9 @@ fn voice_coverage_ends_at_the_last_actual_meter_reading() {
     std::thread::sleep(std::time::Duration::from_millis(1600));
     h.ctl.tick();
     std::thread::sleep(std::time::Duration::from_millis(450));
-    let tick_at = std::time::Instant::now();
+    let before = std::time::Instant::now();
     h.ctl.tick();
+    let after = std::time::Instant::now();
     let reports = voice_reports(&h.sent());
     let (_, ready, sound, from, to) = reports
         .into_iter()
@@ -4383,10 +4390,10 @@ fn voice_coverage_ends_at_the_last_actual_meter_reading() {
     let from = from.expect("sound_from");
     let to = to.expect("sound_to");
     assert!(to > from);
-    let lag = tick_at.saturating_duration_since(to);
+    // The meter was read between the two moments, and its last value was `age` old then.
     assert!(
-        lag >= std::time::Duration::from_millis(200) && lag <= std::time::Duration::from_millis(350),
-        "sound_to must be the last meter reading, not now: lag {lag:?}"
+        before.saturating_duration_since(to) <= age && after.saturating_duration_since(to) >= age,
+        "sound_to must be the last meter reading, not now"
     );
 }
 

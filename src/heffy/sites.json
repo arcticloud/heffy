@@ -28,7 +28,7 @@
     {"id":"facebook","url":"https://www.facebook.com","names":["facebook","фейсбук","фэйсбук","فيسبوك","فيس بوك","फेसबुक","फ़ेसबुक","페이스북","フェイスブック","脸书","臉書"]},
     {"id":"instagram","url":"https://www.instagram.com","names":["instagram","инстаграм","инстаграмм","инста","إنستغرام","انستغرام","انستقرام","इंस्टाग्राम","इन्स्टाग्राम","인스타그램","인스타","インスタグラム","インスタ","照片墙","照片牆"]},
     {"id":"linkedin","url":"https://www.linkedin.com","names":["linkedin","linked in","линкедин","линкед ин"]},
-    {"id":"pinterest","url":"https://www.pinterest.com","names":["pinterest","пинтерест","пинтерес","пинтрест"],"in":["пинтересте","пинтересе","пинтресте"],"search":"https://www.pinterest.com/search/pins/?q="},
+    {"id":"pinterest","url":"https://www.pinterest.com","names":["pinterest","пинтерест","пинтерес","пинтрест","поинтереснее","поинтересней"],"in":["пинтересте","пинтересе","пинтресте"],"search":"https://www.pinterest.com/search/pins/?q="},
     {"id":"tiktok","url":"https://www.tiktok.com","names":["tiktok","tik tok","тикток","тик ток","تيك توك","تيكتوك","टिकटॉक","टिक टॉक","틱톡","ティックトック","国际版抖音","國際版抖音"]},
     {"id":"twitch","url":"https://www.twitch.tv","names":["twitch","твич"]},
     {"id":"netflix","url":"https://www.netflix.com","names":["netflix","нетфликс","нэтфликс","نتفليكس","نيتفليكس","नेटफ्लिक्स","नेटफ़्लिक्स","넷플릭스","ネットフリックス","奈飞","奈飛","网飞","網飛"]},
