@@ -65,6 +65,7 @@ import httpx
 
 from .. import net
 from ..home import mkdir_private
+from ..spelling import distance
 from .local_speech import CHUNK, LocalSpeechError, download_problem, models_root, python_supported
 
 RATE = 24000  # what the clients stream (media kind 2)
@@ -1070,31 +1071,39 @@ def strip_name(text: str, word: str) -> str:
 
 def _sounds_like(a: str, forms: set[str]) -> bool:
     a = _collapse(_ru_from_latin(a) if a.isascii() else a)
-    return any(_distance(a, _collapse(f)) <= max(1, len(f) // 4) for f in forms)
+    return any(distance(a, _collapse(f)) <= max(1, len(f) // 4) for f in forms)
 
 
 _FRONT_VOWELS = str.maketrans("аяэиыйё", "еееееее")
-_LIP_SOUNDS = str.maketrans("вп", "фф")
+_LIP_SOUNDS = str.maketrans("впх", "ффф")
+_HISSING = "шщчсжхгк"  # what a breathy first letter is taken for
 
 
 def _misheard(token: str, forms: set[str]) -> bool:
     """A speech model's real word for a made-up name ("Ифи", "Эфи", "Happy," for Heffy): the same sounds without
-    the breathy first letter and with any front vowels. A word that also mixes up f, v and p counts only when
-    a comma or a stop sets it apart: "Heavy, open Edge", not "heavy metal"."""
+    the breathy first letter and with any front vowels. Only a word that a comma or a stop sets apart counts when
+    it also mixes up f, v and p ("Heavy, open Edge", not "heavy metal"), has a hissing letter for the breathy one
+    ("Шифи, ...", "Jeffy, ..."), or is just the piece of the name the recording began in ("Хэ, ...")."""
     word = _bare(token)
     apart = _plain(token)[-1:] in tuple(",.!?:;")
 
     def sounds(s: str) -> str:
-        s = _collapse(_ru_from_latin(s) if s.isascii() else s).removeprefix("х").translate(_FRONT_VOWELS)
-        return _collapse(s)
+        return _collapse(_collapse(_ru_from_latin(s) if s.isascii() else s).translate(_FRONT_VOWELS))
 
-    said = sounds(word)
-    if len(said) < 3:
-        return False
-    names = {sounds(f) for f in forms}
-    if said in names:
+    said, whole = sounds(word), {sounds(f) for f in forms}
+    names = {n.removeprefix("х") for n in whole}
+    if len(plain := said.removeprefix("х")) >= 3 and plain in names:
         return True
-    return apart and said.translate(_LIP_SOUNDS) in {n.translate(_LIP_SOUNDS) for n in names}
+    if not apart or len(said) < 2:
+        return False
+    if any(n.startswith(said) for n in whole | names):
+        return True
+    lips = {n.translate(_LIP_SOUNDS) for n in names}
+    if len(plain) >= 3 and plain.translate(_LIP_SOUNDS) in lips:
+        return True
+    breathy = {n[1:].translate(_LIP_SOUNDS) for n in whole if n.startswith("х")}
+    said = said.removeprefix("д") if said.startswith("дж") else said  # "Jeffy, ..."
+    return len(said) >= 4 and said[0] in _HISSING and said[1:].translate(_LIP_SOUNDS) in breathy
 
 
 # B4: words that on their own are not a request after the name ("Okay.").
@@ -1135,13 +1144,3 @@ def is_request(text: str, word: str) -> bool:
     the name alone (stripped away), not only filler words."""
     stripped = strip_name(text, word) if text else ""
     return bool(stripped) and not is_filler(stripped)
-
-
-def _distance(a: str, b: str) -> int:
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        cur = [i]
-        for j, cb in enumerate(b, 1):
-            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
-        prev = cur
-    return prev[-1]
