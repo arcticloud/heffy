@@ -514,6 +514,77 @@ def test_a_complete_command_starts_at_the_pause_without_a_second_transcript(monk
     talk_test(monkeypatch, scenario, front="chrome.exe")
 
 
+def window(rig, monkeypatch, *names):
+    """The app answers that its window shows these buttons, one below the other. Counts the readings."""
+    reads = []
+
+    async def ax_query():
+        reads.append(1)
+        rig.s.ax_frame = [1280, 720]
+        return [
+            dict(role="button", title=name, x=40, y=40 + 40 * n, w=160, h=28, enabled=True)
+            for n, name in enumerate(names)
+        ]
+
+    rig.s.capabilities = {*rig.s.capabilities, "ax.query"}
+    monkeypatch.setattr(rig.s, "ax_query", ax_query)
+    monkeypatch.setattr(rig.s, "typing_secret", lambda brain: False)
+    return reads
+
+
+@pytest.mark.parametrize(
+    ("said", "names", "does"),
+    [
+        ("нажми Сохранить черновик", ("Отмена", "Сохранить черновик"), "Сохранить черновик"),
+        ("press the Save draft button", ("Save as", "Save draft"), "Save draft"),
+        ("skip the ad", ("Skip ad",), "skip_ad"),
+    ],
+)
+def test_a_button_named_in_full_is_pressed_at_the_pause(monkeypatch, said, names, does):
+    async def scenario(rig):
+        reads = window(rig, monkeypatch, *names)
+        await rig.name()
+        await rig.quiet(0.5)
+        monkeypatch.setattr(talk_mod, "PARTIAL_EVERY_S", 0.1)
+        monkeypatch.setattr(talk_mod, "PARTIAL_MIN_NEW_S", 0.1)
+        await rig.say(said)
+        assert rig.ran == []  # it may still go on
+        plain, go = rig.voice.transcribe, asyncio.Event()
+
+        async def slow(pcm, rate):
+            await go.wait()
+            return await plain(pcm, rate)
+
+        rig.voice.transcribe = slow
+        await rig.quiet(0.2)
+        await rig.until(lambda: rig.ran)
+        assert [t or k for k, t, _ in rig.ran] == [does]
+        go.set()
+        await rig.quiet(3)
+        assert len(rig.ran) == 1 and len(reads) == 1
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+@pytest.mark.parametrize("names", [("Save", "Save draft"), ("Save draft",), ("Save", "Cancel", "Save"), ()])
+def test_a_button_waits_for_the_end_while_its_name_may_go_on_or_is_not_there_once(monkeypatch, names):
+    async def scenario(rig):
+        window(rig, monkeypatch, *names)
+        await rig.name()
+        await rig.quiet(0.5)
+        seen, go = nothing_after(rig, monkeypatch, "press Save")
+        await rig.say("press Save")
+        await rig.quiet(0.3)
+        await rig.settle()
+        assert seen and rig.ran == []
+        go.set()
+        await rig.quiet(3)
+        await rig.until(lambda: rig.ran)
+        assert [t for _, t, _ in rig.ran] == ["Save"]  # as before: the end of the utterance decides
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
 def test_silence_before_the_words_does_not_slow_the_transcripts_down(monkeypatch):
     async def scenario(rig):
         await rig.name()
