@@ -840,7 +840,7 @@ def short_name(path: Path) -> str:
 
 
 def test_logs_under_a_short_folder_name_are_in_the_bundle(fake_home, monkeypatch):
-    """%TEMP% of a person with a long name is written C:\\Users\\RUNNER~1\\AppData\\Local\\Temp."""
+    """A person with a long name has a short one in %TEMP%: RUNNER~1."""
     local, tmp = fake_home
     block_network(monkeypatch)
     (local / "logs" / "app.log").write_text("app started\n", encoding="utf-8")
