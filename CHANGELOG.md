@@ -38,6 +38,7 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 - Now and then Heffy could not start its session and only said "uia: cache request". That no longer happens.
 - While a program was starting, Heffy heard nothing for up to several seconds, so the second half of "open the calculator, then scroll down" came late or not at all. Now it listens all the time.
 - After a silence of a few seconds Heffy followed your speech almost three times less closely, so commands in a conversation started late.
+- Now and then Heffy waited more than half a second before it pressed a button you had named, although it had just found it. It no longer does.
 - After you switched windows yourself, a command such as "new tab" could take the slow way through the model. In a conversation Heffy now always knows which app is in front.
 - After a start, Heffy listens for its name within about five seconds. On a busy computer this used to take half a minute, and the app could give up waiting, so Heffy did not hear its name until the next start.
 - A command is understood even when the microphone caught only a piece of the name before it.

@@ -2554,8 +2554,7 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
                             return
                         line, table = hit
                         # The usual pixel dispatch reads its safety target from this frame's table.
-                        b.elements = ElementStore()
-                        b.elements.put(table)
+                        b.elements = ElementStore.of(table)
                         lines = [line]
                     else:
                         lines = instant.plan(step, frame.width, frame.height, self.pointer_px(frame, pointer))

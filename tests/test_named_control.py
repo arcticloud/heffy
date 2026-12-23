@@ -9,6 +9,7 @@ import pytest
 from brain_host import as_brain_host
 
 from heffy import instant, named_control
+from heffy.elements import ElementStore
 from heffy.server.session import NoModel, Session
 from heffy.types import Frame
 from test_instant import NoNetwork
@@ -402,6 +403,7 @@ class AxClient(Client):
         self.points = []
         self.move_on_query = None  # pixels the control moves with each reading of a changing screen
         self.new_picture = True  # the app sends a picture right after it took the request
+        self.picture_at_point = False  # another picture comes while the control is looked at once more
 
     async def reply(self, kind, **data):
         await self.session.receive(json.dumps(dict(type=kind, data=data)))
@@ -424,6 +426,8 @@ class AxClient(Client):
                 self.screen()
         elif kind == "ax.query" and "at" in data:
             self.points.append((data["at"]["x"], data["at"]["y"]))
+            if self.picture_at_point:
+                self.screen()
             await self.reply("ax.result", query_id=data["query_id"], elements=[], at=self.under)
         elif kind == "ax.query":
             self.queried.set()
@@ -691,6 +695,29 @@ def test_the_control_is_looked_at_again_right_before_the_click(monkeypatch, unde
             assert ws.points[0] == (32, 29)
             told = [e for e in ws.of("error") if "button named" in e["message"]]
             assert len(told) == 1 - clicks, (ws.of("error"), rig.s.cfg.provider)
+
+    asyncio.run(run())
+
+
+def test_a_picture_that_comes_just_before_the_click_does_not_hold_it_up(monkeypatch):
+    async def run():
+        async with client(monkeypatch, [control("Next")], names_points=True) as (rig, ws):
+            ws.under = dict(role="button", title="Next")
+            ws.picture_at_point = True
+            waited, wait_for = [], ElementStore.wait_for
+
+            async def timed(self, *args, **kw):
+                start = asyncio.get_running_loop().time()
+                table = await wait_for(self, *args, **kw)
+                waited.append(asyncio.get_running_loop().time() - start)
+                return table
+
+            monkeypatch.setattr(ElementStore, "wait_for", timed)
+            await rig.s.wake_heard_request("click Next", title="Heffy, click Next")
+            await asyncio.wait_for(rig.s.job, 7)
+            assert ws.clicks == ["click 32 29"], ws.of("error")
+            assert waited and sum(waited) < 0.2, "the controls were read a moment ago: no other table comes"
+            assert len(ws.points) == 1, "the click is judged by the control that was read"
 
     asyncio.run(run())
 
