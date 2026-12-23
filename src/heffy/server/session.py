@@ -2135,12 +2135,24 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
         }
         return re.fullmatch(phrases[action], folded) is not None
 
-    def _talk_split(self, text):
+    def _talk_split(self, text, pressed=0):
+        """A button in a longer sentence is for the model: its name may go on with the words after it ("press Save
+        and close"), and after "go back" the page that is still there may have a button of that name too. A scroll
+        or the volume brings no other page: what follows them is as good as said alone. `pressed`: so many buttons
+        were pressed at a pause already, under their whole names."""
         split = super()._talk_split(text)
-        if any(c.intent.kind in instant.CONTROL_CLICKS for c in split.commands) and (
-            len(split.commands) != 1 or split.commands[0].text != text
-        ):
-            return Split([], text)
+        at, same_page = 0, True
+        for i, c in enumerate(split.commands):
+            start = text.find(c.text, at)
+            button = c.intent.kind in instant.CONTROL_CLICKS
+            if button and pressed <= 0:
+                if start < 0 or not same_page:
+                    return Split([], text)
+                last = text[start:].rstrip(" .!?\u2026") == c.text.rstrip(" .!?\u2026")
+                return split if last else Split(split.commands[:i], text[start:])
+            pressed -= button
+            same_page &= c.intent.kind in ("scroll", "repeat") or instant_grammar.anywhere(c.intent)
+            at = max(at, start + len(c.text))
         return split
 
     async def wake_heard_request(self, text, *, title=None, origin="wake", ask=False, **start_kw):

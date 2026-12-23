@@ -191,6 +191,8 @@ def intent_key(intent) -> tuple:
         return ("open", _launch_key(intent.text))
     if intent.kind == "repeat":
         return ("repeat", intent.scale)  # it may have run since: how far it goes says nothing
+    if intent.kind in _BUTTONS:
+        return (intent.kind, *words(intent.text))  # "Save Draft" is the "save draft" that was pressed
     return (intent.kind, intent.text, intent.keys, intent.dx, intent.dy, intent.count, intent.pages)
 
 
@@ -579,7 +581,7 @@ class Talking:
         u.raw, u.partial_fed = raw, fed
         if u.ended:
             return  # the final takes it from here
-        earlier, u.split = u.split, self._talk_split(u.said)
+        earlier, u.split = u.split, self._talk_split(u.said, self._talk_pressed(u.done))
         now = u.split
         u.complete = is_stop(u.said) or bool(now.commands) and not now.rest
         if u.ticker is not None and not partials_are_cloud(self.cfg):
@@ -747,8 +749,13 @@ class Talking:
             pieces[0] = verb  # a breath after the verb ("Open, Pinterest.") is no end of the sentence
         return " ".join(pieces)
 
-    def _talk_split(self, text: str) -> Split:
-        """`text` as the local commands it starts with and the rest."""
+    @staticmethod
+    def _talk_pressed(done) -> int:
+        """How many buttons are among the commands of these keys."""
+        return sum(key[0] in _BUTTONS for key in done)
+
+    def _talk_split(self, text: str, pressed: int = 0) -> Split:
+        """`text` as the local commands it starts with and the rest. `pressed`: buttons this sentence pressed already."""
         if not text:
             return Split([], "")
         match = self._talk_matcher()
@@ -811,6 +818,10 @@ class Talking:
                 done[c.key] -= 1
             else:
                 new.append(c)
+        # A button is pressed early only under its whole name, so another name at its place is a misheard one:
+        # it must not be pressed twice.
+        for c in [c for c in new if c.intent.kind in _BUTTONS][: Talking._talk_pressed(done.elements())]:
+            new.remove(c)
         return new
 
     def _talk_queue(self, talk: Talk, u: Utterance, commands: list[Command]) -> None:
@@ -900,7 +911,7 @@ class Talking:
                     self._talk_queue(talk, u, more.commands)
                     break
             return
-        split = self._talk_split(text)
+        split = self._talk_split(text, self._talk_pressed(u.done))
         rest = "" if split.rest and (_only_polite(split.rest) or is_filler(split.rest)) else split.rest
         if not split.commands and not u.done:
             joined = self._talk_joined_open(talk, u, raw, text) or await self._talk_heard_again(talk, u, text, u.pcm)
