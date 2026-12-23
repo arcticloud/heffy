@@ -907,6 +907,17 @@ def test_ordinary_first_words_are_not_the_name(said):
     assert strip_name(said, "Heffy") == said
 
 
+@pytest.mark.parametrize(
+    ("said", "piece"),
+    [("He", True), ("Hy", True), ("Hef", True), ("Хэ", True), ("Ха", True)]
+    + [(said, False) for said in ("Не", "Her", "Help", "How", "If", "I", "Open", "Хочу", "Э")],
+)
+def test_the_first_sounds_of_the_name_alone(said, piece):
+    from heffy.audio.wake import name_piece
+
+    assert name_piece(said, "Heffy") is piece
+
+
 def test_the_models_of_a_name_load_side_by_side(monkeypatch, tmp_path):
     """One after the other they took half a minute on a busy computer, and the app stopped waiting."""
     fake_models(monkeypatch, tmp_path, {"en.phone": b"NOVA N OW1 V AH0\n"})

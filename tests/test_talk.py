@@ -378,6 +378,28 @@ def test_a_known_open_starts_at_the_pause_not_at_the_end_of_the_utterance(monkey
     talk_test(monkeypatch, scenario)
 
 
+@pytest.mark.parametrize("start", ["He", "Hy", "Хэ", "Ха"])
+def test_a_command_runs_when_only_the_start_of_the_name_was_written_down(monkeypatch, start):
+    async def scenario(rig):
+        await rig.name()
+        await rig.say(f"{start} открой Пинтерест")  # "Hy открой Pinterest.", measured
+        await rig.quiet(0.14)
+        await rig.settle()
+        assert rig.opened == ["https://www.pinterest.com"]
+        assert rig.brains == []
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_a_sentence_about_somebody_keeps_its_first_word(monkeypatch):
+    async def scenario(rig):
+        await rig.name()
+        words = rig.s._talk_words(rig.s.talk, SimpleNamespace(stopped=False), "He said open Edge")
+        assert words == "He said open Edge"
+
+    talk_test(monkeypatch, scenario)
+
+
 @pytest.mark.parametrize(
     ("said", "kind"), [("новая вкладка", "press"), ("прокрути вниз", "scroll"), ("громкость 30", "volume")]
 )

@@ -1103,6 +1103,17 @@ _LIP_SOUNDS = str.maketrans("впх", "ффф")
 _HISSING = "шщчсжхгк"  # what a breathy first letter is taken for
 
 
+def _sounds(s: str) -> str:
+    return _collapse(_collapse(_ru_from_latin(s) if s.isascii() else s).translate(_FRONT_VOWELS))
+
+
+def name_piece(token: str, word: str) -> bool:
+    """A word that may be the first sounds of the name alone ("He", "Hy", "Хэ" for Heffy): a speech model writes that
+    when the recording began inside the name. It may be an ordinary word too, so what follows has to decide."""
+    said = _sounds(_bare(token))
+    return len(said) >= 2 and any(_sounds(f).startswith(said) for f in _name_forms(word))
+
+
 def _misheard(token: str, forms: set[str]) -> bool:
     """A speech model's real word for a made-up name ("Ифи", "Эфи", "Happy," for Heffy): the same sounds without
     the breathy first letter and with any front vowels. Only a word that a comma or a stop sets apart counts when
@@ -1110,11 +1121,7 @@ def _misheard(token: str, forms: set[str]) -> bool:
     ("Шифи, ...", "Jeffy, ..."), or is just the piece of the name the recording began in ("Хэ, ...")."""
     word = _bare(token)
     apart = _plain(token)[-1:] in tuple(",.!?:;")
-
-    def sounds(s: str) -> str:
-        return _collapse(_collapse(_ru_from_latin(s) if s.isascii() else s).translate(_FRONT_VOWELS))
-
-    said, whole = sounds(word), {sounds(f) for f in forms}
+    said, whole = _sounds(word), {_sounds(f) for f in forms}
     names = {n.removeprefix("х") for n in whole}
     if len(plain := said.removeprefix("х")) >= 3 and plain in names:
         return True
