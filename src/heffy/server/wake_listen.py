@@ -1,8 +1,10 @@
 """Wake word in a session: `wake.start`, `wake.stop` and the audio between them.
 
 Before the name is heard, microphone audio (media kind 2) goes to the local
-detector (audio/wake.py) and nowhere else. The detector's `local` must be
-True or `wake.start` is refused. Once it hears the name, what follows is
+detector (audio/wake.py) and stays on this computer. The detector's `local`
+must be True or `wake.start` is refused. A sound that comes close to the name
+is shown once more to the speech model, when that one runs here too
+(`_wake_second_look`). Once the name is heard, what follows is
 recorded like push to talk until the speaker pauses (EnergyVAD, at most
 MAX_REQUEST_S), then transcribed. "Heffy, stop" stops the running task like
 the Stop button, and the client is told a spoken stop was heard.
@@ -27,7 +29,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from .. import instant, voice_latency
-from ..audio import wake
+from ..audio import local_speech, wake
 from ..audio.utterance import SILENCE_DBFS
 from ..audio.vad import EnergyVAD, rms_dbfs
 from ..voice_latency import VoiceLatency
@@ -65,6 +67,7 @@ JOINED_S = 0.3  # speech this soon after the name runs on from it: keep the word
 # request before the VAD, so the echo alone never starts speech while words
 # over it still do (tts.rs chime_samples: two notes, 90 ms + 120 ms at 24 kHz).
 CHIME_HOLD_S = 0.5  # the start of a request held this long to find and strip the chime
+LOOK_QUIET_S = 0.3  # around a short sound: the speech model finds a name in 91 of 120 such sounds instead of 80
 CHIME_MATCH = 0.35  # normalized correlation from which the waveform counts as the echo
 CHIME_GAIN = (0.05, 4.0)  # an echo can be much quieter or louder than the played samples
 _chime_wave: list[int] | None = None
@@ -600,6 +603,7 @@ class WakeListening:
         self.wake_tasks: set = set()  # task ids heard after the wake word (origin "wake")
         self._wake_empty = 0  # triggers in a row with nothing said after the name (S22)
         self._wake_quiet_until = 0.0  # detections before this are ignored (S22)
+        self._wake_look: asyncio.Task | None = None  # the speech model listens to a near miss of the name again
         self._wake_in: bytes | None = None  # the chunk media() took for the wake stream
         self._wake_ts = 0.0  # that chunk's client-clock media timestamp
         self._wake_t0 = 0.0  # last refill of the detector's input budget
@@ -737,7 +741,7 @@ class WakeListening:
         if gen != self._wake_test_gen:
             return
         test = NameTest(detector, word, sensitivity)
-        self.wake_test = test
+        self.wake_test, self._wake_look = test, None
         if self.wake is None:
             self._wake_t0, self._wake_credit, self._wake_dropped = _monotonic(), WAKE_BURST_S, 0
         test.watchdog = asyncio.create_task(self._wake_test_watchdog(test))
@@ -771,6 +775,8 @@ class WakeListening:
             return
         try:
             hit = await asyncio.to_thread(test.detector.feed, payload)
+            if self.wake_test is test:
+                hit = self._wake_second_look(test.detector, hit)
         except Exception as exc:
             if self.wake_test is test:
                 log_wake(f"test the name: detector failed: {type(exc).__name__}")
@@ -799,6 +805,7 @@ class WakeListening:
         test, self.wake_test = self.wake_test, None
         if test is None:
             return
+        self._wake_look = None
         self._wake_test_tail_until = _monotonic() + TEST_TAIL_S
         if test.watchdog is not None and test.watchdog is not asyncio.current_task():
             test.watchdog.cancel()
@@ -831,6 +838,7 @@ class WakeListening:
             self.audio.clear()
         self.early_act_drop("wake off", kind="wake")  # no final will come: a plan() holding for one ends
         self.wake = None
+        self._wake_look = None
         self._wake_clear_episode()
         self._wake_sound_open = False
 
@@ -925,6 +933,7 @@ class WakeListening:
                 await asyncio.to_thread(det.reset)
             hit = await asyncio.to_thread(det.feed, payload)
             if self.wake is det:
+                hit = self._wake_second_look(det, hit)
                 self.wake_diag(det, hit)
             if hit is None or self.wake is not det or self.wake_request is not None:
                 return
@@ -1189,6 +1198,34 @@ class WakeListening:
         self.resolve(q.key, approved)
         await self.emit("confirm.done", confirm_id=q.key, approved=approved)
 
+    def _wake_second_look(self, det, hit):
+        """`hit`, or a detection from a sound that only came close to the name: the speech model that runs here listens
+        to that second and a half once more. Every eighth "Heffy" of the recorded voices was such a near miss.
+        Nothing is sent, kept or written down. Without a loaded model of our own, everything stays as it was."""
+        if getattr(det, "near_miss", None) is None:
+            return hit
+        look = self._wake_look
+        if hit is not None:
+            self._wake_look = None  # the threshold was reached after all
+        elif look is not None:
+            if not look.done():
+                return None
+            self._wake_look = None
+            hit = det.settle(not look.cancelled() and look.exception() is None and look.result())
+        elif (sound := det.near_miss()) is not None:
+            if local_speech.is_local(self.cfg.stt) and local_speech.ready(self.cfg.stt):
+                self._wake_look = asyncio.create_task(self._wake_says_name(sound, det.word, det.looks > 0))
+            else:
+                det.settle(False)
+        return hit
+
+    async def _wake_says_name(self, sound: bytes, word: str, over: bool) -> bool:
+        from .session import make_stt
+
+        quiet = bytes(int(LOOK_QUIET_S * RATE) * 2)
+        said = await make_stt(self.cfg.stt, self.cfg).transcribe(quiet + sound + quiet, RATE)
+        return wake.says_name(said, word, over)
+
     def wake_diag(self, det, hit) -> None:
         """The diagnostic line (DIAG_S apart, only after the gate was open):
         level, gate, and per model how close the best match came. After a
@@ -1431,7 +1468,7 @@ class WakeListening:
         if self.talk_idle_s and self.talk_client():
             self.talk_open(hit)
             return
-        req = WakeRequest(hit.word, bytes(hit.prefix))
+        req = WakeRequest(hit.word, bytes(hit.prefix[-int(wake.PREFIX_S * RATE) * 2 :]) + hit.since)
         self._wake_new_trace(req)
         self.wake_request = req
         self.audio.clear()

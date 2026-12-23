@@ -261,10 +261,14 @@ volume) after its `wake.sound` and does not wait for a new frame. Commands
 that type, delete, close or click still wait for one.
 
 From then on every media kind 2 chunk goes to the brain's local wake word
-detector and nowhere else: no speech-to-text, no early transcription, no
-cloud service, nothing written to disk, and at most 1.5 s kept in memory for
-the words said right after the name. The brain refuses `wake.start` when its
-detector does not run on this computer or its model is not downloaded
+detector and stays on this computer: no early transcription, no cloud
+service, nothing written to disk, and at most 1.5 s kept in memory for the
+words said right after the name. A sound that only comes close to the name
+is shown to the speech-to-text model as well, when that model runs on this
+computer and is loaded (1.3 to 1.8 s of audio; up to 5 s are kept
+meanwhile). If it was the name, the brain goes on as if the detector had
+heard it; if not, the sound is forgotten. The brain refuses `wake.start` when
+its detector does not run on this computer or its model is not downloaded
 (`heffy wake-model install`, Settings > Voice), or when a model file's
 SHA-256 does not match its pin (checked on each detector start,
 including retries). The error asks for another download. Any failure of the
@@ -414,9 +418,9 @@ Test the name (Settings > Voice): a brain that says `wake_test: true` in
 answers `wake.test.state {on: true, word, seconds}` (or `{on: false,
 error}`), and only then does the client open the microphone, with its
 indicator, and stream media kind 2 as for wake listening. The same local
-detector hears it, under the same bounds; nothing is transcribed, sent, kept
-or started, and while wake listening is on it hears nothing of the test (it
-starts fresh afterwards). During the test the brain sends `wake.test.level
+detector hears it, under the same bounds; nothing is sent, kept or started,
+and while wake listening is on it hears nothing of the test (it starts fresh
+afterwards). During the test the brain sends `wake.test.level
 {db, open}` at most five times a second for a meter, and at the end (the
 name heard, 10 s of audio, or 15 s after the start) one `wake.test.result
 {heard, hint, message, hint_text, level_db}`: `message` is the line to show
@@ -432,8 +436,8 @@ or a request after the name is being said.
 While wake listening is on, the brain's log gets at most one line every 5 s,
 and only after the detector's level gate was open: the loudest input level
 in dBFS, the room's floor, the level that opens the gate, how long it was
-open, and for each model whether its best match stayed under half its
-threshold, came between half and the threshold, or was heard. After each
+open, and for each model whether nothing came close to the name, something
+did, or the name was heard. After each
 `wake.start` the first such line comes after 5 s of audio even with the gate
 shut, and a pause of 3 s or more in the stream is noted when audio comes
 again, so the log shows whether audio arrives at all. Never audio, words or

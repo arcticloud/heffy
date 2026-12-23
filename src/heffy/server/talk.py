@@ -54,7 +54,7 @@ from ..audio.stt import MissingSTTKey, SpeechOff, make_stt
 from ..audio.local_speech import LocalSpeechError
 from ..audio.utterance import _norm, clean_transcript, heard_speech, is_stop
 from ..audio.vad import rms_dbfs
-from ..audio.wake import is_filler, name_piece, strip_name
+from ..audio.wake import after_name, is_filler, name_piece, strip_name
 from ..decide.local import imperative
 from ..instant_chain import leading
 from ..sites import known_url, searching
@@ -252,6 +252,7 @@ class Utterance(WakeRequest):
     """One stretch of speech in the conversation."""
 
     chime: bool = False  # the client's chime may be in its first moments (only the first after the name)
+    looked: bool = False  # a second look found the name: all of it is in the recording, in any spelling
     voiced_at: int = 0  # bytes fed when the last voiced chunk ended
     began_at: float = 0.0
     ended_at: float = 0.0
@@ -357,6 +358,12 @@ class Talking:
         self._wake_sound_seen.clear()
         self._wake_sound_open = False
         talk.watch = asyncio.create_task(self._talk_watch(talk))
+        if hit.since:  # said during the second look, before the client's chime
+            talk.utterance.looked = talk.utterance.chime_done = True
+            step = int(0.02 * RATE) * 2
+            for at in range(0, len(hit.since), step):
+                self._talk_feed(talk, hit.since[at : at + step])
+            talk.utterance.chime, talk.utterance.chime_done = True, False
         log_wake(f"conversation open ({talk.idle_s} s of silence close it)")
         self._wake_spawn(self.emit("wake.detected", word=hit.word, at=self.clock.now()))
         self._wake_spawn(self._talk_state(talk, True, "opened"))
@@ -728,7 +735,7 @@ class Talking:
     def _talk_words(self, talk: Talk, u: Utterance, raw: str) -> str:
         """The words of a transcript: noise tags, the name, fillers and joining words before them taken off."""
         said = clean_transcript(raw)
-        text = strip_name(said, talk.word)
+        text = strip_name(after_name(said, talk.word) if u.looked else said, talk.word)
         if text != said and instant.open_head(said) and not instant.open_head(text):
             text = said  # "Open Chrome" is no "Owen, Chrome": the verb of a command is not the name
         text = instant_tidy.without_please(text)

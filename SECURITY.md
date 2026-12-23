@@ -10,7 +10,7 @@ Please report it privately: [open a security advisory](https://github.com/arctic
 
 - Screenshots of your screen go to the model provider you choose. The decision provider also sees them for risk and verification checks.
 - Heffy shares the whole screen by default. Private mode shares only the app you choose. Setup shows what will be shared and with which providers before you accept.
-- Before the wake word, the microphone feeds only the name detector on this PC. After the name, an online speech service receives each phrase.
+- Before the wake word, what the microphone hears stays on this PC: the name detector listens, and a speech model that runs on this PC checks what sounds close to the name. After the name, an online speech service receives each phrase.
 - Crash reports are off by default. Nothing is sent unless you turn them on.
 - Nothing else is sent anywhere except the providers you configure and the hosts you choose to download a model from.
 

@@ -430,8 +430,8 @@ def _feed(pcm: np.ndarray, sens: str, word: str) -> tuple[list[tuple[float, str]
         # Experiments: the keyword lines (and thresholds) come from a file
         # {"en": [[tokens, boost, threshold], ...], "ru": [...]} instead of spell().
         spec = json.loads(Path(os.environ["WAKE_BENCH_LINES"]).read_text(encoding="utf-8"))
-        wake.keywords = lambda spelling, sensitivity, scale=1.0: {
-            k: "/".join(f"{t} :{b} #{round(th * scale, 4)} @W" for t, b, th in v) for k, v in spec.items() if v
+        wake.keywords = lambda spelling, sensitivity, near=False: {
+            k: "/".join(f"{t} :{b} #{th} @W" for t, b, th in v) for k, v in spec.items() if v and not near
         }
     for k, v in json.loads(os.environ.get("WAKE_BENCH_SET", "{}")).items():
         setattr(wake, k, v)  # experiments: gate constants

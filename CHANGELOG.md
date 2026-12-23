@@ -25,6 +25,7 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 - Shortcuts such as "new tab" or "scroll down" start within about a third of a second after your last word, even on a busy computer. They no longer wait for a picture of the screen, and neither does opening an app or pressing a button by its name.
 - In "open the calculator, then scroll down", the second command starts as soon as the app can take it. "Open the calculator, then volume 30" does not wait for the app at all. In "scroll down, then press Save", neither part needs the model any more.
 - Say the whole name of a button you can see and Heffy presses it at the first short pause. While you are still speaking, it already checks which buttons the window has.
+- Heffy misses its name less often. When a sound only comes close to the name, the speech model on your PC listens to that second once more. In our test with 20 voices Heffy heard its name 92 times out of 100 instead of 73. It now also hears you when you swallow the h, as many French, Italian and Portuguese speakers do.
 - Buttons are found by the name you know them by. "Press cancel" finds a button called "Отмена", and Russian endings no longer matter.
 - Say "again" or "a little more" after a scroll and the page moves further at once, without the model. The same goes for "scroll down to the end".
 - The security promises now fit on one page, with the details on another.
