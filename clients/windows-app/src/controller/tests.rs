@@ -11352,7 +11352,7 @@ fn a_question_back_records_followup_audio_with_its_own_origin_and_binding() {
     s.drive_consent = true;
     s.voice_on = true;
     let mut h = Harness::connected(s);
-    h.ctl.set_followup_wait(std::time::Duration::from_millis(200));
+    h.ctl.set_followup_wait(std::time::Duration::from_secs(60)); // never the point here
     h.ctl.set_followup_silence(std::time::Duration::from_millis(40));
     h.act(UiAction::Ask { text: "Okay.".into() });
     h.event(task(1, "active", "Okay."));
@@ -11486,7 +11486,7 @@ fn stop_ends_the_follow_up_listening_and_discards_the_recording() {
     s.mode = "drive".into();
     s.drive_consent = true;
     let mut h = Harness::connected(s);
-    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.ctl.set_followup_wait(std::time::Duration::from_secs(60)); // never the point here
     h.event(question_say("Which file should I open?", 1, "q-2"));
     assert!(h.ctl.view().listening && h.ctl.in_followup());
     let start = h.sent();
@@ -11531,7 +11531,7 @@ fn the_follow_up_timeout_cancels_and_never_submits_buffered_audio() {
     s.mode = "drive".into();
     s.drive_consent = true;
     let mut h = Harness::connected(s);
-    h.ctl.set_followup_wait(std::time::Duration::from_millis(60));
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(500));
     h.ctl.set_followup_silence(std::time::Duration::from_millis(10_000));
     h.event(question_say("Which file should I open?", 1, "q-3"));
     (lock(&h.mic.1).as_mut().unwrap())(vec![1; 1920].into());
@@ -11543,7 +11543,7 @@ fn the_follow_up_timeout_cancels_and_never_submits_buffered_audio() {
         .unwrap();
     h.ctl.tick();
     h.sent(); // drain the start and answer chunks
-    std::thread::sleep(std::time::Duration::from_millis(80));
+    std::thread::sleep(std::time::Duration::from_millis(520));
     h.ctl.tick();
     assert!(!h.ctl.in_followup());
     assert!(!h.ctl.view().listening);
@@ -11584,7 +11584,7 @@ fn the_wake_stream_waits_while_the_follow_up_waits_for_the_answer() {
         assert_eq!(h.rec.borrow().mic_starts, 1, "the wake stream's microphone is open");
         h
     };
-    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.ctl.set_followup_wait(std::time::Duration::from_millis(500));
     h.rec.borrow_mut().speaking = true; // Heffy is saying the question
     h.event(question_say("Which file should I open?", 1, "q-4"));
     h.ctl.tick();
@@ -11608,7 +11608,7 @@ fn the_wake_stream_waits_while_the_follow_up_waits_for_the_answer() {
     assert!(h.ctl.view().listening, "the microphone opens for the answer");
     assert_eq!(h.rec.borrow().mic_starts, 2);
     // The window ends (nobody answers): the wake stream comes back.
-    std::thread::sleep(std::time::Duration::from_millis(140));
+    std::thread::sleep(std::time::Duration::from_millis(520));
     h.ctl.tick();
     assert!(!h.ctl.in_followup());
     h.ctl.tick();
@@ -11631,7 +11631,7 @@ fn the_follow_up_never_records_while_windows_is_locked() {
     s.mode = "drive".into();
     s.drive_consent = true;
     let mut h = Harness::connected(s);
-    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.ctl.set_followup_wait(std::time::Duration::from_secs(60)); // never the point here
     h.rec.borrow_mut().away = true;
     h.event(question_say("Which file should I open?", 1, "q-5"));
     h.ctl.tick();
@@ -11661,7 +11661,7 @@ fn progress_say_is_tagged_by_the_brain_and_never_inferred_from_punctuation() {
     s.drive_consent = true;
     s.voice_on = true;
     let mut h = Harness::connected(s);
-    h.ctl.set_followup_wait(std::time::Duration::from_millis(120));
+    h.ctl.set_followup_wait(std::time::Duration::from_secs(60)); // never the point here
     h.event(task(1, "active", "open Notepad and write hello"));
     // Progress ending with "?" is still progress: no card, no follow-up.
     h.event(progress("Which file should I open?"));

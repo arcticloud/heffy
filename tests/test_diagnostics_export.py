@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import json
 import os
@@ -828,6 +829,29 @@ def test_a_junction_to_an_outside_folder_with_same_named_files_is_skipped(fake_h
         assert "OUTSIDE-BRAIN-LINE" not in content, name
         assert "OUTSIDE-UPDATE" not in content, name
         assert FAKE_OPENAI not in content, name
+
+
+def short_name(path: Path) -> str:
+    """The same folder with the short names Windows may use for it (RUNNER~1); the path itself where there are none."""
+    if os.name != "nt":
+        return str(path)
+    buf = ctypes.create_unicode_buffer(32768)
+    return buf.value if ctypes.windll.kernel32.GetShortPathNameW(str(path), buf, len(buf)) else str(path)
+
+
+def test_logs_under_a_short_folder_name_are_in_the_bundle(fake_home, monkeypatch):
+    """%TEMP% of a person with a long name is written C:\\Users\\RUNNER~1\\AppData\\Local\\Temp."""
+    local, tmp = fake_home
+    block_network(monkeypatch)
+    (local / "logs" / "app.log").write_text("app started\n", encoding="utf-8")
+    (local / "update-result.json").write_text(json.dumps({"note": "INSIDE-UPDATE"}), encoding="utf-8")
+    monkeypatch.setenv("LOCALAPPDATA", short_name(local.parent))
+    cfg = Config(provider="fake:demo", decider="local", stt="off", data_dir=str(tmp / "home" / ".heffy"))
+
+    files = zip_text(export_bundle(tmp / "short-name.zip", {}, cfg=cfg))
+
+    assert "app started" in files["logs/app.txt"]
+    assert "INSIDE-UPDATE" in files["update-result.json"]
 
 
 def test_a_junction_logs_folder_with_same_named_files_is_skipped(fake_home, monkeypatch):
