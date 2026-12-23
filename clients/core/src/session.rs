@@ -590,6 +590,9 @@ pub struct Client<T: Transport> {
     /// The last command run (not withdrawn), and when it finished: a focus
     /// report names it (`ax_focus.after_cmd`).
     last_ran: Option<(String, Instant)>,
+    /// When an app last came forward through an `open`. One report follows it
+    /// even when nothing changed: the brain's next command may be for that app.
+    last_opened: Option<Instant>,
     /// What the last `client.state` from [`Client::report_state`] said, and when.
     state_sent: Option<(StateKey, Instant)>,
 }
@@ -696,6 +699,7 @@ impl<T: Transport> Client<T> {
             live_asked: None,
             broken: false,
             last_ran: None,
+            last_opened: None,
             state_sent: None,
         }
     }
@@ -889,6 +893,10 @@ impl<T: Transport> Client<T> {
         self.last_ran.as_ref().map(|(_, at)| *at)
     }
 
+    pub(crate) fn last_opened(&self) -> Option<Instant> {
+        self.last_opened
+    }
+
     /// A new connection to the brain (the driver's reconnect), after
     /// [`Client::link_lost`]. Call [`Client::start`] next.
     pub fn replace_transport(&mut self, t: T) {
@@ -951,6 +959,7 @@ impl<T: Transport> Client<T> {
         self.live_asked = None;
         // A new session numbers its commands afresh and gets a full report.
         self.last_ran = None;
+        self.last_opened = None;
         self.state_sent = None;
     }
 
@@ -2749,6 +2758,10 @@ impl<T: Transport> Client<T> {
             self.ledger_after(c, ledger_outcome(&answer));
         }
         let out = answer?;
+        // Only an app is waited for: a page or a folder shows its window later.
+        if out.via != "dry-run" && out.kind == open::OpenKind::App {
+            self.last_opened = Some(Instant::now());
+        }
         let Some(asked) = launch else {
             let mut observed = json!({ "via": out.via, "open": out.kind.as_str() });
             if self.cfg.mode == Mode::Drive
@@ -3035,8 +3048,9 @@ impl<T: Transport> Client<T> {
     /// coarsely. `ui` is the pointer and front app instance a UI reports;
     /// None reads them from the capture backend (no state when it cannot
     /// tell where the pointer is). Nothing while commands are queued. Also
-    /// once more [`FOCUS_SETTLE`] after a command ran, so the brain gets a
-    /// focus report it trusts. Returns whether one went out.
+    /// once after an app opened, and once more [`FOCUS_SETTLE`] after a
+    /// command ran, so the brain gets a focus report it trusts. Returns
+    /// whether one went out.
     pub fn report_state(&mut self, ui: Option<(Point, Option<TargetBinding>)>) -> Result<bool, String> {
         if self.busy() {
             return Ok(false);
@@ -3062,7 +3076,8 @@ impl<T: Transport> Client<T> {
             let due = *ran + FOCUS_SETTLE;
             now >= due && sent_at.is_none_or(|t| t < due)
         });
-        if !changed && !settle {
+        let opened = self.last_opened.is_some_and(|at| sent_at.is_none_or(|t| t < at));
+        if !changed && !settle && !opened {
             return Ok(false);
         }
         self.send(ev::CLIENT_STATE, &state)?;

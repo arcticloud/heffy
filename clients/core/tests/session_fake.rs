@@ -1045,6 +1045,29 @@ fn a_client_that_can_open_says_so_and_the_backend_resolves() {
     assert!(h.posted.borrow().is_empty());
 }
 
+/// The brain's next command may be for the app that has just opened: one report
+/// follows it, even when nothing changed. A page shows up later than its answer.
+#[test]
+fn one_state_report_follows_an_opened_app() {
+    let (mut c, mut brain, h, _) = opening_session(Mode::Drive, false);
+    *h.pointer.borrow_mut() = Some([100.0, 200.0]);
+    assert!(c.report_state(None).unwrap());
+    brain.expect("client.state");
+    for (name, reports) in [("https://example.com", false), ("Notepad", true)] {
+        let asked = std::time::Instant::now();
+        let line = json!([{"cmd_id": "c1", "line": format!("open \"{name}\""), "frame_seq": 1, "mode": "drive"}]);
+        assert_eq!(command(&mut brain, &mut c, line)[0]["ok"], json!(true));
+        let said = c.report_state(None).unwrap();
+        let again = c.report_state(None).unwrap();
+        // Every command gets one more report a second and a half later.
+        if asked.elapsed() < Duration::from_secs(1) {
+            assert_eq!((said, again), (reports, false), "{name}");
+        }
+        assert!(said || !reports, "{name}");
+        while brain.waiting().is_some() {}
+    }
+}
+
 fn session_create_without_open() -> (Client<MemTransport>, Brain, FakeHandles, Value) {
     let (client_end, brain_end) = mem_pair();
     let (backends, h) = fakes::backends(None);

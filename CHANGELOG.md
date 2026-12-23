@@ -23,6 +23,7 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 - The first step comes sooner, because Heffy gets its picture of the screen ready while you are still speaking.
 - On a busy computer Heffy reacts to your voice up to three times sooner. Its work now goes before a video render or a build.
 - Shortcuts such as "new tab" or "scroll down" start within about a third of a second after your last word, even on a busy computer. They no longer wait for a picture of the screen, and neither does opening an app or pressing a button by its name.
+- In "open the calculator, then scroll down", the second command starts as soon as the app can take it. "Open the calculator, then volume 30" does not wait for the app at all. In "scroll down, then press Save", neither part needs the model any more.
 - Say the whole name of a button you can see and Heffy presses it at the first short pause. While you are still speaking, it already checks which buttons the window has.
 - Buttons are found by the name you know them by. "Press cancel" finds a button called "Отмена", and Russian endings no longer matter.
 - Say "again" or "a little more" after a scroll and the page moves further at once, without the model. The same goes for "scroll down to the end".
@@ -37,6 +38,7 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 - Now and then Heffy could not start its session and only said "uia: cache request". That no longer happens.
 - While a program was starting, Heffy heard nothing for up to several seconds, so the second half of "open the calculator, then scroll down" came late or not at all. Now it listens all the time.
 - After a silence of a few seconds Heffy followed your speech almost three times less closely, so commands in a conversation started late.
+- Now and then Heffy waited more than half a second before it pressed a button you had named, although it had just found it. It no longer does.
 - After you switched windows yourself, a command such as "new tab" could take the slow way through the model. In a conversation Heffy now always knows which app is in front.
 - After a start, Heffy listens for its name within about five seconds. On a busy computer this used to take half a minute, and the app could give up waiting, so Heffy did not hear its name until the next start.
 - A command is understood even when the microphone caught only a piece of the name before it.

@@ -99,7 +99,7 @@ JOIN_S = 4.0  # an utterance this soon after the last one may continue its sente
 JOIN_WORDS = 4  # a longer one is understood on its own
 SQUEEZED_PAUSE_S = 0.2  # pauses inside two utterances heard again as one sentence
 OPEN_SETTLE_S = 4.0  # the most a command waits for the app opened before it to come to the front
-SETTLE_POLL_S = 0.05
+SETTLE_POLL_S = 0.02
 CLIENT_READY_S = 0.35  # the client's word that it may act again; without it a shortcut waits for a picture
 
 _now = time.monotonic  # the conversation's clock (tests replace it)
@@ -191,6 +191,8 @@ def intent_key(intent) -> tuple:
         return ("open", _launch_key(intent.text))
     if intent.kind == "repeat":
         return ("repeat", intent.scale)  # it may have run since: how far it goes says nothing
+    if intent.kind in _BUTTONS:
+        return (intent.kind, *words(intent.text))  # "Save Draft" is the "save draft" that was pressed
     return (intent.kind, intent.text, intent.keys, intent.dx, intent.dy, intent.count, intent.pages)
 
 
@@ -326,6 +328,7 @@ class Talking:
         self._talk_stop_by: Utterance | None = None  # the utterance whose words are stopping the task now
         self._talk_opened: tuple | None = None  # (front app before, state reports before, when) of the last open
         self.state_reports = 0  # client.state messages so far
+        self.app_open: int | None = None  # state_reports when the client said that the app it opened is in front
         self.shortcut_ready = False  # the request being started is a shortcut that needs no picture (_client_ready)
 
     def talk_client(self) -> bool:
@@ -578,7 +581,7 @@ class Talking:
         u.raw, u.partial_fed = raw, fed
         if u.ended:
             return  # the final takes it from here
-        earlier, u.split = u.split, self._talk_split(u.said)
+        earlier, u.split = u.split, self._talk_split(u.said, self._talk_pressed(u.done))
         now = u.split
         u.complete = is_stop(u.said) or bool(now.commands) and not now.rest
         if u.ticker is not None and not partials_are_cloud(self.cfg):
@@ -746,8 +749,13 @@ class Talking:
             pieces[0] = verb  # a breath after the verb ("Open, Pinterest.") is no end of the sentence
         return " ".join(pieces)
 
-    def _talk_split(self, text: str) -> Split:
-        """`text` as the local commands it starts with and the rest."""
+    @staticmethod
+    def _talk_pressed(done) -> int:
+        """How many buttons are among the commands of these keys."""
+        return sum(key[0] in _BUTTONS for key in done)
+
+    def _talk_split(self, text: str, pressed: int = 0) -> Split:
+        """`text` as the local commands it starts with and the rest. `pressed`: buttons this sentence pressed already."""
         if not text:
             return Split([], "")
         match = self._talk_matcher()
@@ -810,6 +818,10 @@ class Talking:
                 done[c.key] -= 1
             else:
                 new.append(c)
+        # A button is pressed early only under its whole name, so another name at its place is a misheard one:
+        # it must not be pressed twice.
+        for c in [c for c in new if c.intent.kind in _BUTTONS][: Talking._talk_pressed(done.elements())]:
+            new.remove(c)
         return new
 
     def _talk_queue(self, talk: Talk, u: Utterance, commands: list[Command]) -> None:
@@ -899,7 +911,7 @@ class Talking:
                     self._talk_queue(talk, u, more.commands)
                     break
             return
-        split = self._talk_split(text)
+        split = self._talk_split(text, self._talk_pressed(u.done))
         rest = "" if split.rest and (_only_polite(split.rest) or is_filler(split.rest)) else split.rest
         if not split.commands and not u.done:
             joined = self._talk_joined_open(talk, u, raw, text) or await self._talk_heard_again(talk, u, text, u.pcm)
@@ -1316,15 +1328,24 @@ class Talking:
                 return False
         return True
 
+    def note_app_open(self, observed) -> None:
+        """The client answers an open of an app once its window is in front; a page or a folder comes later."""
+        opened = isinstance(observed, dict) and observed.get("open") == "app"
+        self.app_open = self.state_reports if opened else None
+
     async def _work_front(self, item: Work) -> None:
         """A command right after an open is for what opens: wait until the client reports it in front."""
         opened = self._talk_opened
-        if opened is None:
+        if opened is None or (item.intent is not None and instant_grammar.anywhere(item.intent)):
             return
         front, reports, at, _ = opened
         while _now() - at < OPEN_SETTLE_S:
             now = self.front_app()
-            settled = (isinstance(now, str) and now != front) or self.state_reports >= reports + 2
+            settled = (
+                (isinstance(now, str) and now != front)
+                or (self.app_open is not None and self.state_reports > self.app_open)
+                or self.state_reports >= reports + 2
+            )
             if settled and (item.intent is None or self._front_takes(item, now)):
                 break
             await asyncio.sleep(SETTLE_POLL_S)

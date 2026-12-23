@@ -310,6 +310,21 @@ const FRAME_EVERY: Duration = Duration::from_secs(1);
 /// (`Client::prepare_frame`): a scan of the window in use is good for a second.
 const PREPARE_EVERY: Duration = Duration::from_millis(400);
 const STATE_EVERY: Duration = Duration::from_millis(500);
+/// Just after an `open`, the state is read this often, for this long: the
+/// next command of the same sentence waits for the word that the app is in front.
+const OPEN_STATE_EVERY: Duration = Duration::from_millis(100);
+const OPEN_STATE_FOR: Duration = Duration::from_millis(1500);
+
+/// When the next `client.state` is due after one that took `took` to read: a
+/// starting app may answer slowly, and commands wait for the same thread.
+fn state_every(opened: Option<Instant>, took: Duration, now: Instant) -> Duration {
+    if opened.is_some_and(|at| now.saturating_duration_since(at) < OPEN_STATE_FOR) {
+        (took * 4).clamp(OPEN_STATE_EVERY, STATE_EVERY)
+    } else {
+        STATE_EVERY
+    }
+}
+
 /// After the last command (an MCP client's `act` runs outside a task), the
 /// state goes on this long, past the session's focus settle (S11d).
 pub const ACT_STATE: Duration = Duration::from_secs(5);
@@ -805,6 +820,7 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
     let mut last_frame: Option<Instant> = None;
     let mut last_prepared: Option<Instant> = None;
     let mut last_state = Instant::now();
+    let mut state_took = Duration::ZERO;
     let mut last_cmd: Option<Instant> = None;
     let mut was_busy = false;
     let mut after_cmd: Option<Instant> = None;
@@ -915,7 +931,7 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
                 return e;
             }
         }
-        if last_state.elapsed() >= STATE_EVERY
+        if last_state.elapsed() >= state_every(c.last_opened(), state_took, Instant::now())
             && reports_state(c.task_running(), c.live_on(), c.talking(), last_cmd, Instant::now())
         {
             last_state = Instant::now();
@@ -924,6 +940,7 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
             // pointer and the app in front from the capture backend.
             let ui = kept.pointer.map(|p| (p, kept.frontmost));
             let sent = c.report_state(ui).map(drop);
+            state_took = last_state.elapsed();
             if let Err(e) = check(c, sent, "client", out) {
                 return e;
             }
@@ -1360,6 +1377,19 @@ mod tests {
             "the focus after an MCP act"
         );
         assert!(!reports_state(false, false, false, Some(now), now + ACT_STATE * 2));
+    }
+
+    /// The command after an `open` hears within a tenth of a second that the
+    /// app is in front; a slow answer never keeps the thread from commands.
+    #[test]
+    fn the_state_is_read_oftener_just_after_an_open() {
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        assert_eq!(state_every(None, ms(5), now), STATE_EVERY);
+        assert_eq!(state_every(Some(now), ms(5), now + ms(300)), ms(100));
+        assert_eq!(state_every(Some(now), ms(60), now + ms(300)), ms(240));
+        assert_eq!(state_every(Some(now), ms(900), now + ms(300)), STATE_EVERY);
+        assert_eq!(state_every(Some(now), ms(5), now + OPEN_STATE_FOR), STATE_EVERY);
     }
 
     /// S8, U3-7: two seconds held tell the brain and the app, frames that

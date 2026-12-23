@@ -1058,8 +1058,35 @@ fn shell_execute(file: &str, params: Option<&str>, folder: bool) -> Result<Optio
     }
 }
 
+/// What a start says when it is over: the process id, or why there is none.
+type Started = Result<u32, String>;
+
+/// [`activate_store`] on a thread of its own: on a busy computer Windows answers after the app is already in its
+/// window, and an `open` waits for no more than that.
+fn activate_aside(aumid: &str) -> mpsc::Receiver<Started> {
+    let (send, reply) = mpsc::channel();
+    let id = aumid.to_string();
+    let _ = std::thread::Builder::new()
+        .name("heffy-activate".into())
+        .spawn(move || {
+            // SAFETY: COM for this thread only, undone before it ends.
+            let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
+            let answer = activate_store(&id);
+            if let Ok(pid) = answer {
+                // SAFETY: lets the new process take the foreground itself.
+                let _ = unsafe { AllowSetForegroundWindow(pid) };
+            }
+            let _ = send.send(answer);
+            if com {
+                // SAFETY: pairs the successful CoInitializeEx above.
+                unsafe { CoUninitialize() };
+            }
+        });
+    reply // without a thread there is no sender: "did not start"
+}
+
 /// A Store app through the activation manager: its process id.
-fn activate_store(aumid: &str) -> Result<u32, String> {
+fn activate_store(aumid: &str) -> Started {
     let id = wide(aumid);
     // SAFETY: an out-of-process COM call with strings that outlive it.
     unsafe {
@@ -1141,12 +1168,23 @@ fn open_app_window(entry: &AppEntry, wait: Duration, resolve_time: Duration) -> 
 /// open window. Launchers like calc.exe can hand off to another process.
 fn launch(entry: &AppEntry, wait: Duration) -> Result<(isize, u32), String> {
     let before: HashSet<isize> = app_windows().into_iter().map(|(h, _)| h).collect();
+    let mut images: HashMap<u32, Option<String>> = HashMap::new();
+    let mut find = |started: Option<u32>| {
+        find_launch_window(entry, &before, started, app_windows(), |p| {
+            images
+                .entry(p)
+                .or_insert_with(|| probe::image_path(p))
+                .as_deref()
+                .is_some_and(|image| rules::runs_as(entry, image))
+        })
+    };
     let pid = match &entry.launch {
-        Launch::AppsFolder(id) if id.contains('!') => match activate_store(id) {
-            Ok(pid) => Some(pid),
+        Launch::AppsFolder(id) if id.contains('!') => match window_or_answer(&activate_aside(id), || find(None)) {
+            Waited::Window(w) => return Ok(w),
+            Waited::Answer(Ok(pid)) => Some(pid),
             // A well-known Store app Windows cannot activate (Windows 10,
             // LTSC): its System32 program, by full path.
-            Err(e) => match rules::store_fallback(id, &super::system_dirs()) {
+            Waited::Answer(Err(e)) => match rules::store_fallback(id, &super::system_dirs()) {
                 Some(file) if Path::new(&file).is_file() => shell_execute(&file, None, false)?,
                 _ => return Err(e),
             },
@@ -1159,24 +1197,61 @@ fn launch(entry: &AppEntry, wait: Duration) -> Result<(isize, u32), String> {
         let _ = unsafe { AllowSetForegroundWindow(pid) };
     }
     let deadline = Instant::now() + wait;
-    let mut images: HashMap<u32, Option<String>> = HashMap::new();
     loop {
-        let found = find_launch_window(entry, &before, pid, app_windows(), |p| {
-            images
-                .entry(p)
-                .or_insert_with(|| probe::image_path(p))
-                .as_deref()
-                .is_some_and(|image| rules::runs_as(entry, image))
-        });
-        if let Some(w) = found {
+        if let Some(w) = find(pid) {
             return Ok(w);
         }
         if Instant::now() >= deadline {
             // Started, but no window yet: nothing to bring forward.
             return Ok((0, pid.unwrap_or(0)));
         }
-        std::thread::sleep(Duration::from_millis(25));
+        std::thread::sleep(WINDOW_POLL);
     }
+}
+
+const WINDOW_POLL: Duration = Duration::from_millis(25);
+
+/// What came first of a Store app's start.
+#[derive(Debug, PartialEq, Eq)]
+enum Waited {
+    Window((isize, u32)),
+    Answer(Started),
+}
+
+/// The app's window is found once the app is inside its frame ([`winlist::owner`]). That is also when it takes keys:
+/// what is typed into the empty frame before is lost (measured with the calculator).
+fn window_or_answer(start: &mpsc::Receiver<Started>, mut find: impl FnMut() -> Option<(isize, u32)>) -> Waited {
+    loop {
+        match start.recv_timeout(WINDOW_POLL) {
+            Ok(answer) => return Waited::Answer(answer),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Waited::Answer(Err("open_failed: Windows did not start the app".into()));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(w) = find() {
+                    return Waited::Window(w);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_store_app_is_open_once_its_window_is_there() {
+    let (send, start) = mpsc::channel();
+    let mut looks = 0;
+    let first = window_or_answer(&start, || {
+        looks += 1;
+        (looks == 3).then_some((7, 42))
+    });
+    assert_eq!(first, Waited::Window((7, 42)), "Windows has not answered yet");
+    // Without a window it is Windows' answer that counts, whatever it says.
+    for answer in [Ok(42), Err("open_failed: not installed".to_string())] {
+        send.send(answer.clone()).unwrap();
+        assert_eq!(window_or_answer(&start, || None), Waited::Answer(answer));
+    }
+    drop(send);
+    assert!(matches!(window_or_answer(&start, || None), Waited::Answer(Err(_))));
 }
 
 fn find_launch_window(

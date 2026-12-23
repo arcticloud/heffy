@@ -588,6 +588,69 @@ def test_a_button_named_in_full_is_pressed_at_the_pause(monkeypatch, said, names
     talk_test(monkeypatch, scenario, front="chrome.exe")
 
 
+@pytest.mark.parametrize(
+    ("finally_", "does"),
+    [
+        ("Press the Save Draft button.", ["Save draft"]),
+        ('press the "save draft" button', ["Save draft"]),
+        ("press the save graft button", ["Save draft"]),  # misheard at the second hearing
+        ("press the save graft button, scroll down", ["Save draft", "scroll"]),
+    ],
+)
+def test_a_button_pressed_at_the_pause_is_not_pressed_again_when_the_words_change(monkeypatch, finally_, does):
+    async def scenario(rig):
+        window(rig, monkeypatch, "Cancel", "Save draft")
+        await rig.name()
+        await rig.quiet(0.5)
+        monkeypatch.setattr(talk_mod, "PARTIAL_EVERY_S", 0.1)
+        monkeypatch.setattr(talk_mod, "PARTIAL_MIN_NEW_S", 0.1)
+        await rig.say("press the Save draft button")
+        go = asyncio.Event()
+
+        async def again(pcm, rate):
+            await go.wait()
+            return finally_
+
+        rig.voice.transcribe = again
+        await rig.quiet(0.2)
+        await rig.until(lambda: rig.ran)
+        assert [t for _, t, _ in rig.ran] == ["Save draft"]
+        go.set()
+        await rig.say("so")  # sound after the pause: the words are heard once more
+        await rig.quiet(3)
+        await rig.settle()
+        assert [t or k for k, t, _ in rig.ran] == does
+        assert not any(b.runs for b in rig.brains), "nothing is left for the model"
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+@pytest.mark.parametrize(
+    ("said", "does", "task"),
+    [
+        ("scroll down, then press the Save draft button", ["scroll", "Save draft"], None),
+        ("прокрути вниз и нажми Отмена", ["scroll", "Отмена"], None),
+        ("scroll down, press Save and close", ["scroll"], "press Save and close"),  # maybe the name of one button
+        ("scroll down, press Save, thanks", ["scroll"], "press Save, thanks"),
+        ("press Save draft, then scroll down", [], "press Save draft, then scroll down"),
+        # The old page has such a button too. The first command ran while the person still spoke.
+        ("go back, then press Save draft", ["alt+left"], "go back, then press Save draft"),
+        ("new tab, open the first video", ["control+t"], "new tab, open the first video"),
+    ],
+)
+def test_a_button_after_a_scroll_needs_no_model_and_a_button_after_another_page_does(monkeypatch, said, does, task):
+    async def scenario(rig):
+        window(rig, monkeypatch, "Save", "Save draft", "Отмена")
+        await rig.name()
+        await rig.say(said)
+        await rig.quiet(3)
+        await rig.until(lambda: len(rig.ran) == len(does) and (not task or any(b.runs for b in rig.brains)))
+        assert [t or k for k, t, _ in rig.ran] == does
+        assert [b.runs for b in rig.brains if b.runs] == ([[task]] if task else [])
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
 @pytest.mark.parametrize("names", [("Save", "Save draft"), ("Save draft",), ("Save", "Cancel", "Save"), ()])
 def test_a_button_waits_for_the_end_while_its_name_may_go_on_or_is_not_there_once(monkeypatch, names):
     async def scenario(rig):
@@ -1020,6 +1083,37 @@ def test_a_key_command_after_an_open_waits_for_the_app_in_front(monkeypatch):
         await rig.front("chrome.exe")
         await rig.until(lambda: len(rig.ran) == 2)
         assert rig.ran[1] == ("press", "control+t", "wake") and rig.brains == []
+
+    talk_test(monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("kind, runs", [("app", True), ("url", False), ("folder", False)])
+def test_a_scroll_after_an_app_that_was_in_front_already_needs_one_report(monkeypatch, kind, runs):
+    """The client answers an open of an app once its window is in front; a page or a folder shows up later."""
+
+    async def scenario(rig):
+        await rig.name()
+        await rig.say("открой Блокнот, прокрути вниз")
+        await rig.quiet(1)
+        await rig.until(lambda: rig.opened)
+        rig.s.note_app_open({"via": "shell", "open": kind})
+        await rig.settle()
+        assert len(rig.ran) == 1, "what was in front before the answer says nothing"
+        await rig.front("notepad.exe")
+        await rig.settle()
+        assert [k for k, *_ in rig.ran[1:]] == (["scroll"] if runs else [])
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_the_volume_does_not_wait_for_the_app_that_opens(monkeypatch):
+    async def scenario(rig):
+        await rig.name()
+        await rig.say("открой Chrome, громкость 30")
+        await rig.quiet(1)
+        await rig.until(lambda: len(rig.ran) == 2)
+        assert [k for k, *_ in rig.ran] == ["open", "volume"]
+        assert rig.s.state["frontmost_app"] == "notepad.exe", "nobody said that the browser is in front"
 
     talk_test(monkeypatch, scenario)
 

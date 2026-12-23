@@ -197,6 +197,13 @@ class ElementStore:
         self._replaced = asyncio.Event()  # Live lookups wait for new contents only
         self.received = 0
 
+    @classmethod
+    def of(cls, table: ElementTable) -> ElementStore:
+        """One table read a moment ago. No client adds to this store, so nobody waits here for a newer one."""
+        store = cls()
+        store.latest = table  # received stays 0: see wait_for()
+        return store
+
     def put(self, table: ElementTable) -> None:
         self.latest = table
         self.received += 1
