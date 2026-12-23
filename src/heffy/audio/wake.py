@@ -85,9 +85,9 @@ GATE_RESET_S = 3.0  # closed this long: the next opening starts fresh streams
 DECODE_S = 0.1  # feed the models in 100 ms pieces
 # The probe streams listen for more than the name: with a higher boost, and also for a name whose breathy first letter is
 # swallowed ("Effi", the way French, Italian, Spanish and Portuguese speakers say "Heffy"). That is too much to wake up
-# for ("эфир" is close, too), so they only propose a sound for a second look. Measured on 510 clips of 45 voices in 20
-# languages: the detector alone heard 366, a second look 90 of every 103 names it had missed. In 54 minutes of Russian,
-# English and French speech the probes stopped 10 times, and each time the second look said no.
+# for ("эфир" is close, too), so they only propose a sound for a second look. Measured on 561 clips of 44 synthetic voices
+# in 16 languages: the detector alone heard 376 names, with a second look it is 511. In 54 minutes of Russian, English and
+# French speech the probes stopped 13 times, and each time the second look said no.
 NEAR_TUNING = {"en": (0.02, 2.0), "ru": (0.03, 2.0)}
 NEAR_BACK_S = 1.0  # a second look starts this long before the match: the whole name is in it
 NEAR_LOOKS_S = (0.25, 0.8)  # and ends this long after it; the later one hears more of what follows
@@ -1172,6 +1172,9 @@ def strip_name(text: str, word: str) -> str:
 _F_NAME = re.compile("х?[иыйеэё]*ф[иыйеэё]*|[шщчсжгкф][иыйеэё]+ф[ий]+")
 _NOT_THE_NAME = frozenset(("if", "efe"))  # "If he ...", and a Turkish first name
 _CALLS = frozenset(("hey", "hi", "ok", "okay", "эй", "ну", "окей"))
+# "Hey, open Pinterest": the detector heard an f near the name, and there is none in the words, so it was the name's.
+# In "Hey, Phil" and "Hey, have you seen it" the next word has it.
+_F_WORD = re.compile("..?.?(?:f|ph|v|ф)|f|ph|v|ф")
 
 
 def says_name(text: str, word: str, over: bool = False) -> bool:
@@ -1213,9 +1216,11 @@ def _name_end(parts: list[str], word: str, over: bool = False) -> int | None:
                 break
         if parts[i][-1] in ",.!?:;":
             break
+    if end is None and len(parts) > 1 and parts[0][-1] in ",.!?:;" and name_piece(bare[0], word):
+        end = None if _F_WORD.match(bare[1]) else 1
     if end is None and over and len(parts) == 1:
         sound = _sounds(bare[0]).removeprefix("х").translate(_LIP_SOUNDS)
-        end = 1 if sound in {w.translate(_LIP_SOUNDS) for w in names} else None
+        end = 1 if name_piece(bare[0], word) or sound in {w.translate(_LIP_SOUNDS) for w in names} else None
     return end
 
 

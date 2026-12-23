@@ -323,7 +323,8 @@ def test_the_looser_streams_listen_for_a_name_without_its_breathy_first_letter(m
 @pytest.mark.parametrize(
     "said",
     ["Heffy, open Pinterest.", "Hefey, scroll", "Хэфи, открой", "Effie. Open", "Et FI, OpenPinterest.", "E f open", "F.", "Hey Fi",
-     "Чефи, сделай громче", "Сеффи. Открой", "and Heffy, stop"],
+     "Чефи, сделай громче", "Сеффи. Открой", "and Heffy, stop",
+     "Hey, открой вкладку", "Hey, mach lauter.", "He, открой"],
 )  # fmt: skip
 def test_the_spellings_a_speech_model_gives_the_name(said):
     assert wake.says_name(said, "Heffy")
@@ -331,7 +332,7 @@ def test_the_spellings_a_speech_model_gives_the_name(said):
 
 @pytest.mark.parametrize(
     "said",
-    ["If he calls, tell me", "If you", "Hey Phil, look", "Hey.", "Jeffy, come here", "Jefe, ven", "Chefe, cheguei", "Happy birthday",
+    ["If he calls, tell me", "If you", "Hey Phil, look", "Hey, Phil, look", "Hey Felix, come here", "Hey, have you seen it?", "He feels tired.", "Hey there", "Hey.", "Jeffy, come here", "Jefe, ven", "Chefe, cheguei", "Happy birthday",
      "a hefty price", "F5", "Efe, buraya gel", "Et fille", "coffee", "Sophie", "Эфир идёт", "Ефим, привет", "Её фильм", "Шеф, готово", "Кофе", ""],
 )  # fmt: skip
 def test_the_words_that_only_come_close_to_it(said):
@@ -341,6 +342,8 @@ def test_the_words_that_only_come_close_to_it(said):
 def test_a_real_word_for_the_name_counts_only_alone_and_after_a_pause():
     assert not wake.says_name("Heavy.", "Heffy") and wake.says_name("Heavy.", "Heffy", over=True)
     assert not wake.says_name("Heavy rain", "Heffy", over=True)
+    assert not wake.says_name("Hey.", "Heffy") and wake.says_name("Hey.", "Heffy", over=True)
+    assert not wake.says_name("Hello.", "Heffy", over=True)
 
 
 def test_another_name_gets_no_loose_spelling():
@@ -357,6 +360,7 @@ def test_another_name_gets_no_loose_spelling():
         ("F. I want a new tab", "I want a new tab"),
         ("Effie I want a new tab", "I want a new tab"),
         ("now Heffy, stop", "stop"),
+        ("Hey, open Pinterest.", "open Pinterest."),
         ("F.", ""),
         ("open Pinterest", "open Pinterest"),
         ("open the page of my friend Effie", "open the page of my friend Effie"),

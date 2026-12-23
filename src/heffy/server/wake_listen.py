@@ -1200,7 +1200,7 @@ class WakeListening:
 
     def _wake_second_look(self, det, hit):
         """`hit`, or a detection from a sound that only came close to the name: the speech model that runs here listens
-        to that second and a half once more. Every eighth "Heffy" of the recorded voices was such a near miss.
+        to that second and a half once more. Every fourth "Heffy" of 44 recorded voices was such a near miss.
         Nothing is sent, kept or written down. Without a loaded model of our own, everything stays as it was."""
         if getattr(det, "near_miss", None) is None:
             return hit
