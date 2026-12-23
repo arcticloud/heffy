@@ -19,6 +19,9 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 
 - You can put the name in front of any command, also when you type it: "Heffy, copy", "Heffy, press Subscribe".
 - The first step comes sooner, because Heffy gets its picture of the screen ready while you are still speaking.
+- On a busy computer Heffy reacts to your voice up to three times sooner. Its work now goes before a video render or a build.
+- Shortcuts such as "new tab", "scroll down" or "volume 30" start at the first pause in your speech and no longer wait for a picture of the screen.
+- Say "again" or "a little more" after a scroll and the page moves further at once, without the model. The same goes for "scroll down to the end".
 - The security promises now fit on one page, with the details on another.
 
 ### Fixed
@@ -28,6 +31,11 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 - Heffy no longer slows down when WhatsApp or a similar app is open. Checking such a window for password fields took several seconds, so Heffy waited more than a second before every step and the model saw an almost black screen.
 - Buttons in WhatsApp and other apps built around a web page can now be pressed by name. Reading them used to take about 20 seconds, and all that time Heffy neither heard you nor saw the screen. Now no window can hold it up for longer than a second or two.
 - Now and then Heffy could not start its session and only said "uia: cache request". That no longer happens.
+- After you switched windows yourself, a command such as "new tab" could take the slow way through the model. In a conversation Heffy now always knows which app is in front.
+- A command is understood even when the microphone caught only a piece of the name before it.
+- Sites open even when the speech model writes their names by ear: "Pin Arrest" is Pinterest and "you tube" is YouTube.
+- When only the Demo model is connected, the panel now says so from the start. The Demo model shows what it would do and never acts.
+- A scripted test of a developer build could change the settings of the installed app. Test runs now keep everything in a folder of their own.
 - Heffy now asks before it presses an order button in more languages, for example "Passer la commande", "Tramitar pedido" or "Bestellung aufgeben".
 
 ## [0.2.7] - 2026-12-22
