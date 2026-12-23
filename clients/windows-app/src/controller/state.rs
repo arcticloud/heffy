@@ -199,7 +199,7 @@ pub const CAP_DRAW_VISIBLE: &str = "draw.visible";
 const RECENT: usize = crate::history::CAP;
 /// B2: while a voice question listens in silence, report coverage often
 /// enough that the answer audio ending after the last report is confirmed.
-const VOICE_REPORT_EVERY: Duration = Duration::from_millis(200);
+pub(super) const VOICE_REPORT_EVERY: Duration = Duration::from_millis(200);
 /// B2: never keep one cumulative silent verdict longer than the meter history
 /// is comfortable certifying; a fresh 500 ms window starts after this.
 const VOICE_COVER_MAX: Duration = Duration::from_secs(20);
