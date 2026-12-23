@@ -24,7 +24,7 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 ### Fixed
 
 - Opening an app or a site no longer fails when you start with a small word or say it another way: "now open Notepad", "open VS Code", "create a new Google doc". The panel used to refuse these.
-- "Open Chrome" and the like now work in every language Heffy knows. Before, only the English and Russian ones did.
+- Requests like "open Chrome" now work in every language Heffy knows. Before, only the English and Russian ones did.
 - Heffy no longer slows down when WhatsApp or a similar app is open. Checking such a window for password fields took several seconds, so Heffy waited more than a second before every step and the model saw an almost black screen.
 - Buttons in WhatsApp and other apps built around a web page can now be pressed by name. Reading them used to take about 20 seconds, and all that time Heffy neither heard you nor saw the screen. Now no window can hold it up for longer than a second or two.
 - Now and then Heffy could not start its session and only said "uia: cache request". That no longer happens.
@@ -180,7 +180,8 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 - It now includes an MCP server for other agents, a local WebSocket brain server for native clients, timing logs and replay, and a dry run that injects nothing until you pass --live.
 - Heffy now asks before sending, deleting or paying, stops when you press Esc twice, pauses when you touch the keyboard or mouse and hides any app you name from capture.
 
-[Unreleased]: https://github.com/arcticloud/heffy/compare/v0.2.7...HEAD
+[Unreleased]: https://github.com/arcticloud/heffy/compare/v0.2.8...HEAD
+[0.2.8]: https://github.com/arcticloud/heffy/releases/tag/v0.2.8
 [0.2.7]: https://github.com/arcticloud/heffy/releases/tag/v0.2.7
 [0.2.6]: https://github.com/arcticloud/heffy/releases/tag/v0.2.6
 [0.2.5]: https://github.com/arcticloud/heffy/releases/tag/v0.2.5
