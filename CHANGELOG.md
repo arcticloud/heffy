@@ -4,6 +4,8 @@ All notable changes to Heffy are listed here. The format follows [Keep a Changel
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-23
+
 ### Added
 
 - Heffy's panel, settings and first steps now speak Russian. Pick the language in Settings, or let Heffy follow Windows.
