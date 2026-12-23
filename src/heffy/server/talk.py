@@ -99,7 +99,7 @@ JOIN_S = 4.0  # an utterance this soon after the last one may continue its sente
 JOIN_WORDS = 4  # a longer one is understood on its own
 SQUEEZED_PAUSE_S = 0.2  # pauses inside two utterances heard again as one sentence
 OPEN_SETTLE_S = 4.0  # the most a command waits for the app opened before it to come to the front
-SETTLE_POLL_S = 0.05
+SETTLE_POLL_S = 0.02
 CLIENT_READY_S = 0.35  # the client's word that it may act again; without it a shortcut waits for a picture
 
 _now = time.monotonic  # the conversation's clock (tests replace it)
@@ -326,6 +326,7 @@ class Talking:
         self._talk_stop_by: Utterance | None = None  # the utterance whose words are stopping the task now
         self._talk_opened: tuple | None = None  # (front app before, state reports before, when) of the last open
         self.state_reports = 0  # client.state messages so far
+        self.app_open: int | None = None  # state_reports when the client said that the app it opened is in front
         self.shortcut_ready = False  # the request being started is a shortcut that needs no picture (_client_ready)
 
     def talk_client(self) -> bool:
@@ -1316,15 +1317,24 @@ class Talking:
                 return False
         return True
 
+    def note_app_open(self, observed) -> None:
+        """The client answers an open of an app once its window is in front; a page or a folder comes later."""
+        opened = isinstance(observed, dict) and observed.get("open") == "app"
+        self.app_open = self.state_reports if opened else None
+
     async def _work_front(self, item: Work) -> None:
         """A command right after an open is for what opens: wait until the client reports it in front."""
         opened = self._talk_opened
-        if opened is None:
+        if opened is None or (item.intent is not None and instant_grammar.anywhere(item.intent)):
             return
         front, reports, at, _ = opened
         while _now() - at < OPEN_SETTLE_S:
             now = self.front_app()
-            settled = (isinstance(now, str) and now != front) or self.state_reports >= reports + 2
+            settled = (
+                (isinstance(now, str) and now != front)
+                or (self.app_open is not None and self.state_reports > self.app_open)
+                or self.state_reports >= reports + 2
+            )
             if settled and (item.intent is None or self._front_takes(item, now)):
                 break
             await asyncio.sleep(SETTLE_POLL_S)

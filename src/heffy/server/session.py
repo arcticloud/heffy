@@ -1223,6 +1223,7 @@ class Session(Talking, EarlyActing, OwnWords, WakeListening):
                     # session sent: skip it, keep the others (public #1226).
                     current = getattr(self, "cmd_id", None)
                     if current is not None and isinstance(r, dict) and r.get("cmd_id") == current:
+                        self.note_app_open(r.get("observed"))
                         self.resolve(current, r)
             case "confirm.reply":
                 if d["confirm_id"] != getattr(self, "cmd_id", None):

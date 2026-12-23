@@ -1024,6 +1024,37 @@ def test_a_key_command_after_an_open_waits_for_the_app_in_front(monkeypatch):
     talk_test(monkeypatch, scenario)
 
 
+@pytest.mark.parametrize("kind, runs", [("app", True), ("url", False), ("folder", False)])
+def test_a_scroll_after_an_app_that_was_in_front_already_needs_one_report(monkeypatch, kind, runs):
+    """The client answers an open of an app once its window is in front; a page or a folder shows up later."""
+
+    async def scenario(rig):
+        await rig.name()
+        await rig.say("открой Блокнот, прокрути вниз")
+        await rig.quiet(1)
+        await rig.until(lambda: rig.opened)
+        rig.s.note_app_open({"via": "shell", "open": kind})
+        await rig.settle()
+        assert len(rig.ran) == 1, "what was in front before the answer says nothing"
+        await rig.front("notepad.exe")
+        await rig.settle()
+        assert [k for k, *_ in rig.ran[1:]] == (["scroll"] if runs else [])
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_the_volume_does_not_wait_for_the_app_that_opens(monkeypatch):
+    async def scenario(rig):
+        await rig.name()
+        await rig.say("открой Chrome, громкость 30")
+        await rig.quiet(1)
+        await rig.until(lambda: len(rig.ran) == 2)
+        assert [k for k, *_ in rig.ran] == ["open", "volume"]
+        assert rig.s.state["frontmost_app"] == "notepad.exe", "nobody said that the browser is in front"
+
+    talk_test(monkeypatch, scenario)
+
+
 # ------------------------------------------------------------------ stop
 def test_a_spoken_stop_ends_the_task_and_the_queue_but_not_the_conversation(monkeypatch):
     async def scenario(rig):

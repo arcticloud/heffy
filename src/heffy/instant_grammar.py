@@ -122,6 +122,11 @@ def easy(intent: instant.Intent, platform: str | None) -> bool:
     return tuple(sorted(intent.keys)) in _easy_keys(os)
 
 
+def anywhere(intent: instant.Intent) -> bool:
+    """Volume, brightness and the lock do the same whatever program is in front."""
+    return intent.kind in ("volume", "system") or intent.rule in ("volume_up", "volume_down", "mute")
+
+
 def addresses_recipient(text: str) -> bool:
     folded, _ = instant_lang.fold(text, how="ru")
     return bool(_RECIPIENT.match(folded) or _NAMED_RECIPIENT.match(text))
