@@ -82,8 +82,8 @@ def test_every_template_expands_to_one_shortcut(monkeypatch):
                         assert not instant_grammar.wake_allowed(row["id"], other_app, page=page)
                     if "system" in row or "macos" not in row.get("keys", {"macos": None}):
                         assert instant_grammar.match(phrase, "macos", app) is None
-        # Both languages now have more ways to ask for the bottom of a page.
-        assert total <= (75 if row["id"] == "bottom" else 60), row["id"]
+        # Both languages have more ways to ask for the top and the bottom of a page.
+        assert total <= {"top": 85, "bottom": 95}.get(row["id"], 60), row["id"]
     assert len(seen) > 500
 
 

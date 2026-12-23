@@ -1024,8 +1024,12 @@ impl<T: Transport> Client<T> {
                 capabilities.push(c.clone());
             }
         }
-        if capabilities.iter().any(|c| c == CAP_WAKE) && !capabilities.iter().any(|c| c == CAP_WAKE_TALK) {
-            capabilities.push(CAP_WAKE_TALK.to_string());
+        if capabilities.iter().any(|c| c == CAP_WAKE) {
+            for c in [CAP_WAKE_TALK, CAP_WAKE_TALK_STATE] {
+                if !capabilities.iter().any(|have| have == c) {
+                    capabilities.push(c.to_string());
+                }
+            }
         }
         // The launcher's token: core computes both HMACs itself (the owner
         // module), the caller only passes the token through. An OwnerAuth the
@@ -1737,6 +1741,11 @@ impl<T: Transport> Client<T> {
     /// its end was not yet: someone is speaking to Heffy.
     pub(crate) fn hearing(&self) -> bool {
         self.wake_heard
+    }
+
+    /// The person speaks to Heffy or may go on without the name.
+    pub(crate) fn talking(&self) -> bool {
+        self.wake_heard || self.talk_open
     }
 
     /// Let the backend get ready for a frame while the person still speaks

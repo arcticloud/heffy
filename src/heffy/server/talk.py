@@ -98,6 +98,7 @@ JOIN_WORDS = 4  # a longer one is understood on its own
 SQUEEZED_PAUSE_S = 0.2  # pauses inside two utterances heard again as one sentence
 OPEN_SETTLE_S = 4.0  # the most a command waits for the app opened before it to come to the front
 SETTLE_POLL_S = 0.05
+CLIENT_READY_S = 0.35  # the client's word that it may act again; without it a shortcut waits for a picture
 
 _now = time.monotonic  # the conversation's clock (tests replace it)
 
@@ -180,6 +181,8 @@ def intent_key(intent) -> tuple:
     """What an instant command does, however it was spelled."""
     if intent.kind == "open":
         return ("open", _launch_key(intent.text))
+    if intent.kind == "repeat":
+        return ("repeat", intent.scale)  # it may have run since: how far it goes says nothing
     return (intent.kind, intent.text, intent.keys, intent.dx, intent.dy, intent.count, intent.pages)
 
 
@@ -312,6 +315,7 @@ class Talking:
         self._talk_stop_by: Utterance | None = None  # the utterance whose words are stopping the task now
         self._talk_opened: tuple | None = None  # (front app before, state reports before, when) of the last open
         self.state_reports = 0  # client.state messages so far
+        self.shortcut_ready = False  # the request being started is a shortcut that needs no picture (_client_ready)
 
     def talk_client(self) -> bool:
         return "wake.talk" in self.capabilities
@@ -586,10 +590,11 @@ class Talking:
         ready: list[Command] = []
         for i, command in enumerate(now.commands):
             agreed = i < len(earlier.commands) and earlier.commands[i].key == command.key  # at the same place
-            if not agreed and not (paused and self._talk_known_open(command)):
+            easy = paused and instant_grammar.easy(command.intent, self.platform)
+            if not agreed and not easy and not (paused and self._talk_known_open(command)):
                 break
             last = i == len(now.commands) - 1 and not now.rest
-            if last and not self._talk_last_open(u, command, fed, paused):
+            if last and not easy and not self._talk_last_open(u, command, fed, paused):
                 break
             ready.append(command)
         if not any(f is not u and self._talk_owes(f) for f in talk.finals):
@@ -613,8 +618,9 @@ class Talking:
         return instant.is_browser(t) or " ".join(t.casefold().split()) in instant._KNOWN_APPS
 
     def _talk_last_open(self, u: Utterance, command: Command, fed: int, paused: bool) -> bool:
-        """The newest words may start already: only an open of one clear thing, and only once its name stopped
-        growing. Anything else that may still go on waits for the next words or the final."""
+        """The newest words may start already: an open of one clear thing, and only once its name stopped growing (or,
+        at a pause, a shortcut that loses nothing: `easy`). Anything else that may still go on waits for the next
+        words or the final."""
         if command.intent.kind != "open" or searching(command.intent.text):
             return False  # words to search for go on until the sentence is over
         first = u.last_open if u.last_open is not None and u.last_open[0] == command.key else (command.key, fed)
@@ -1146,6 +1152,14 @@ class Talking:
             return  # listening was turned off meanwhile
         self.idle()
         await self._talk_announce(talk)
+        ready = (
+            item.kind != "answer"
+            and item.intent is not None
+            and instant_grammar.easy(item.intent, self.platform)
+            and await self._client_ready()
+        )
+        if self.talk is not talk or self.guard_tripped():
+            return
         origin, more = "wake", {}
         if item.kind == "answer":
             # The question's own context, claimed by start() like a recorded answer.
@@ -1162,8 +1176,12 @@ class Talking:
             front = self.front_app()
             self._talk_opened = (front, self.state_reports, _now(), self._opens_browser(item.intent))
         before = self.current
-        # Judged now, not when it was heard: the words decide whether it is asked first.
-        await self.wake_heard_request(item.text, origin=origin, ask=_dangerous_anywhere(item.text), **more)
+        self.shortcut_ready = ready
+        try:
+            # Judged now, not when it was heard: the words decide whether it is asked first.
+            await self.wake_heard_request(item.text, origin=origin, ask=_dangerous_anywhere(item.text), **more)
+        finally:
+            self.shortcut_ready = False
         if item.intent is None and self.current is not None and self.current != before:
             talk.planned = (self.current, item)
 
@@ -1180,6 +1198,19 @@ class Talking:
         await self.emit("wake.detected", word=talk.word, at=self.clock.now(), follow=True)
         self.wake_heard_t = self.clock.now()
         await self.emit("wake.ended", heard=True)
+
+    async def _client_ready(self) -> bool:
+        """The client took the request, so a stop before it is over, and its state has followed the app in front all
+        through the conversation (capability wake.talk.state): a shortcut needs no picture of the screen then."""
+        if "wake.talk.state" not in self.capabilities:
+            return False
+        if self.wake_sound is None:
+            try:
+                async with asyncio.timeout(CLIENT_READY_S):
+                    await self._wake_sound_seen.wait()
+            except TimeoutError:
+                return False
+        return True
 
     async def _work_front(self, item: Work) -> None:
         """A command right after an open is for what opens: wait until the client reports it in front."""

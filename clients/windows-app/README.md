@@ -128,8 +128,9 @@ build refuses these, so nothing on a person's PC can start them):
   actions, keys from the environment, audio to feed, waits). Every view,
   overlay command and session event is one JSON line on stdout and in
   `--out`. It exits 0 when every step passed. The step format is at the top
-  of `src/controller/headless.rs`. It drives the profile's settings and
-  Credential Manager, so it is in debug builds only. `scripts\wake-e2e.ps1`
+  of `src/controller/headless.rs`. Settings, History, logs and keys are its
+  own, in memory and in a new folder under `%TEMP%`, as in `--self-test`: it
+  never touches the person's. It is in debug builds only. `scripts\wake-e2e.ps1`
   runs the wake word this way from a debug build, offline: Windows says
   "Heffy, scroll down." into a WAV, the app feeds it through the microphone
   path, and it passes when the brain heard the name and the request became a

@@ -3,13 +3,16 @@
 //! [--no-brain] [--fake] [--timeout SECS]` (debug builds only): the
 //! controller with the real brain host and sessions, but no windows.
 //!
+//! Both keep keys and the protected settings in memory and every file in a
+//! fresh folder of their own under `%TEMP%`. They never read or write the
+//! person's settings, History, memory or Credential Manager, so no command
+//! line can change what the app does next time it starts: a scripted test
+//! once left a person's own app on the scripted model.
+//!
 //! The self-test is the one thing a release build runs without windows
 //! (U3-1): fixed steps (the bundled brain with a scripted model, connect,
-//! stay up), the fake screen and input, keys in memory and every file in a
-//! fresh folder of its own under `%TEMP%`. It never reads or writes the
-//! person's settings, History, memory or Credential Manager, so no command
-//! line can change what the app does next time it starts. `check-msi.ps1`
-//! runs it on the installed app.
+//! stay up), the fake screen and input. `check-msi.ps1` runs it on the
+//! installed app.
 //!
 //! The rest of this comment is the debug-only script runner. The microphone is a scripted one
 //! fed from WAV files or tones; speech is silent. Every AppView change,
@@ -311,13 +314,13 @@ impl Runner {
 pub enum Mode {
     /// The fixed self-test in a throwaway folder with in-memory keys.
     SelfTest,
-    /// A script on the person's profile: debug builds only.
+    /// A script, in a throwaway folder with in-memory keys too: debug builds only.
     Script,
 }
 
-/// A release build runs the built-in self-test only (U3-1): a script could
-/// rewrite the sealed safety settings and the saved keys from one command
-/// line. A debug build keeps the script runner for development.
+/// A release build runs the built-in self-test only (U3-1): a script acts on
+/// the screen with no person there. A debug build keeps the script runner for
+/// development.
 pub fn mode(args: &[String], debug: bool) -> Result<Mode, String> {
     if args.iter().any(|a| a == "--self-test") {
         if let Some(a) = args
@@ -335,7 +338,7 @@ pub fn mode(args: &[String], debug: bool) -> Result<Mode, String> {
     }
 }
 
-/// `save_key_from_env` writes into Credential Manager: debug builds only.
+/// `save_key_from_env` gives a script a key of this shell: debug builds only.
 pub fn keys_from_env_allowed(debug: bool) -> bool {
     debug
 }
@@ -352,8 +355,8 @@ pub fn self_test_steps(port: u16) -> Vec<Value> {
     ]
 }
 
-/// Keys that live and die with this process: the self-test never reads or
-/// writes Credential Manager (U3-1).
+/// Keys that live and die with this process: a run without windows never
+/// reads or writes Credential Manager (U3-1).
 #[derive(Default)]
 pub struct MemKeys {
     keys: std::collections::HashMap<String, String>,
@@ -401,19 +404,25 @@ impl KeyPort for MemKeys {
     }
 }
 
-/// A new folder of this process's own under `base` (never one that
-/// exists already), with `Roaming` and `Local` inside.
-pub fn sandbox(base: &std::path::Path) -> Result<Store, String> {
+/// Where a run keeps its keys and files, whatever it runs: in memory and in
+/// a new folder of this process's own under `base` (never one that exists
+/// already), with `Roaming` and `Local` inside.
+pub fn sandbox(mode: &Mode, base: &std::path::Path) -> Result<(Store, PathBuf), String> {
     let tag = crate::owner::new_token()?;
-    let home = base.join(format!("heffy-self-test-{}-{}", std::process::id(), &tag[..16]));
+    let what = match mode {
+        Mode::SelfTest => "self-test",
+        Mode::Script => "script",
+    };
+    let home = base.join(format!("heffy-{what}-{}-{}", std::process::id(), &tag[..16]));
     std::fs::create_dir(&home).map_err(|e| format!("{}: {e}", home.display()))?;
     let local_dir = home.join("Local");
-    Ok(Store {
+    let store = Store {
         keys: Box::new(MemKeys::default()),
         data_dir: home.join("Roaming"),
         brain_log: local_dir.join("logs").join("brain.log"),
         local_dir,
-    })
+    };
+    Ok((store, home))
 }
 
 /// A free port on 127.0.0.1 for the self-test's brain.
@@ -441,36 +450,29 @@ pub fn run(args: &[String]) -> Result<(), String> {
     opts.trace = true;
     let get = |k: &str| extra.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
     let overall = Duration::from_secs(get("--timeout").and_then(|t| t.parse().ok()).unwrap_or(600));
-    let (store, steps, script_name, home) = match mode {
+    let (steps, script_name) = match mode {
         Mode::SelfTest => {
             opts.fake = true;
-            let store = sandbox(&std::env::temp_dir())?;
-            let home = store.data_dir.parent().map(PathBuf::from).unwrap_or_default();
-            (
-                store,
-                self_test_steps(free_port()?),
-                "self-test".to_string(),
-                Some(home),
-            )
+            (self_test_steps(free_port()?), "self-test".to_string())
         }
         Mode::Script => {
             let script_path = get("--script").ok_or("--headless-test needs --script FILE")?;
             let steps: Vec<Value> =
                 serde_json::from_slice(&std::fs::read(&script_path).map_err(|e| format!("{script_path}: {e}"))?)
                     .map_err(|e| format!("{script_path}: {e}"))?;
-            (Store::profile(), steps, script_path, None)
+            (steps, script_path)
         }
     };
-    let out_path = get("--out").map(PathBuf::from).unwrap_or_else(|| match &home {
-        Some(h) => h.join("self-test.jsonl"),
-        None => std::env::temp_dir().join("heffy-headless.jsonl"),
+    let (store, home) = sandbox(&mode, &std::env::temp_dir())?;
+    let out_path = get("--out").map(PathBuf::from).unwrap_or_else(|| match mode {
+        Mode::SelfTest => home.join("self-test.jsonl"),
+        Mode::Script => std::env::temp_dir().join("heffy-headless.jsonl"),
     });
     let (data_dir, local_dir) = (store.data_dir.clone(), store.local_dir.clone());
     applog::init(&local_dir.join("logs").join("app.log"));
-    log(if home.is_some() {
-        "self-test starts"
-    } else {
-        "headless test starts"
+    log(match mode {
+        Mode::SelfTest => "self-test starts",
+        Mode::Script => "headless test starts",
     });
 
     let (atx, arx) = channel();
@@ -608,19 +610,26 @@ mod tests {
         serde_json::from_value::<UiAction>(steps[1]["action"].clone()).unwrap();
     }
 
-    /// U3-1: the self-test's folders are new ones of its own, never the
-    /// profile's, and its keys never reach Credential Manager.
+    /// U3-1: the folders of the self-test and of a script are new ones of
+    /// their own, never the profile's, and their keys and protected settings
+    /// never reach Credential Manager. A script used to run on the profile and
+    /// left the person's app on the scripted model.
     #[test]
-    fn the_self_test_keeps_everything_in_a_new_folder_and_in_memory() {
+    fn a_run_without_windows_keeps_everything_in_a_new_folder_and_in_memory() {
         let base = crate::settings::temp_dir("selftest");
-        let s = sandbox(&base).unwrap();
-        let home = s.data_dir.parent().unwrap().to_path_buf();
-        assert_eq!(home.parent().unwrap(), base);
-        assert!(s.local_dir.starts_with(&home) && s.brain_log.starts_with(&s.local_dir));
-        assert_ne!(s.data_dir, crate::settings::data_dir());
-        assert_ne!(s.local_dir, crate::settings::local_dir());
-        let other = sandbox(&base).unwrap();
-        assert_ne!(other.data_dir, s.data_dir, "every run gets a new folder");
+        for mode in [Mode::SelfTest, Mode::Script] {
+            let (mut s, home) = sandbox(&mode, &base).unwrap();
+            assert_eq!(home.parent().unwrap(), base);
+            assert!(s.data_dir.starts_with(&home) && s.local_dir.starts_with(&home));
+            assert!(s.brain_log.starts_with(&s.local_dir));
+            assert_ne!(s.data_dir, crate::settings::data_dir());
+            assert_ne!(s.local_dir, crate::settings::local_dir());
+            assert_eq!(s.keys.safety_read(), crate::seal::Stored::Missing, "{mode:?}");
+            s.keys.safety_write(&Settings::default()).unwrap();
+            let (other, _) = sandbox(&mode, &base).unwrap();
+            assert_ne!(other.data_dir, s.data_dir, "every run gets a new folder");
+            assert_eq!(other.keys.safety_read(), crate::seal::Stored::Missing, "{mode:?}");
+        }
         let mut keys = MemKeys::default();
         keys.set("OPENROUTER_API_KEY", " sk-mem \n").unwrap();
         assert!(keys.status().iter().any(|k| k.env == "OPENROUTER_API_KEY" && k.set));

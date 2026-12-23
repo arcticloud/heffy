@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote, unquote
+
+from .spelling import distance
 
 _SITES = json.loads(Path(__file__).with_name("sites.json").read_text(encoding="utf-8"))["sites"]
 
@@ -23,6 +26,45 @@ _ENCODED_QUERY = re.compile(r"(?:[A-Za-z0-9_.~-]|%[0-9A-Fa-f]{2})+")
 def site_url(name: str) -> str | None:
     site = _NAMES.get(_name(name))
     return site["url"] if site else None
+
+
+def _letters(words: list[str]) -> str:
+    return "".join(ch for word in words for ch in word if ch.isalnum())
+
+
+_BY_FIRST: dict[str, list[str]] = {}
+for _known in _NAMES:
+    _BY_FIRST.setdefault(_known[0], []).append(_known)
+_MOST_WORDS = 5  # said for one site: "chat g p t"
+
+
+@lru_cache(maxsize=512)
+def heard_name(name: str) -> str | None:
+    """The catalog's name of a site that was written by ear: cut into other words ("you tube", "Pin Arrest") or a
+    letter off in a long name ("Google calender"). None when no site or more than one is that near, and for a short
+    name of as many words as the site's: "Revolt" is an app of its own, not "Revolut"."""
+    said = _name(name).split()
+    if not 1 <= len(said) <= _MOST_WORDS:
+        return None
+    best, nearest = 3, {}
+    for known in _BY_FIRST.get(said[0][0], ()):
+        words, heard = known.split(), said
+        whole = len(_letters(words))
+        while words and heard and words[0] == heard[0]:
+            words, heard = words[1:], heard[1:]
+        a, b = _letters(heard), _letters(words)
+        if whole < 4 or not a or not b or a[0] != b[0]:
+            continue
+        if len(heard) > len(words):
+            most = 2 if len(b) >= 9 else 1 if len(b) >= 7 else 0
+        else:
+            most = 1 if whole >= 9 else 0
+        if abs(len(a) - len(b)) > most or (d := distance(a, b)) > min(most, best):
+            continue
+        if d < best:
+            best, nearest = d, {}
+        nearest.setdefault(_NAMES[known]["url"], known)
+    return next(iter(nearest.values())) if len(nearest) == 1 else None
 
 
 _NEW = re.compile(r"(?:an?\s+)?new\b|нов", re.I)

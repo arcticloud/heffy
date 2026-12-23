@@ -866,6 +866,13 @@ def test_the_real_detector_ignores_other_speech(text, voice):
         ("Хэви, открой Edge", "открой Edge"),
         ("Happy, open Edge", "open Edge"),
         ("Effie open Edge", "open Edge"),
+        ("Шифи, открой Edge", "открой Edge"),
+        ("Чехи, открой Edge", "открой Edge"),
+        ("Хехи. Открой Edge", "Открой Edge"),
+        ("Jeffy, open Edge", "open Edge"),
+        ("Хэ, прокрути вниз", "прокрути вниз"),  # the recording began inside the name
+        ("Hef. Scroll down", "Scroll down"),
+        ("Хэ.", ""),
     ],
 )
 def test_a_misheard_name_is_still_the_name(said, left):
@@ -875,7 +882,22 @@ def test_a_misheard_name_is_still_the_name(said, left):
 
 
 @pytest.mark.parametrize(
-    "said", ["Heavy metal songs", "Happy new year card", "Если, открой Edge", "Или, открой", "кофе купи", "UFO videos"]
+    "said",
+    [
+        "Heavy metal songs",
+        "Happy new year card",
+        "Если, открой Edge",
+        "Или, открой",
+        "кофе купи",
+        "UFO videos",
+        "He said so",
+        "Чехи играют в хоккей",
+        "Эй, открой Edge",
+        "Да, открой Edge",
+        "Нет, открой Edge",
+        "Софи, открой Edge",
+        "Шеф, открой Edge",
+    ],
 )
 def test_ordinary_first_words_are_not_the_name(said):
     from heffy.audio.wake import strip_name

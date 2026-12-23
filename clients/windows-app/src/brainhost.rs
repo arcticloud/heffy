@@ -49,6 +49,7 @@ pub const START_WAIT: Duration = Duration::from_secs(60);
 /// `brain.log` is moved to `brain.1.log` past this size.
 pub const LOG_ROTATE_BYTES: u64 = 5 * 1024 * 1024;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
 const KEEP_LINES: usize = 200;
 const KEEP_NOTES: usize = 50;
 /// Spoken-to-text on this computer when the user picked local voice but no model.
@@ -585,7 +586,9 @@ impl BrainHost {
                 Err(why) => return failed(why),
             }
         };
-        let (mut child, job) = match spawn_contained(&mut cmd, CREATE_NO_WINDOW) {
+        // The brain hears the person: its turn on a busy processor comes as early as the app's
+        // (`platform::raise_priority`), and Windows does not hand that class down by itself.
+        let (mut child, job) = match spawn_contained(&mut cmd, CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS) {
             Ok(c) => c,
             Err(e) => {
                 lock(&log).line(&format!("--- could not start: {e}"));
@@ -2894,6 +2897,18 @@ sys.stdin.buffer.read()
         );
         assert!(reports >= 1);
         assert!(host.owner().is_some());
+        // Its turn on a busy processor comes before background work.
+        #[cfg(windows)]
+        {
+            use windows::Win32::Foundation::CloseHandle;
+            use windows::Win32::System::Threading::{GetPriorityClass, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+            // SAFETY: a handle of a running child, closed right after the read.
+            unsafe {
+                let brain = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, host.pid().unwrap()).unwrap();
+                assert_eq!(GetPriorityClass(brain), ABOVE_NORMAL_PRIORITY_CLASS);
+                CloseHandle(brain).unwrap();
+            }
+        }
         // The listener is ready before it reads any application messages.
         // Checking the established connection must not require session.create.
         let socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();

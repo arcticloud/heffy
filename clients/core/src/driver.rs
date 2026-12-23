@@ -172,6 +172,10 @@ pub struct DriverOptions {
     pub line_hook: Option<LineHook>,
     /// The app's exactly-once ledger (issue #11); runs on the session thread.
     pub ledger_hook: Option<LedgerHook>,
+    /// The frame for words just heard goes out this much after them, unless
+    /// one of their commands runs first: a shortcut or an `open` needs no
+    /// picture, and taking one lasts longer than the command.
+    pub frame_after_words: Duration,
 }
 
 impl Default for DriverOptions {
@@ -185,6 +189,7 @@ impl Default for DriverOptions {
             create_timeout: Duration::from_secs(10),
             retry_first: Duration::from_millis(500),
             retry_max: Duration::from_secs(5),
+            frame_after_words: Duration::from_millis(40),
         }
     }
 }
@@ -310,10 +315,12 @@ const STATE_EVERY: Duration = Duration::from_millis(500);
 pub const ACT_STATE: Duration = Duration::from_secs(5);
 
 /// `client.state` (and with it the focused element of the app in front) is
-/// read only while a task or Live runs, or just after a command ran; the
-/// user's own asks report it once more (S11d).
-pub fn reports_state(task: bool, live: bool, last_cmd: Option<Instant>, now: Instant) -> bool {
-    task || live || last_cmd.is_some_and(|t| now.saturating_duration_since(t) < ACT_STATE)
+/// read only while a task or Live runs, while the person talks with Heffy
+/// (the words mean the app in front now, and they may have changed it by
+/// hand since the last command), or just after a command ran; the user's own
+/// asks report it once more (S11d).
+pub fn reports_state(task: bool, live: bool, talking: bool, last_cmd: Option<Instant>, now: Instant) -> bool {
+    task || live || talking || last_cmd.is_some_and(|t| now.saturating_duration_since(t) < ACT_STATE)
 }
 /// Held this long (from the first failed grab): the brain and the app are
 /// told frames are held (S8). The client refuses screen lines from the
@@ -609,6 +616,9 @@ struct Kept {
     /// A request said after the name is waiting for a frame taken after
     /// it: why there is none yet (N1 for the wake word).
     wake_unframed: Option<String>,
+    /// When that frame is taken ([`DriverOptions::frame_after_words`]).
+    frame_due: Option<Instant>,
+    frame_after_words: Duration,
     /// Push to talk now (N1).
     talk: Talk,
 }
@@ -674,7 +684,10 @@ fn run<T, C, B, M>(
     };
     let mut parts = Some((backends, monitor));
     let mut client: Option<Client<T>> = None;
-    let mut kept = Kept::default();
+    let mut kept = Kept {
+        frame_after_words: opts.frame_after_words,
+        ..Kept::default()
+    };
     let mut attempt: u32 = 0;
     loop {
         attempt = attempt.saturating_add(1);
@@ -787,6 +800,7 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
     }
     // A request after the name belongs to the brain it was heard by.
     kept.wake_unframed = None;
+    kept.frame_due = None;
     let mut wake_seen = c.wake_requests();
     let mut last_frame: Option<Instant> = None;
     let mut last_prepared: Option<Instant> = None;
@@ -845,8 +859,22 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
             last_cmd = Some(now);
             after_cmd = Some(now);
             after_frames = 0;
+            kept.frame_due = None; // the frames after the command show more
         }
         was_busy = busy;
+        if !busy && kept.frame_due.is_some_and(|at| now >= at) {
+            kept.frame_due = None;
+            // The brain waits for a current frame before planning on screen.
+            // A held frame does not prevent a request to open an app.
+            let framed = try_fresh(c, kept, out, &mut last_frame, FRESH_WAIT).map(|why| {
+                if why.is_some() {
+                    kept.wake_unframed = why;
+                }
+            });
+            if let Err(e) = check(c, framed, "client", out) {
+                return e;
+            }
+        }
         let after_due = after_cmd.is_some_and(|at| {
             let elapsed = now.saturating_duration_since(at);
             match after_frames {
@@ -855,7 +883,11 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
                 _ => false,
             }
         });
-        if after_due || ((c.task_running() || c.live_on()) && last_frame.is_none_or(|t| t.elapsed() >= FRAME_EVERY)) {
+        // The heartbeat never gets in the way of a command: not while the
+        // words just heard may still start one, nor right after one ran.
+        let quiet_now = kept.frame_due.is_some() || (after_cmd.is_some() && after_frames == 0);
+        let running = c.task_running() || c.live_on();
+        if after_due || (running && !quiet_now && last_frame.is_none_or(|t| t.elapsed() >= FRAME_EVERY)) {
             if after_due {
                 after_frames += 1;
             }
@@ -876,14 +908,15 @@ fn serve<T: Transport>(c: &mut Client<T>, inbound: &Receiver<Inbound>, kept: &mu
             if let Err(e) = check(c, held, "client", out) {
                 return e;
             }
-        } else if !(c.task_running() || c.live_on()) {
+        } else if !running {
             let step = kept.hold.reset();
             let cleared = on_hold(c, step, out);
             if let Err(e) = check(c, cleared, "client", out) {
                 return e;
             }
         }
-        if last_state.elapsed() >= STATE_EVERY && reports_state(c.task_running(), c.live_on(), last_cmd, Instant::now())
+        if last_state.elapsed() >= STATE_EVERY
+            && reports_state(c.task_running(), c.live_on(), c.talking(), last_cmd, Instant::now())
         {
             last_state = Instant::now();
             // Only on change, and the pointer only coarsely, to keep traffic
@@ -1092,14 +1125,9 @@ fn request<T: Transport>(
             }
             c.resume();
             c.send_wake_sound(sound)?;
-            // Idle, nothing read the focus since the last act: the brain
-            // judges typing by the field that has it now.
+            // The brain judges typing by the field that has the focus now.
             c.report_state(ui)?;
-            // The brain waits for a current frame before planning on screen.
-            // A held frame does not prevent a request to open an app.
-            if let Some(why) = try_fresh(c, kept, out, last_frame, FRESH_WAIT)? {
-                kept.wake_unframed = Some(why);
-            }
+            kept.frame_due = Some(Instant::now() + kept.frame_after_words);
             Ok(())
         }
         // ... and a yes to it, while there is still no such frame, is a no.
@@ -1323,14 +1351,15 @@ mod tests {
     #[test]
     fn the_state_is_read_only_while_the_agent_works() {
         let now = Instant::now();
-        assert!(!reports_state(false, false, None, now));
-        assert!(reports_state(true, false, None, now));
-        assert!(reports_state(false, true, None, now));
+        assert!(!reports_state(false, false, false, None, now));
+        assert!(reports_state(true, false, false, None, now));
+        assert!(reports_state(false, true, false, None, now));
+        assert!(reports_state(false, false, true, None, now), "the conversation is open");
         assert!(
-            reports_state(false, false, Some(now), now + ACT_STATE / 2),
+            reports_state(false, false, false, Some(now), now + ACT_STATE / 2),
             "the focus after an MCP act"
         );
-        assert!(!reports_state(false, false, Some(now), now + ACT_STATE * 2));
+        assert!(!reports_state(false, false, false, Some(now), now + ACT_STATE * 2));
     }
 
     /// S8, U3-7: two seconds held tell the brain and the app, frames that

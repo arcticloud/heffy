@@ -408,8 +408,32 @@ def match(
 
 
 def _read(text: str, **where) -> tuple[str, Intent | None]:
-    """The words an intent was read from: `text`, or the plain command inside it ("а теперь открой там Пинтерест"
-    is "открой Пинтерест") when only that reads as one, or as the open of a site or an app known by name."""
+    """The words an intent was read from: `text`, the plain command inside it, or the open of a site whose name the
+    speech model wrote by ear ("open Pin Arrest" is "open Pinterest")."""
+    said, found = _read_as_written(text, **where)
+    if found is None or found.kind == "open" and not _named(found) and not SCHEME.match(found.text):
+        for words in dict.fromkeys((text, instant_tidy.plain(text) or text)):
+            site = _heard_site(words, found)
+            if site is not None and (meant := _match_once(site, **where)) is not None and _named(meant):
+                return site, meant
+    return said, found
+
+
+def _heard_site(text: str, found: Intent | None) -> str | None:
+    """`text` as the open of the site it means, when a speech model wrote the site's name by ear."""
+    asked = [("en", found.text)] if found is not None else []
+    for lang, opening in (("en", _EN_OPEN), ("ru", _RU_OPEN)):
+        if hit := opening.fullmatch(_site_request(text, lang)):
+            asked.insert(0, (lang, _sentence_name(hit[1])))
+    for lang, name in asked:
+        if len(name) <= MAX_OPEN_CHARS and (site := sites.heard_name(name)):
+            return f"{'открой' if lang == 'ru' else 'open'} {site[0].upper()}{site[1:]}"
+    return None
+
+
+def _read_as_written(text: str, **where) -> tuple[str, Intent | None]:
+    """`text`, or the plain command inside it ("а теперь открой там Пинтерест" is "открой Пинтерест") when only that
+    reads as one, or as the open of a site or an app known by name."""
     if video := _video_request(text):
         return text, video
     found = _match_once(text, **where)

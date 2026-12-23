@@ -740,6 +740,8 @@ class WireSink(Executor):
         self.launch = False
         # A launch started early from a held push-to-talk recording: its number goes on the open (`recording`).
         self.recording = None
+        # A shortcut the person said for the app in front (Session.run_instant): the picture's age says nothing.
+        self.unseen = False
         # The exactly-once ledger of task actions (issue #11). Each action
         # command sent through the wire carries the task's durable, globally
         # unique id and a step id bound to that one Command object (never to
@@ -948,6 +950,7 @@ class WireSink(Executor):
             cmd.verb in SCREEN_DEPENDENT
             and s.mode in ("background", "drive")  # real input; dry-run posts nothing
             and s.frame_hold(frame) is None
+            and not self.unseen
             and not await self._fresh_screen()
         ):
             newest = s.ring.newest()

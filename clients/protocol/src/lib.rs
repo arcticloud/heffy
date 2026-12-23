@@ -191,6 +191,11 @@ pub const CAP_VOICE_OUT: &str = "voice.out";
 pub const CAP_WAKE: &str = "wake";
 /// Continuous conversation after the name (`talk.state`).
 pub const CAP_WAKE_TALK: &str = "wake.talk";
+/// Sent with [`CAP_WAKE_TALK`]: `client.state` follows the app in front while
+/// the person speaks and while the conversation is open, and a request's frame
+/// goes out only when no command of it ran at once. So the brain runs a
+/// shortcut without waiting for a picture of the screen.
+pub const CAP_WAKE_TALK_STATE: &str = "wake.talk.state";
 /// `ax.query` with `at`: the client names the control under a point before
 /// a pixel click (S12). Sent by a client whose accessibility backend can
 /// (`Accessibility::names_points`).

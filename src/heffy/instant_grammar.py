@@ -38,6 +38,17 @@ _TARGET = re.compile(
     r"^(.+?) (?:in (?:the )?|в (?:браузере )?)(?:" + "|".join(f"({pattern})" for pattern in _TARGETS.values()) + r")$"
 )
 _EDITORS = {"word", "winword", "excel", "powerpoint", "powerpnt", "outlook", "notepad", "wordpad", "onenote"}
+# Shortcuts that only show, move or play something: nothing is lost when the person goes on speaking. After the name
+# they start at the first pause, without a new picture of the screen (server/talk.py).
+_EASY = frozenset(
+    "youtube_play_pause youtube_fullscreen youtube_captions youtube_theater youtube_miniplayer youtube_next "
+    "youtube_previous youtube_restart youtube_faster youtube_slower new_tab reopen_tab next_tab prev_tab tab_1 tab_2 "
+    "tab_3 tab_4 tab_5 tab_6 tab_7 tab_8 last_tab back forward reload address_bar history downloads find_on_page "
+    "zoom_in zoom_out zoom_reset fullscreen new_window private_window minimize maximize snap_left snap_right "
+    "show_desktop task_view switch_window top bottom volume_up volume_down mute play_pause next_track prev_track "
+    "stop_media desktop_next desktop_prev window_next_monitor window_prev_monitor windows_search notifications "
+    "quick_settings emoji_panel clipboard_history".split()
+)
 
 
 @lru_cache(maxsize=1)
@@ -91,6 +102,24 @@ def wake_allowed(rule: str, app: str | None, page: str | None = None) -> bool:
         return page == "youtube" and instant.is_browser(app)
     row = _load()[0].get(rule)
     return bool(row and row["wake"] and row.get("page") in (None, page) and _in_target(row, app))
+
+
+@lru_cache(maxsize=2)
+def _easy_keys(os: str) -> frozenset[tuple[str, ...]]:
+    rows = _load()[0]
+    return frozenset(tuple(sorted(rows[r]["keys"][os].split("+"))) for r in _EASY if os in rows[r]["keys"])
+
+
+def easy(intent: instant.Intent, platform: str | None) -> bool:
+    """A shortcut that only shows, moves or plays something (`_EASY`), a scroll or a volume."""
+    if intent.kind in ("scroll", "volume"):
+        return True
+    if intent.kind != "press":
+        return False
+    if intent.rule:
+        return intent.rule in _EASY
+    os = "macos" if resolve_platform(platform) == "macos" else "windows"
+    return tuple(sorted(intent.keys)) in _easy_keys(os)
 
 
 def addresses_recipient(text: str) -> bool:
