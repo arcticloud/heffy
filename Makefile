@@ -215,14 +215,18 @@ ci-types: tools-python venv
 	@n=$$($(TPY)/mypy --python-executable $(PY) 2>&1 | grep -c ': error:' || true); \
 		echo "mypy (report only, not a gate yet): $$n error(s) in src/"
 
+# A bare `mktemp -d` on macOS ignores TMPDIR and answers with a path so long
+# that no local socket fits in it.
+MKTEMP := mktemp -d "$${TMPDIR:-/tmp}/heffy.XXXXXX"
+
 # The protocol schema is valid JSON Schema and every example in it validates,
 # and the brain's frames match it (tests/test_protocol_spec.py).
 ci-schema: venv
-	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && $(PY) -m pytest -p no:cacheprovider --basetemp "$$tmp" tests/test_protocol_spec.py
+	@tmp=$$($(MKTEMP)) && trap 'rm -rf "$$tmp"' EXIT && $(PY) -m pytest -p no:cacheprovider --basetemp "$$tmp" tests/test_protocol_spec.py
 
 ci-python: venv
 	@mkdir -p .scratch/coverage  # coverage writes its data file here
-	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && $(PY) -m coverage run -m pytest -p no:cacheprovider --basetemp "$$tmp"
+	@tmp=$$($(MKTEMP)) && trap 'rm -rf "$$tmp"' EXIT && $(PY) -m coverage run -m pytest -p no:cacheprovider --basetemp "$$tmp"
 	@echo "line coverage (%), floor $(COV_FAIL_UNDER):"
 	$(PY) -m coverage report --format=total --fail-under=$(COV_FAIL_UNDER)
 

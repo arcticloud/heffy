@@ -2,6 +2,7 @@ import asyncio
 import json
 from dataclasses import replace
 from importlib import resources
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,8 +13,10 @@ from heffy.commands import parse_line
 from heffy.decide.local import LocalDecider
 from heffy.safety.gate import SafetyGate
 
+SYSTEMS = {"windows": "win32", "macos": "darwin"}
 
-def test_every_template_expands_to_one_shortcut():
+
+def test_every_template_expands_to_one_shortcut(monkeypatch):
     rows = json.loads(resources.files("heffy").joinpath("instant_grammar.json").read_text(encoding="utf-8"))
     seen = {}
     for row in rows:
@@ -59,6 +62,8 @@ def test_every_template_expands_to_one_shortcut():
                         intent = instant_grammar.match(phrase, platform, app, page=page)
                         assert intent is not None and intent.rule == row["id"], phrase
                         line = instant.plan(intent, 100, 100)[0]
+                        # Each keyboard has keys the other lacks, whatever computer runs this test.
+                        monkeypatch.setattr("heffy.act.keys.sys", SimpleNamespace(platform=SYSTEMS[platform]))
                         assert parse_line(line).verb == intent.kind
                         if keys:
                             assert line == f"press {keys}"
