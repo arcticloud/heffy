@@ -39,7 +39,7 @@ from collections import Counter, deque
 from contextlib import suppress
 from dataclasses import dataclass, field
 
-from .. import instant, instant_grammar, instant_tidy, voice_latency
+from .. import instant, instant_grammar, instant_tidy, named_control, voice_latency
 from ..audio.early import local_stt, partials_are_cloud
 from ..audio.early_words import (
     _MULTIWORD_APP_CONTINUATIONS,
@@ -136,6 +136,7 @@ _BARE_ADDRESS = re.compile(r"[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{2,}(?:[/:?#]\S*)?")  
 # "Undo" is a shortcut, but while a task runs it means that task.
 _CANCEL = frozenset(tuple(words(w)) for w in ("отмени", "отмени это", "отменить", "cancel that", "cancel it", "undo"))
 _REQUEST_WORDS = 3  # how many first words may hold the verb ("а в хроме найди" is found by imperative())
+_BUTTONS = frozenset({"press_named", "skip_ad"})  # found by their names among the controls of the window
 # After these shortcuts the next words are often something to type or to look for: "новая вкладка, погода в Лондоне".
 _TAKES_WORDS = frozenset(
     tuple(sorted(keys.split("+")))
@@ -261,6 +262,8 @@ class Utterance(WakeRequest):
     split: "Split" = field(default_factory=lambda: Split([], ""), repr=False)  # the same words as commands and rest
     last_open: tuple | None = field(default=None, repr=False)  # (key, bytes fed) of an app name at the very end
     ready: tuple | None = field(default=None, repr=False)  # (commands, bytes fed): they start as soon as a pause comes
+    look: asyncio.Task | None = field(default=None, repr=False)  # reads the controls once a button is named
+    controls: tuple | None = field(default=None, repr=False)  # what it read: (elements, frame size)
     done: list = field(default_factory=list, repr=False)  # keys of the commands already queued
     done_said: list = field(default_factory=list, repr=False)
     traced: bool = False
@@ -583,13 +586,10 @@ class Talking:
             u.ticker.every_s, u.ticker.min_new_s = PARTIAL_IDLE_EVERY_S if slow else PARTIAL_EVERY_S, PARTIAL_MIN_NEW_S
         paused = u.covered(fed)  # said to the end of a pause: as good as a second partial that agrees
         u.ready = None
-        if not paused and now.commands and not now.rest and self._talk_early_ok():
-            if all(map(self._talk_sure, self._talk_new(u, now.commands))):
-                u.ready = now.commands, fed
-                if u.covered(u.fed):
-                    self._talk_run_ready(talk, u)
-                elif u.ticker is not None and not partials_are_cloud(self.cfg):
-                    u.ticker.every_s = u.ticker.min_new_s = PARTIAL_READY_EVERY_S
+        if not paused:
+            self._talk_get_ready(talk, u)
+        if now.commands and now.commands[-1].intent.kind in _BUTTONS and self._talk_early_ok():
+            self._talk_look(talk, u)
         if not u.said or (before is None and not paused):
             return
         if paused and not now.commands and not u.done and not u.covered(u.again) and self._talk_early_ok():
@@ -608,7 +608,7 @@ class Talking:
         ready: list[Command] = []
         for i, command in enumerate(now.commands):
             agreed = i < len(earlier.commands) and earlier.commands[i].key == command.key  # at the same place
-            easy = paused and self._talk_easy(command.intent)
+            easy = paused and (self._talk_easy(command.intent) or self._talk_button(u, command))
             if not agreed and not easy and not (paused and self._talk_known_open(command)):
                 break
             last = i == len(now.commands) - 1 and not now.rest
@@ -622,13 +622,56 @@ class Talking:
         """It may start at the first pause. "Again" waits for the end: "again" is also how "again, but louder" begins."""
         return intent.kind != "repeat" and instant_grammar.easy(intent, self.platform)
 
-    def _talk_sure(self, command: Command) -> bool:
-        """A shortcut that loses nothing, or an open of something known by name: when a pause follows, it needs no
-        second transcript. A number may still grow ("volume 3" is the beginning of "volume 30")."""
+    def _talk_look(self, talk: Talk, u: Utterance) -> None:
+        """A button is named: read the controls of the window while the person still speaks, once per utterance. The
+        click reads them again; this only tells whether more of the name can follow."""
+        if u.look is not None or self.local or "ax.query" not in self.capabilities:
+            return
+
+        async def look():
+            try:
+                elements = await self.ax_query()
+            except Exception as exc:  # the click looks for the button itself, at the end of the utterance
+                log_wake(f"the controls of the window were not read: {type(exc).__name__}")
+                return
+            if self.talk is not talk or u.ended or u.dropped or not elements or len(elements) >= named_control.CUT_AT:
+                return
+            size = self.ax_frame
+            u.controls = elements, tuple(size) if isinstance(size, list) and len(size) == 2 else None
+            self._talk_get_ready(talk, u)
+
+        u.look = asyncio.create_task(look())
+
+    def _talk_button(self, u: Utterance, command: Command) -> bool:
+        """The button is in the window under exactly this name, and no other name there goes on with the same words."""
+        if u.controls is None or command.intent.kind not in _BUTTONS:
+            return False
+        elements, size = u.controls
+        if command.intent.kind == "skip_ad":
+            return named_control.skip_ad(elements, frame=size) is not None
+        return named_control.complete(command.intent.text, elements, frame=size)
+
+    def _talk_get_ready(self, talk: Talk, u: Utterance) -> None:
+        """The newest partial holds complete commands and nothing else: they start as soon as a pause comes."""
+        now, fed, u.ready = u.split, u.partial_fed, None
+        if not now.commands or now.rest or not self._talk_early_ok():
+            return
+        if not all(self._talk_sure(u, c) for c in self._talk_new(u, now.commands)):
+            return
+        u.ready = now.commands, fed
+        if u.covered(u.fed):
+            self._talk_run_ready(talk, u)
+        elif u.ticker is not None and not partials_are_cloud(self.cfg):
+            u.ticker.every_s = u.ticker.min_new_s = PARTIAL_READY_EVERY_S
+
+    def _talk_sure(self, u: Utterance, command: Command) -> bool:
+        """A shortcut that loses nothing, a button whose whole name is in the window, or an open of something known by
+        name: when a pause follows, it needs no second transcript. A number may still grow ("volume 3" is the
+        beginning of "volume 30")."""
         intent = command.intent
         if intent.kind == "volume" or any(c.isdigit() for c in command.text):
             return False
-        if self._talk_easy(intent):
+        if self._talk_easy(intent) or self._talk_button(u, command):
             return True
         return (
             self._talk_known_open(command)

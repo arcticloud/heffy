@@ -261,6 +261,19 @@ def pick(name: str, elements: list[dict], *, frame: tuple[int, int] | None = Non
     return None
 
 
+def complete(name: str, elements: list[dict], *, frame: tuple[int, int] | None = None) -> bool:
+    """Whether `name` is the whole label of one control and no other label goes on with the same words: "Save" next to
+    "Save draft" may be only the beginning of what is being said."""
+    name = _name(name)
+    stem = _stem(name)
+    labels = {_label(el) for el in elements if element_role(el) in _ROLES and _visible(el, frame)}
+    return (
+        name in labels
+        and not any(label != name and (_starts(label, name) or _starts(_stem(label), stem)) for label in labels)
+        and pick(name, elements, frame=frame, whole=True) is not None
+    )
+
+
 def skip_ad(elements: list[dict], *, frame: tuple[int, int] | None = None) -> dict | None:
     """The button that skips an ad, by its whole name: "Passer la commande", which places an order in a French shop,
     begins with the same word."""

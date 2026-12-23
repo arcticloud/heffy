@@ -224,6 +224,26 @@ def test_the_name_on_the_button_wins_over_the_usual_one():
     assert named_control.pick("save", [control("Saved")]) is None
 
 
+@pytest.mark.parametrize(
+    ("name", "titles", "whole"),
+    [
+        ("Save", ["Save", "Cancel"], True),
+        ("save", ["Save", "Cancel"], True),
+        ("Save", ["Save", "Save draft"], False),  # "press Save ... draft"
+        ("Save draft", ["Save", "Save draft"], True),
+        ("Save", ["Save draft"], False),
+        ("Save", ["Saved searches", "Save"], True),  # another word
+        ("Save", ["Save", "Save"], False),  # which one?
+        ("Save", ["Сохранить"], False),  # found by its usual name: the end of the utterance decides
+        ("Корзина", ["Корзина", "Корзину очистить"], False),  # the same word with another ending
+        ("", ["Save"], False),
+    ],
+)
+def test_a_name_is_complete_when_no_other_label_goes_on_with_it(name, titles, whole):
+    elements = [control(t, y=20 + 40 * n) for n, t in enumerate(titles)]
+    assert named_control.complete(name, elements, frame=(1280, 720)) is whole
+
+
 def test_a_name_that_also_describes_is_pressed_only_when_a_button_is_called_so():
     assert instant.describes("Чёрный список") and instant.describes("Black Friday")
     assert not instant.describes("Сохранить черновик")
