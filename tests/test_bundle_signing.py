@@ -77,6 +77,7 @@ def run_local_identity(home: Path, shims_dir: Path, env: dict | None = None) -> 
     environment = {
         "PATH": "/usr/bin:/bin",
         "HOME": str(home),
+        "TMPDIR": msys_path(home.parent),  # Git's own /tmp belongs to the administrator
         "SECURITY_ID": HASH,
         "SECURITY_LOG": str(home / "security.log"),
         "OPENSSL_LOG": str(home / "openssl.log"),
