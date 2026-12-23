@@ -4930,6 +4930,28 @@ fn the_panel_knows_when_no_model_can_run() {
     assert_eq!(h.ctl.view().connect.needed, None);
 }
 
+/// The Demo model never acts, so in an acting mode it is no model at all: the
+/// panel says so from the start, not after a request that failed. In Dry run
+/// it is what the person picked to look around.
+#[test]
+fn the_demo_model_is_no_model_in_a_mode_that_acts() {
+    for (mode, needed) in [
+        (
+            "drive",
+            Some("The Demo model only shows what it would do. Pick a real model to run tasks."),
+        ),
+        ("dry-run", None),
+        ("guide", None),
+    ] {
+        let mut s = keyless();
+        s.mode = mode.into();
+        s.drive_consent = true;
+        let mut h = harness_with(s);
+        h.ctl.start();
+        assert_eq!(h.ctl.view().connect.needed.as_deref(), needed, "{mode}");
+    }
+}
+
 #[test]
 fn the_chatgpt_plan_is_used_only_when_codex_is_signed_in() {
     let mut h = Harness::connected(accepted());

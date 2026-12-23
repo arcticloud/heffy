@@ -441,6 +441,9 @@ impl Controller {
         if s.provider.trim().is_empty() {
             return Some("No model is connected yet.".into());
         }
+        if vendor == "fake" && matches!(effective_mode(s).0, Mode::Drive | Mode::Background) {
+            return Some("The Demo model only shows what it would do. Pick a real model to run tasks.".into());
+        }
         if let Some(line) = missing_key_line(&s.provider, keys) {
             return Some(line);
         }
