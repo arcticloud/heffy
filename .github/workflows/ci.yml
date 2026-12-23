@@ -344,6 +344,13 @@ jobs:
           python -I scripts/ci/check_msi.py tables $msi[0].FullName
           if ($LASTEXITCODE -ne 0) { throw "the MSI is incomplete (see above)" }
           clients/windows/packaging/check-msi.ps1 -Msi $msi[0].FullName
+      # The installer of this very commit, to try a change before it is merged. Never a release: it is not signed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: heffy-msi-to-try
+          path: clients/windows/packaging/out/Heffy-*-x64.msi
+          if-no-files-found: error
+          retention-days: 7
 
   # Docs: the static site has no template placeholders, every referenced
   # visual exists, and the public surface keeps the Heffy name.
