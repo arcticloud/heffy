@@ -105,8 +105,10 @@ const SAY_MUTE: Duration = Duration::from_millis(1500);
 /// (the room's echo; S21).
 const SAY_TAIL: Duration = Duration::from_millis(400);
 /// How long the brain has to answer wake.start before the app gives up
-/// listening for the name (S20). Loading the detector takes a few seconds.
-const WAKE_ANSWER_WAIT: Duration = Duration::from_secs(20);
+/// listening for the name (S20). Loading the detector takes a few seconds,
+/// and half a minute on a computer that is busy starting everything else:
+/// giving up there would leave Heffy deaf until its next start.
+const WAKE_ANSWER_WAIT: Duration = Duration::from_secs(120);
 /// A request after the name with no wake.ended this long after the name
 /// ends as heard nothing (GLM W5): the brain waits 6 s for speech and cuts a
 /// request at 30 s, so only a brain that lost it (an older one swapping its

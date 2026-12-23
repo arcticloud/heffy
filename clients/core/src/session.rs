@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::backend::{AxAction, Backends, SystemWork};
+use crate::backend::{AxAction, Backends, OpenWork, SystemWork};
 use crate::lines::{self, Line};
 use crate::media::{self, CapturedAudio, MediaKind};
 use crate::open;
@@ -433,6 +433,15 @@ const POINTER_REFUSAL_HINT: &str =
     "Background pointer input refused. Check that the requested point is inside the target window and unobstructed.";
 const KEYBOARD_REFUSAL_HINT: &str = "Background keyboard/text input refused. Check that the target window is still open and the intended field is selected.";
 
+/// An `open` the OS is still busy with. The line stays at the head of the
+/// queue; frames, the microphone and a stop go on meanwhile.
+struct Opening {
+    work: OpenWork,
+    ledgered: bool,
+    /// The launch step's open: what the person asked for.
+    launch: Option<String>,
+}
+
 struct InputRefusal {
     cmd_id: String,
     hint: &'static str,
@@ -548,6 +557,8 @@ pub struct Client<T: Transport> {
     system_granted: HashSet<String>,
     /// The `system` line at the head of the queue, being done by the OS.
     system_pending: Option<SystemWork>,
+    /// The `open` at the head of the queue, being done by the OS.
+    opening: Option<Opening>,
     /// One local request, then one matched active task, then one launch.
     /// Neither a task update nor a launch flag can mint this permission.
     launch_request: Option<(String, &'static str, bool)>,
@@ -672,6 +683,7 @@ impl<T: Transport> Client<T> {
             system_task: None,
             system_granted: HashSet::new(),
             system_pending: None,
+            opening: None,
             launch_voice: None,
             launch_silent: false,
             launch_heard: None,
@@ -908,6 +920,7 @@ impl<T: Transport> Client<T> {
         self.wake = None;
         self.queue.clear();
         self.system_pending = None;
+        self.opening = None;
         self.system_task = None;
         self.finished.clear();
         let released = self.release_input();
@@ -1963,6 +1976,7 @@ impl<T: Transport> Client<T> {
                     // nothing stays held; the brain forgets its holds here too.
                     self.queue.clear();
                     self.system_pending = None;
+                    self.opening = None;
                     self.system_task = None;
                     self.clear_launch();
                     self.wake = None;
@@ -2377,7 +2391,7 @@ impl<T: Transport> Client<T> {
                 }
                 self.wake = None;
             }
-            if self.events.is_some() && self.system_pending.is_none() {
+            if self.events.is_some() && self.system_pending.is_none() && self.opening.is_none() {
                 let mapping = self.mapping_for(c.frame_seq.or(c.seq));
                 let at = c
                     .target
@@ -2388,14 +2402,27 @@ impl<T: Transport> Client<T> {
                     mapping,
                 });
             }
-            let result = if let Ok(Line::System(action)) = parsed {
+            let outcome = if let Some(opening) = &self.opening {
+                let Some(answer) = opening.work.poll() else {
+                    break;
+                };
+                self.opened(&c, answer)
+            } else if let Ok(Line::System(action)) = parsed {
                 let Some(outcome) = self.run_system(&c, action) else {
                     break;
                 };
-                self.command_result(&c, outcome)
+                outcome
             } else {
-                self.execute(&c)
+                // Every side effect records its ledger step right after it
+                // runs (or answers before it runs); nothing is finalized
+                // here for a step the ledger answered.
+                let outcome = self.run(&c);
+                if self.opening.is_some() {
+                    continue; // on its way: its answer is asked for on every turn
+                }
+                outcome
             };
+            let result = self.command_result(&c, outcome);
             self.emit(SessionEvent::CommandDone {
                 cmd_id: result.cmd_id.clone(),
                 ok: result.ok,
@@ -2417,14 +2444,6 @@ impl<T: Transport> Client<T> {
             self.results.extend(results.iter().cloned());
         }
         self.send(ev::COMMAND_RESULTS, &CommandResults { results })
-    }
-
-    fn execute(&mut self, c: &WireCommand) -> CommandResult {
-        // Every side effect records its ledger step right after it runs (or
-        // answers before it runs); nothing is finalized here for a step the
-        // ledger answered.
-        let outcome = self.run(c);
-        self.command_result(c, outcome)
     }
 
     fn command_result(&self, c: &WireCommand, outcome: Result<Value, String>) -> CommandResult {
@@ -2706,24 +2725,52 @@ impl<T: Transport> Client<T> {
         {
             return r;
         }
-        let res = self.b.input.open(&open::OpenRequest {
+        let work = self.b.input.start_open(&open::OpenRequest {
             text,
             link: link.as_ref(),
             mode: self.cfg.mode,
             target: target.as_ref().map(|(b, n)| (*b, n.as_str())),
             launch: false,
         });
+        self.opening = Some(Opening {
+            work,
+            ledgered,
+            launch: None,
+        });
+        Ok(Value::Null)
+    }
+
+    /// What the OS answered to the `open` at the head of the queue.
+    fn opened(&mut self, c: &WireCommand, answer: Result<open::OpenOutcome, String>) -> Result<Value, String> {
+        let Some(Opening { ledgered, launch, .. }) = self.opening.take() else {
+            return Err("bad_command: nothing is being opened".into());
+        };
         if ledgered {
-            self.ledger_after(c, ledger_outcome(&res));
+            self.ledger_after(c, ledger_outcome(&answer));
         }
-        let out = res?;
-        let mut observed = json!({ "via": out.via, "open": out.kind.as_str() });
-        if self.cfg.mode == Mode::Drive
-            && let Some(app) = out.opened_app
-        {
-            observed["opened_app"] = json!(app);
+        let out = answer?;
+        let Some(asked) = launch else {
+            let mut observed = json!({ "via": out.via, "open": out.kind.as_str() });
+            if self.cfg.mode == Mode::Drive
+                && let Some(app) = out.opened_app
+            {
+                observed["opened_app"] = json!(app);
+            }
+            return Ok(observed);
+        };
+        let launched = out.via != "dry-run";
+        if launched {
+            let name = out.opened_app.clone().unwrap_or(asked);
+            // The kind only: a spoken link or name (a query, a file name)
+            // never reaches the app's log.
+            self.note(format!("launch step: opened {}", out.kind.as_str()));
+            self.emit(SessionEvent::Opened {
+                kind: out.kind,
+                name,
+                exe: out.exe.clone(),
+            });
         }
-        Ok(observed)
+        Ok(json!({ "via": out.via, "open": out.kind.as_str(), "launched": launched }))
     }
 
     /// This session is the launch step: offered `open.launch`, may launch.
@@ -2805,30 +2852,19 @@ impl<T: Transport> Client<T> {
             self.launch_voice = None;
             self.held_grant = None;
         }
-        let res = self.b.input.open(&open::OpenRequest {
+        let work = self.b.input.start_open(&open::OpenRequest {
             text,
             link,
             mode: Mode::DryRun,
             target: None,
             launch: true,
         });
-        if ledgered {
-            self.ledger_after(c, ledger_outcome(&res));
-        }
-        let out = res?;
-        let launched = out.via != "dry-run";
-        if launched {
-            let name = out.opened_app.clone().unwrap_or_else(|| text.to_string());
-            // The kind only: a spoken link or name (a query, a file name)
-            // never reaches the app's log.
-            self.note(format!("launch step: opened {}", out.kind.as_str()));
-            self.emit(SessionEvent::Opened {
-                kind: out.kind,
-                name,
-                exe: out.exe.clone(),
-            });
-        }
-        Ok(json!({ "via": out.via, "open": out.kind.as_str(), "launched": launched }))
+        self.opening = Some(Opening {
+            work,
+            ledgered,
+            launch: Some(text.to_string()),
+        });
+        Ok(Value::Null)
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
@@ -2911,7 +2947,9 @@ impl<T: Transport> Client<T> {
     /// in every mode. Both let go of whatever the agent holds.
     pub fn on_user_event(&mut self, e: UserEvent) -> Result<Decision, String> {
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
-        let busy = interrupts && (!self.queue.is_empty() || !self.b.input.held().is_empty());
+        // While a program starts, Heffy does nothing the person could be in the way of.
+        let waits = self.opening.is_some() && self.queue.len() == 1;
+        let busy = interrupts && (!self.queue.is_empty() && !waits || !self.b.input.held().is_empty());
         let d = self.arbiter.observe(e, busy);
         match d {
             Decision::Ignore => {}
@@ -2925,6 +2963,7 @@ impl<T: Transport> Client<T> {
     fn halt(&mut self, scope: NackScope) -> Result<(), String> {
         self.clear_launch();
         self.system_pending = None;
+        self.opening = None;
         self.system_task = None;
         let released = self.release_input();
         self.wake = None;

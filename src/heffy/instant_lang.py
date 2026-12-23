@@ -35,6 +35,8 @@ from functools import lru_cache
 from importlib import resources
 from itertools import groupby
 
+from . import instant_stems
+
 # Checked in this order; the first language with the phrase wins (a phrase
 # two languages share must mean the same command: test_instant_lang).
 LANGS = ("en", "ru", "es", "pt", "de", "fr", "zh", "ja", "ko", "ar", "hi")
@@ -350,6 +352,18 @@ _QUOTES = '"\u201c\u201d\xab\xbb\u201e\u300c\u300d\u300e\u300f\u2018'  # an apos
 def match(text: str) -> Hit | None:
     """The phrase-table command `text` is, in the first language that has it."""
     return next(matches(text), None)
+
+
+@lru_cache(maxsize=1)
+def _loose_ru() -> dict[str, str]:
+    return instant_stems.by_stems(load("ru").table)
+
+
+def loose(text: str) -> Hit | None:
+    """The Russian phrase `text` is, whatever endings its nouns and adjectives have."""
+    lang = load("ru")
+    folded = _trim(*fold(text, lang), lang)[0]
+    return Hit("ru", command) if (command := _loose_ru().get(instant_stems.stems(folded))) else None
 
 
 def matches(text: str):

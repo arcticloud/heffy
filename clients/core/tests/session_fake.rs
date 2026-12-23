@@ -51,6 +51,13 @@ impl Brain {
     fn idle(&mut self) -> bool {
         self.0.recv(Duration::from_millis(20)).unwrap().is_none()
     }
+    /// The next message that has arrived, if any.
+    fn waiting(&mut self) -> Option<String> {
+        self.0
+            .recv(Duration::from_millis(20))
+            .unwrap()
+            .map(|m| format!("{m:?}"))
+    }
 }
 
 fn session(mode: Mode, private: bool) -> (Client<MemTransport>, Brain, FakeHandles) {
@@ -1623,6 +1630,64 @@ fn the_launch_step_opens_the_persons_own_open_for_real_and_says_what() {
         "{r:?}"
     );
     assert!(h.posted.borrow().is_empty(), "nothing is posted in the launch step");
+}
+
+/// A launch session whose program is still starting: asked for, no window yet.
+fn starting_session() -> (Client<MemTransport>, Brain, FakeHandles, Seen) {
+    let (mut c, mut brain, h, _, seen) = launch_session(true);
+    *h.slow_open.borrow_mut() = Some(Vec::new());
+    c.send_text("open Microsoft Edge").unwrap();
+    brain.expect(ev::INPUT_TEXT_APPEND);
+    task(&mut brain, &mut c, "t1", "active", "user", "builtin");
+    brain.say("computer.commands", json!({"cmds": launch_cmd("Microsoft Edge")}));
+    c.pump(T).unwrap();
+    c.pump(Duration::from_millis(5)).unwrap();
+    assert!(brain.idle(), "nothing is reported while the program is starting");
+    (c, brain, h, seen)
+}
+
+fn the_window_is_there(h: &FakeHandles) {
+    for answer in h.slow_open.borrow_mut().as_mut().unwrap().drain(..) {
+        answer();
+    }
+}
+
+#[test]
+fn the_session_goes_on_while_a_program_starts() {
+    let (mut c, mut brain, h, seen) = starting_session();
+    c.send_audio(&[1, 2]).unwrap();
+    brain.expect("media"); // the person is heard
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect(ev::FRAME_META);
+    // Their own mouse and keys are in the way of nothing.
+    assert_eq!(c.on_user_event(CLICK).unwrap(), Decision::Ignore);
+    the_window_is_there(&h);
+    c.pump(Duration::from_millis(5)).unwrap();
+    let r = brain.expect("computer.command.results")["results"].clone();
+    assert_eq!(
+        r[0]["observed"],
+        json!({"via": "shell", "open": "app", "launched": true})
+    );
+    assert_eq!(r.as_array().unwrap().len(), 1);
+    assert_eq!(h.opened.borrow().len(), 1, "it is asked once");
+    let shown = |e: &&SessionEvent| matches!(e, SessionEvent::Command { .. });
+    assert_eq!(seen.borrow().iter().filter(shown).count(), 1);
+    assert!(!c.busy());
+}
+
+#[test]
+fn a_stop_does_not_wait_for_a_program_that_starts() {
+    let (mut c, mut brain, h, _) = starting_session();
+    c.user_stop().unwrap();
+    brain.expect(ev::INPUT_NACK);
+    assert_eq!(brain.expect("computer.command.results")["results"][0]["ok"], false);
+    the_window_is_there(&h);
+    c.pump(Duration::from_millis(5)).unwrap();
+    assert!(!c.busy());
+    while let Some(text) = brain.waiting() {
+        assert!(!text.contains("computer.command.results"), "answered twice: {text}");
+    }
 }
 
 #[test]

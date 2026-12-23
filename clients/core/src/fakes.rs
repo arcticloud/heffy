@@ -10,7 +10,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::time::Instant;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Focused, Frame, Input, SYSTEM_TIMEOUT, SystemWork};
+use crate::backend::{
+    Accessibility, AxAction, Backends, Capture, Focused, Frame, Input, OpenWork, SYSTEM_TIMEOUT, SystemWork,
+};
 use crate::open::{OpenOutcome, OpenRequest};
 use crate::plan::{Held, PlannedEvent};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
@@ -142,6 +144,8 @@ pub type PointReads = Rc<RefCell<Vec<([f64; 2], Option<TargetBinding>)>>>;
 /// say it can open (`open` capability), and every request is recorded as
 /// (text, mode, target name).
 pub type FakeOpener = Rc<RefCell<Option<Box<dyn FnMut(&OpenRequest) -> Result<OpenOutcome, String>>>>>;
+/// Some: the fake takes its time over an `open`. Its answers wait here for the test to call them.
+pub type SlowOpen = Rc<RefCell<Option<Vec<Box<dyn FnOnce()>>>>>;
 /// What the fake opened: text, mode and the target's name.
 pub type FakeOpened = Rc<RefCell<Vec<(String, Mode, Option<String>)>>>;
 
@@ -179,6 +183,7 @@ pub struct FakeInput {
     pub fail_after: Rc<RefCell<Option<usize>>>,
     pub opener: FakeOpener,
     pub opened: FakeOpened,
+    pub slow_open: SlowOpen,
 }
 
 impl Input for FakeInput {
@@ -212,6 +217,15 @@ impl Input for FakeInput {
             Some(open) => open(req),
             None => Err(crate::open::UNSUPPORTED.into()),
         }
+    }
+    fn start_open(&mut self, req: &OpenRequest) -> OpenWork {
+        let answer = self.open(req);
+        let Some(waiting) = &mut *self.slow_open.borrow_mut() else {
+            return OpenWork::done(answer);
+        };
+        let (send, reply) = mpsc::channel();
+        waiting.push(Box::new(move || drop(send.send(answer))));
+        OpenWork::new(reply)
     }
     fn name(&self) -> &'static str {
         "fake"
@@ -299,6 +313,7 @@ pub struct FakeHandles {
     pub points: Rc<RefCell<bool>>,
     pub opener: FakeOpener,
     pub opened: FakeOpened,
+    pub slow_open: SlowOpen,
     pub system: Rc<RefCell<Option<FakeSystem>>>,
     /// What the fake capture reports as the pointer (None: no state of its own).
     pub pointer: Rc<RefCell<Option<[f64; 2]>>>,
@@ -339,6 +354,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         opener: input.opener.clone(),
         system: input.system.clone(),
         opened: input.opened.clone(),
+        slow_open: input.slow_open.clone(),
         pointer: capture.pointer.clone(),
     };
     (

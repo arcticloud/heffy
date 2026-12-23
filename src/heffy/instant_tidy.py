@@ -67,6 +67,15 @@ _NOT_A_QUERY = re.compile(
     re.I,
 )
 _TAIL = " .,!?…"
+# Said after a shortcut, it changes nothing in what the shortcut does: "обнови страницу ещё разок", "louder now".
+_LATE = re.compile(
+    r"\s*,?\s+(?:(?:прямо\s+)?сейчас|быстро|быстренько|быстрее|побыстрее|скорее|еще\s+раз(?:ок)?|ещё\s+раз(?:ок)?|разок|снова|"
+    r"немного|немножко|чуть[- ]чуть|чуток|чутка|слегка|на\s+(?:секунду|секундочку|минуту|минутку)|совсем|тут|здесь|мне|"
+    r"(?:right\s+)?now|(?:real\s+)?quick(?:ly)?|again|once\s+more|for\s+me|for\s+a\s+(?:second|sec|minute|moment)|"
+    r"a\s+(?:little\s+)?bit|a\s+little|a\s+notch|slightly|completely|here)$",
+    re.I,
+)
+_KA = re.compile(r"(?<=[а-яё]{3})-ка(?!\w)", re.I)  # "прибавь-ка"
 
 
 def empty_clause(text: str) -> bool:
@@ -171,6 +180,19 @@ def plain(text: str) -> str | None:
     out = _open(start) or start
     same = " ".join(text.split())
     return None if not out or out in (same, same[:-1].rstrip() if same[-1:] in (".", "!") else same) else out
+
+
+@lru_cache(maxsize=512)
+def shortcut(text: str) -> str | None:
+    """`text` as a bare shortcut: without the words around it that change nothing, without "-ка" and commas."""
+    if not isinstance(text, str) or len(text) > MAX_CHARS or "\n" in text.strip() or has_quote(text) or opposed(text):
+        return None
+    if ",," in "".join(text.split()):
+        return None  # nobody says that
+    s = _KA.sub("", _start(text)).rstrip(_TAIL)
+    while (m := _LATE.search(s)) and s[: m.start()].strip(_TAIL):
+        s = s[: m.start()].rstrip(_TAIL)
+    return " ".join(s.replace(",", " ").split()) or None
 
 
 @lru_cache(maxsize=512)

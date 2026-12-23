@@ -3,6 +3,18 @@
   "about": "English phrases beyond the grammar in instant.py: help, screenshot, label and routines.",
   "with": ["with"],
   "commands": {
+    "scroll_down": [
+      "keep scrolling[ down]",
+      "[go |move ]further down",
+      "show me what's (below|further down)[ on (this|the) page]",
+      "show me what is (below|further down)[ on (this|the) page]"
+    ],
+    "scroll_up": [
+      "keep scrolling up",
+      "[go |move ]further up",
+      "show me what's (above|further up)[ on (this|the) page]",
+      "show me what is (above|further up)[ on (this|the) page]"
+    ],
     "screenshot": [
       "[take a] screenshot",
       "take a screen shot",

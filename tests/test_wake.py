@@ -16,6 +16,8 @@ import os
 import struct
 import sys
 import tarfile
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -903,3 +905,40 @@ def test_ordinary_first_words_are_not_the_name(said):
     from heffy.audio.wake import strip_name
 
     assert strip_name(said, "Heffy") == said
+
+
+def test_the_models_of_a_name_load_side_by_side(monkeypatch, tmp_path):
+    """One after the other they took half a minute on a busy computer, and the app stopped waiting."""
+    fake_models(monkeypatch, tmp_path, {"en.phone": b"NOVA N OW1 V AH0\n"})
+    monkeypatch.setattr(wake, "keywords", lambda *_: {"en": "a", "ru": "b"})
+    both = threading.Barrier(2, timeout=10)  # broken when the second model waits for the first
+    pretend = {k: SimpleNamespace(create_stream=lambda line: line) for k in ("en", "ru")}
+    monkeypatch.setattr(wake, "_spotter", lambda key: (both.wait(), pretend[key])[1])
+    detector = wake.WakeDetector("Nova")
+    assert detector.models == {"en": (pretend["en"], "a"), "ru": (pretend["ru"], "b")}
+
+
+def test_what_waits_for_the_first_detector_goes_on_after_it(monkeypatch):
+    monkeypatch.setattr(wake, "_asked", threading.Event())
+    monkeypatch.setattr(wake, "_settled", threading.Event())
+    done = []
+
+    def wait():
+        wake.first_detector(ask_s=10, load_s=10)
+        done.append(True)
+
+    waiting = threading.Thread(target=wait, daemon=True)
+    with pytest.raises(wake.WakeError), wake.making():
+        waiting.start()
+        time.sleep(0.05)
+        assert not done
+        raise wake.WakeError("no model")
+    waiting.join(10)
+    assert done  # also when no detector could be made
+
+
+def test_nothing_waits_long_for_a_detector_nobody_asks_for(monkeypatch):
+    monkeypatch.setattr(wake, "_asked", threading.Event())
+    started = time.monotonic()
+    wake.first_detector(ask_s=0.05, load_s=60)
+    assert time.monotonic() - started < 10

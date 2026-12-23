@@ -2,6 +2,8 @@
 
 import asyncio
 import sys
+import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -57,3 +59,21 @@ def test_preloaded_model_does_not_keep_another_requests_language(runtime):
 def test_auto_detecting_models_keep_their_own_language_detection(runtime, spec):
     recognize(spec, "fr")
     assert "language" not in runtime.load_model.return_value.recognize.call_args.kwargs
+
+
+def test_the_mark_for_a_sign_the_model_cannot_write_is_no_word(runtime):
+    runtime.load_model.return_value.recognize.return_value = "Нажми <unk>Сохранить черновик<unk>."
+    assert recognize("parakeet:v3", "ru") == "Нажми Сохранить черновик."
+
+
+def test_the_model_waits_for_its_turn_unless_a_request_comes_first(runtime):
+    turn = threading.Event()
+    local_speech.preload(CANARY, after=turn.wait)
+    time.sleep(0.05)
+    assert runtime.load_model.call_count == 0
+    assert recognize(CANARY, "fr") == "test"  # does not wait for the turn
+    turn.set()
+    for thread in threading.enumerate():
+        if thread.name == "speech-model":
+            thread.join(10)
+    assert runtime.load_model.call_count == 1

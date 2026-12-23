@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use heffy_client_core::backend::{Input, SystemWork};
+use heffy_client_core::backend::{Input, OpenWork, SystemWork};
 use heffy_client_core::open::{OpenOutcome, OpenRequest};
 use heffy_client_core::plan::{Held, PlannedEvent};
 use heffy_client_core::privacy::TargetBinding;
@@ -332,9 +332,13 @@ impl Input for WinInput {
     }
 
     fn open(&mut self, req: &OpenRequest) -> Result<OpenOutcome, String> {
+        self.start_open(req).wait()
+    }
+
+    fn start_open(&mut self, req: &OpenRequest) -> OpenWork {
         match &self.opener {
-            Some(cfg) => super::open::open(cfg, req),
-            None => Err(heffy_client_core::open::UNSUPPORTED.into()),
+            Some(cfg) => super::open::start(cfg, req),
+            None => OpenWork::done(Err(heffy_client_core::open::UNSUPPORTED.into())),
         }
     }
 

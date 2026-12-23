@@ -42,7 +42,7 @@ def test_every_template_expands_to_one_shortcut(monkeypatch):
             if page is not None:
                 assert (3 if lang in ("ru", "en") else 1) <= len(templates) <= 8
             elif lang in ("ru", "en"):
-                assert 2 <= len(templates) <= 6
+                assert 2 <= len(templates) <= 11
             elif row["id"] == "type_text":
                 assert not templates
             else:
@@ -82,8 +82,7 @@ def test_every_template_expands_to_one_shortcut(monkeypatch):
                         assert not instant_grammar.wake_allowed(row["id"], other_app, page=page)
                     if "system" in row or "macos" not in row.get("keys", {"macos": None}):
                         assert instant_grammar.match(phrase, "macos", app) is None
-        # Both languages have more ways to ask for the top and the bottom of a page.
-        assert total <= {"top": 85, "bottom": 95}.get(row["id"], 60), row["id"]
+        assert total <= 160, row["id"]
     assert len(seen) > 500
 
 

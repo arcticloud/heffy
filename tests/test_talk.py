@@ -467,6 +467,103 @@ def test_a_shortcut_of_the_conversation_needs_no_new_picture(monkeypatch, said, 
     talk_test(monkeypatch, scenario, caps=caps, front="chrome.exe")
 
 
+def nothing_after(rig, monkeypatch, text):
+    """The model comes as far as `text` and says it once: every later transcript waits for the event."""
+    monkeypatch.setattr(talk_mod, "PARTIAL_EVERY_S", 0.1)
+    monkeypatch.setattr(talk_mod, "PARTIAL_MIN_NEW_S", 0.1)
+    plain, seen, go = rig.voice.transcribe, [], asyncio.Event()
+
+    async def transcribe(pcm, rate):
+        heard = await plain(pcm, rate)
+        if heard.startswith(text) and (seen or heard != text):
+            await go.wait()
+        elif heard == text:
+            seen.append(heard)
+        return heard
+
+    rig.voice.transcribe = transcribe
+    return seen, go
+
+
+@pytest.mark.parametrize(
+    ("said", "does"),
+    [("новая вкладка", "control+t"), ("прокрути вниз", "scroll"), ("открой Пинтерест", "https://www.pinterest.com")],
+)
+def test_a_complete_command_starts_at_the_pause_without_a_second_transcript(monkeypatch, said, does):
+    async def scenario(rig):
+        await rig.name()
+        await rig.quiet(0.5)
+        monkeypatch.setattr(talk_mod, "PARTIAL_EVERY_S", 0.1)
+        monkeypatch.setattr(talk_mod, "PARTIAL_MIN_NEW_S", 0.1)
+        await rig.say(said)
+        assert rig.voice.calls and rig.ran == []  # it may still go on
+        plain, go = rig.voice.transcribe, asyncio.Event()
+
+        async def slow(pcm, rate):
+            await go.wait()
+            return await plain(pcm, rate)
+
+        rig.voice.transcribe = slow
+        await rig.quiet(0.2)
+        await rig.until(lambda: rig.ran)
+        assert [t or k for k, t, _ in rig.ran] == [does]
+        go.set()
+        await rig.quiet(3)
+        assert len(rig.ran) == 1 and rig.brains == []
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+def test_silence_before_the_words_does_not_slow_the_transcripts_down(monkeypatch):
+    async def scenario(rig):
+        await rig.name()
+        await rig.quiet(10)
+        before = rig.voice.calls
+        await rig.say("слушай ну вот значит такое дело")
+        assert rig.voice.calls - before >= 5  # every quarter of a second, not every 0.7 s
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+@pytest.mark.parametrize("said", ["прокрути вниз до отзывов", "открой Телеграм Веб", "громкость 3 0"])
+def test_a_command_that_goes_on_waits_for_the_next_transcript(monkeypatch, said):
+    async def scenario(rig):
+        await rig.name()
+        await rig.quiet(0.5)
+        seen, go = nothing_after(rig, monkeypatch, " ".join(said.split()[:2]))
+        await rig.say(said)
+        await rig.quiet(0.3)
+        await rig.settle()
+        assert seen and rig.ran == []  # what was heard so far is not all of it
+        go.set()
+
+    talk_test(monkeypatch, scenario, front="chrome.exe")
+
+
+@pytest.mark.parametrize(
+    ("said", "ran", "planned"),
+    [
+        ("сделай потише, уши режет", ["volumedown"], []),
+        ("сделай погромче, ничего не слышно", ["volumeup"], []),
+        ("zoom in, I can't read this", ["control+="], []),
+        ("прокрути вниз, там отзывы", ["scroll"], []),
+        ("прокрути вниз, какой там номер телефона?", ["scroll"], ["какой там номер телефона?"]),
+        ("сделай потише, напиши маме", ["volumedown"], ["напиши маме"]),
+        ("новая вкладка, погода в Лондоне", ["control+t"], ["погода в Лондоне"]),  # something to look for
+    ],
+)
+def test_words_that_only_explain_a_shortcut_are_no_task_for_the_model(monkeypatch, said, ran, planned):
+    async def scenario(rig):
+        await rig.name()
+        await rig.say(said)
+        await rig.quiet(4)
+        await rig.settle()
+        assert [k for k, _ in rig.unseen] == ran
+        assert [b.request for b in rig.brains] == planned
+
+    talk_test(monkeypatch, scenario, caps=STATE_CAPS, front="chrome.exe")
+
+
 def test_a_shortcut_waiting_for_the_app_does_not_run_after_listening_is_off(monkeypatch):
     async def scenario(rig):
         rig.ws.sound = None

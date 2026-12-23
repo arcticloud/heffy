@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use crate::open::{self, OpenOutcome, OpenRequest};
@@ -44,6 +44,38 @@ impl SystemWork {
 impl Drop for SystemWork {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
+    }
+}
+
+/// An `open` on its way: a program takes seconds to show its window. The
+/// session thread polls the answer and goes on listening meanwhile. Nothing
+/// takes it back once the OS was asked: dropping this forgets the answer.
+pub struct OpenWork(Receiver<Result<OpenOutcome, String>>);
+
+const OPEN_STOPPED: &str = "open_failed: the launcher stopped";
+
+impl OpenWork {
+    pub fn new(reply: Receiver<Result<OpenOutcome, String>>) -> Self {
+        Self(reply)
+    }
+
+    /// The answer of a backend that opens at once.
+    pub fn done(result: Result<OpenOutcome, String>) -> Self {
+        let (send, reply) = channel();
+        let _ = send.send(result);
+        Self(reply)
+    }
+
+    pub fn wait(self) -> Result<OpenOutcome, String> {
+        self.0.recv().unwrap_or_else(|_| Err(OPEN_STOPPED.into()))
+    }
+
+    pub(crate) fn poll(&self) -> Option<Result<OpenOutcome, String>> {
+        match self.0.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Disconnected) => Some(Err(OPEN_STOPPED.into())),
+            Err(TryRecvError::Empty) => None,
+        }
     }
 }
 
@@ -260,6 +292,10 @@ pub trait Input {
     fn open(&mut self, req: &OpenRequest) -> Result<OpenOutcome, String> {
         let _ = req;
         Err(open::UNSUPPORTED.into())
+    }
+    /// [`Input::open`] without waiting until it is done.
+    fn start_open(&mut self, req: &OpenRequest) -> OpenWork {
+        OpenWork::done(self.open(req))
     }
 }
 

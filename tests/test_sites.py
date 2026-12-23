@@ -85,7 +85,7 @@ def test_another_name_is_not_taken_for_a_site(name):
 
 
 def test_a_name_as_near_to_two_sites_is_neither():
-    assert sites.heard_name("mercadolibro") == "mercadolibre"
+    assert sites.heard_name("mercadolibro") == "mercado libre"
     assert sites.heard_name("mercadolixre") is None
 
 
