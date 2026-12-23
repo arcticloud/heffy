@@ -73,10 +73,20 @@ const ACT_TIMEOUT_MS: u32 = 20_000;
 /// soon back, and one that hangs does not cost a wait at every step.
 const LEFT_ALONE: Duration = Duration::from_secs(2);
 const LEFT_ALONE_MOST: Duration = Duration::from_secs(30);
+/// After this long the app's windows further down are left out.
+const ALL_WINDOWS: Duration = Duration::from_secs(3);
 /// An app's own frame around a web view is walked in at most this many steps
 /// ([`WinAx::around_web_views`]); a larger one is read in one go like any
 /// other window.
 const MAX_STEPS: usize = 200;
+
+/// Why such a frame was not walked to its end.
+enum Stop {
+    /// It has too many elements for that, or takes too long.
+    Large,
+    /// An element or a page in it did not answer, or is gone.
+    Silent,
+}
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |e| format!("uia: {what}: {e}")
@@ -185,18 +195,26 @@ impl WinAx {
     /// The window, with every web view in it asked directly.
     fn ask(&mut self, raw: isize, pid: u32) -> Option<UiaElement> {
         let h = probe::hwnd(raw);
-        if probe::hosts_web_view(h) && !self.large.contains(&raw) {
-            let found = self.around_web_views(h, pid);
-            if found.is_some() {
-                return found;
+        let web = probe::hosts_web_view(h);
+        let found = if !web || self.large.contains(&raw) {
+            self.whole(h, false)
+        } else {
+            match self.around_web_views(h) {
+                Err(Stop::Large) => {
+                    self.large.insert(raw);
+                    self.whole(h, false)
+                }
+                walked => walked.ok(),
             }
-            self.large.insert(raw);
-        }
-        let found = self.whole(h);
-        if found.is_none() {
+        };
+        let Some(mut found) = found else {
             self.large.remove(&raw);
+            return None;
+        };
+        if web {
+            owned_by(&mut found, pid, &mut HashMap::new());
         }
-        found
+        Some(found)
     }
 
     /// The read in hand has taken this long already.
@@ -205,10 +223,10 @@ impl WinAx {
     }
 
     /// One window read in one go, everything cached.
-    fn whole(&mut self, h: HWND) -> Option<UiaElement> {
+    fn whole(&mut self, h: HWND, under_password: bool) -> Option<UiaElement> {
         // SAFETY: a UIA client call on this thread's client.
         let root = unsafe { self.uia.ElementFromHandleBuildCache(h, &self.cache) }.ok()?;
-        Some(self.read(&root, false, 0))
+        Some(self.read(&root, under_password, 0))
     }
 
     /// An app's own window with web views in it (WhatsApp, Teams). Read in one
@@ -216,50 +234,48 @@ impl WinAx {
     /// one: WhatsApp took 19 s and then failed. So the app's own frame, a few
     /// buttons, is read step by step without entering the pages, and every
     /// page is asked directly.
-    fn around_web_views(&mut self, h: HWND, pid: u32) -> Option<UiaElement> {
+    fn around_web_views(&mut self, h: HWND) -> Result<UiaElement, Stop> {
         // SAFETY: a UIA client call on this thread's client.
-        let root = unsafe { self.uia.ElementFromHandleBuildCache(h, &self.step) }.ok()?;
-        self.frame(&root, pid, false, &mut Vec::new(), &mut 0)
+        let root = unsafe { self.uia.ElementFromHandleBuildCache(h, &self.step) }.map_err(|_| Stop::Silent)?;
+        self.frame(&root, false, &mut Vec::new(), &mut 0)
     }
 
-    /// One element of that frame with everything under it. None: it did not
-    /// answer, or the frame is too large to be read this way.
+    /// One element of that frame with everything under it.
     fn frame(
         &mut self,
         e: &IUIAutomationElement,
-        pid: u32,
         under_password: bool,
         pages: &mut Vec<HWND>,
         steps: &mut usize,
-    ) -> Option<UiaElement> {
+    ) -> Result<UiaElement, Stop> {
         *steps += 1;
         if *steps > MAX_STEPS || self.late(READ_TIMEOUT_MS) {
-            return None;
+            return Err(Stop::Large);
         }
         let mut out = self.element(e, under_password);
+        let under_password = under_password || out.is_password;
         // SAFETY: UIA client calls on this thread's client.
         unsafe {
             if !cached_bool(e, UIA_IsControlElementPropertyId.0) {
                 // Layout only, as the control view leaves it out: just the way to its children.
                 (out.control_type, out.name) = (0, String::new());
             }
-            let found = e.FindAllBuildCache(TreeScope_Children, &self.any, &self.step).ok()?;
-            for i in 0..found.Length().ok()? {
-                let child = found.GetElement(i).ok()?;
+            let silent = |_| Stop::Silent;
+            let found = e
+                .FindAllBuildCache(TreeScope_Children, &self.any, &self.step)
+                .map_err(silent)?;
+            for i in 0..found.Length().map_err(silent)? {
+                let child = found.GetElement(i).map_err(silent)?;
                 let own = child.CachedNativeWindowHandle().unwrap_or_default();
                 if own.0.is_null() || !probe::is_chromium(own) {
-                    let child = self.frame(&child, pid, under_password || out.is_password, pages, steps)?;
-                    out.children.push(child);
+                    out.children.push(self.frame(&child, under_password, pages, steps)?);
                 } else if !pages.contains(&own) {
                     pages.push(own);
-                    let mut page = self.whole(own)?;
-                    // Drawn by msedgewebview2.exe, but a page in the app's own window is the app's.
-                    owned_by(&mut page, pid);
-                    out.children.push(page);
+                    out.children.push(self.whole(own, under_password).ok_or(Stop::Silent)?);
                 }
             }
         }
-        Some(out)
+        Ok(out)
     }
 
     /// One cached element to the pure struct, with everything under it.
@@ -412,11 +428,15 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     }
 }
 
-/// Everything in `e` belongs to the app `pid`.
-fn owned_by(e: &mut UiaElement, pid: u32) {
-    e.process_id = pid;
+/// A page in the own window of the app `pid` is the app's, though another
+/// program draws it (`draws`: whether a process is that program).
+fn owned_by(e: &mut UiaElement, pid: u32, draws: &mut HashMap<u32, bool>) {
+    let p = e.process_id;
+    if p != pid && *draws.entry(p).or_insert_with(|| probe::draws_web_views(p)) {
+        e.process_id = pid;
+    }
     for c in &mut e.children {
-        owned_by(c, pid);
+        owned_by(c, pid, draws);
     }
 }
 
@@ -436,7 +456,11 @@ impl Accessibility for WinAx {
             .map(|(hwnd, _)| (hwnd, probe::class_name(probe::hwnd(hwnd))))
             .collect();
         let classes: Vec<(isize, &str)> = classes.iter().map(|(h, c)| (*h, c.as_str())).collect();
+        let began = Instant::now();
         for hwnd in winlist::ax_windows(&classes) {
+            if began.elapsed() > ALL_WINDOWS {
+                break;
+            }
             // A Store app is read from its CoreWindow: the frame around it
             // belongs to the frame host, and to_ax drops other processes' nodes.
             let (pid, root) = probe::owner_of(probe::hwnd(hwnd));
@@ -695,7 +719,7 @@ mod tests {
                 probe::class_of(w.hwnd)
             );
             assert!(took < Duration::from_secs(8), "{}", probe::class_of(w.hwnd));
-            if web && found.is_some() && !ax.large.contains(&root) {
+            if web && found.is_some() {
                 assert_eq!(all, own, "the pages in it are the app's");
             }
             if found.is_none() && took >= Duration::from_millis(READ_TIMEOUT_MS.into()) {

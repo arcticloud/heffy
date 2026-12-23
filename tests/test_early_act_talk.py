@@ -217,6 +217,16 @@ async def finish(rig):
     await s.close()
 
 
+async def out_of_time(rig, run_state="holding"):
+    """The task's time limit ends once its early act is in this state. A short limit from the start would run out
+    before that on a busy computer."""
+    async with asyncio.timeout(10):
+        while rig.s.early_act.run_state != run_state:
+            await asyncio.sleep(0.01)
+    rig.s.job.get_coro().cr_frame.f_locals["deadline"].reschedule(0)  # plan()'s own limit
+    await asyncio.wait_for(rig.s.job, 10)
+
+
 def task_rows(rig):
     return [e for e in rig.ws.events if e["type"] == "task.updated"]
 
@@ -857,11 +867,9 @@ def test_the_early_start_rechecks_its_act_before_it_dispatches(monkeypatch):
 def test_a_timeout_while_holding_for_the_final_never_runs_the_prefix_again(monkeypatch):
     async def go():
         rig = make_rig(monkeypatch)
-        rig.s.cfg.max_seconds = 0.4
         await rig.audio(1500)
         assert rig.s.early_act is not None and rig.s.early_act.run_state == "holding"
-        job = rig.s.job
-        await asyncio.wait_for(job, 5)  # plan() times out while it holds for the final
+        await out_of_time(rig)  # plan() times out while it holds for the final
         assert [e["code"] for e in rig.ws.of("error")] == ["timeout"]
         await rig.audio(1500)
         await rig.release()
@@ -979,10 +987,9 @@ def test_a_dangerous_rest_after_the_held_prefix_timed_out_runs_only_the_rest(mon
     async def go():
         final = "find cat pictures and delete them all"
         rig = make_rig(monkeypatch, WordsSTT(final, final=final))
-        rig.s.cfg.max_seconds = 0.4
         await rig.audio(1500)
         assert rig.started() == ["find cat"]
-        await asyncio.wait_for(rig.s.job, 5)
+        await out_of_time(rig)
         await rig.audio(600)
         await rig.release()
         await finish(rig)
@@ -1196,7 +1203,6 @@ def test_a_failed_first_transcript_never_swallows_the_next_recording(monkeypatch
 def test_a_timeout_while_the_final_waits_for_the_start_keeps_the_prefix_bound(monkeypatch):
     async def go():
         rig = make_rig(monkeypatch)
-        rig.s.cfg.max_seconds = 0.4
         await rig.audio(1500)
         act = rig.s.early_act
         assert act is not None and act.run_state == "holding"
@@ -1205,7 +1211,7 @@ def test_a_timeout_while_the_final_waits_for_the_start_keeps_the_prefix_bound(mo
         await rig.audio(1500)
         release = asyncio.create_task(rig.release())
         await rig.settle()
-        await asyncio.wait_for(rig.s.job, 5)  # plan() times out while the final waits
+        await out_of_time(rig)  # plan() times out while the final waits
         gate.set()
         await release
         await finish(rig)
@@ -1278,10 +1284,9 @@ def test_a_late_correction_after_the_prefix_ended_runs_the_whole_final_with_a_hi
     async def go():
         final = "find car photos and save the best one"
         rig = make_rig(monkeypatch, WordsSTT(SENTENCE, final=final))
-        rig.s.cfg.max_seconds = 0.4
         await rig.audio(1500)
         assert rig.started() == ["find cat"]
-        await asyncio.wait_for(rig.s.job, 5)  # "find cat" ran; plan() timed out waiting for the final
+        await out_of_time(rig)  # "find cat" ran; plan() timed out waiting for the final
         await rig.audio(600)
         await rig.release()
         await finish(rig)
@@ -1419,9 +1424,8 @@ def test_a_late_correction_and_a_rest_task_are_spoken_tasks(monkeypatch):
     async def go():
         final = "find car photos and save the best one"
         rig = make_rig(monkeypatch, WordsSTT(SENTENCE, final=final))
-        rig.s.cfg.max_seconds = 0.4
         await rig.audio(1500)
-        await asyncio.wait_for(rig.s.job, 5)
+        await out_of_time(rig)
         await rig.audio(600)
         await rig.release()
         await finish(rig)
@@ -1434,7 +1438,6 @@ def test_a_late_correction_and_a_rest_task_are_spoken_tasks(monkeypatch):
 def test_a_final_that_came_before_the_task_deadline_hit_the_frame_wait_takes_todays_path(monkeypatch):
     async def go():
         rig = make_rig(monkeypatch)
-        rig.s.cfg.max_seconds = 1.5
         calls = []
 
         async def fresh(*, allow_held=False):
@@ -1447,7 +1450,7 @@ def test_a_final_that_came_before_the_task_deadline_hit_the_frame_wait_takes_tod
         assert rig.started() == ["find cat"]
         await rig.audio(600)
         await rig.release()  # the final arrives while the task still waits for its first frame
-        await asyncio.wait_for(rig.s.job, 5)
+        await out_of_time(rig, "running")
         assert [e["code"] for e in rig.ws.of("error")] == ["timeout"]
         for _ in range(200):
             if len(rig.starts) > 1:

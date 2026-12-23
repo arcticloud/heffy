@@ -16,6 +16,8 @@ import threading
 import time
 from pathlib import Path
 
+from machine_speed import over
+
 from heffy.safety import gate as g
 
 DATA = json.loads(
@@ -32,7 +34,7 @@ CHECKS = {
 FLOOR_MS = 0.5
 # Linear growth doubles the time when the input doubles; quadratic is 4x.
 MAX_RATIO = 3.0
-# Python 3.11 to 3.13 on an M-series Mac: the slowest unit takes about 2.5 ms.
+# Python 3.11 to 3.13 on an M-series Mac: the slowest unit takes about 2.5 ms, on a desktop PC 7 ms.
 CAP_MS = 10.0
 # A search this slow at a small size is exponential: fail before larger ones.
 ABORT_MS = 200.0
@@ -104,7 +106,7 @@ def _sweep(say) -> None:
                     grown = _grows(check, small, big)
                     if grown:
                         say(f"slow {label}: {what} {grown[0]:.2f} -> {grown[1]:.2f} ms")
-                if all(_ms(check, cap_text, runs) > CAP_MS for runs in TRIES):
+                if all(over(_ms(check, cap_text, runs), CAP_MS) for runs in TRIES):
                     say(f"slow {label}: over {CAP_MS} ms at the cap")
                 took = time.perf_counter() - start
                 if took > CASE_S:

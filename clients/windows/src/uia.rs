@@ -456,25 +456,53 @@ pub(crate) fn browser_caption(program: Option<&str>) -> Option<&'static str> {
     }
 }
 
+/// Edge's words for the other tabs of its window, which follow the page's
+/// title ("and 3 more pages"): in every language Heffy speaks they name the page.
+fn other_tabs(rest: &str) -> bool {
+    const PAGE: [&str; 11] = [
+        "page",
+        "страниц",
+        "página",
+        "Seite",
+        "页面",
+        "頁面",
+        "ページ",
+        "페이지",
+        "صفحة",
+        "الصفحات",
+        "पेज",
+    ];
+    rest.chars().count() <= 30 && PAGE.iter().any(|word| rest.contains(word))
+}
+
 /// Identify a known site without reporting any of the window's caption.
+///
+/// A browser writes "Cats - YouTube - Google Chrome", and Edge "Cats - YouTube
+/// and 3 more pages - Personal - Microsoft Edge". The site's name ends the
+/// page's own title: further from the end it is part of something else, as in
+/// a letter about a video ("Cats - YouTube - me@example.com - Gmail").
 pub fn known_page(program: Option<&str>, window_title: &str) -> Option<&'static str> {
     let browser = browser_caption(program)?;
+    let edge = browser == "Microsoft Edge";
     let mut title = window_title.to_owned();
     title.retain(|c| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}'));
-    let title = title.replace(" — ", " - ");
-    let mut parts: Vec<_> = title.rsplit(" - ").take(5).collect();
-    // The home page can have just the site name before the browser suffix and Edge profile.
-    if match parts.as_slice() {
-        ["YouTube"] => true,
-        [caption, "YouTube"] => *caption == browser,
-        ["Microsoft Edge", _, "YouTube"] => browser == "Microsoft Edge",
-        _ => false,
-    } {
-        return Some("youtube");
+    let mut title = title.replace(" — ", " - ").replace(" – ", " - ");
+    if edge {
+        title = title.replace(": ", " - "); // Russian and Spanish: "Personal: Microsoft Edge"
     }
-    // Exclude the first part, or the fifth from the end of a longer title.
-    parts.pop();
-    parts.contains(&"YouTube").then_some("youtube")
+    let mut parts: Vec<_> = title.rsplit(" - ").take(4).collect();
+    let captioned = parts[0] == browser;
+    if captioned {
+        parts.remove(0);
+    }
+    let at = parts
+        .iter()
+        .position(|p| *p == "YouTube" || edge && p.strip_prefix("YouTube ").is_some_and(other_tabs))?;
+    // What may still follow it: Edge's profile, or the browser under another name.
+    let near = at <= usize::from(edge || !captioned);
+    // With nothing before the name, "YouTube - Blog" is another site's page.
+    let begins = at + 1 == parts.len();
+    (near && (at == 0 || edge || !begins)).then_some("youtube")
 }
 
 #[cfg(test)]
@@ -495,9 +523,26 @@ mod tests {
             ("brave.exe", "YouTube"),
             ("chrome.exe", "YouTube - Google Chrome"),
             ("msedge.exe", "YouTube - Personal - Microsoft\u{200b} Edge"),
+            ("chrome.exe", "First - Second - YouTube - Google Chrome"),
+            ("chrome.exe", "Video - YouTube - Google Chrome Beta"),
+            ("browser.exe", "Видео - YouTube — Яндекс Браузер"),
+            // Edge with more than one tab, as its language files word it.
             (
-                "chrome.exe",
-                "First - Second - YouTube - Channel - Profile - Google Chrome",
+                "msedge.exe",
+                "Video - YouTube and 1 more page - Personal - Microsoft\u{200b} Edge",
+            ),
+            (
+                "msedge.exe",
+                "Видео - YouTube и еще 12 страниц — Личный: Microsoft\u{200b} Edge",
+            ),
+            (
+                "msedge.exe",
+                "Video - YouTube und 3 weitere Seiten - Persönlich – Microsoft\u{200b} Edge",
+            ),
+            ("msedge.exe", "Vídeo - YouTube y 2 páginas más: Microsoft\u{200b} Edge"),
+            (
+                "msedge.exe",
+                "動画 - YouTube および他 4 ページ - 個人 - Microsoft\u{200b} Edge",
             ),
         ] {
             assert_eq!(known_page(Some(program), title), Some("youtube"), "{title}");
@@ -518,8 +563,18 @@ mod tests {
             "Blog - YouTube tips - Google Chrome",
             "Blog - youtube - Google Chrome",
             "First - YouTube - Second - Third - Fourth - Google Chrome",
+            // A letter about a video: a player's key would answer or forward it.
+            "Cats - YouTube - me@example.com - Gmail - Google Chrome",
+            "Cats - YouTube - Outlook - Google Chrome",
         ] {
             assert_eq!(known_page(Some("chrome.exe"), title), None, "{title}");
+        }
+        for title in [
+            "Cats - YouTube - Outlook - Personal - Microsoft Edge",
+            "Cats - YouTube - me@example.com - Gmail and 2 more pages - Personal - Microsoft Edge",
+            "Blog - YouTube tips - Personal - Microsoft Edge",
+        ] {
+            assert_eq!(known_page(Some("msedge.exe"), title), None, "{title}");
         }
     }
 

@@ -184,7 +184,7 @@ LEAK_ALLOW: dict[str, str] = {
     "clients/windows/src/open.rs:727": "95c19b7688e87fca",
     "clients/windows/src/open.rs:732": "853fa9d6f54d4c2f",
     "clients/windows/src/trust.rs:464": "dfad323fd787fdd4",
-    "clients/windows/src/uia.rs:547": "211615043aba05eb",
+    "clients/windows/src/uia.rs:602": "211615043aba05eb",
     "clients/windows/src/winlist.rs:503": "344bd44f05df34a7",
     "site/index.html:389": "7ec7c219b3933e6e",
     "site/index.html:490": "d7143d56ce4e2c4a",

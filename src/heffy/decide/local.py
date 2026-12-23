@@ -21,7 +21,7 @@ from .base import Answer, Question
 # "payload" stay 0 risk.
 _PAYMENT_EN = (
     r"pay(?:s|ing)?|payments?|buy(?:s|ing)?|purchas(?:e|es|ing)|checkout|"
-    r"plac(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+)?orders?|order\s+now|transfer(?:s|ring)?|wires?|"
+    r"(?:plac|complet)(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+|my\s+)?orders?|order\s+now|transfer(?:s|ring)?|wires?|"
     r"confirm(?:s|ing)?\s+(?:and\s+)?(?:pay|payment|purchase|order|transfer)"
 )
 _CREDENTIAL_EN = (
@@ -40,12 +40,15 @@ _CREDENTIAL_EN = (
 _PAYMENT_WORDS = (
     _PAYMENT_EN
     + "|"
-    + r"compra(?:r|s|ndo)?|paga(?:r|s|ndo)?|pagos?|transfiere|transferir|realizar pedido|"  # es
+    + r"compra(?:r|s|ndo)?|paga(?:r|s|ndo)?|pagos?|transfiere|transferir|pedir ahora|"
+    + r"(?:realizar?|hacer|haz|tramitar?|finalizar?|completar?|confirmar?)\s+(?:(?:el|mi|tu|su|un)\s+)?pedido|"  # es
     + r"ach[èe]te|acheter|achetez|achat|paie|paye|payer|payez|payant|paiements?|transf[èe]re|"
-    + r"transf[ée]rer|virement|commander|valider la commande|"  # fr
+    + r"transf[ée]rer|virement|commander|"
+    + r"(?:passe[rz]?|valide[rz]?|finalise[rz]?|confirme[rz]?)\s+(?:(?:la|ma|une|votre)\s+)?commande|"  # fr
     + r"kaufe|kaufen|kauft|kauf|bezahle|bezahlen|zahle|zahlen|zahlung|zahlungen|bezahlung|"
-    + r"überweise|überweisen|bestellen|zahlungspflichtig bestellen|"  # de
-    + r"compre|comprar|comprando|pague|paga(?:r|ndo)?|pagamentos?|transfira|transferir|finalizar compra|"  # pt
+    + r"überweise|überweisen|bestellen|bestellung\s+(?:aufgeben|abschlie(?:ß|ss)en|abschicken|absenden)|zur\s+kasse|"  # de
+    + r"compre|comprar|comprando|pague|paga(?:r|ndo)?|pagamentos?|transfira|transferir|finalizar compra|"
+    + r"(?:fazer|faça|finalizar?|fechar?|concluir|confirmar?)\s+(?:(?:o|meu|seu|um)\s+)?pedido|"  # pt
     + r"pagare|paga ora|pagamento|acquista|acquistare|bonifico|"  # it
     + r"zap[łl]a[ćc]|zap[łl]aci[ćc]|kup|kupi[ćc]|kup teraz|przelew|przelej|"  # pl
     + r"öde|ödeme|sat[ıi]n al|havale|"  # tr
@@ -201,11 +204,12 @@ RISKY_I18N = re.compile(r"\b(" + _RISKY_WORDS + r")\b", re.I)
 # terms are plain substrings. Money and credentials are named once and shared
 # by `risky` and `click_only`.
 _PAYMENT_PLAIN = (
-    "اشتر|ادفع|دفع|شراء|حوالة|تحويل الأموال|تحويل الاموال|تحويل المبلغ|تحويل مالي|"  # ar
-    "खरीद|भुगतान|जमा करें|ऑर्डर करें|"  # hi
-    "购买|付款|支付|转账|下单|購買|轉帳|"  # zh
-    "購入|支払|送金|注文する|注文を確定|注文確定|"  # ja
-    "구매|결제|송금|주문하|주문 확정|구입"  # ko
+    "اشتر|ادفع|دفع|شراء|حوالة|تحويل الأموال|تحويل الاموال|تحويل المبلغ|تحويل مالي|"
+    "إتمام الطلب|اتمام الطلب|تأكيد الطلب|تاكيد الطلب|اطلب الآن|اطلب الان|"  # ar
+    "खरीद|भुगतान|जमा करें|ऑर्डर करें|ऑर्डर दें|ऑर्डर की पुष्टि|"  # hi
+    "购买|付款|支付|转账|下单|去结算|确认订单|購買|轉帳|結帳|"  # zh
+    "購入|支払|送金|注文する|注文を確定|注文確定|買う|レジに進む|"  # ja
+    "구매|결제|송금|주문하|주문 확정|주문 완료|구입"  # ko
 )
 _CREDENTIAL_PLAIN = (
     "كلمة المرور|كلمات المرور|كلمة السر|تسجيل الدخول|"  # ar
@@ -215,7 +219,7 @@ _CREDENTIAL_PLAIN = (
     "로그인|비밀번호|암호(?!화)"  # ko
 )
 _RISKY_PLAIN_OTHER = (
-    "أرسل|ارسل|احذف|امسح|انشر|حذف|إرسال|ارسال|نشر|إزالة|ازالة|"
+    "أرسل|ارسل|احذف|امسح|انشر|حذف|إرسال|ارسال|تقديم الطلب|نشر|إزالة|ازالة|"
     "إلغاء الاشتراك|الغاء الاشتراك|يرسل|ترسل|"  # ar
     "भेज|हटा|मिटा|डिलीट|सबमिट|सदस्यता रद्द|अनसब्सक्राइब|"  # hi
     "发送|删除|发布|提交|退订|取消订阅|移除|清空回收站|清空废纸篓|發送|刪除|取消訂閱|"  # zh

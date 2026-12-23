@@ -170,6 +170,13 @@ pub fn hosts_web_view(h: HWND) -> bool {
     !is_chromium(h) && children(h).into_iter().any(is_chromium)
 }
 
+/// The program that draws the web views of other apps' windows.
+pub fn draws_web_views(pid: u32) -> bool {
+    image_path(pid)
+        .and_then(|path| crate::uia::program_name(&path))
+        .is_some_and(|name| name.eq_ignore_ascii_case("msedgewebview2.exe"))
+}
+
 /// The app process a top-level window belongs to, and the window UI
 /// Automation starts from (a Store app's CoreWindow, else the window).
 pub fn owner_of(h: HWND) -> (u32, isize) {
