@@ -128,6 +128,7 @@ pub struct WinAx {
 
 impl WinAx {
     pub fn new(background: bool) -> Result<WinAx, String> {
+        let _one = super::making_a_client();
         // SAFETY: COM is initialized (MTA) by win::init.
         unsafe {
             let uia: IUIAutomation2 =

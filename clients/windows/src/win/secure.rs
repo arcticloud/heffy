@@ -42,12 +42,8 @@ const SCAN_THREADS: usize = 3;
 const MAX_STEPS: usize = 200;
 const WALK_MS: u64 = 2000;
 
-/// UI Automation clients made at the same moment on two threads of one
-/// process can fail (E_FAIL from their first calls): made one at a time.
-static MAKING: Mutex<()> = Mutex::new(());
-
 fn client2(timeout_ms: u32) -> Option<IUIAutomation2> {
-    let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = super::making_a_client();
     // SAFETY: COM is initialized on the calling thread; plain setters.
     unsafe {
         let uia: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -535,7 +531,7 @@ fn rect_of(r: RECT) -> [f64; 4] {
 
 impl Query {
     fn new(uia: &IUIAutomation) -> windows::core::Result<Query> {
-        let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = super::making_a_client();
         // SAFETY: UIA client calls on this thread's client.
         unsafe {
             let password = uia.CreatePropertyCondition(UIA_IsPasswordPropertyId, &VARIANT::from(true))?;

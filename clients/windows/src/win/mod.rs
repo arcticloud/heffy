@@ -134,6 +134,14 @@ pub fn find_target(name: &str) -> Result<TargetBinding, String> {
     Ok(target)
 }
 
+/// UI Automation clients made at the same moment on two threads of one
+/// process can fail (E_FAIL from their first calls), and the session would
+/// not start: whoever makes one holds this meanwhile.
+fn making_a_client() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Capture, UI Automation, input and the process probe. `target` is the
 /// bound instance in Private mode; None for full screen.
 pub fn backends(target: Option<TargetBinding>, background: bool) -> Result<Backends, String> {
@@ -180,6 +188,16 @@ mod tests {
                 panic!("{n}")
             };
             assert!(std::path::Path::new(&f).is_file(), "{n}: {f}");
+        }
+    }
+
+    /// The scan threads and the session make their UI Automation clients at the same moment.
+    #[test]
+    fn every_start_gets_its_backends() {
+        super::init().unwrap();
+        for _ in 0..5 {
+            let _scans = super::secure::SecureMask::new();
+            super::ax::WinAx::new(false).unwrap();
         }
     }
 
