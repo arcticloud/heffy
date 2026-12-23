@@ -91,6 +91,21 @@ mod imp {
         }
     }
 
+    /// Heffy answers a voice, so its work goes before what runs in the background: with a video render or a
+    /// build taking the whole processor, a command starts two to three times sooner. "Above normal" is one
+    /// step up, below everything Windows keeps for itself. A class somebody chose for Heffy stays. Programs
+    /// Heffy opens start at the ordinary class: Windows hands only the lower ones down.
+    pub fn raise_priority() -> bool {
+        use windows::Win32::System::Threading::{
+            ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetPriorityClass, NORMAL_PRIORITY_CLASS, SetPriorityClass,
+        };
+        // SAFETY: the pseudo handle of this process, always valid.
+        unsafe {
+            let me = GetCurrentProcess();
+            GetPriorityClass(me) == NORMAL_PRIORITY_CLASS.0 && SetPriorityClass(me, ABOVE_NORMAL_PRIORITY_CLASS).is_ok()
+        }
+    }
+
     /// Lets a GUI-subsystem process print to the console it was started from.
     pub fn attach_console() {
         use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
@@ -283,6 +298,29 @@ pub use other::*;
 mod tests {
     use super::{guard_taken, same_image};
     use std::path::Path;
+
+    /// One step up from the ordinary class, once; a class somebody chose for Heffy stays.
+    #[cfg(windows)]
+    #[test]
+    fn heffy_goes_before_background_work_unless_somebody_chose_otherwise() {
+        use windows::Win32::System::Threading::{
+            ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetPriorityClass,
+            NORMAL_PRIORITY_CLASS, SetPriorityClass,
+        };
+        // SAFETY: the pseudo handle of this process, always valid.
+        unsafe {
+            let me = GetCurrentProcess();
+            let before = GetPriorityClass(me);
+            SetPriorityClass(me, NORMAL_PRIORITY_CLASS).unwrap();
+            assert!(super::raise_priority());
+            assert_eq!(GetPriorityClass(me), ABOVE_NORMAL_PRIORITY_CLASS.0);
+            assert!(!super::raise_priority(), "it is there already");
+            SetPriorityClass(me, BELOW_NORMAL_PRIORITY_CLASS).unwrap();
+            assert!(!super::raise_priority());
+            assert_eq!(GetPriorityClass(me), BELOW_NORMAL_PRIORITY_CLASS.0);
+            let _ = SetPriorityClass(me, windows::Win32::System::Threading::PROCESS_CREATION_FLAGS(before));
+        }
+    }
 
     /// S4e: another `heffy.exe` somewhere else is not the running Heffy.
     #[test]
