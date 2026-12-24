@@ -164,12 +164,49 @@ cargo build --locked --manifest-path clients/Cargo.toml -p heffy-app
 
 설치 파일에 관한 설명은 [MSI 빌드 방법](../../clients/windows/README.md)에 나와 있어요. 수정 사항이나 아이디어를 보내려면 [CONTRIBUTING.md](../../CONTRIBUTING.md)부터 확인하세요.
 
-## 후원 및 파트너
+## Heffy의 성장을 함께 도와주실래요?
 
-Heffy는 무료예요. 도움이 되었다면 [GitHub에서 후원](https://github.com/sponsors/arcticloud)할 수 있어요. 후원이나 파트너십을 원하는 기업은 nikpopovai@proton.me로 메일을 보내 주세요.
+**Heffy는 무료 오픈소스이고, 앞으로도 그렇게 유지하고 싶어요.** 프로젝트를 후원하거나, Heffy로 무언가를 함께 만들거나, 팀만을 위한 버전이 필요한 회사라면 기꺼이 이야기 나누고 싶어요.
 
-<a href="https://go.cloudroom.dev/ua5012bd06"><img src="../../docs/assets/readme/cloudroom.png" width="40" height="40" align="left" alt="Cloudroom 로고"></a> **[Cloudroom](https://go.cloudroom.dev/ua5012bd06)으로 만들었어요.** Heffy의 코드를 작성하는 에이전트는 Cloudroom에서 실행돼요. Cloudroom은 어떤 모델, 하네스, 구독으로든 쓸 수 있는 오픈소스 클라우드 에이전트를 제공해요.
-<br clear="left">
+<p align="center">
+  <a href="https://go.cloudroom.dev/ua5012bd06" rel="sponsored noopener"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/cloudroom-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/cloudroom.webp" width="99%" alt="Cloudroom으로 만들었어요: Heffy의 코드를 작성하는 에이전트들은 Cloudroom에서 실행되며, 오픈소스 클라우드 에이전트와 어떤 모델, 어떤 에이전트 환경, 어떤 구독이든 함께 쓸 수 있어요. Cloudroom 써 보기."></picture></a>
+</p>
+
+<p align="center">
+  <a href="mailto:nikpopovai@proton.me"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/your-logo-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/your-logo.webp" width="99%" alt="여기에 로고를 넣어 보세요: 이 자리는 비어 있어요. 프로젝트를 후원하면 이 페이지의 바로 이 자리에 로고가 올라가요. 문의하기."></picture></a>
+</p>
+
+### Heffy 제작자의 다른 프로젝트
+
+<p align="center">
+  <a href="https://nikpopov.com"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/nik-popov-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/nik-popov.webp" width="49%" alt="Heffy와 여러 AI 도구를 만드는 Nik Popov(@nikpopov.ai)가 제작했어요. nikpopov.com 방문하기."></picture></a>
+  <a href="https://www.skool.com/gridme-ai-animation-2d-3d-2127"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-club-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-club.webp" width="49%" alt="Skool의 GridMe: AI로 만드는 애니메이션 영상으로, Claude, ChatGPT, Gemini용 90개 이상의 준비된 스타일을 제공해요. 7일간 무료이고 이후 월 $39예요. GridMe 가입하기."></picture></a>
+</p>
+
+### 제작자의 새 프로젝트
+
+<p align="center">
+  <a href="https://nikpopov.com/editing"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-edit.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-edit.webp" width="32.5%" alt="GridMe Edit, $87: 본인을 촬영하기만 하면 AI 에이전트가 영상을 편집해 줘요. GridMe Edit 받기."></picture></a>
+  <a href="https://nikpopov.com/ai-double"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/ai-double.webp" width="270"><img src="../../docs/assets/readme/partners/ai-double.webp" width="32.5%" alt="나만의 AI 분신, $67: 딱 한 번만 촬영해 두면, 그다음부터는 글로 적은 내용을 분신이 그대로 말해 줘요. AI 분신 보러 가기."></picture></a>
+  <a href="https://dmtrigger.app"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/dm-trigger.webp" width="270"><img src="../../docs/assets/readme/partners/dm-trigger.webp" width="32.5%" alt="DM Trigger, 무료: 내 서버에서 직접 실행하는 Instagram용 ManyChat의 오픈소스 대안이에요. DM Trigger 열기."></picture></a>
+</p>
+
+<p align="center">
+  <a href="https://nikpopov.com/3d"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-3d-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-3d.webp" width="49%" alt="GridMe 3D, $147: AI 에이전트에게 Blender로 3D 영상을 만드는 법을 가르쳐 보세요. GridMe 3D 받기."></picture></a>
+  <a href="https://nikpopov.com/content-factory"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/content-factory-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/content-factory.webp" width="49%" alt="Content Factory, $297: 아이디어를 찾고, 대본을 쓰고, Reels를 만들어 게시까지 해 줘요. Content Factory 보러 가기."></picture></a>
+</p>
+
+<p align="center">
+  <picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/waitlist-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/waitlist.webp" width="99%" alt="바이브 코딩 강의가 곧 나올 예정이에요. 대기자 명단에 등록하면 보안 스킬 팩을 선물로 드려요."></picture>
+</p>
+
+**함께 무언가를 만들어 봐요.** Heffy가 다룰 줄 알아야 하는 앱이나 서비스가 있다면, 서로 연동해 동작하도록 만들 수 있어요.
+
+**팀을 위한 버전이에요.** 팀만의 앱과 규칙으로 일하고 있다면, 거기에 맞춰 Heffy를 설정해 드릴 수 있어요.
+
+후원, 파트너십 및 맞춤 작업 문의: [nikpopovai@proton.me](mailto:nikpopovai@proton.me)
+
+Heffy가 도움이 된다면 [GitHub에서 후원](https://github.com/sponsors/arcticloud)하실 수도 있어요.
 
 원래 프로젝트를 만든 [Walid Boulanouar](https://github.com/walidboulanouar)와 기여자 여러분께 감사드려요.
 

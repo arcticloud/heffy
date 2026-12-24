@@ -164,12 +164,49 @@ cargo build --locked --manifest-path clients/Cargo.toml -p heffy-app
 
 En [Compilar el MSI](../../clients/windows/README.md) se explica cómo crear el instalador. Para enviar una corrección o una idea, empieza por [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
-## Patrocinadores y socios
+## ¿Quieres ayudar a que Heffy crezca?
 
-Heffy es gratuito. Si te resulta útil, puedes [patrocinarlo en GitHub](https://github.com/sponsors/arcticloud). Las empresas que quieran ser patrocinadoras o socias pueden escribir a nikpopovai@proton.me.
+**Heffy es gratuito y de código abierto, y queremos que siga siéndolo.** Si tu empresa quiere apoyar el proyecto, construir algo con él o necesita una versión para su propio equipo, nos encantará conversar.
 
-<a href="https://go.cloudroom.dev/ua5012bd06"><img src="../../docs/assets/readme/cloudroom.png" width="40" height="40" align="left" alt="Logo de Cloudroom"></a> **Creado con [Cloudroom](https://go.cloudroom.dev/ua5012bd06).** Los agentes que escriben el código de Heffy se ejecutan en Cloudroom, que te ofrece agentes en la nube de código abierto con cualquier modelo, cualquier entorno y cualquier suscripción.
-<br clear="left">
+<p align="center">
+  <a href="https://go.cloudroom.dev/ua5012bd06" rel="sponsored noopener"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/cloudroom-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/cloudroom.webp" width="99%" alt="Creado con Cloudroom: los agentes que escriben el código de Heffy corren en Cloudroom, con agentes en la nube de código abierto, cualquier modelo, cualquier entorno de ejecución y cualquier suscripción. Prueba Cloudroom."></picture></a>
+</p>
+
+<p align="center">
+  <a href="mailto:nikpopovai@proton.me"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/your-logo-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/your-logo.webp" width="99%" alt="Tu logotipo aquí: este espacio está libre. Apoya el proyecto y tu logotipo aparecerá justo aquí en la página. Escríbenos."></picture></a>
+</p>
+
+### También del creador de Heffy
+
+<p align="center">
+  <a href="https://nikpopov.com"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/nik-popov-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/nik-popov.webp" width="49%" alt="Creado por Nik Popov (@nikpopov.ai), desarrollador de Heffy y otras herramientas de IA. Visita nikpopov.com."></picture></a>
+  <a href="https://www.skool.com/gridme-ai-animation-2d-3d-2127"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-club-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-club.webp" width="49%" alt="GridMe en Skool: videos animados con IA y más de 90 estilos listos para Claude, ChatGPT y Gemini. Gratis durante 7 días y luego $39 al mes. Únete a GridMe."></picture></a>
+</p>
+
+### Lo nuevo del creador
+
+<p align="center">
+  <a href="https://nikpopov.com/editing"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-edit.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-edit.webp" width="32.5%" alt="GridMe Edit, $87: te grabas frente a la cámara y tu agente de IA edita el video. Obtén GridMe Edit."></picture></a>
+  <a href="https://nikpopov.com/ai-double"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/ai-double.webp" width="270"><img src="../../docs/assets/readme/partners/ai-double.webp" width="32.5%" alt="Tu doble de IA, $67: te grabas una sola vez y después tu doble dice todo lo que escribas. Ver el doble de IA."></picture></a>
+  <a href="https://dmtrigger.app"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/dm-trigger.webp" width="270"><img src="../../docs/assets/readme/partners/dm-trigger.webp" width="32.5%" alt="DM Trigger, gratis: una alternativa de código abierto a ManyChat para Instagram que corre en tu propio servidor. Abrir DM Trigger."></picture></a>
+</p>
+
+<p align="center">
+  <a href="https://nikpopov.com/3d"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-3d-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-3d.webp" width="49%" alt="GridMe 3D, $147: enséñale a tu agente de IA a crear videos en 3D con Blender. Obtén GridMe 3D."></picture></a>
+  <a href="https://nikpopov.com/content-factory"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/content-factory-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/content-factory.webp" width="49%" alt="Content Factory, $297: busca ideas, escribe guiones, crea Reels y los publica. Ver Content Factory."></picture></a>
+</p>
+
+<p align="center">
+  <picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/waitlist-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/waitlist.webp" width="99%" alt="Un curso de vibe coding está en camino y llegará pronto. Al inscribirte en la lista de espera, recibes de regalo un paquete de habilidades de seguridad."></picture>
+</p>
+
+**Construyamos algo juntos.** Si Heffy debería saber usar tu aplicación o servicio, podemos hacer que funcionen juntos.
+
+**Una versión para tu equipo.** Si tu equipo trabaja con sus propias aplicaciones y reglas, podemos adaptar Heffy para que encaje con ellas.
+
+Para patrocinios, colaboraciones y proyectos a medida: [nikpopovai@proton.me](mailto:nikpopovai@proton.me)
+
+Si Heffy te resulta útil, también puedes [patrocinarlo en GitHub](https://github.com/sponsors/arcticloud).
 
 Gracias a [Walid Boulanouar](https://github.com/walidboulanouar) y a los colaboradores que crearon el proyecto original.
 

@@ -164,12 +164,49 @@ cargo build --locked --manifest-path clients/Cargo.toml -p heffy-app
 
 安装包的构建说明见[构建 MSI](../../clients/windows/README.md)。如果你想提交修复或提出想法，可以从 [CONTRIBUTING.md](../../CONTRIBUTING.md) 开始。
 
-## 赞助商与合作伙伴
+## 想帮助 Heffy 成长吗？
 
-Heffy 是免费的。如果它对你有帮助，你可以[在 GitHub 上赞助它](https://github.com/sponsors/arcticloud)。有意成为赞助商或合作伙伴的公司，可以发邮件至 nikpopovai@proton.me。
+**Heffy 免费且开源，我们也希望能一直保持这样。** 如果贵公司愿意支持这个项目、基于它共同开发功能，或者需要适合自己团队使用的版本，我们很乐意聊聊。
 
-<a href="https://go.cloudroom.dev/ua5012bd06"><img src="../../docs/assets/readme/cloudroom.png" width="40" height="40" align="left" alt="Cloudroom 标志"></a> **使用 [Cloudroom](https://go.cloudroom.dev/ua5012bd06) 构建。** 编写 Heffy 代码的智能体运行在 Cloudroom 上，它为你提供开源云端智能体，支持任意模型、任意运行框架和任意订阅。
-<br clear="left">
+<p align="center">
+  <a href="https://go.cloudroom.dev/ua5012bd06" rel="sponsored noopener"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/cloudroom-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/cloudroom.webp" width="99%" alt="使用 Cloudroom 构建：负责编写 Heffy 代码的智能体就运行在 Cloudroom 中，支持开源云端智能体，以及任意模型、任意代理框架和任意订阅。试试 Cloudroom。"></picture></a>
+</p>
+
+<p align="center">
+  <a href="mailto:nikpopovai@proton.me"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/your-logo-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/your-logo.webp" width="99%" alt="这里预留了你的标志位：这个位置正空着。支持这个项目，你的标志就会直接显示在页面的这里。联系我们。"></picture></a>
+</p>
+
+### Heffy 作者的其他作品
+
+<p align="center">
+  <a href="https://nikpopov.com"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/nik-popov-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/nik-popov.webp" width="49%" alt="由 Nik Popov (@nikpopov.ai) 打造，他开发了 Heffy 及其他 AI 工具。访问 nikpopov.com。"></picture></a>
+  <a href="https://www.skool.com/gridme-ai-animation-2d-3d-2127"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-club-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-club.webp" width="49%" alt="Skool 上的 GridMe：用 AI 制作动画视频，内置 90 多种适用于 Claude、ChatGPT 和 Gemini 的现成风格。前 7 天免费，之后每月 $39。加入 GridMe。"></picture></a>
+</p>
+
+### 作者的新作品
+
+<p align="center">
+  <a href="https://nikpopov.com/editing"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-edit.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-edit.webp" width="32.5%" alt="GridMe Edit，$87：你负责出镜拍摄，你的 AI 智能体负责剪辑视频。获取 GridMe Edit。"></picture></a>
+  <a href="https://nikpopov.com/ai-double"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/ai-double.webp" width="270"><img src="../../docs/assets/readme/partners/ai-double.webp" width="32.5%" alt="你的 AI 分身，$67：只需拍摄自己一次，之后你写下什么，分身就会照着说什么。查看 AI 分身。"></picture></a>
+  <a href="https://dmtrigger.app"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/dm-trigger.webp" width="270"><img src="../../docs/assets/readme/partners/dm-trigger.webp" width="32.5%" alt="DM Trigger，免费：一款运行在你自己服务器上的开源工具，可替代 Instagram 上的 ManyChat。打开 DM Trigger。"></picture></a>
+</p>
+
+<p align="center">
+  <a href="https://nikpopov.com/3d"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-3d-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-3d.webp" width="49%" alt="GridMe 3D，$147：教你的 AI 智能体在 Blender 里制作 3D 视频。获取 GridMe 3D。"></picture></a>
+  <a href="https://nikpopov.com/content-factory"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/content-factory-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/content-factory.webp" width="49%" alt="Content Factory，$297：它可以找选题、写脚本、制作 Reels 并发布。查看 Content Factory。"></picture></a>
+</p>
+
+<p align="center">
+  <picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/waitlist-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/waitlist.webp" width="99%" alt="一门 Vibe Coding 课程正在筹备中，即将推出。加入候补名单，即可获赠一份安全技能包。"></picture>
+</p>
+
+**一起做点什么。** 如果你希望 Heffy 能操作你的应用或服务，我们可以把它们对接起来。
+
+**团队专属版本。** 如果你的团队有自己常用的应用和内部规则，我们可以按你们的要求配置好 Heffy。
+
+赞助、合作与定制开发请联系： [nikpopovai@proton.me](mailto:nikpopovai@proton.me)
+
+如果 Heffy 对你有帮助，也可以[在 GitHub 上赞助它](https://github.com/sponsors/arcticloud)。
 
 感谢 [Walid Boulanouar](https://github.com/walidboulanouar) 以及构建原项目的各位贡献者。
 

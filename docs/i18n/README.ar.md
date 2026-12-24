@@ -166,12 +166,49 @@ cargo build --locked --manifest-path clients/Cargo.toml -p heffy-app
 
 تجد شرح المثبّت في [بناء ملف MSI](../../clients/windows/README.md). ولإرسال إصلاح أو فكرة، ابدأ بـ [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
-## الرعاة والشركاء
+## هل تريد المساعدة في نمو Heffy؟
 
-تطبيق Heffy مجاني. إذا كان مفيداً لك، يمكنك [رعايته على GitHub](https://github.com/sponsors/arcticloud). ويمكن للشركات الراغبة في الرعاية أو الشراكة التواصل عبر nikpopovai@proton.me.
+**Heffy مجاني ومفتوح المصدر، ونرغب في أن يظل كذلك.** إذا كانت شركتك ترغب في دعمه، أو بناء شيء بالتعاون معه، أو تحتاج إلى نسخة مخصصة لفريقها، فسيسعدنا الحديث معكم.
 
-<a href="https://go.cloudroom.dev/ua5012bd06"><img src="../../docs/assets/readme/cloudroom.png" width="40" height="40" align="right" alt="شعار Cloudroom"></a> **بُني باستخدام [Cloudroom](https://go.cloudroom.dev/ua5012bd06).** يعمل الوكلاء الذين يكتبون شيفرة Heffy في Cloudroom، الذي يوفّر لك وكلاء سحابيين مفتوحي المصدر مع أي نموذج وأي بيئة تشغيل وأي اشتراك.
-<br clear="right">
+<p align="center">
+  <a href="https://go.cloudroom.dev/ua5012bd06" rel="sponsored noopener"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/cloudroom-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/cloudroom.webp" width="99%" alt="مبني باستخدام Cloudroom: الوكلاء الذين يكتبون شيفرة Heffy يعملون داخل Cloudroom، مع وكلاء سحابيين مفتوحي المصدر، وبأي نموذج وأي بيئة تشغيل للوكلاء وأي اشتراك. جرّب Cloudroom."></picture></a>
+</p>
+
+<p align="center">
+  <a href="mailto:nikpopovai@proton.me"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/your-logo-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/your-logo.webp" width="99%" alt="شعارك هنا: هذه المساحة متاحة. ادعم المشروع وسيظهر شعارك هنا مباشرة على الصفحة. راسلنا."></picture></a>
+</p>
+
+### أيضًا من صانع Heffy
+
+<p align="center">
+  <a href="https://nikpopov.com"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/nik-popov-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/nik-popov.webp" width="49%" alt="من صنع Nik Popov (@nikpopov.ai)، مطوّر Heffy وأدوات ذكاء اصطناعي أخرى. زُر nikpopov.com."></picture></a>
+  <a href="https://www.skool.com/gridme-ai-animation-2d-3d-2127"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-club-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-club.webp" width="49%" alt="GridMe على Skool: مقاطع فيديو متحركة بالذكاء الاصطناعي مع أكثر من 90 نمطًا جاهزًا لـ Claude وChatGPT وGemini. مجانًا لمدة 7 أيام، ثم $39 شهريًا. انضم إلى GridMe."></picture></a>
+</p>
+
+### جديد من الصانع
+
+<p align="center">
+  <a href="https://nikpopov.com/editing"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-edit.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-edit.webp" width="32.5%" alt="GridMe Edit، $87: تصوّر نفسك، ويقوم وكيل الذكاء الاصطناعي الخاص بك بمونتاج الفيديو. احصل على GridMe Edit."></picture></a>
+  <a href="https://nikpopov.com/ai-double"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/ai-double.webp" width="270"><img src="../../docs/assets/readme/partners/ai-double.webp" width="32.5%" alt="نسختك بالذكاء الاصطناعي، $67: تصوّر نفسك مرة واحدة، وبعد ذلك تنطق نسختك بكل ما تكتبه. شاهد النسخة بالذكاء الاصطناعي."></picture></a>
+  <a href="https://dmtrigger.app"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/dm-trigger.webp" width="270"><img src="../../docs/assets/readme/partners/dm-trigger.webp" width="32.5%" alt="DM Trigger، مجاني: بديل مفتوح المصدر لـ ManyChat على Instagram يعمل على خادمك الخاص. افتح DM Trigger."></picture></a>
+</p>
+
+<p align="center">
+  <a href="https://nikpopov.com/3d"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-3d-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-3d.webp" width="49%" alt="GridMe 3D، $147: علّم وكيل الذكاء الاصطناعي الخاص بك إنشاء فيديوهات ثلاثية الأبعاد في Blender. احصل على GridMe 3D."></picture></a>
+  <a href="https://nikpopov.com/content-factory"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/content-factory-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/content-factory.webp" width="49%" alt="Content Factory، $297: يبحث عن الأفكار، ويكتب النصوص، وينشئ مقاطع Reels وينشرها. شاهد Content Factory."></picture></a>
+</p>
+
+<p align="center">
+  <picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/waitlist-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/waitlist.webp" width="99%" alt="دورة في vibe coding في الطريق وستتوفر قريبًا. عند انضمامك إلى قائمة الانتظار، تحصل على حزمة مهارات أمنية كهدية."></picture>
+</p>
+
+**لنبنِ شيئًا معًا.** إذا كان لديك تطبيق أو خدمة ينبغي لـ Heffy أن يعرف كيف يستخدمها، يمكننا جعلهما يعملان معًا.
+
+**نسخة لفريقك.** عندما يعمل فريقك بتطبيقاته وقواعده الخاصة، يمكننا إعداد Heffy ليتوافق معها.
+
+للرعاية والشراكات والأعمال المخصصة: [nikpopovai@proton.me](mailto:nikpopovai@proton.me)
+
+إذا كان Heffy مفيدًا لك، يمكنك أيضًا [رعايته على GitHub](https://github.com/sponsors/arcticloud).
 
 شكراً لـ [Walid Boulanouar](https://github.com/walidboulanouar) وللمساهمين الذين بنوا المشروع الأصلي.
 
