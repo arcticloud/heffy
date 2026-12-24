@@ -164,12 +164,49 @@ cargo build --locked --manifest-path clients/Cargo.toml -p heffy-app
 
 インストーラーの作成手順は[MSIをビルドする](../../clients/windows/README.md)で説明しています。修正やアイデアを送りたい場合は、まず[CONTRIBUTING.md](../../CONTRIBUTING.md)をご覧ください。
 
-## スポンサーとパートナー
+## Heffyの成長に協力しませんか？
 
-Heffyは無料です。役に立ったと感じたら、[GitHubでスポンサーになる](https://github.com/sponsors/arcticloud)ことができます。スポンサーやパートナーを希望される企業の方は、nikpopovai@proton.me までご連絡ください。
+**Heffyは無料のオープンソースです。これからもそうあり続けたいと考えています。** もし御社でプロジェクトを支援したい、Heffyを使って何か作りたい、あるいは社内チーム向けのバージョンが必要でしたら、ぜひお話ししましょう。
 
-<a href="https://go.cloudroom.dev/ua5012bd06"><img src="../../docs/assets/readme/cloudroom.png" width="40" height="40" align="left" alt="Cloudroomのロゴ"></a> **[Cloudroom](https://go.cloudroom.dev/ua5012bd06)を使って開発しています**。Heffyのコードを書いているエージェントはCloudroom上で動いています。Cloudroomでは、モデル、ハーネス、サブスクリプションを自由に選んでオープンソースのクラウドエージェントを使えます。
-<br clear="left">
+<p align="center">
+  <a href="https://go.cloudroom.dev/ua5012bd06" rel="sponsored noopener"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/cloudroom-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/cloudroom.webp" width="99%" alt="Cloudroomで構築：Heffyのコードを書くエージェントはCloudroom上で動いています。オープンソースのクラウドエージェントを使い、どのモデル、どのエージェント基盤、どのサブスクリプションにも対応します。Cloudroomを試す。"></picture></a>
+</p>
+
+<p align="center">
+  <a href="mailto:nikpopovai@proton.me"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/your-logo-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/your-logo.webp" width="99%" alt="ここにあなたのロゴを：この枠は空いています。プロジェクトを支援すると、このページのまさにここにロゴを掲載できます。お問い合わせください。"></picture></a>
+</p>
+
+### Heffy作者によるその他のプロジェクト
+
+<p align="center">
+  <a href="https://nikpopov.com"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/nik-popov-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/nik-popov.webp" width="49%" alt="制作はNik Popov (@nikpopov.ai)。HeffyをはじめとするAIツールを作っています。nikpopov.comを見る。"></picture></a>
+  <a href="https://www.skool.com/gridme-ai-animation-2d-3d-2127"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-club-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-club.webp" width="49%" alt="SkoolのGridMe：AIで作るアニメーション動画。Claude、ChatGPT、Gemini向けに90以上のスタイルを用意しています。7日間無料、その後は月額$39。GridMeに参加する。"></picture></a>
+</p>
+
+### 作者からの新作
+
+<p align="center">
+  <a href="https://nikpopov.com/editing"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-edit.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-edit.webp" width="32.5%" alt="GridMe Edit、$87：自分で撮影するだけで、AIエージェントが動画を編集します。GridMe Editを手に入れる。"></picture></a>
+  <a href="https://nikpopov.com/ai-double"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/ai-double.webp" width="270"><img src="../../docs/assets/readme/partners/ai-double.webp" width="32.5%" alt="あなたのAI分身、$67：最初に一度撮影しておけば、あとは書いた言葉を何でも分身が話します。AI分身を見る。"></picture></a>
+  <a href="https://dmtrigger.app"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/dm-trigger.webp" width="270"><img src="../../docs/assets/readme/partners/dm-trigger.webp" width="32.5%" alt="DM Trigger、無料：自分のサーバーで動かせる、Instagram向けManyChatのオープンソース代替ツール。DM Triggerを開く。"></picture></a>
+</p>
+
+<p align="center">
+  <a href="https://nikpopov.com/3d"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/gridme-3d-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/gridme-3d.webp" width="49%" alt="GridMe 3D、$147：AIエージェントにBlenderでの3D動画制作を教えられます。GridMe 3Dを手に入れる。"></picture></a>
+  <a href="https://nikpopov.com/content-factory"><picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/content-factory-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/content-factory.webp" width="49%" alt="Content Factory、$297：アイデアを探し、台本を書き、Reelsを作って投稿まで行います。Content Factoryを見る。"></picture></a>
+</p>
+
+<p align="center">
+  <picture><source media="(max-width: 600px)" srcset="../../docs/assets/readme/partners/waitlist-narrow.webp" width="270"><img src="../../docs/assets/readme/partners/waitlist.webp" width="99%" alt="バイブコーディング講座を準備中で、まもなく公開予定です。ウェイトリストに登録すると、セキュリティスキルパックをプレゼントします。"></picture>
+</p>
+
+**一緒に何か作りましょう。** Heffyに操作してほしいアプリやサービスがあれば、連携して動くようにできます。
+
+**チーム向けのバージョン。** 独自のアプリやルールで動いているチームに合わせて、Heffyをセットアップできます。
+
+スポンサー、パートナーシップ、カスタム開発のお問い合わせ： [nikpopovai@proton.me](mailto:nikpopovai@proton.me)
+
+Heffyが役に立っているなら、[GitHubでスポンサーになる](https://github.com/sponsors/arcticloud)こともできます。
 
 元のプロジェクトを作った[Walid Boulanouar](https://github.com/walidboulanouar)さんとコントリビューターの皆さんに感謝します。
 
