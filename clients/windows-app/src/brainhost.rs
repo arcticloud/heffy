@@ -2329,7 +2329,7 @@ mod tests {
         let key = "sk-or-v1-0123456789abcdefghijklmnopqrstuvwxyz".to_string();
         let mut sink = LogSink::open(&path, vec![key.clone()]);
         // As wake_listen.py prints it (Hearing.line), the longest form.
-        let diag = "wake: level peak -23 dBFS, floor -61, gate at -48, open 2.4 of 5.0 s; best match: en 0.5x to 1x of 0.5, ru under 0.5x of 0.45";
+        let diag = "wake: level peak -23 dBFS, floor -61, gate at -48, open 2.4 of 5.0 s; best match: en not close (threshold 0.12), ru not close (threshold 0.15)";
         sink.line("brain: listening on 127.0.0.1:8765");
         sink.line(diag);
         sink.line("wake: test the name: heard (none, peak -12 dBFS)");

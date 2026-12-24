@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from heffy.audio import wake
+from heffy.server import session as session_mod
 from heffy.server import wake_listen
 
 from test_wake import Hit, Recorder, mic, new_session, settle
@@ -122,14 +123,14 @@ class FakeSpotter:
         s.result = ""
 
 
-def detector(monkeypatch, probe=True):
+def detector(monkeypatch, probe=True, sens="normal"):
     spotters = {"en": FakeSpotter(), "ru": FakeSpotter()}
     monkeypatch.setattr(wake, "verify", lambda *a: None)
     monkeypatch.setattr(wake, "_spotter", lambda k: spotters[k])
     monkeypatch.setattr(
-        wake, "keywords", lambda sp, sens, scale=1.0: {k: f"A B :2 #{round(0.12 * scale, 4)} @W" for k in spotters}
+        wake, "keywords", lambda sp, sens, near=False: dict.fromkeys(spotters, f"A B :2 #{0.06 if near else 0.12} @W")
     )
-    det = wake.WakeDetector("Heffy", "normal", probe=probe)
+    det = wake.WakeDetector("Heffy", sens, probe=probe)
     return det, spotters
 
 
@@ -223,13 +224,159 @@ def test_a_detection_counts_as_heard(monkeypatch):
     assert det.take_hearing().best["en"] == wake.HEARD
 
 
+# ------------------------------------------------------------------ a second look at a near miss
+
+
+def came_close(det, sp, seconds=1.5):
+    """A voice in a quiet room, and after half a second of it only the looser streams find something."""
+    for s in sp.values():
+        s.fire_after, s.fire_on = int(0.5 * RATE), "#0.06"
+    feed(det, tone(-75, 4.0))
+    out = []
+    pcm = tone(-30, seconds)
+    for i in range(0, len(pcm), CHUNK * 2):
+        assert det.feed(pcm[i : i + CHUNK * 2]) is None
+        for s in sp.values():
+            if any(x.samples >= s.fire_after for x in s.streams if s.fire_on in x.line):
+                s.fire_after = 10**9  # once
+        out.append(det.near_miss())
+    return tone(-75, 4.0) + pcm, out
+
+
+def test_a_near_miss_is_given_out_once_with_the_whole_name_in_it(monkeypatch):
+    det, sp = detector(monkeypatch)
+    said, out = came_close(det, sp)
+    (sound,) = [x for x in out if x]
+    assert len(sound) / 2 / RATE == pytest.approx(wake.NEAR_BACK_S + wake.NEAR_LOOKS_S[0], abs=0.05)
+    hit = det.settle(True)
+    assert (hit.word, hit.model) == ("Heffy", "speech")
+    assert len(hit.prefix) == int(wake.NEAR_BACK_S * RATE) * 2
+    assert sound.startswith(hit.prefix), "what the speech model heard the name in"
+    assert said.endswith(hit.prefix + hit.since), "and everything said since, no gap"
+    assert det.near_miss() is None and det.settle(True) is None, "the detector started over"
+    assert len(det.ring) <= det.ring_limit == int(wake.RING_S * RATE) * 2
+
+
+def test_a_near_miss_that_was_not_the_name_is_looked_at_once_more_and_forgotten(monkeypatch):
+    det, sp = detector(monkeypatch)
+    came_close(det, sp, 1.0)
+    assert det.settle(False) is None
+    looks = []
+    for _ in range(40):
+        det.feed(tone(-30, 0.04))
+        if sound := det.near_miss():
+            looks.append(len(sound) / 2 / RATE)
+            assert det.settle(False) is None
+    assert looks == [pytest.approx(wake.NEAR_BACK_S + wake.NEAR_LOOKS_S[1], abs=0.25)]
+    assert len(det.ring) <= int(wake.RING_S * RATE) * 2 == det.ring_limit
+
+
+def test_the_name_heard_while_somebody_looks_counts_at_once(monkeypatch):
+    det, sp = detector(monkeypatch)
+    came_close(det, sp, 1.0)
+    sp["ru"].fire_after, sp["ru"].fire_on = 0, "#0.12"
+    hits = feed(det, tone(-30, 0.2))
+    assert hits[0].model == "ru" and hits[0].since == b""
+    sp["ru"].fire_after = None
+    assert det.settle(True) is None, "the late answer wakes nobody a second time"
+
+
+def test_another_near_miss_during_a_look_gets_its_own(monkeypatch):
+    det, sp = detector(monkeypatch)
+    came_close(det, sp, 1.0)
+    sp["en"].fire_after, sp["en"].fire_on = 0, "#0.06"
+    feed(det, tone(-30, 0.1))
+    sp["en"].fire_after = None
+    first = det.near
+    assert det.settle(False) is None and det.near > first
+    feed(det, tone(-30, 0.3))
+    assert det.near_miss()
+
+
+def test_low_sensitivity_takes_no_second_look(monkeypatch):
+    det, sp = detector(monkeypatch, sens="low")
+    _, out = came_close(det, sp)
+    assert not any(out) and det.near is None
+
+
+def test_a_look_that_never_ends_holds_no_sound(monkeypatch):
+    det, sp = detector(monkeypatch)
+    came_close(det, sp, 1.0)
+    feed(det, tone(-30, wake.HOLD_S + 1))
+    assert det.near is None and det.settle(True) is None
+    assert len(det.ring) <= int(wake.RING_S * RATE) * 2
+
+
+def test_the_looser_streams_listen_for_a_name_without_its_breathy_first_letter(monkeypatch):
+    monkeypatch.setitem(wake._pieces, "ru", {c: -1.0 for c in ("▁х", "▁э", "▁е", "э", "е", "ф", "и")})
+    sp = wake.Spelling("Heffy", ("HH EH1 F IY0",), ("хэфи",), "HEH-fee", "", ("h ēi f ēi",))
+    lines = wake.keywords(sp, "normal", near=True)
+    assert lines["en"].split("/") == [
+        f"{t} :2.0 #0.02 @W" for t in ("HH EH1 F IY0", "EH1 F IY0", "h ēi f ēi", "ēi f ēi")
+    ]
+    assert lines["ru"].split("/") == ["▁х э ф и :2.0 #0.03 @W", "▁э ф и :2.0 #0.03 @W"]
+    assert not any(t.startswith(("EH1", "ēi")) for t in wake.keywords(sp, "high")["en"].split("/")), (
+        "they alone would wake too often"
+    )
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["Heffy, open Pinterest.", "Hefey, scroll", "Хэфи, открой", "Effie. Open", "Et FI, OpenPinterest.", "E f open", "F.", "Hey Fi",
+     "Чефи, сделай громче", "Сеффи. Открой", "and Heffy, stop",
+     "Hey, открой вкладку", "Hey, mach lauter.", "He, открой"],
+)  # fmt: skip
+def test_the_spellings_a_speech_model_gives_the_name(said):
+    assert wake.says_name(said, "Heffy")
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["If he calls, tell me", "If you", "Hey Phil, look", "Hey, Phil, look", "Hey Felix, come here", "Hey, have you seen it?", "He feels tired.", "Hey there", "Hey.", "Jeffy, come here", "Jefe, ven", "Chefe, cheguei", "Happy birthday",
+     "a hefty price", "F5", "Efe, buraya gel", "Et fille", "coffee", "Sophie", "Эфир идёт", "Ефим, привет", "Её фильм", "Шеф, готово", "Кофе", ""],
+)  # fmt: skip
+def test_the_words_that_only_come_close_to_it(said):
+    assert not wake.says_name(said, "Heffy")
+
+
+def test_a_real_word_for_the_name_counts_only_alone_and_after_a_pause():
+    assert not wake.says_name("Heavy.", "Heffy") and wake.says_name("Heavy.", "Heffy", over=True)
+    assert not wake.says_name("Heavy rain", "Heffy", over=True)
+    assert not wake.says_name("Hey.", "Heffy") and wake.says_name("Hey.", "Heffy", over=True)
+    assert not wake.says_name("Hello.", "Heffy", over=True)
+
+
+def test_another_name_gets_no_loose_spelling():
+    assert wake.says_name("Anna, open mail", "Hanna")
+    assert not wake.says_name("Не надо", "Hanna"), "a short everyday word is not what is left of a name"
+    assert not wake.says_name("Me too", "Homer")
+
+
+@pytest.mark.parametrize(
+    ("said", "rest"),
+    [
+        ("Effie, open Pinterest.", "open Pinterest."),
+        ("Et FI, open Pinterest.", "open Pinterest."),
+        ("F. I want a new tab", "I want a new tab"),
+        ("Effie I want a new tab", "I want a new tab"),
+        ("now Heffy, stop", "stop"),
+        ("Hey, open Pinterest.", "open Pinterest."),
+        ("F.", ""),
+        ("open Pinterest", "open Pinterest"),
+        ("open the page of my friend Effie", "open the page of my friend Effie"),
+    ],
+)
+def test_the_name_in_any_spelling_is_taken_off_the_request(said, rest):
+    assert wake.after_name(said, "Heffy") == rest
+
+
 # ------------------------------------------------------------------ the diagnostic line
 
 # Everything the line may hold: numbers, the gate, and per model a step of
 # closeness. No audio, no words, no partial transcript.
 DIAG = re.compile(
     r"^(?:first audio after the start: )?level peak -?\d+ dBFS, floor -?\d+, gate at -?\d+, open \d+\.\d of \d+\.\d s; "
-    r"best match: (?:(?:en|ru) (?:under 0\.5x|0\.5x to 1x|heard) of [0-9.]+(?:, )?)+$"
+    r"best match: (?:(?:en|ru) (?:not close|close|heard) \(threshold [0-9.]+\)(?:, )?)+$"
 )
 
 
@@ -239,7 +386,7 @@ def test_the_diagnostic_line_holds_levels_and_closeness_only(monkeypatch):
     feed(det, tone(-32, 1.0))
     line = det.take_hearing().line(det.thresholds)
     assert DIAG.match(line), line
-    assert "dBFS" in line and "en under 0.5x of 0.12" in line
+    assert "dBFS" in line and "en not close (threshold 0.12)" in line
 
 
 def test_the_diagnostic_line_is_logged_at_most_every_few_seconds_and_only_while_listening(monkeypatch):
@@ -326,6 +473,38 @@ def test_the_name_heard_in_the_test(monkeypatch):
         # Nothing was started, transcribed or kept.
         assert s.transcription is None and not s.audio and s.wake_request is None
         assert not [k for k, _ in ws.kinds() if k in ("wake.detected", "wake.ended")]
+
+    asyncio.run(run())
+
+
+def test_the_test_hears_a_near_miss_the_speech_model_confirms(monkeypatch):
+    class Close(NameDetector):
+        looks = 0
+
+        def feed(self, pcm):
+            super().feed(pcm)
+
+        def near_miss(self):
+            return SPEECH if len(self.fed) == 1 else None
+
+        def settle(self, said):
+            return Hit(self.word, "speech", 1.0, b"") if said else None
+
+    async def transcribe(pcm, rate):
+        assert SPEECH in pcm
+        return "Effie."
+
+    async def run():
+        s, ws = await new_session(monkeypatch, Close)
+        local = SimpleNamespace(is_local=lambda spec: True, ready=lambda spec: True)
+        monkeypatch.setattr(wake_listen, "local_speech", local)
+        monkeypatch.setattr(session_mod, "make_stt", lambda *a: SimpleNamespace(transcribe=transcribe))
+        await s.receive(start_test())
+        for _ in range(3):
+            await s.receive(mic(SPEECH))
+            await settle()
+        (r,) = results(ws)
+        assert r["heard"] is True and s.wake_test is None
 
     asyncio.run(run())
 

@@ -585,6 +585,12 @@ def _run(spec: str, pcm: bytes | None, rate: int = RATE, language_hint: str = ""
         return _model.transcribe(pcm, rate, language_hint) if pcm is not None else ""
 
 
+def ready(spec: str) -> bool:
+    """True when this model is loaded, so a transcript takes a fraction of a second."""
+    model = _model
+    return model is not None and model.spec == spec
+
+
 def preload(spec: str, after: Callable[[], None] | None = None) -> None:
     """Load the model in the background, so the first request does not wait. `after` returns when its turn has come;
     a request that comes sooner loads it at once."""

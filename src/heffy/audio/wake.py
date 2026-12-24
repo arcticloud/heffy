@@ -1,11 +1,13 @@
 """Wake word: the assistant's name, heard on this computer.
 
 While wake listening is on (`wake.start`), the app streams the microphone.
-Until the name is heard, that audio goes to `WakeDetector` and nowhere else:
-no speech-to-text, no early transcription, no cloud service, nothing written
-to disk. The detector keeps at most `RING_S` of it in memory, only so the
-first words said right after the name are not lost; everything older is
-overwritten as it arrives.
+Until the name is heard, that audio goes to `WakeDetector` and stays on this
+computer: no early transcription, no cloud service, nothing written to disk.
+The detector keeps at most `RING_S` of it in memory, only so the first words
+said right after the name are not lost; everything older is overwritten as it
+arrives. A sound that only comes close to the name is shown to the speech
+model that runs on this computer, too, when there is one (`near_miss`,
+`says_name`), and is forgotten at once if that was not the name.
 
 Engine: sherpa-onnx keyword spotting (Apache-2.0), two small streaming
 transducers run by its own ONNX Runtime on one CPU thread:
@@ -81,7 +83,15 @@ GATE_PREROLL_S = 0.5  # fed to the models when the gate opens
 GATE_HANGOVER_S = 1.2  # how long the gate stays open after the last loud chunk
 GATE_RESET_S = 3.0  # closed this long: the next opening starts fresh streams
 DECODE_S = 0.1  # feed the models in 100 ms pieces
-PROBE_AT = 0.5  # the probe streams' share of the threshold: "close" for the diagnostics
+# The probe streams listen for more than the name: with a higher boost, and also for a name whose breathy first letter is
+# swallowed ("Effi", the way French, Italian, Spanish and Portuguese speakers say "Heffy"). That is too much to wake up
+# for ("эфир" is close, too), so they only propose a sound for a second look. Measured on 561 clips of 44 synthetic voices
+# in 16 languages: the detector alone heard 376 names, with a second look it is 511. In 54 minutes of Russian, English and
+# French speech the probes stopped 13 times, and each time the second look said no.
+NEAR_TUNING = {"en": (0.02, 2.0), "ru": (0.03, 2.0)}
+NEAR_BACK_S = 1.0  # a second look starts this long before the match: the whole name is in it
+NEAR_LOOKS_S = (0.25, 0.8)  # and ends this long after it; the later one hears more of what follows
+HOLD_S = 5.0  # the most audio kept meanwhile (else RING_S): what follows the name is said already
 # S24 (GLM W3): two letters ("ok", "да") and the everyday words below come up
 # in ordinary speech and video all the time, so a name made only of them would
 # wake Heffy all the time. The app (contracts.rs) and the panel (app.js) carry
@@ -813,13 +823,26 @@ def _spotter(key: str):
 _pieces: dict[str, dict[str, float]] = {}
 
 
-def keywords(spelling: Spelling, sensitivity: str, scale: float = 1.0) -> dict[str, str]:
+def _swallowed(forms: Iterable[str]) -> list[str]:
+    """The forms of a name without the breathy first letter: "хефи" is "ефи" and "эфи", "HH EH1 F IY0" is "EH1 F IY0"."""
+    out = []
+    for f in forms:
+        if f.startswith(("HH ", "h ")):
+            out.append(f.split(" ", 1)[1])
+        elif f.startswith("х") and f[1:2] in tuple("аеиоуыэюя"):
+            out += [f[1:]] + (["э" + f[2:]] if f[1] == "е" else [])
+    return list(dict.fromkeys(out))
+
+
+def keywords(spelling: Spelling, sensitivity: str, near: bool = False) -> dict[str, str]:
     """The keyword line each model listens for (sherpa-onnx's format).
-    `scale` lowers the thresholds for the probe streams (diagnostics only)."""
+    `near` is for the probe streams (NEAR_TUNING)."""
     out = {}
-    for key, forms in (("en", spelling.en), ("ru", spelling.ru)):
-        thr, boost = TUNING[key][sensitivity]
-        thr = round(thr * scale, 4)
+    en, ru, zh = list(spelling.en), list(spelling.ru), list(spelling.zh)
+    if near:
+        en, ru, zh = en + _swallowed(en), ru + _swallowed(ru), zh + _swallowed(zh)
+    for key, forms in (("en", en), ("ru", ru)):
+        thr, boost = NEAR_TUNING[key] if near else TUNING[key][sensitivity]
         if key == "ru":
             if "ru" not in _pieces:
                 _pieces["ru"] = load_pieces(model_dir("ru") / "bpe.model")
@@ -827,7 +850,7 @@ def keywords(spelling: Spelling, sensitivity: str, scale: float = 1.0) -> dict[s
             token_lines = [t for f in forms for t in segment(f, _pieces["ru"], 3) if not t.startswith("▁ ")]
         else:
             token_lines = [t for t in forms if _PHONES.match(t)]
-            token_lines += [t for t in spelling.zh if set(t.split()) <= _ZH_TOKENS]
+            token_lines += [t for t in zh if set(t.split()) <= _ZH_TOKENS]
         token_lines = list(dict.fromkeys(t for t in token_lines if _TOKENS.match(t)))
         if token_lines:
             out[key] = "/".join(f"{t} :{boost} #{thr} @W" for t in token_lines)
@@ -837,16 +860,17 @@ def keywords(spelling: Spelling, sensitivity: str, scale: float = 1.0) -> dict[s
 @dataclass
 class Detection:
     word: str
-    model: str  # which model heard it: en or ru
+    model: str  # which model heard it: en, ru, or "speech" after a second look
     at: float  # seconds of audio the detector had been fed
-    prefix: bytes  # the audio right after the name (at most PREFIX_S), PCM16 24 kHz
+    prefix: bytes  # the audio right after the name (at most PREFIX_S), PCM16 24 kHz; after a second look the name, too
+    since: bytes = b""  # after a second look: what was said while it took place
 
 
 # What the detector can say about how it hears, for the log and for "Test
-# the name": levels, the gate, and per model how close the best match came to
-# its threshold, in three steps. Never audio, never words.
+# the name": levels, the gate, and per model whether anything came close to
+# the name, in three steps. Never audio, never words.
 UNDER, NEAR, HEARD = 0, 1, 2
-CLOSENESS = {UNDER: f"under {PROBE_AT:g}x", NEAR: f"{PROBE_AT:g}x to 1x", HEARD: "heard"}
+CLOSENESS = {UNDER: "not close", NEAR: "close", HEARD: "heard"}
 
 
 @dataclass
@@ -862,7 +886,7 @@ class Hearing:
 
     def line(self, thresholds: dict[str, float]) -> str:
         models = ", ".join(
-            f"{k} {CLOSENESS[self.best.get(k, UNDER)]} of {thr:g}" for k, thr in sorted(thresholds.items())
+            f"{k} {CLOSENESS[self.best.get(k, UNDER)]} (threshold {thr:g})" for k, thr in sorted(thresholds.items())
         )
         return (
             f"level peak {self.peak_db:.0f} dBFS, floor {self.floor_db:.0f}, gate at {self.gate_db:.0f}, "
@@ -875,9 +899,10 @@ class WakeDetector:
     process; nothing is sent, transcribed or written. `local` says so to the
     session, which refuses a detector that is not.
 
-    With `probe`, each model also runs a second stream with the same
-    spellings at PROBE_AT of the threshold. It never wakes anything: it only
-    tells the diagnostics that a match came close (NEAR)."""
+    With `probe`, each model also runs a second stream that listens for more
+    (NEAR_TUNING). It never wakes anything by itself: it tells the
+    diagnostics that a match came close (NEAR), and `near_miss` gives that
+    sound out for a second look."""
 
     local = True
 
@@ -903,7 +928,7 @@ class WakeDetector:
                 k: (spotter, lines[k]) for k, spotter in zip(wanted, pool.map(_spotter, wanted), strict=True)
             }
         self.thresholds = {k: TUNING[k][sensitivity][0] for k in self.models}
-        probes = keywords(self.spelling, sensitivity, PROBE_AT) if probe else {}
+        probes = keywords(self.spelling, sensitivity, near=True) if probe else {}
         self.probes = {k: probes[k] for k in self.models if k in probes}
         self.streams: dict[str, object] = {}
         self.probe_streams: dict[str, object] = {}
@@ -917,11 +942,15 @@ class WakeDetector:
         self.open_until = -1.0
         self.closed_since = 0.0
         self.paused = False
+        self.near: int | None = None  # the sample a match came close at, until `settle`
+        self.later: int | None = None  # another one came while somebody looked
+        self.looks = 0  # how often that sound was looked at
+        self.looking = False  # somebody looks at it now
         self.heard = Hearing()
 
     @property
     def ring_limit(self) -> int:
-        return int(RING_S * RATE) * 2
+        return int((RING_S if self.near is None else HOLD_S) * RATE) * 2
 
     def _fresh_streams(self) -> None:
         for k, (spotter, line) in self.models.items():
@@ -935,7 +964,45 @@ class WakeDetector:
         self.pending.clear()
         self.open_until = -1.0
         self.fed = self.samples
+        self._forget_near()
         self._fresh_streams()
+
+    def _forget_near(self) -> None:
+        self.near, self.later, self.looks, self.looking = None, None, 0, False
+
+    def near_miss(self) -> bytes | None:
+        """The sound of a match that came close without reaching the threshold, when a look at it is due (None: it is
+        not). The speech model of this computer can tell whether it was the name; its answer goes to `settle`. With low
+        sensitivity the person asked for fewer wake-ups: no second look."""
+        if self.near is None or self.looking or self.samples - self.near < NEAR_LOOKS_S[self.looks] * RATE:
+            return None
+        if self.sensitivity == "low":
+            self._forget_near()
+            return None
+        self.looking = True
+        return self._since(self.near - int(NEAR_BACK_S * RATE))
+
+    def settle(self, said: bool) -> Detection | None:
+        """The answer to the last `near_miss`. The name was said: a detection like any other, with everything heard
+        since it. It was not: one more look is due when more was said, then the sound is forgotten."""
+        near, looking, self.looking = self.near, self.looking, False
+        if near is None or not looking:
+            return None  # the detector started over meanwhile
+        if not said:
+            self.looks += 1
+            if self.later is not None:
+                self.near, self.later, self.looks = self.later, None, 0
+            elif self.looks == len(NEAR_LOOKS_S):
+                self._forget_near()
+            return None
+        since = self._since(near)
+        prefix = self._since(near - int(NEAR_BACK_S * RATE))[: -len(since) or None]
+        self.reset()
+        return Detection(self.word, "speech", near / RATE, prefix, since)
+
+    def _since(self, sample: int) -> bytes:
+        """The kept audio from this sample on."""
+        return bytes(self.ring[max(0, len(self.ring) - (self.samples - sample) * 2) :])
 
     def gate_db(self) -> float:
         return max(GATE_MIN_DB, self.floor + GATE_MARGIN_DB)
@@ -962,6 +1029,8 @@ class WakeDetector:
         if not pcm:
             return None
         n = len(pcm) // 2
+        if self.near is not None and self.samples - self.near > (HOLD_S - NEAR_BACK_S) * RATE:
+            self._forget_near()  # nobody looked in time
         self.ring += pcm
         del self.ring[: max(0, len(self.ring) - self.ring_limit)]
         self.samples += n
@@ -1017,6 +1086,10 @@ class WakeDetector:
                 if spotter.get_result(s):
                     spotter.reset_stream(s)
                     self.heard.best[k] = max(self.heard.best.get(k, UNDER), NEAR)
+                    if self.looking:
+                        self.later = self.samples
+                    elif self.near is None or self.looks:
+                        self.near, self.looks = self.samples, 0
         for k, (spotter, _) in self.models.items():
             s = self.streams[k]
             s.accept_waveform(RATE, wave)
@@ -1091,6 +1164,64 @@ def strip_name(text: str, word: str) -> str:
     if heard_name:
         return " ".join(parts).lstrip(" ,.!?:;\"'-")
     return out
+
+
+# What a speech model makes of "Heffy" when the h was swallowed or taken for a hiss, and the word was cut short: "F.",
+# "Ef", "Et FI", "Shefi". Only for a name whose one other consonant is an f: an f between front vowels hardly is a word
+# of its own, while the same with an n or an m is ("no", "не", "me").
+_F_NAME = re.compile("х?[иыйеэё]*ф[иыйеэё]*|[шщчсжгкф][иыйеэё]+ф[ий]+")
+_NOT_THE_NAME = frozenset(("if", "efe"))  # "If he ...", and a Turkish first name
+_CALLS = frozenset(("hey", "hi", "ok", "okay", "эй", "ну", "окей"))
+# "Hey, open Pinterest": the detector heard an f near the name, and there is none in the words, so it was the name's.
+# In "Hey, Phil" and "Hey, have you seen it" the next word has it.
+_F_WORD = re.compile("..?.?(?:f|ph|v|ф)|f|ph|v|ф")
+
+
+def says_name(text: str, word: str, over: bool = False) -> bool:
+    """True when a transcript of a sound that came close to the name says that it was the name, in one of the spellings
+    a speech model gives a made-up word ("Hefey", "Хэфи", "Effie", "Et FI" for Heffy). Stricter than `strip_name`, which
+    already knows that the name was said: a word that is only near it ("hefty", "Jeffy", "эфир") does not count.
+    `over`: nothing more was said for a while. Then a real word for the name ("Heavy.") counts, too, alone."""
+    return _name_end(_plain(text).split(), word, over) is not None
+
+
+def after_name(text: str, word: str) -> str:
+    """The request without the name it starts with, for a recording that `says_name` said yes to: the name is in it, in
+    any of those spellings."""
+    parts = _plain(text).split()
+    end = _name_end(parts[:4], word)
+    return text if end is None else " ".join(parts[end:])
+
+
+def _name_end(parts: list[str], word: str, over: bool = False) -> int | None:
+    """How many of these words it takes to the end of the name; None: it is not in them."""
+    whole = {_sounds(f) for f in _name_forms(word)}
+    names = whole | {n[1:] for n in whole if n.startswith("х") and len(n) >= 4}
+    bare = [_bare(p) for p in parts]
+    n = len(_plain(word).split())
+    for i in range(len(parts) - n + 1):
+        said = "".join(bare[i : i + n])
+        if said and said not in _NOT_THE_NAME and _sounds(said) in names:
+            return i + n
+    if not any(w.startswith("х") and w.strip("хе") == "ф" for w in whole):
+        return None
+    at = 1 if len(parts) > 1 and bare[0] in _CALLS else 0
+    said, end = "", None
+    for i in range(at, min(at + 2, len(parts))):
+        said += "e" if i == at and bare[i] == "et" else bare[i]  # French: "et" is said like the e of "Effi"
+        sound = _collapse(_ru_from_latin(said) if said.isascii() else said)
+        if said.isalpha() and said not in _NOT_THE_NAME and _F_NAME.fullmatch(sound):
+            end = i + 1
+            if len(said) > 2:
+                break
+        if parts[i][-1] in ",.!?:;":
+            break
+    if end is None and len(parts) > 1 and parts[0][-1] in ",.!?:;" and name_piece(bare[0], word):
+        end = None if _F_WORD.match(bare[1]) else 1
+    if end is None and over and len(parts) == 1:
+        sound = _sounds(bare[0]).removeprefix("х").translate(_LIP_SOUNDS)
+        end = 1 if name_piece(bare[0], word) or sound in {w.translate(_LIP_SOUNDS) for w in names} else None
+    return end
 
 
 def _sounds_like(a: str, forms: set[str]) -> bool:

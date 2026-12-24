@@ -152,6 +152,7 @@ class Hit:
     model: str
     at: float
     prefix: bytes
+    since: bytes = b""
 
 
 class ScriptedDetector:
@@ -921,7 +922,7 @@ def test_the_first_sounds_of_the_name_alone(said, piece):
 def test_the_models_of_a_name_load_side_by_side(monkeypatch, tmp_path):
     """One after the other they took half a minute on a busy computer, and the app stopped waiting."""
     fake_models(monkeypatch, tmp_path, {"en.phone": b"NOVA N OW1 V AH0\n"})
-    monkeypatch.setattr(wake, "keywords", lambda *_: {"en": "a", "ru": "b"})
+    monkeypatch.setattr(wake, "keywords", lambda *_, **__: {"en": "a", "ru": "b"})
     both = threading.Barrier(2, timeout=10)  # broken when the second model waits for the first
     pretend = {k: SimpleNamespace(create_stream=lambda line: line) for k in ("en", "ru")}
     monkeypatch.setattr(wake, "_spotter", lambda key: (both.wait(), pretend[key])[1])

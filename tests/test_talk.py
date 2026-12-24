@@ -22,7 +22,7 @@ from heffy.server import wake_listen
 from heffy.server.session import Session
 from heffy.server.talk import request_like
 from test_early_act_talk import FakeBrain
-from test_wake import ScriptedDetector, mic, new_session
+from test_wake import Hit, ScriptedDetector, mic, new_session
 
 RATE = 24000
 CHUNK = RATE // 50  # samples in 20 ms
@@ -394,7 +394,7 @@ def test_a_command_runs_when_only_the_start_of_the_name_was_written_down(monkeyp
 def test_a_sentence_about_somebody_keeps_its_first_word(monkeypatch):
     async def scenario(rig):
         await rig.name()
-        words = rig.s._talk_words(rig.s.talk, SimpleNamespace(stopped=False), "He said open Edge")
+        words = rig.s._talk_words(rig.s.talk, SimpleNamespace(stopped=False, looked=False), "He said open Edge")
         assert words == "He said open Edge"
 
     talk_test(monkeypatch, scenario)
@@ -816,6 +816,108 @@ def test_the_word_glued_to_the_name_is_kept(monkeypatch):
         await rig.say("Edge")
         await rig.quiet(3)
         assert rig.opened == ["Edge"]
+
+    talk_test(monkeypatch, scenario)
+
+
+# ------------------------------------------------------------------ a near miss of the name
+class NearDetector(ScriptedDetector):
+    """The name never reaches the threshold: the first word is given out for a second look."""
+
+    def __init__(self):
+        super().__init__("Heffy", "normal")
+        self.heard, self.looks, self.looking, self.answers = b"", 0, False, []
+
+    def feed(self, pcm):
+        self.fed.append(pcm)
+        if self.heard or any(pcm):
+            self.heard += pcm
+        return None
+
+    def near_miss(self):
+        if len(self.heard) < 15 * CHUNK * 2 or self.looking or self.answers:
+            return None
+        self.looking = True
+        return self.heard
+
+    def settle(self, said):
+        self.looking = False
+        self.answers.append(said)
+        word = 15 * CHUNK * 2
+        return Hit("Heffy", "speech", 1.0, self.heard[:word], self.heard[word:]) if said else None
+
+
+def near_rig(monkeypatch, rig, local=True):
+    monkeypatch.setattr(
+        wake_listen, "local_speech", SimpleNamespace(is_local=lambda spec: local, ready=lambda spec: local)
+    )
+    rig.s.wake = det = NearDetector()
+    return det
+
+
+@pytest.mark.parametrize("name", ["Effie,", "F.", "Хэфи,", "Чефи,"])
+def test_a_name_that_only_came_close_opens_the_conversation_and_the_command_runs(monkeypatch, name):
+    async def scenario(rig):
+        det = near_rig(monkeypatch, rig)
+        rig.front_after_open = "msedge.exe"
+        await rig.say(f"{name} открой Edge")
+        await rig.quiet(3)
+        assert det.answers == [True] and rig.talk_states()[0] == (True, "opened")
+        assert rig.opened == ["Edge"] and not rig.brains
+        await rig.say("новая вкладка")
+        await rig.quiet(3)
+        assert rig.ran[-1][:2] == ("press", "control+t"), "the conversation goes on as after any name"
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_a_command_that_is_over_before_the_second_look_is_done_still_runs(monkeypatch):
+    async def scenario(rig):
+        near_rig(monkeypatch, rig)
+        slow, real = asyncio.Event(), rig.voice.transcribe
+
+        async def transcribe(pcm, rate):
+            await slow.wait()
+            return await real(pcm, rate)
+
+        monkeypatch.setattr(rig.voice, "transcribe", transcribe)
+        await rig.say("Effie, открой Edge")
+        await rig.quiet(2)
+        assert rig.talk_states() == []
+        slow.set()
+        await rig.quiet(3)
+        assert rig.talk_states()[0] == (True, "opened") and rig.opened == ["Edge"]
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_a_word_that_only_sounds_like_the_name_starts_nothing(monkeypatch):
+    async def scenario(rig):
+        det = near_rig(monkeypatch, rig)
+        await rig.say("Эфир, открой Edge")
+        await rig.quiet(3)
+        assert det.answers == [False] and rig.ran == [] and rig.talk_states() == []
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_an_online_speech_service_never_hears_a_near_miss(monkeypatch):
+    async def scenario(rig):
+        det = near_rig(monkeypatch, rig, local=False)
+        await rig.say("Effie, открой Edge")
+        await rig.quiet(3)
+        assert det.answers == [False] and rig.voice.calls == 0 and rig.ran == []
+
+    talk_test(monkeypatch, scenario)
+
+
+def test_a_second_look_that_fails_leaves_the_name_listening(monkeypatch):
+    async def scenario(rig):
+        det = near_rig(monkeypatch, rig)
+        rig.voice.fail = RuntimeError("no model")
+        await rig.say("Effie, открой Edge")
+        await rig.quiet(1)
+        assert det.answers == [False] and rig.s.wake is det and rig.ran == []
 
     talk_test(monkeypatch, scenario)
 

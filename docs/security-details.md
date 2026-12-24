@@ -24,8 +24,9 @@ These sections describe the Windows app: what the microphone sends, the wake wor
 
 ## What the microphone sends
 
-- Before the name, the microphone feeds only the name detector on this PC.
-- It keeps up to 1.5 seconds in memory and writes no audio to disk.
+- Before the name, what the microphone hears stays on this PC and goes to the name detector.
+- When a sound only comes close to the name and your speech model runs on this PC, that model checks one to two seconds of it. An online service never gets such a sound.
+- The detector keeps up to 1.5 seconds in memory, up to 5 during such a check, and writes no audio to disk.
 - A video, a call or another voice nearby can trigger it.
 - After the name, an online speech-to-text service receives what the microphone picks up for each phrase, up to 30 seconds of audio per phrase.
 - If you start speaking right after the name, that can include an additional half second from the detector buffer.
@@ -162,7 +163,7 @@ These sections describe the Windows app: what the microphone sends, the wake wor
 - Locking or disconnecting Windows or switching to a secure desktop also pauses it.
 - Heffy discards wake audio while it speaks.
 - **Test the name** in Settings > Voice listens locally for up to 10 seconds and reports whether it heard the name.
-- It starts no task and transcribes no audio.
+- It starts no task and sends no audio anywhere.
 
 ## Opening apps directly
 
